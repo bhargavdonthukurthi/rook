@@ -30,6 +30,7 @@ fn create_access_token(user_id: &str, secret: &str) -> String {
         token_version: 1,
         iat: now,
         exp: now + 3600,
+        sid: None,
     };
     encode(
         &Header::default(),

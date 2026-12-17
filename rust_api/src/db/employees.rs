@@ -793,11 +793,24 @@ async fn save_employee_in_transaction(
     );
 
     let vault = PiiVault::default();
+    if !vault.is_enabled() && crate::db::pii::PiiVault::is_encryption_required_env() {
+        return Err(AppError::ServiceUnavailable(
+            "PII_ENCRYPTION_KEY is required in this environment".to_string(),
+        ));
+    }
     let mut current_pii = serde_json::Map::new();
     if let Some(ref ex) = existing {
-        if let Some(token) = ex.get("pii_enc").and_then(|v| v.as_str()) {
-            if let Some(open_map) = vault.open(token) {
-                current_pii = open_map;
+        if let Some(token) = ex
+            .get("pii_enc")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            if vault.is_enabled() {
+                current_pii = vault.open_strict(token)?;
+            } else {
+                return Err(AppError::ServiceUnavailable(
+                    "Cannot update encrypted employee PII without PII_ENCRYPTION_KEY".to_string(),
+                ));
             }
         } else {
             for &f in PII_FIELDS {
@@ -866,8 +879,14 @@ async fn save_employee_in_transaction(
             None,
         )
     } else {
-        let enc = vault.seal(&pii_values);
-        (None, Some(String::new()), Some(String::new()), None, enc)
+        let enc = vault.seal_strict(&pii_values)?;
+        (
+            None,
+            Some(String::new()),
+            Some(String::new()),
+            None,
+            Some(enc),
+        )
     };
 
     let joining_date = if !payload.joining_date.trim().is_empty() {
@@ -1387,6 +1406,14 @@ pub async fn delete_employee(
             "Cannot delete employee with operational or financial history ({}). Use Terminate or Archive instead.",
             reasons.join(", ")
         )));
+    }
+
+    if crate::db::governance::has_active_legal_hold_tx(&tx, org_id, "employees", Some(employee_id))
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "This employee is under an active legal hold and cannot be deleted.".to_string(),
+        ));
     }
 
     let del_sqls = [

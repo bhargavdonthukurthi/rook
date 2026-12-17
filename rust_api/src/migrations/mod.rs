@@ -3780,6 +3780,308 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 82: Structured audit attribution on `events` (preserving legacy/unknown
+    // defaults for historical rows) and logical session forensics metadata on `auth_sessions`.
+    if !versions.contains(&82) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        if table_exists(&tx, "events").await? {
+            for stmt in [
+                "ALTER TABLE events ADD COLUMN request_id TEXT",
+                "ALTER TABLE events ADD COLUMN correlation_id TEXT",
+                "ALTER TABLE events ADD COLUMN actor_type TEXT NOT NULL DEFAULT 'legacy_unknown'",
+                "ALTER TABLE events ADD COLUMN session_id TEXT",
+                "ALTER TABLE events ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy'",
+                "ALTER TABLE events ADD COLUMN category TEXT NOT NULL DEFAULT 'legacy'",
+                "ALTER TABLE events ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unknown'",
+                "ALTER TABLE events ADD COLUMN changes_json TEXT",
+                "ALTER TABLE events ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 0",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            for idx in [
+                "CREATE INDEX IF NOT EXISTS idx_events_org_created_id ON events(org_id, created_at, id)",
+                "CREATE INDEX IF NOT EXISTS idx_events_org_action ON events(org_id, event_type, id)",
+                "CREATE INDEX IF NOT EXISTS idx_events_org_entity ON events(org_id, entity_type, entity_id, id)",
+                "CREATE INDEX IF NOT EXISTS idx_events_actor_created ON events(created_by_user_id, created_at, id)",
+            ] {
+                tx.execute(idx, ()).await?;
+            }
+        }
+
+        if table_exists(&tx, "auth_sessions").await? {
+            for stmt in [
+                "ALTER TABLE auth_sessions ADD COLUMN created_ip_address TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN last_seen_ip_address TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN created_user_agent TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN last_seen_user_agent TEXT",
+                "ALTER TABLE auth_sessions ADD COLUMN device_label TEXT",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (82)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 83: Versioned legal documents (non-null locale/jurisdiction), append-only
+    // legal acceptances, and append-only purpose-specific consent history.
+    if !versions.contains(&83) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS legal_documents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                document_type TEXT NOT NULL,
+                version TEXT NOT NULL,
+                locale TEXT NOT NULL DEFAULT 'en',
+                jurisdiction TEXT NOT NULL DEFAULT 'global',
+                title TEXT NOT NULL DEFAULT '',
+                content_reference TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','retired')),
+                published_at TEXT,
+                effective_at TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                created_by_user_id INTEGER,
+                UNIQUE(document_type, version, locale, jurisdiction)
+            )"#,
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS legal_acceptances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                legal_document_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                org_id INTEGER,
+                acceptance_scope TEXT NOT NULL CHECK(acceptance_scope IN ('user','organization')),
+                acceptance_method TEXT NOT NULL DEFAULT 'explicit_ui',
+                accepted_at TEXT NOT NULL DEFAULT (datetime('now')),
+                document_hash TEXT NOT NULL,
+                request_id TEXT
+            )"#,
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS consent_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject_type TEXT NOT NULL,
+                subject_id INTEGER NOT NULL,
+                org_id INTEGER,
+                purpose TEXT NOT NULL,
+                policy_version TEXT NOT NULL DEFAULT '1',
+                status TEXT NOT NULL CHECK(status IN ('granted','withdrawn')),
+                recorded_at TEXT NOT NULL DEFAULT (datetime('now')),
+                source TEXT NOT NULL DEFAULT 'web',
+                actor_user_id INTEGER,
+                request_id TEXT
+            )"#,
+            (),
+        )
+        .await?;
+
+        for idx in [
+            "CREATE INDEX IF NOT EXISTS idx_legal_docs_status ON legal_documents(document_type, status, effective_at)",
+            "CREATE INDEX IF NOT EXISTS idx_legal_acc_user ON legal_acceptances(user_id, legal_document_id)",
+            "CREATE INDEX IF NOT EXISTS idx_legal_acc_org ON legal_acceptances(org_id, legal_document_id)",
+            "CREATE INDEX IF NOT EXISTS idx_consent_subject_purpose ON consent_records(subject_type, subject_id, purpose, id)",
+        ] {
+            tx.execute(idx, ()).await?;
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (83)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 84: P2 Governance — retention policies, legal holds, data subject requests,
+    // signed audit checkpoints, and storage deletion intents.
+    if !versions.contains(&84) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS retention_policies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope_type TEXT NOT NULL CHECK(scope_type IN ('platform','organization')),
+                org_id INTEGER,
+                jurisdiction TEXT NOT NULL DEFAULT 'global',
+                resource_type TEXT NOT NULL,
+                retention_period INTEGER NOT NULL,
+                retention_unit TEXT NOT NULL CHECK(retention_unit IN ('days','months','years')),
+                retention_trigger TEXT NOT NULL,
+                disposition TEXT NOT NULL CHECK(disposition IN ('delete','anonymize','archive','manual_review')),
+                policy_version INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive')),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                created_by_user_id INTEGER
+            )"#,
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS legal_holds (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                resource_type TEXT NOT NULL,
+                resource_id INTEGER,
+                scope TEXT NOT NULL DEFAULT 'record' CHECK(scope IN ('record','organization')),
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','released')),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                created_by_user_id INTEGER NOT NULL,
+                released_at TEXT,
+                released_by_user_id INTEGER,
+                release_reason TEXT
+            )"#,
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS data_subject_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                subject_type TEXT NOT NULL CHECK(subject_type IN ('user','employee','client')),
+                subject_id INTEGER NOT NULL,
+                request_type TEXT NOT NULL CHECK(request_type IN ('access','export','correction','erasure','restriction','consent_withdrawal')),
+                status TEXT NOT NULL DEFAULT 'requested' CHECK(status IN (
+                    'requested','identity_verification_pending','verified','under_review',
+                    'approved','processing','partially_completed','completed','rejected','cancelled','failed'
+                )),
+                requested_at TEXT NOT NULL DEFAULT (datetime('now')),
+                verified_at TEXT,
+                assigned_to_user_id INTEGER,
+                due_at TEXT,
+                completed_at TEXT,
+                resolution TEXT,
+                failure_reason TEXT,
+                export_object_key TEXT,
+                export_expires_at TEXT,
+                created_by_user_id INTEGER
+            )"#,
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS audit_checkpoints (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                first_event_id INTEGER NOT NULL,
+                last_event_id INTEGER NOT NULL,
+                event_count INTEGER NOT NULL,
+                canonical_version INTEGER NOT NULL DEFAULT 1,
+                hash_algorithm TEXT NOT NULL DEFAULT 'sha256',
+                root_hash TEXT NOT NULL,
+                previous_checkpoint_id INTEGER,
+                signing_key_id TEXT NOT NULL,
+                signature TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS storage_deletion_intents (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                object_key TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','deleted','skipped_legal_hold','failed')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                completed_at TEXT
+            )"#,
+            (),
+        )
+        .await?;
+
+        for idx in [
+            "CREATE INDEX IF NOT EXISTS idx_retention_org_res ON retention_policies(org_id, resource_type, status)",
+            "CREATE INDEX IF NOT EXISTS idx_legal_holds_org_active ON legal_holds(org_id, status, resource_type, resource_id)",
+            "CREATE INDEX IF NOT EXISTS idx_dsar_org_status ON data_subject_requests(org_id, status, requested_at)",
+            "CREATE INDEX IF NOT EXISTS idx_audit_cp_org_last ON audit_checkpoints(org_id, last_event_id)",
+            "CREATE INDEX IF NOT EXISTS idx_storage_del_org_status ON storage_deletion_intents(org_id, status)",
+        ] {
+            tx.execute(idx, ()).await?;
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (84)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 85: Sargable auth_sessions family index + legacy family_id backfill,
+    // and durable external mirror tracking columns on audit_checkpoints.
+    if !versions.contains(&85) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        if table_exists(&tx, "auth_sessions").await? {
+            tx.execute(
+                "UPDATE auth_sessions SET family_id = id WHERE family_id IS NULL OR family_id = ''",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_family_active \
+                 ON auth_sessions(user_id, family_id, revoked_at, expires_at)",
+                (),
+            )
+            .await?;
+        }
+
+        if table_exists(&tx, "audit_checkpoints").await? {
+            for stmt in [
+                "ALTER TABLE audit_checkpoints ADD COLUMN mirror_status TEXT NOT NULL DEFAULT 'pending'",
+                "ALTER TABLE audit_checkpoints ADD COLUMN mirror_object_key TEXT",
+                "ALTER TABLE audit_checkpoints ADD COLUMN mirror_sha256 TEXT",
+                "ALTER TABLE audit_checkpoints ADD COLUMN mirror_attempts INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE audit_checkpoints ADD COLUMN mirror_last_error TEXT",
+                "ALTER TABLE audit_checkpoints ADD COLUMN mirrored_at TEXT",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_audit_cp_mirror ON audit_checkpoints(mirror_status, mirror_attempts, id)",
+                (),
+            )
+            .await?;
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (85)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

@@ -9,6 +9,8 @@ services:
       - HOST=0.0.0.0
       - PORT=8081
       - RUST_LOG=info,rust_api=debug,tower_http=debug
+      - TRUSTED_PROXY_CIDRS=${TRUSTED_PROXY_CIDRS:-}
+      - INGRESS_PROXY_SECRET=${INGRESS_PROXY_SECRET:-}
     restart: always
     ports:
       - "127.0.0.1:8081:8081"

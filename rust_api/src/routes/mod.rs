@@ -7,6 +7,7 @@ pub mod budgets;
 pub mod clients;
 pub mod communications;
 pub mod compensation_archives;
+pub mod compliance;
 pub mod contract_archives;
 pub mod contracts;
 pub mod customer_accounts;
@@ -132,6 +133,19 @@ pub fn create_router(state: AppState) -> Router {
         .route("/healthz", get(health::health_check))
         .route("/ready", get(health::readiness_check))
         .route("/api/v1/auth/me", get(auth::me))
+        .route("/api/v1/auth/sessions", get(auth::list_sessions))
+        .route(
+            "/api/v1/auth/sessions/revoke-others",
+            post(auth::revoke_other_sessions),
+        )
+        .route(
+            "/api/v1/auth/sessions/{session_id}",
+            delete(auth::revoke_user_session),
+        )
+        .route(
+            "/api/v1/auth/security-activity",
+            get(auth::security_activity),
+        )
         .route(
             "/api/v1/observability/test-event",
             post(observability::test_observability_event),
@@ -1238,6 +1252,76 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/events",
             get(analytics::list_events),
         )
+        // Compliance V1 (P1)
+        .route(
+            "/api/v1/organizations/{org_id}/audit-events",
+            get(compliance::list_org_audit_events),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/legal-acceptances",
+            get(compliance::list_org_acceptances),
+        )
+        // Compliance Governance (P2)
+        .route(
+            "/api/v1/organizations/{org_id}/retention-policies",
+            get(compliance::get_retention_policies).post(compliance::post_retention_policy),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/retention-policies/dry-run",
+            get(compliance::get_retention_dry_run),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/legal-holds",
+            get(compliance::get_legal_holds).post(compliance::post_legal_hold),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/legal-holds/{hold_id}/release",
+            post(compliance::post_release_legal_hold),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/privacy-requests",
+            get(compliance::get_dsars).post(compliance::post_dsar),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/privacy-requests/{dsar_id}/transition",
+            post(compliance::post_dsar_transition),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/privacy-requests/{dsar_id}/export",
+            post(compliance::post_dsar_export),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/privacy-requests/{dsar_id}/erase",
+            post(compliance::post_dsar_erasure),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/audit-checkpoints",
+            get(compliance::get_audit_checkpoints).post(compliance::post_audit_checkpoint),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/audit-checkpoints/{checkpoint_id}/verify",
+            get(compliance::get_verify_audit_checkpoint),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/audit-checkpoints/{checkpoint_id}/retry-mirror",
+            post(compliance::post_retry_audit_checkpoint_mirror),
+        )
+        .route(
+            "/api/v1/admin/legal-documents",
+            post(compliance::admin_upsert_legal_document),
+        )
+        .route(
+            "/api/v1/legal-documents",
+            get(compliance::get_published_legal_documents),
+        )
+        .route(
+            "/api/v1/legal-documents/{doc_id}/accept",
+            post(compliance::accept_legal_document),
+        )
+        .route(
+            "/api/v1/consent-records",
+            get(compliance::get_consents).post(compliance::post_consent),
+        )
         // Tenant & API Keys & Automation
         .route(
             "/api/v1/organizations/{org_id}/export",
@@ -1323,6 +1407,7 @@ pub fn create_router(state: AppState) -> Router {
         .merge(auth_limited)
         .merge(public_limited)
         .layer(from_fn(security_headers_middleware))
+        .layer(from_fn(crate::client_ip::client_ip_middleware))
         .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024))
         .with_state(state)
 }

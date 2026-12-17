@@ -281,6 +281,11 @@ pub async fn delete_attachment(
             "Archive this file before deleting it.".into(),
         ));
     }
+    if crate::db::governance::has_active_legal_hold_tx(&tx, org, "attachments", Some(id)).await? {
+        return Err(AppError::Conflict(
+            "This attachment is under an active legal hold and cannot be deleted.".into(),
+        ));
+    }
     if let Some(reason) = protected(&tx, org, "attachments", id, &record).await? {
         return Err(AppError::Conflict(reason.into()));
     }

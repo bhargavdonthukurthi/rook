@@ -461,13 +461,36 @@ pub async fn delete_attachment(
         row.get("owner_type").and_then(|v| v.as_str()),
         Some("supplier" | "project")
     ) {
-        let storage_key = row.get("storage_key").and_then(|v| v.as_str());
-        if let Some(key) = storage_key {
-            if state.storage.configured() {
-                let _ = state.storage.delete(key).await;
-            }
+        let storage_key = row
+            .get("storage_key")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        if crate::db::governance::has_active_legal_hold_tx(
+            &tx,
+            ctx.org_id,
+            "attachments",
+            Some(attachment_id),
+        )
+        .await?
+        {
+            return Err(AppError::Conflict(
+                "This attachment is under an active legal hold and cannot be deleted.".into(),
+            ));
         }
-        conn.execute(
+        if let Some(ref key) = storage_key {
+            crate::db::governance::enqueue_storage_deletion_intent_tx(
+                &tx,
+                ctx.org_id,
+                key,
+                "attachment_deleted",
+            )
+            .await?;
+        }
+        tx.execute(
             "DELETE FROM attachments WHERE id = ? AND org_id = ?",
             [
                 LibsqlValue::Integer(attachment_id),
@@ -476,7 +499,7 @@ pub async fn delete_attachment(
         )
         .await?;
         emit_event(
-            &conn,
+            &tx,
             ctx.org_id,
             "attachment.deleted",
             "attachments",
@@ -485,6 +508,15 @@ pub async fn delete_attachment(
             Some(ctx.user_id),
         )
         .await?;
+        tx.commit().await?;
+        if state.storage.configured() && storage_key.is_some() {
+            let _ = crate::db::governance::reconcile_storage_deletion_intents(
+                &conn,
+                &state.storage,
+                10,
+            )
+            .await;
+        }
         return Ok(StatusCode::NO_CONTENT);
     }
 

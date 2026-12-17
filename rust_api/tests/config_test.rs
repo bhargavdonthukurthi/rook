@@ -230,6 +230,71 @@ fn test_validate_api_startup_requires_firebase_project_in_production() {
     unsafe {
         env::set_var("FIREBASE_PROJECT_ID", "rook-prod");
     }
+    let cfg_no_pii = Config::from_env_vars();
+    assert!(cfg_no_pii.validate_api_startup().is_err());
+
+    let fernet_key = fernet::Fernet::generate_key();
+    unsafe {
+        env::set_var("PII_ENCRYPTION_KEY", fernet_key);
+    }
     let cfg_with_firebase = Config::from_env_vars();
     assert!(cfg_with_firebase.validate_api_startup().is_ok());
+
+    // Malformed numeric / boolean / key format configuration must fail instead of being ignored
+    unsafe {
+        env::set_var("BACKUP_ENCRYPTION_KEY", "not-a-fernet-key");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::remove_var("BACKUP_ENCRYPTION_KEY");
+        env::set_var("AUDIT_SIGNING_KEY", "too-short");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::remove_var("AUDIT_SIGNING_KEY");
+        env::set_var("AUTH_RATE_LIMIT_PER_MIN", "abc");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::remove_var("AUTH_RATE_LIMIT_PER_MIN");
+        env::set_var("LEGACY_JWT_ALLOW_NO_SID", "maybe");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    // Trusted proxy CIDR & ingress secret validation outside dev/test
+    unsafe {
+        env::remove_var("LEGACY_JWT_ALLOW_NO_SID");
+        env::set_var("TRUSTED_PROXY_CIDRS", "not-a-cidr");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::set_var("TRUSTED_PROXY_CIDRS", "172.16.0.0/12");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::set_var("TRUSTED_PROXY_CIDRS", "0.0.0.0/0");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::remove_var("TRUSTED_PROXY_CIDRS");
+        env::set_var("TRUST_CF_CONNECTING_IP", "true");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::set_var("TRUSTED_PROXY_CIDRS", "172.30.240.1/32");
+        env::set_var("INGRESS_PROXY_SECRET", "short");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_err());
+
+    unsafe {
+        env::set_var("INGRESS_PROXY_SECRET", "strong-origin-proxy-secret-32chars");
+    }
+    assert!(Config::from_env_vars().validate_api_startup().is_ok());
 }

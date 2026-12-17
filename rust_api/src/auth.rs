@@ -328,6 +328,8 @@ pub struct Claims {
     pub exp: usize,
     pub jti: String,
     pub token_version: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -604,6 +606,7 @@ fn make_token(
     token_type: &str,
     lifetime_seconds: i64,
     token_version: i64,
+    sid: Option<String>,
 ) -> Result<String, AppError> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -620,6 +623,7 @@ fn make_token(
         exp: now.saturating_add(lifetime_seconds),
         jti: uuid::Uuid::new_v4().to_string(),
         token_version,
+        sid,
     };
     encode(
         &Header::new(Algorithm::HS256),
@@ -641,6 +645,23 @@ pub fn make_access_token(
         "access",
         config.access_token_minutes() * 60,
         token_version,
+        None,
+    )
+}
+
+pub fn make_access_token_for_session(
+    config: &crate::config::Config,
+    user_id: i64,
+    token_version: i64,
+    session_family_id: &str,
+) -> Result<String, AppError> {
+    make_token(
+        config,
+        user_id,
+        "access",
+        config.access_token_minutes() * 60,
+        token_version,
+        Some(session_family_id.to_string()),
     )
 }
 
@@ -721,6 +742,71 @@ fn is_retryable_db_conflict(err: &libsql::Error) -> bool {
         || msg.contains("busy")
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SessionClientMeta<'a> {
+    pub created_ip: Option<&'a str>,
+    pub last_seen_ip: Option<&'a str>,
+    pub created_user_agent: Option<&'a str>,
+    pub last_seen_user_agent: Option<&'a str>,
+    pub device_label: Option<String>,
+}
+
+pub fn derive_device_label(user_agent: Option<&str>) -> Option<String> {
+    let ua = user_agent?.trim();
+    if ua.is_empty() {
+        return None;
+    }
+    let lower = ua.to_ascii_lowercase();
+    let browser = if lower.contains("edg/") || lower.contains("edge/") {
+        "Edge"
+    } else if lower.contains("firefox/") {
+        "Firefox"
+    } else if lower.contains("chrome/") || lower.contains("crios/") {
+        "Chrome"
+    } else if lower.contains("safari/") {
+        "Safari"
+    } else if lower.contains("curl/") {
+        "curl"
+    } else {
+        "Browser"
+    };
+    let os = if lower.contains("iphone") || lower.contains("ipad") || lower.contains("ios") {
+        "iOS"
+    } else if lower.contains("android") {
+        "Android"
+    } else if lower.contains("mac os x") || lower.contains("macintosh") {
+        "macOS"
+    } else if lower.contains("windows") {
+        "Windows"
+    } else if lower.contains("linux") {
+        "Linux"
+    } else {
+        "Unknown OS"
+    };
+    Some(format!("{browser} on {os}"))
+}
+
+pub fn mask_ip_address(ip: Option<&str>) -> Option<String> {
+    let raw = ip?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(addr) = raw.parse::<std::net::IpAddr>() {
+        match addr {
+            std::net::IpAddr::V4(v4) => {
+                let o = v4.octets();
+                Some(format!("{}.{}.{}.0/24", o[0], o[1], o[2]))
+            }
+            std::net::IpAddr::V6(v6) => {
+                let s = v6.segments();
+                Some(format!("{:x}:{:x}:{:x}::/48", s[0], s[1], s[2]))
+            }
+        }
+    } else {
+        None
+    }
+}
+
 async fn issue_tokens_with_family(
     config: &crate::config::Config,
     db: &Connection,
@@ -728,11 +814,12 @@ async fn issue_tokens_with_family(
     token_version: i64,
     family_id: String,
     family_expires_at: chrono::DateTime<chrono::Utc>,
+    meta: SessionClientMeta<'_>,
 ) -> Result<IssuedSession, AppError> {
     let session_id = generate_token_urlsafe(18);
     let secret = generate_token_urlsafe(32);
     let refresh_cookie_value = format!("{session_id}.{secret}");
-    let access_token = make_access_token(config, user_id, token_version)?;
+    let access_token = make_access_token_for_session(config, user_id, token_version, &family_id)?;
 
     let now = chrono::Utc::now();
     let window_expires = now + chrono::Duration::days(config.refresh_token_days());
@@ -740,11 +827,23 @@ async fn issue_tokens_with_family(
     let max_age_secs = (expires - now).num_seconds().max(0);
     let expires_iso = expires.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let family_expires_iso = family_expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let device_label = meta
+        .device_label
+        .or_else(|| derive_device_label(meta.last_seen_user_agent.or(meta.created_user_agent)));
+
+    let opt_text = |s: Option<&str>| -> LibsqlValue {
+        match s.map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) => LibsqlValue::Text(v.to_string()),
+            None => LibsqlValue::Null,
+        }
+    };
 
     db.execute(
         "INSERT INTO auth_sessions \
-         (id, user_id, token_hash, expires_at, family_id, family_expires_at) \
-         VALUES (?, ?, ?, ?, ?, ?)",
+         (id, user_id, token_hash, expires_at, family_id, family_expires_at, \
+          created_ip_address, last_seen_ip_address, created_user_agent, last_seen_user_agent, \
+          device_label, last_used_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))",
         [
             LibsqlValue::Text(session_id.clone()),
             LibsqlValue::Integer(user_id),
@@ -752,6 +851,11 @@ async fn issue_tokens_with_family(
             LibsqlValue::Text(expires_iso),
             LibsqlValue::Text(family_id),
             LibsqlValue::Text(family_expires_iso),
+            opt_text(meta.created_ip),
+            opt_text(meta.last_seen_ip),
+            opt_text(meta.created_user_agent),
+            opt_text(meta.last_seen_user_agent),
+            opt_text(device_label.as_deref()),
         ],
     )
     .await?;
@@ -768,15 +872,24 @@ async fn issue_tokens_with_family(
     })
 }
 
-pub async fn issue_tokens(
+pub async fn issue_tokens_with_meta(
     config: &crate::config::Config,
     db: &Connection,
     user_id: i64,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<IssuedSession, AppError> {
     let token_version = current_token_version(db, user_id).await?;
     let family_id = generate_token_urlsafe(18);
     let family_expires_at =
         chrono::Utc::now() + chrono::Duration::days(config.refresh_token_days());
+    let meta = SessionClientMeta {
+        created_ip: ip_address,
+        last_seen_ip: ip_address,
+        created_user_agent: user_agent,
+        last_seen_user_agent: user_agent,
+        device_label: derive_device_label(user_agent),
+    };
     issue_tokens_with_family(
         config,
         db,
@@ -784,8 +897,17 @@ pub async fn issue_tokens(
         token_version,
         family_id,
         family_expires_at,
+        meta,
     )
     .await
+}
+
+pub async fn issue_tokens(
+    config: &crate::config::Config,
+    db: &Connection,
+    user_id: i64,
+) -> Result<IssuedSession, AppError> {
+    issue_tokens_with_meta(config, db, user_id, None, None).await
 }
 
 const DUMMY_PASSWORD: &str = "rook-dummy-password";
@@ -869,6 +991,8 @@ async fn attempt_rotate_refresh_token(
     db: &Connection,
     session_id: &str,
     raw_refresh_token: &str,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<RotateOutcome, libsql::Error> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1000,6 +1124,27 @@ async fn attempt_rotate_refresh_token(
         }
     };
 
+    let created_ip = session
+        .get("created_ip_address")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let created_ua = session
+        .get("created_user_agent")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let existing_device = session
+        .get("device_label")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let meta = SessionClientMeta {
+        created_ip: created_ip.as_deref().or(ip_address),
+        last_seen_ip: ip_address.or(created_ip.as_deref()),
+        created_user_agent: created_ua.as_deref().or(user_agent),
+        last_seen_user_agent: user_agent.or(created_ua.as_deref()),
+        device_label: existing_device.or_else(|| derive_device_label(user_agent)),
+    };
+
     // 5. Mint replacement session inheriting family_id & family_expires_at, and mark current rotated.
     let issued = match issue_tokens_with_family(
         config,
@@ -1008,6 +1153,7 @@ async fn attempt_rotate_refresh_token(
         live_version,
         family_id,
         family_expires_at,
+        meta,
     )
     .await
     {
@@ -1055,6 +1201,16 @@ pub async fn rotate_refresh_token(
     db: &Connection,
     raw_refresh_token: &str,
 ) -> Result<(IssuedSession, i64, bool), AppError> {
+    rotate_refresh_token_with_meta(config, db, raw_refresh_token, None, None).await
+}
+
+pub async fn rotate_refresh_token_with_meta(
+    config: &crate::config::Config,
+    db: &Connection,
+    raw_refresh_token: &str,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
+) -> Result<(IssuedSession, i64, bool), AppError> {
     let Some((session_id, _secret)) = parse_refresh_token_parts(raw_refresh_token) else {
         return Err(AppError::Unauthorized("Invalid refresh token".to_string()));
     };
@@ -1063,7 +1219,16 @@ pub async fn rotate_refresh_token(
     let mut attempt = 0usize;
     loop {
         attempt += 1;
-        match attempt_rotate_refresh_token(config, db, session_id, raw_refresh_token).await {
+        match attempt_rotate_refresh_token(
+            config,
+            db,
+            session_id,
+            raw_refresh_token,
+            ip_address,
+            user_agent,
+        )
+        .await
+        {
             Ok(RotateOutcome::Success(issued, user_id)) => {
                 return Ok((issued, user_id, false));
             }
@@ -1189,6 +1354,191 @@ pub async fn revoke_session(
     Ok(())
 }
 
+/// Lists active logical sessions (grouped by `family_id`) for `user_id`.
+/// Never returns `token_hash` or raw secrets; IPs are masked.
+pub async fn list_active_sessions(
+    db: &Connection,
+    user_id: i64,
+    current_family_id: Option<&str>,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT \
+                COALESCE(NULLIF(family_id, ''), id) AS logical_id, \
+                MIN(created_at) AS session_created_at, \
+                MAX(COALESCE(last_used_at, created_at)) AS last_activity_at, \
+                MAX(expires_at) AS expires_at, \
+                MAX(created_ip_address) AS created_ip_address, \
+                MAX(last_seen_ip_address) AS last_seen_ip_address, \
+                MAX(device_label) AS device_label \
+             FROM auth_sessions \
+             WHERE user_id = ?1 \
+               AND revoked_at IS NULL \
+               AND datetime(expires_at) > datetime('now') \
+               AND datetime(COALESCE(family_expires_at, expires_at)) > datetime('now') \
+             GROUP BY COALESCE(NULLIF(family_id, ''), id) \
+             ORDER BY last_activity_at DESC",
+            [LibsqlValue::Integer(user_id)],
+        )
+        .await?;
+
+    let mut sessions = Vec::new();
+    while let Some(row) = rows.next().await? {
+        let j = row_to_json(&row)?;
+        let logical_id = j
+            .get("logical_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let is_current = current_family_id.is_some_and(|cur| !cur.is_empty() && cur == logical_id);
+        let created_ip = j.get("created_ip_address").and_then(|v| v.as_str());
+        let last_ip = j.get("last_seen_ip_address").and_then(|v| v.as_str());
+        sessions.push(json!({
+            "id": logical_id,
+            "is_current": is_current,
+            "device_label": j.get("device_label").and_then(|v| v.as_str()),
+            "created_ip_masked": mask_ip_address(created_ip),
+            "last_seen_ip_masked": mask_ip_address(last_ip),
+            "created_at": j.get("session_created_at"),
+            "last_activity_at": j.get("last_activity_at"),
+            "expires_at": j.get("expires_at"),
+        }));
+    }
+    Ok(sessions)
+}
+
+/// Atomically revokes an active session family owned by `user_id` and records an audit event.
+pub async fn revoke_session_family(
+    db: &Connection,
+    user_id: i64,
+    family_or_session_id: &str,
+    audit_ctx: &crate::audit::AuditContext,
+) -> Result<u64, AppError> {
+    let target = family_or_session_id.trim().to_string();
+    if target.is_empty() {
+        return Err(AppError::BadRequest("Invalid session ID".to_string()));
+    }
+    let ctx_clone = audit_ctx.clone();
+    let count = crate::db::tx::run_immediate_tx(db, 3, move |tx| {
+        let target = target.clone();
+        let ctx_inner = ctx_clone.clone();
+        Box::pin(async move {
+            let updated = tx
+                .execute(
+                    "UPDATE auth_sessions \
+                     SET revoked_at = COALESCE(revoked_at, datetime('now')), \
+                         revocation_reason = COALESCE(revocation_reason, 'user_revoked') \
+                     WHERE user_id = ?1 AND (family_id = ?2 OR id = ?2) AND revoked_at IS NULL",
+                    [
+                        LibsqlValue::Integer(user_id),
+                        LibsqlValue::Text(target.clone()),
+                    ],
+                )
+                .await?;
+            if updated == 0 {
+                return Err(AppError::CustomNotFound(
+                    "Active session not found".to_string(),
+                ));
+            }
+            let event = crate::audit::AuditEvent::from_context(
+                &ctx_inner.clone().with_user(user_id, Some(target.clone())),
+                "auth.session.revoked",
+                crate::audit::AuditCategory::Auth,
+                "auth_session",
+                None,
+            )
+            .with_metadata(json!({"revoked_family_id": target, "rows_revoked": updated}));
+            crate::audit::persist_audit_event(tx, &event).await?;
+            Ok(updated)
+        })
+    })
+    .await?;
+    invalidate_org_context_for_user(user_id);
+    Ok(count)
+}
+
+/// Atomically revokes all active session families for `user_id` except `current_family_id`.
+pub async fn revoke_other_session_families(
+    db: &Connection,
+    user_id: i64,
+    current_family_id: &str,
+    audit_ctx: &crate::audit::AuditContext,
+) -> Result<u64, AppError> {
+    let current = current_family_id.trim().to_string();
+    if current.is_empty() {
+        return Err(AppError::BadRequest(
+            "Current session identifier is unavailable for this token".to_string(),
+        ));
+    }
+    let ctx_clone = audit_ctx.clone();
+    let count = crate::db::tx::run_immediate_tx(db, 3, move |tx| {
+        let current = current.clone();
+        let ctx_inner = ctx_clone.clone();
+        Box::pin(async move {
+            let updated = tx
+                .execute(
+                    "UPDATE auth_sessions \
+                     SET revoked_at = COALESCE(revoked_at, datetime('now')), \
+                         revocation_reason = COALESCE(revocation_reason, 'user_revoked_others') \
+                     WHERE user_id = ?1 AND COALESCE(NULLIF(family_id, ''), id) != ?2 AND revoked_at IS NULL",
+                    [
+                        LibsqlValue::Integer(user_id),
+                        LibsqlValue::Text(current.clone()),
+                    ],
+                )
+                .await?;
+            let event = crate::audit::AuditEvent::from_context(
+                &ctx_inner.clone().with_user(user_id, Some(current)),
+                "auth.session.revoked_others",
+                crate::audit::AuditCategory::Auth,
+                "auth_session",
+                None,
+            )
+            .with_metadata(json!({"rows_revoked": updated}));
+            crate::audit::persist_audit_event(tx, &event).await?;
+            Ok(updated)
+        })
+    })
+    .await?;
+    invalidate_org_context_for_user(user_id);
+    Ok(count)
+}
+
+/// Lists recent auth/security events for `user_id` with masked IP addresses.
+pub async fn list_user_security_activity(
+    db: &Connection,
+    user_id: i64,
+    limit: i64,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    let clamped = limit.clamp(1, 100);
+    let mut rows = db
+        .query(
+            "SELECT id, event_type, outcome, ip_address, user_agent, created_at \
+             FROM events \
+             WHERE created_by_user_id = ?1 \
+               AND (category IN ('auth', 'security') OR event_type LIKE 'auth.%') \
+             ORDER BY id DESC LIMIT ?2",
+            [LibsqlValue::Integer(user_id), LibsqlValue::Integer(clamped)],
+        )
+        .await?;
+
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await? {
+        let j = row_to_json(&row)?;
+        let ip = j.get("ip_address").and_then(|v| v.as_str());
+        let ua = j.get("user_agent").and_then(|v| v.as_str());
+        out.push(json!({
+            "id": j.get("id"),
+            "event_type": j.get("event_type"),
+            "outcome": j.get("outcome").and_then(|v| v.as_str()).unwrap_or("unknown"),
+            "ip_masked": mask_ip_address(ip),
+            "device_label": derive_device_label(ua),
+            "created_at": j.get("created_at"),
+        }));
+    }
+    Ok(out)
+}
+
 pub async fn organizations_for_user(
     db: &Connection,
     user_id: i64,
@@ -1234,6 +1584,7 @@ pub struct CurrentUser {
     pub is_super_admin: bool,
     pub api_key_org_id: Option<i64>,
     pub api_key_scopes: Option<HashSet<String>>,
+    pub session_family_id: Option<String>,
 }
 
 fn extract_bearer_token(parts: &Parts) -> Result<&str, Box<Response>> {
@@ -1270,10 +1621,21 @@ fn extract_bearer_token(parts: &Parts) -> Result<&str, Box<Response>> {
     Ok(token)
 }
 
+fn allow_legacy_jwt_without_sid() -> bool {
+    std::env::var("LEGACY_JWT_ALLOW_NO_SID")
+        .ok()
+        .map(|v| {
+            let v = v.trim().to_ascii_lowercase();
+            !(v == "0" || v == "false" || v == "no")
+        })
+        .unwrap_or(true)
+}
+
 async fn verify_jwt_user(
     conn: &Connection,
     user_id: i64,
     expected_token_version: i64,
+    expected_sid: Option<&str>,
 ) -> Result<bool, Box<Response>> {
     let mut rows = conn
         .query(
@@ -1350,6 +1712,55 @@ async fn verify_jwt_user(
             )
                 .into_response(),
         ));
+    }
+
+    match expected_sid.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(family_id) => {
+            let mut sess_rows = conn
+                .query(
+                    "SELECT 1 FROM auth_sessions \
+                     WHERE user_id = ?1 AND family_id = ?2 AND revoked_at IS NULL \
+                       AND datetime(expires_at) > datetime('now') \
+                       AND datetime(COALESCE(family_expires_at, expires_at)) > datetime('now') \
+                     LIMIT 1",
+                    [
+                        LibsqlValue::Integer(user_id),
+                        LibsqlValue::Text(family_id.to_string()),
+                    ],
+                )
+                .await
+                .map_err(|err| {
+                    tracing::error!("Database query error verifying session family: {:?}", err);
+                    Box::new(
+                        (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({"detail": "Internal server error"})),
+                        )
+                            .into_response(),
+                    )
+                })?;
+            let is_active_session = sess_rows.next().await.ok().flatten().is_some();
+            if !is_active_session {
+                return Err(Box::new(
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({"detail": "Session has been revoked or expired"})),
+                    )
+                        .into_response(),
+                ));
+            }
+        }
+        None => {
+            if !allow_legacy_jwt_without_sid() {
+                return Err(Box::new(
+                    (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({"detail": "Access token missing session identifier"})),
+                    )
+                        .into_response(),
+                ));
+            }
+        }
     }
 
     Ok(is_super_admin)
@@ -1488,6 +1899,7 @@ where
                 is_super_admin: false,
                 api_key_org_id: Some(key_org_id),
                 api_key_scopes: Some(scopes),
+                session_family_id: None,
             });
         }
 
@@ -1525,15 +1937,17 @@ where
                 .into_response()
         })?;
 
-        let is_super_admin = verify_jwt_user(&conn, user_id, claims.token_version)
-            .await
-            .map_err(|r| *r)?;
+        let is_super_admin =
+            verify_jwt_user(&conn, user_id, claims.token_version, claims.sid.as_deref())
+                .await
+                .map_err(|r| *r)?;
 
         Ok(CurrentUser {
             user_id,
             is_super_admin,
             api_key_org_id: None,
             api_key_scopes: None,
+            session_family_id: claims.sid,
         })
     }
 }
@@ -2096,9 +2510,10 @@ where
                 .into_response()
         })?;
 
-        let is_super_admin = verify_jwt_user(&conn, user_id, claims.token_version)
-            .await
-            .map_err(|r| *r)?;
+        let is_super_admin =
+            verify_jwt_user(&conn, user_id, claims.token_version, claims.sid.as_deref())
+                .await
+                .map_err(|r| *r)?;
         let (role, plan_id) = query_org_membership_raw(&conn, user_id, org_id)
             .await
             .map_err(|err| {

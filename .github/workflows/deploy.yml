@@ -103,6 +103,16 @@ jobs:
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          POSTMARK_SERVER_TOKEN: ${{ secrets.POSTMARK_SERVER_TOKEN }}
+          EMAIL_FROM_ADDRESS: ${{ secrets.EMAIL_FROM_ADDRESS }}
+          EMAIL_WEBHOOK_SECRET: ${{ secrets.EMAIL_WEBHOOK_SECRET }}
+          TRUSTED_PROXY_CIDRS: ${{ secrets.TRUSTED_PROXY_CIDRS }}
+          INGRESS_PROXY_SECRET: ${{ secrets.INGRESS_PROXY_SECRET }}
+          PII_ENCRYPTION_KEY: ${{ secrets.PII_ENCRYPTION_KEY }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AUDIT_SIGNING_KEY: ${{ secrets.AUDIT_SIGNING_KEY }}
+          AUDIT_SIGNING_KEY_ID: ${{ secrets.AUDIT_SIGNING_KEY_ID }}
+          LEGACY_JWT_ALLOW_NO_SID: ${{ secrets.LEGACY_JWT_ALLOW_NO_SID }}
           GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
         run: |
           python3 scripts/generate_env.py --output backend/.env.production

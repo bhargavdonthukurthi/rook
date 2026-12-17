@@ -1,0 +1,52 @@
+# ==============================================================================
+# Rook API Environment Configuration
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. DATABASE CONFIGURATION
+# ------------------------------------------------------------------------------
+# Turso Cloud with Embedded Replica (Local disk replica synced with Cloud)
+TURSO_DATABASE_URL=libsql://business-saas-test-bhargavdonthukurthi.aws-ap-south-1.turso.io
+TURSO_AUTH_TOKEN=eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3ODUwODQ2NjMsImlkIjoiMDE5ZTkxZjUtYjUwMS03NzE5LTgzMDMtYTc3ZjliMWNkMTdkIiwia2lkIjoibUpKZjA4WkRXOEx4YU4tQzBBZl91NTNUM2hvc0FCOUtWVlFPSUJUZ3FfUSIsInJpZCI6IjYxYzc3ZjliLTE4ZTEtNGY1Zi1iYjc5LTM2OWU4NjlkODk0YyJ9.LaduKkNXOEgDidAF3yfiBcg40nTgcBFOGR0bHBVUfjL8uUk3ul11tiMZ1RPYKKD2mzJGDEBDZFna9aLV0yvhDA
+LOCAL_DB_PATH=./rook_replica.db
+
+# ------------------------------------------------------------------------------
+# 2. SERVER & NETWORKING
+# ------------------------------------------------------------------------------
+PORT=8081
+ENVIRONMENT=development
+RUST_LOG=info,rust_api=debug,tower_http=debug
+CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://localhost:8080
+
+# ------------------------------------------------------------------------------
+# 3. AUTHENTICATION & TOKENS
+# ------------------------------------------------------------------------------
+JWT_SECRET=development_secret_key_12345
+ACCESS_TOKEN_MINUTES=15
+REFRESH_TOKEN_DAYS=30
+FIREBASE_PROJECT_ID=rook-51d26
+
+# ------------------------------------------------------------------------------
+# 4. OBJECT STORAGE (OCI PAR)
+# ------------------------------------------------------------------------------
+OCI_PAR_URL=
+
+# ------------------------------------------------------------------------------
+# 5. PII ENCRYPTION & DATA MASKING
+# ------------------------------------------------------------------------------
+PII_ENCRYPTION_KEY=
+PII_MASKING=false
+
+# ------------------------------------------------------------------------------
+# 6. ENCRYPTED BACKUPS (Domain 7)
+# ------------------------------------------------------------------------------
+BACKUP_ENCRYPTION_KEY=
+BACKUP_INTERVAL_HOURS=24
+BACKUP_RETENTION_DAYS=30
+
+# ------------------------------------------------------------------------------
+# 7. BACKGROUND WORKER DAEMON (Domain 7)
+# ------------------------------------------------------------------------------
+WORKER_POLL_SECONDS=300
+WORKER_LEASE_SECONDS=900
+WORKER_HEARTBEAT_FILE=/tmp/rook_worker_heartbeat

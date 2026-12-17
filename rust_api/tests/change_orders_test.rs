@@ -29,6 +29,7 @@ fn create_token(user_id: &str) -> String {
         token_version: 1,
         iat: now,
         exp: now + 3600,
+        sid: None,
     };
 
     encode(

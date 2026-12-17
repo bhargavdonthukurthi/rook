@@ -3945,6 +3945,13 @@ pub async fn delete_document(
     {
         return Err(AppError::Conflict("This document has linked records and cannot be deleted. Keep it archived to preserve its history.".into()));
     }
+    if crate::db::governance::has_active_legal_hold_tx(&tx, org_id, "documents", Some(document_id))
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "This document is under an active legal hold and cannot be deleted.".into(),
+        ));
+    }
     tx.execute(
         "DELETE FROM documents WHERE org_id = ? AND id = ?",
         [

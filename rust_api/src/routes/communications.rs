@@ -102,6 +102,7 @@ pub async fn get_document_timeline(
 pub async fn send_document_email(
     State(state): State<AppState>,
     ctx: OrgContext,
+    headers: axum::http::HeaderMap,
     Path((_org_id, document_id)): Path<(i64, i64)>,
     Json(payload): Json<SendDocumentEmailPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
@@ -192,6 +193,10 @@ pub async fn send_document_email(
             html_body: None,
             attachment_storage_key: storage_key,
             attachment_filename: Some(format!("{}.pdf", reference)),
+            idempotency_key: headers
+                .get("idempotency-key")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string),
         },
     )
     .await?;
@@ -235,6 +240,7 @@ pub async fn add_follow_up(
 pub async fn send_client_statement_email(
     State(state): State<AppState>,
     ctx: OrgContext,
+    headers: axum::http::HeaderMap,
     Path((_org_id, client_id)): Path<(i64, i64)>,
     Json(payload): Json<SendDocumentEmailPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
@@ -301,6 +307,10 @@ pub async fn send_client_statement_email(
             html_body: None,
             attachment_storage_key: None,
             attachment_filename: None,
+            idempotency_key: headers
+                .get("idempotency-key")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string),
         },
     )
     .await?;

@@ -72,6 +72,10 @@ async fn setup_auth_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER, event_type TEXT NOT NULL,
             entity_type TEXT, entity_id INTEGER, payload_json TEXT NOT NULL DEFAULT '{}',
             created_by_user_id INTEGER, ip_address TEXT, user_agent TEXT,
+            request_id TEXT, correlation_id TEXT, actor_type TEXT NOT NULL DEFAULT 'legacy_unknown',
+            session_id TEXT, source TEXT NOT NULL DEFAULT 'legacy',
+            category TEXT NOT NULL DEFAULT 'legacy', outcome TEXT NOT NULL DEFAULT 'unknown',
+            changes_json TEXT, schema_version INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
         (),
@@ -83,7 +87,8 @@ async fn setup_auth_test_db() -> AppState {
         r#"CREATE TABLE auth_sessions (
             id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, token_hash TEXT NOT NULL,
             expires_at TEXT NOT NULL, revoked_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            family_id TEXT, replaced_by TEXT, family_expires_at TEXT, last_used_at TEXT, revocation_reason TEXT
+            family_id TEXT, replaced_by TEXT, family_expires_at TEXT, last_used_at TEXT, revocation_reason TEXT,
+            created_ip_address TEXT, last_seen_ip_address TEXT, created_user_agent TEXT, last_seen_user_agent TEXT, device_label TEXT
         )"#,
         (),
     )
@@ -226,6 +231,7 @@ fn test_claims(token_type: &str) -> Claims {
         exp: now + 3600,
         jti: uuid::Uuid::new_v4().to_string(),
         token_version: 1,
+        sid: None,
     }
 }
 
@@ -881,12 +887,13 @@ async fn test_issued_tokens_are_identity_only_and_complete() {
         body["tokens"]["access_token"].as_str().unwrap(),
     );
     let object = access.as_object().unwrap();
-    assert_eq!(object.len(), 8);
+    assert_eq!(object.len(), 9);
     assert_eq!(access["sub"], "1");
     assert_eq!(access["type"], "access");
     assert_eq!(access["iss"], "solohq-api");
     assert_eq!(access["aud"], "solohq-web");
     assert_eq!(access["token_version"], 1);
+    assert!(access.get("sid").is_some());
     assert!(access.get("role").is_none());
     assert!(access.get("modules").is_none());
 }

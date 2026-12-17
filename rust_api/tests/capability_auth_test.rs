@@ -80,6 +80,7 @@ fn make_token(user_id: i64, secret: &str) -> String {
         token_version: 1,
         exp,
         iat: exp - 3600,
+        sid: None,
     };
     encode(
         &Header::default(),

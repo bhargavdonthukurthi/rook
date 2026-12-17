@@ -1946,6 +1946,16 @@ pub async fn approve_payroll_run(
     run_id: i64,
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    approve_payroll_run_with_audit(db, org_id, run_id, user_id, None).await
+}
+
+pub async fn approve_payroll_run_with_audit(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    user_id: Option<i64>,
+    audit_ctx: Option<&crate::audit::AuditContext>,
+) -> Result<Value, AppError> {
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -2084,13 +2094,26 @@ pub async fn approve_payroll_run(
             ],
         );
     }
-    uow.event(
-        "payroll.run_approved",
-        "payroll_runs",
-        run_id,
-        json!({ "run_number": run_num }),
-    );
-    uow.commit_in_transaction().await?;
+    if let Some(actx) = audit_ctx {
+        uow.commit_in_transaction().await?;
+        let ev = crate::audit::AuditEvent::from_context(
+            actx,
+            "payroll.run_approved",
+            crate::audit::AuditCategory::HrPayroll,
+            "payroll_runs",
+            Some(run_id),
+        )
+        .with_metadata(json!({ "run_number": run_num }));
+        crate::audit::persist_audit_event(&tx, &ev).await?;
+    } else {
+        uow.event(
+            "payroll.run_approved",
+            "payroll_runs",
+            run_id,
+            json!({ "run_number": run_num }),
+        );
+        uow.commit_in_transaction().await?;
+    }
     tx.commit().await?;
 
     get_payroll_run(db, org_id, run_id).await

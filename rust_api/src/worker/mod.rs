@@ -63,6 +63,13 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "project_assignments",
     "project_budgets",
     "project_budget_lines",
+    "legal_acceptances",
+    "consent_records",
+    "retention_policies",
+    "legal_holds",
+    "data_subject_requests",
+    "audit_checkpoints",
+    "storage_deletion_intents",
     "project_documents",
     "invoice_line_sources",
     "employee_advances",
@@ -1061,10 +1068,15 @@ pub async fn purge_expired_orgs_with_storage(
 
     let mut purged_count = 0usize;
     for org_id in org_ids {
-        let claimed = conn.execute(
-            "UPDATE orgs SET purge_started_at = COALESCE(purge_started_at, datetime('now')) WHERE id = ? AND deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone())],
-        ).await?;
+        // Atomically claim purge_started_at only if no active legal hold exists (§2.13 / §2.14).
+        let claimed = conn
+            .execute(
+                "UPDATE orgs SET purge_started_at = COALESCE(purge_started_at, datetime('now')) \
+                 WHERE id = ?1 AND deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?2 \
+                   AND NOT EXISTS (SELECT 1 FROM legal_holds WHERE org_id = ?1 AND status = 'active')",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone())],
+            )
+            .await?;
         if claimed == 0 {
             continue;
         }
@@ -1155,6 +1167,26 @@ pub async fn purge_expired_orgs_with_storage(
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
+        let mut hold_tx_rows = tx
+            .query(
+                "SELECT EXISTS(SELECT 1 FROM legal_holds WHERE org_id = ?1 AND status = 'active')",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await?;
+        let has_hold_in_tx = hold_tx_rows
+            .next()
+            .await?
+            .and_then(|r| r.get::<i64>(0).ok())
+            .is_some_and(|v| v != 0);
+        drop(hold_tx_rows);
+        if has_hold_in_tx {
+            let _ = tx.rollback().await;
+            warn!(
+                org_id = org_id,
+                "Skipping org purge inside tx due to active legal hold"
+            );
+            continue;
+        }
         let mut eligible = tx.query(
             "SELECT id FROM orgs WHERE id = ? AND deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?",
             [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone())],
@@ -1231,6 +1263,28 @@ pub async fn run_once_with_storage(
     let recurring_generated =
         crate::db::recurring::process_due_recurring_schedules(conn, &today_str).await?;
     let orgs_purged = purge_expired_orgs_with_storage(conn, storage, now, 30).await?;
+    let storage_reconciled = if let Some(s) = storage {
+        if s.configured() {
+            crate::db::governance::reconcile_storage_deletion_intents(conn, s, 50)
+                .await
+                .ok()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let checkpoints_mirrored = if let Some(s) = storage {
+        if s.configured() {
+            crate::db::governance::mirror_audit_checkpoints(conn, s, 50)
+                .await
+                .ok()
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     let backup_run = if let (Some(s), Some(k)) = (storage, backup_key) {
         if s.configured() && crate::backup::backup_due(conn, now, backup_interval_hours).await? {
@@ -1259,6 +1313,8 @@ pub async fn run_once_with_storage(
         "drafts_expired": drafts_expired,
         "recurring_generated": recurring_generated,
         "orgs_purged": orgs_purged,
+        "storage_reconciled": storage_reconciled,
+        "checkpoints_mirrored": checkpoints_mirrored,
         "backup": backup_run
     }))
 }

@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use tokio_stream::wrappers::ReceiverStream;
 
+use crate::audit::AuditContext;
 use crate::auth::{CurrentUser, OrgContext};
 use crate::db::apikeys::{self, ApiKeyPayload};
 use crate::db::automation;
@@ -140,12 +141,22 @@ pub struct DeleteOrgQuery {
 
 pub async fn delete_organization(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     ctx: OrgContext,
     Query(params): Query<DeleteOrgQuery>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner"])?;
-    let res = tenant::request_deletion(&conn, ctx.org_id, ctx.user_id, &params.confirm, 30).await?;
+    let actx = audit_ctx.with_org_context(&ctx, None);
+    let res = tenant::request_deletion_with_audit(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        &params.confirm,
+        30,
+        Some(&actx),
+    )
+    .await?;
     Ok(Json(res))
 }
 
@@ -160,11 +171,20 @@ pub async fn list_deleted_organizations(
 
 pub async fn restore_deleted_organization(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     user: CurrentUser,
     Path(deleted_org_id): Path<i64>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
-    let res = tenant::restore_org(&conn, user.user_id, user.is_super_admin, deleted_org_id).await?;
+    let actx = audit_ctx.with_user(user.user_id, user.session_family_id.clone());
+    let res = tenant::restore_org_with_audit(
+        &conn,
+        user.user_id,
+        user.is_super_admin,
+        deleted_org_id,
+        Some(&actx),
+    )
+    .await?;
     Ok(Json(res))
 }
 
@@ -353,6 +373,7 @@ pub async fn approve_notification_draft(
                     html_body: None,
                     attachment_storage_key: None,
                     attachment_filename: None,
+                    idempotency_key: None,
                 },
             )
             .await?,

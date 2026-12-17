@@ -1,0 +1,8 @@
+# SoloHQ — Sensitive Data Classification
+
+| Classification | Definition | Examples in SoloHQ | Storage & Encryption | Logging / Audit / Export Rules |
+| :--- | :--- | :--- | :--- | :--- |
+| **Restricted** | Secrets, auth credentials, government IDs, bank accounts, salaries | `users.password_hash`, `auth_sessions.token_hash`, `api_keys`, `PII_ENCRYPTION_KEY`, `employees.pii_enc` (`salary`, `national_id`, `passport_number`, `date_of_birth`, `iban`, `account_number`, `ifsc_code`, `upi_id`), privacy DSAR exports | Bcrypt / SHA-256 / Fernet (`PiiVault`) / `age` backups | Never logged; never in `events.changes_json` values (`{"changed": true, "redacted": true}`); masked by default; revealed only with explicit permission |
+| **Confidential** | Business-sensitive financial, HR, and tenant records | `documents` (invoices, quotes, credit notes), `payroll_runs`, `payslips`, `clients`, `suppliers`, `contracts`, `orgs.tax_id`, `employee_documents` | Tenant-scoped DB (`WHERE org_id = ?`) + encrypted backups | Excluded from Axiom telemetry bodies; exported only by authorized roles; financial amounts in integer `*_minor` |
+| **Internal** | Operational metadata, non-secret audit & session metadata | `events`, `auth_sessions` (`family_id`, masked IP, `device_label`), `org_members.role`, `legal_acceptances`, `consent_records`, `legal_holds` | Tenant-scoped or user-scoped DB | `ip_address` & `user_agent` stripped from Axiom (`observability.rs`), masked in user session UI |
+| **Public** | Intentionally public or non-sensitive configuration | Published `legal_documents` metadata, public portal share tokens (redacted in trace paths) | DB / Object storage | Safe for display; portal tokens redacted in tracing (`sanitize_trace_path`) |

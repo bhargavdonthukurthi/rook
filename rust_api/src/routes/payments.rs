@@ -7,13 +7,15 @@ use axum::{
 use serde_json::Value;
 
 use crate::{
+    audit::AuditContext,
     auth::OrgContext,
     db::documents::DocumentPayload,
     db::payments::{
         AllocatePaymentPayload, PaymentPayload, add_payment as db_add_payment,
         allocate_multi_invoice_payment, get_invoice_summary as db_get_summary,
         list_payment_allocations, list_payments as db_list_payments,
-        release_retention as db_release_retention, reverse_payment as db_reverse_payment,
+        release_retention as db_release_retention,
+        reverse_payment_with_audit as db_reverse_payment,
     },
     error::AppError,
     state::AppState,
@@ -168,12 +170,14 @@ pub async fn restore(
 }
 pub async fn reverse(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     ctx: OrgContext,
     Path((_org, id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, AppError> {
     ctx.require_manage()?;
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
-    db_reverse_payment(&conn, ctx.org_id, ctx.user_id, id).await?;
+    let actx = audit_ctx.with_org_context(&ctx, None);
+    db_reverse_payment(&conn, ctx.org_id, ctx.user_id, id, Some(&actx)).await?;
     Ok(StatusCode::NO_CONTENT)
 }

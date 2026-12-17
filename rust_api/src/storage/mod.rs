@@ -18,6 +18,12 @@ const PATH_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'{')
     .add(b'}');
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadIfAbsentOutcome {
+    Created,
+    AlreadyExists,
+}
+
 #[derive(Clone, Debug)]
 pub struct ObjectStorage {
     base_url: Option<String>,
@@ -120,6 +126,44 @@ impl ObjectStorage {
             )));
         }
         Ok(())
+    }
+
+    /// Conditionally uploads an object only if it does not already exist (`If-None-Match: *`).
+    /// Prevents overwriting immutable objects such as audit checkpoints.
+    pub async fn upload_if_absent(
+        &self,
+        key: &str,
+        content: Vec<u8>,
+        content_type: &str,
+    ) -> Result<UploadIfAbsentOutcome, AppError> {
+        if !self.configured() {
+            return Err(AppError::ServiceUnavailable(
+                "Object storage is not configured".to_string(),
+            ));
+        }
+        let target_url = self.url_for(key);
+        let resp = self
+            .client
+            .put(&target_url)
+            .header("Content-Type", content_type)
+            .header("If-None-Match", "*")
+            .body(content)
+            .send()
+            .await
+            .map_err(|e| AppError::Internal(format!("Storage upload failed: {}", e)))?;
+
+        let status = resp.status();
+        if status == ReqwestStatusCode::PRECONDITION_FAILED || status == ReqwestStatusCode::CONFLICT
+        {
+            return Ok(UploadIfAbsentOutcome::AlreadyExists);
+        }
+        if !status.is_success() {
+            return Err(AppError::Internal(format!(
+                "Storage upload HTTP error: status {}",
+                status
+            )));
+        }
+        Ok(UploadIfAbsentOutcome::Created)
     }
 
     pub async fn upload_file(

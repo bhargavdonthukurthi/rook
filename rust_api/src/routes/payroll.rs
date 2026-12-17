@@ -8,13 +8,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    audit::AuditContext,
     auth::OrgContext,
     db::payroll::{
-        approve_payroll_run, calculate_payroll_run, cancel_payroll_run, delete_pay_group,
-        delete_pay_rate_rule, delete_payroll_run, get_pay_group, get_payroll_run, get_payslip,
-        list_pay_groups, list_pay_rate_rules, list_payroll_runs_paginated, list_payslips,
-        pay_payroll_run, reverse_payroll_payment, save_pay_group, save_pay_rate_rule,
-        save_payroll_run, update_payslip,
+        approve_payroll_run_with_audit as approve_payroll_run, calculate_payroll_run,
+        cancel_payroll_run, delete_pay_group, delete_pay_rate_rule, delete_payroll_run,
+        get_pay_group, get_payroll_run, get_payslip, list_pay_groups, list_pay_rate_rules,
+        list_payroll_runs_paginated, list_payslips, pay_payroll_run, reverse_payroll_payment,
+        save_pay_group, save_pay_rate_rule, save_payroll_run, update_payslip,
     },
     error::AppError,
     state::AppState,
@@ -142,13 +143,16 @@ pub async fn calculate_payroll_run_handler(
 
 pub async fn approve_payroll_run_handler(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     ctx: OrgContext,
     Path((_org_id, run_id)): Path<(i64, i64)>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_payroll(&conn).await?;
-    let run = approve_payroll_run(&conn, ctx.org_id, run_id, Some(ctx.user_id)).await?;
+    let actx = audit_ctx.with_org_context(&ctx, None);
+    let run =
+        approve_payroll_run(&conn, ctx.org_id, run_id, Some(ctx.user_id), Some(&actx)).await?;
     Ok(Json(run))
 }
 

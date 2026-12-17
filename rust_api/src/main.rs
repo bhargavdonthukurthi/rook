@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod ai_extract;
+mod audit;
 mod auth;
 mod backup;
 mod capabilities;
@@ -112,11 +113,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Init structured JSON logging
     rust_api::observability::init_logging(&config.rust_log, "rook-api");
+    config.log_startup_diagnostics();
 
     if !config.is_dev_or_test_env() {
         auth::enable_org_context_cache();
     }
     client_ip::configure_trusted_proxies(&config.trusted_proxy_cidrs());
+    client_ip::configure_ingress_proxy_secret(config.ingress_proxy_secret());
     let bind_host = config.bind_host();
     info!("Starting Rust API service on {}:{}", bind_host, config.port);
 

@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -9,13 +9,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    audit::{AuditCategory, AuditContext, AuditEvent, AuditOutcome, persist_audit_event},
     auth::{
         CurrentUser, authenticate_password, build_refresh_cookie, clear_refresh_cookie,
-        extract_refresh_cookie, issue_tokens, organizations_for_user,
-        revoke_refresh_cookie_session, rotate_refresh_token, serialize_user, verify_cookie_csrf,
-        verify_firebase_id_token,
+        extract_refresh_cookie, issue_tokens_with_meta, list_active_sessions,
+        list_user_security_activity, organizations_for_user, revoke_other_session_families,
+        revoke_refresh_cookie_session, revoke_session_family, rotate_refresh_token_with_meta,
+        serialize_user, verify_cookie_csrf, verify_firebase_id_token,
     },
-    db::{events::emit_event_full, row_to_json},
+    db::row_to_json,
     error::AppError,
     state::AppState,
 };
@@ -28,6 +30,7 @@ pub struct LoginRequest {
 
 pub async fn login(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Response, AppError> {
@@ -37,16 +40,18 @@ pub async fn login(
     let user = match authenticate_password(&conn, &payload.email, &payload.password).await? {
         Some(u) => u,
         None => {
-            let _ = emit_event_full(
-                &conn,
-                None,
+            let ev = AuditEvent::from_context(
+                &audit_ctx,
                 "auth.login_failed",
-                None,
-                None,
-                Some(&json!({"email": payload.email})),
+                AuditCategory::Auth,
+                "auth_session",
                 None,
             )
-            .await;
+            .with_outcome(AuditOutcome::Failure)
+            .with_metadata(json!({"method": "password"}));
+            if let Err(err) = persist_audit_event(&conn, &ev).await {
+                crate::audit::record_audit_persist_failure(&ev.action, &err);
+            }
             return Err(AppError::Unauthorized(
                 "Invalid username or password".to_string(),
             ));
@@ -67,19 +72,29 @@ pub async fn login(
             [libsql::Value::Integer(user_id)],
         )
         .await;
-    let _ = emit_event_full(
+    let issued = issue_tokens_with_meta(
+        &state.config,
         &conn,
-        None,
-        "auth.login_success",
-        None,
-        None,
-        None,
-        Some(user_id),
+        user_id,
+        audit_ctx.ip_address.as_deref(),
+        audit_ctx.user_agent.as_deref(),
     )
-    .await;
+    .await?;
     let t2 = std::time::Instant::now();
 
-    let issued = issue_tokens(&state.config, &conn, user_id).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx
+            .clone()
+            .with_user(user_id, Some(issued.tokens.session_id.clone())),
+        "auth.login_success",
+        AuditCategory::Auth,
+        "auth_session",
+        None,
+    )
+    .with_metadata(json!({"method": "password"}));
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        crate::audit::record_audit_persist_failure(&ev.action, &err);
+    }
     let t3 = std::time::Instant::now();
     let organizations = organizations_for_user(&conn, user_id, is_super_admin).await?;
     let t4 = std::time::Instant::now();
@@ -166,6 +181,7 @@ fn unauthorized_clearing_cookie(config: &crate::config::Config, detail: &str) ->
 
 pub async fn refresh(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     verify_cookie_csrf(&headers, &state.config)?;
@@ -181,45 +197,55 @@ pub async fn refresh(
     };
 
     let conn = state.conn()?;
-    let (issued, user_id, reuse_detected) =
-        match rotate_refresh_token(&state.config, &conn, &refresh_cookie).await {
-            Ok(v) => v,
-            Err(AppError::Unauthorized(msg)) => {
-                return Ok(unauthorized_clearing_cookie(&state.config, &msg));
-            }
-            Err(other) => return Err(other),
-        };
+    let (issued, user_id, reuse_detected) = match rotate_refresh_token_with_meta(
+        &state.config,
+        &conn,
+        &refresh_cookie,
+        audit_ctx.ip_address.as_deref(),
+        audit_ctx.user_agent.as_deref(),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(AppError::Unauthorized(msg)) => {
+            return Ok(unauthorized_clearing_cookie(&state.config, &msg));
+        }
+        Err(other) => return Err(other),
+    };
 
     if reuse_detected {
         crate::auth::invalidate_org_context_for_user(user_id);
-        let _ = emit_event_full(
-            &conn,
-            None,
+        let ev = AuditEvent::from_context(
+            &audit_ctx.with_user(user_id, None),
             "auth.refresh_reuse_detected",
+            AuditCategory::Security,
+            "auth_session",
             None,
-            None,
-            None,
-            Some(user_id),
         )
-        .await;
+        .with_outcome(AuditOutcome::Denied);
+        if let Err(err) = persist_audit_event(&conn, &ev).await {
+            crate::audit::record_audit_persist_failure(&ev.action, &err);
+        }
         return Ok(unauthorized_clearing_cookie(
             &state.config,
             "Invalid refresh token",
         ));
     }
 
-    let (identity_res, _) = tokio::join!(
-        load_active_identity(&conn, user_id, None),
-        emit_event_full(
-            &conn,
-            None,
-            "auth.token_refreshed",
-            None,
-            None,
-            None,
-            Some(user_id),
-        ),
+    let refresh_ev = AuditEvent::from_context(
+        &audit_ctx.with_user(user_id, Some(issued.tokens.session_id.clone())),
+        "auth.token_refreshed",
+        AuditCategory::Auth,
+        "auth_session",
+        None,
     );
+    let (identity_res, audit_res) = tokio::join!(
+        load_active_identity(&conn, user_id, None),
+        persist_audit_event(&conn, &refresh_ev),
+    );
+    if let Err(err) = audit_res {
+        crate::audit::record_audit_persist_failure(&refresh_ev.action, &err);
+    }
     let (user_json, organizations) = match identity_res {
         Ok(v) => v,
         Err(AppError::Unauthorized(msg)) => {
@@ -248,6 +274,7 @@ pub async fn refresh(
 
 pub async fn logout(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     verify_cookie_csrf(&headers, &state.config)?;
@@ -257,7 +284,16 @@ pub async fn logout(
         && let Some(user_id) = revoke_refresh_cookie_session(&conn, &refresh_cookie).await?
     {
         crate::auth::invalidate_org_context_for_user(user_id);
-        let _ = emit_event_full(&conn, None, "auth.logout", None, None, None, Some(user_id)).await;
+        let ev = AuditEvent::from_context(
+            &audit_ctx.with_user(user_id, None),
+            "auth.logout",
+            AuditCategory::Auth,
+            "auth_session",
+            None,
+        );
+        if let Err(err) = persist_audit_event(&conn, &ev).await {
+            crate::audit::record_audit_persist_failure(&ev.action, &err);
+        }
     }
 
     Ok((
@@ -285,6 +321,7 @@ pub struct FirebaseExchangeRequest {
 
 pub async fn firebase_exchange(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     headers: HeaderMap,
     Json(payload): Json<FirebaseExchangeRequest>,
 ) -> Result<Response, AppError> {
@@ -334,18 +371,26 @@ pub async fn firebase_exchange(
         .map(|i| i == 1)
         .unwrap_or(false);
 
-    let _ = emit_event_full(
+    let issued = issue_tokens_with_meta(
+        &state.config,
         &conn,
-        None,
-        "auth.login_success",
-        None,
-        None,
-        Some(&json!({"method": "firebase"})),
-        Some(user_id),
+        user_id,
+        audit_ctx.ip_address.as_deref(),
+        audit_ctx.user_agent.as_deref(),
     )
-    .await;
+    .await?;
 
-    let issued = issue_tokens(&state.config, &conn, user_id).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_user(user_id, Some(issued.tokens.session_id.clone())),
+        "auth.login_success",
+        AuditCategory::Auth,
+        "auth_session",
+        None,
+    )
+    .with_metadata(json!({"method": "firebase"}));
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        crate::audit::record_audit_persist_failure(&ev.action, &err);
+    }
     let organizations = organizations_for_user(&conn, user_id, is_super_admin).await?;
 
     let cookie = build_refresh_cookie(
@@ -364,4 +409,61 @@ pub async fn firebase_exchange(
         })),
     )
         .into_response())
+}
+
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let sessions =
+        list_active_sessions(&conn, user.user_id, user.session_family_id.as_deref()).await?;
+    Ok(Json(json!({
+        "sessions": sessions,
+        "access_token_ttl_minutes": state.config.access_token_minutes(),
+    })))
+}
+
+pub async fn revoke_user_session(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    user: CurrentUser,
+    Path(session_id): Path<String>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let revoked = revoke_session_family(&conn, user.user_id, &session_id, &audit_ctx).await?;
+    Ok(Json(json!({
+        "revoked": true,
+        "rows_revoked": revoked,
+    })))
+}
+
+pub async fn revoke_other_sessions(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    user: CurrentUser,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let current = user.session_family_id.as_deref().unwrap_or("");
+    let revoked = revoke_other_session_families(&conn, user.user_id, current, &audit_ctx).await?;
+    Ok(Json(json!({
+        "revoked": true,
+        "rows_revoked": revoked,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SecurityActivityQuery {
+    pub limit: Option<i64>,
+}
+
+pub async fn security_activity(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Query(query): Query<SecurityActivityQuery>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let events =
+        list_user_security_activity(&conn, user.user_id, query.limit.unwrap_or(50)).await?;
+    Ok(Json(json!({ "events": events })))
 }

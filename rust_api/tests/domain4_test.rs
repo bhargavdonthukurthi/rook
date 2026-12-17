@@ -167,7 +167,48 @@ async fn setup_domain4_test_db() -> AppState {
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, event_type TEXT NOT NULL,
             entity_type TEXT, entity_id INTEGER, payload_json TEXT NOT NULL DEFAULT '{}',
             created_by_user_id INTEGER, ip_address TEXT, user_agent TEXT,
+            request_id TEXT, correlation_id TEXT, actor_type TEXT NOT NULL DEFAULT 'legacy_unknown',
+            session_id TEXT, source TEXT NOT NULL DEFAULT 'legacy',
+            category TEXT NOT NULL DEFAULT 'legacy', outcome TEXT NOT NULL DEFAULT 'unknown',
+            changes_json TEXT, schema_version INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS legal_holds (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            resource_type TEXT NOT NULL,
+            resource_id INTEGER,
+            scope TEXT NOT NULL DEFAULT 'record',
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            created_by_user_id INTEGER NOT NULL,
+            released_at TEXT,
+            released_by_user_id INTEGER,
+            release_reason TEXT
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS storage_deletion_intents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            object_key TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            completed_at TEXT
         )"#,
         (),
     )
@@ -277,6 +318,7 @@ fn create_auth_token(user_id: i64, _email: &str, secret: &str) -> String {
         token_version: 1,
         iat: now,
         exp: now + 3600,
+        sid: None,
     };
     encode(
         &Header::default(),

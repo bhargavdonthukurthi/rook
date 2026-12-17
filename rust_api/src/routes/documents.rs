@@ -7,9 +7,10 @@ use axum::{
 };
 use libsql::Value as LibsqlValue;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
+    audit::{AuditCategory, AuditContext, AuditEvent, diff_json_fields, persist_audit_event},
     auth::OrgContext,
     db::{
         documents::{
@@ -360,6 +361,7 @@ pub async fn update_document(
 
 pub async fn update_document_status(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     ctx: OrgContext,
     Path((_org_id, document_id)): Path<(i64, i64)>,
     Json(payload): Json<StatusPayload>,
@@ -392,6 +394,32 @@ pub async fn update_document_status(
         ctx.can_manage(),
     )
     .await?;
+    let actx = audit_ctx.with_org_context(&ctx, None);
+    let new_status = doc
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&payload.status);
+    let action = if kind == "invoice" && new_status == "approved" {
+        "document.invoice.issued"
+    } else if kind == "invoice" && new_status == "void" {
+        "document.invoice.voided"
+    } else {
+        "document.status.updated"
+    };
+    let diff = diff_json_fields(Some(&document), Some(&doc), &[("status", "internal")], &[]);
+    let ev = AuditEvent::from_context(
+        &actx,
+        action,
+        AuditCategory::Financial,
+        "documents",
+        Some(document_id),
+    )
+    .with_changes(diff)
+    .with_metadata(json!({
+        "kind": kind,
+        "total_minor": doc.get("total_minor"),
+    }));
+    persist_audit_event(&tx, &ev).await?;
     tx.commit().await?;
 
     Ok(Json(doc))

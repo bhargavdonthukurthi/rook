@@ -243,6 +243,17 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
       "accounting tally prime xml export ledger mapping sync daybook ca audit chartered accountant erp",
   },
   {
+    id: "account-security",
+    label: "My Sessions & Security",
+    subtitle: "Active login sessions, devices & personal security activity",
+    icon: ShieldCheck,
+    scope: "common",
+    group: "workspace",
+    groupTitle: "Workspace",
+    keywords:
+      "sessions devices login security activity revoke logout personal account",
+  },
+  {
     id: "security",
     label: "Security & Access",
     subtitle: "Tamper-evident audit trail & compliance activity log",
@@ -253,6 +264,18 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     allowed: canManage,
     keywords:
       "security access audit log sessions activity tamper-evident compliance trace logs actors",
+  },
+  {
+    id: "compliance",
+    label: "Compliance Centre",
+    subtitle: "Structured audit trail, legal acceptances & consent preferences",
+    icon: ShieldCheck,
+    scope: "common",
+    group: "workspace",
+    groupTitle: "Workspace",
+    allowed: canManage,
+    keywords:
+      "compliance audit trail legal documents terms privacy consent retention holds dsar",
   },
   {
     id: "api",

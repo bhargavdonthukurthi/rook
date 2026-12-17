@@ -222,6 +222,33 @@ impl Config {
             .filter(|v| !v.is_empty())
     }
 
+    pub fn resend_api_base_url(&self) -> String {
+        env::var("RESEND_API_BASE_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "https://api.resend.com".to_string())
+    }
+
+    pub fn postmark_api_base_url(&self) -> String {
+        env::var("POSTMARK_API_BASE_URL")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "https://api.postmarkapp.com".to_string())
+    }
+
+    pub fn trust_cf_connecting_ip(&self) -> bool {
+        !matches!(
+            env::var("TRUST_CF_CONNECTING_IP")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "false" | "0" | "no"
+        )
+    }
+
     pub fn gemini_api_base_url(&self) -> String {
         env::var("GEMINI_API_BASE_URL")
             .ok()
@@ -250,6 +277,13 @@ impl Config {
             .collect()
     }
 
+    pub fn ingress_proxy_secret(&self) -> Option<String> {
+        env::var("INGRESS_PROXY_SECRET")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
     pub fn auth_rate_limit_per_min(&self) -> u32 {
         env::var("AUTH_RATE_LIMIT_PER_MIN")
             .ok()
@@ -268,11 +302,82 @@ impl Config {
 
     /// Validates security-critical settings before starting the HTTP server.
     pub fn validate_api_startup(&self) -> Result<(), String> {
+        for name in ["AUTH_RATE_LIMIT_PER_MIN", "PUBLIC_RATE_LIMIT_PER_MIN"] {
+            if let Ok(raw) = env::var(name) {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() && trimmed.parse::<u32>().map(|v| v > 0) != Ok(true) {
+                    return Err(format!("{name} must be a positive integer"));
+                }
+            }
+        }
+        for name in ["AUTH_COOKIE_SECURE", "LEGACY_JWT_ALLOW_NO_SID"] {
+            if let Ok(raw) = env::var(name) {
+                let trimmed = raw.trim().to_ascii_lowercase();
+                if !trimmed.is_empty() && !matches!(trimmed.as_str(), "true" | "false" | "1" | "0")
+                {
+                    return Err(format!("{name} must be a boolean (true/false/1/0)"));
+                }
+            }
+        }
+        if let Some(backup_key) = self.backup_encryption_key.as_deref()
+            && fernet::Fernet::new(backup_key.trim()).is_none()
+        {
+            return Err("BACKUP_ENCRYPTION_KEY must be a valid Fernet key".to_string());
+        }
+        if let Ok(audit_key) = env::var("AUDIT_SIGNING_KEY") {
+            let trimmed = audit_key.trim();
+            if !trimmed.is_empty() && trimmed.len() < 32 {
+                return Err(
+                    "AUDIT_SIGNING_KEY must be at least 32 characters when configured".to_string(),
+                );
+            }
+        }
+        if let Some(proxy_secret) = self.ingress_proxy_secret()
+            && proxy_secret.len() < 16
+        {
+            return Err(
+                "INGRESS_PROXY_SECRET must be at least 16 characters when configured".to_string(),
+            );
+        }
+        let cidrs = self.trusted_proxy_cidrs();
+        let mut parsed_cidrs = Vec::with_capacity(cidrs.len());
+        for raw in &cidrs {
+            let parsed = crate::client_ip::IpCidr::parse(raw)
+                .ok_or_else(|| format!("Invalid CIDR in TRUSTED_PROXY_CIDRS: {raw}"))?;
+            parsed_cidrs.push(parsed);
+        }
+
         if self.auth_cookie_samesite() == CookieSameSite::None && !self.auth_cookie_secure() {
             return Err("AUTH_COOKIE_SAMESITE=none requires AUTH_COOKIE_SECURE=true".to_string());
         }
         if self.is_dev_or_test_env() {
             return Ok(());
+        }
+        for cidr in &parsed_cidrs {
+            let too_broad = match cidr.network() {
+                IpAddr::V4(_) => cidr.prefix() < 24,
+                IpAddr::V6(_) => cidr.prefix() < 64,
+            };
+            if too_broad {
+                return Err(
+                    "TRUSTED_PROXY_CIDRS must be narrowly scoped (>= /24 IPv4, >= /64 IPv6) outside development/test"
+                        .to_string(),
+                );
+            }
+        }
+        if matches!(
+            env::var("TRUST_CF_CONNECTING_IP")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "true" | "1"
+        ) && parsed_cidrs.is_empty()
+        {
+            return Err(
+                "TRUST_CF_CONNECTING_IP=true requires explicit TRUSTED_PROXY_CIDRS outside development/test"
+                    .to_string(),
+            );
         }
         if !self.auth_cookie_secure() {
             return Err("AUTH_COOKIE_SECURE must be enabled outside development/test".to_string());
@@ -294,12 +399,73 @@ impl Config {
         if self.firebase_project_id().is_none() {
             return Err("FIREBASE_PROJECT_ID must be set outside development/test".to_string());
         }
+        let pii_keys = env::var("PII_ENCRYPTION_KEY")
+            .or_else(|_| env::var("ROOK_PII_KEYS"))
+            .unwrap_or_default();
+        let raw_entries: Vec<&str> = pii_keys
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if raw_entries.is_empty() || raw_entries.iter().any(|k| fernet::Fernet::new(k).is_none()) {
+            return Err(
+                "PII_ENCRYPTION_KEY must contain only valid Fernet keys outside development/test"
+                    .to_string(),
+            );
+        }
         Ok(())
     }
 
+    /// Logs sanitized, secret-free startup diagnostics for optional integrations.
+    pub fn log_startup_diagnostics(&self) {
+        let email_provider = if self.resend_api_key().is_some() {
+            "resend"
+        } else if self.postmark_server_token().is_some() {
+            "postmark"
+        } else {
+            "none"
+        };
+        let pii_key_count = env::var("PII_ENCRYPTION_KEY")
+            .or_else(|_| env::var("ROOK_PII_KEYS"))
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .count();
+        let audit_signing_configured = env::var("AUDIT_SIGNING_KEY")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+        let axiom_configured = env::var("AXIOM_TOKEN")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+        let legacy_jwt_allow_no_sid = !matches!(
+            env::var("LEGACY_JWT_ALLOW_NO_SID")
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+                .as_str(),
+            "false" | "0"
+        );
+
+        tracing::info!(
+            environment = %Self::environment_from_env(),
+            email_provider = %email_provider,
+            email_from_configured = self.email_from_address().is_some(),
+            oci_storage_configured = self.oci_par_url.is_some(),
+            backup_key_configured = self.backup_encryption_key.is_some(),
+            audit_signing_configured = audit_signing_configured,
+            pii_key_count = pii_key_count,
+            axiom_configured = axiom_configured,
+            legacy_jwt_allow_no_sid = legacy_jwt_allow_no_sid,
+            "startup_integration_diagnostics"
+        );
+    }
+
     pub fn from_env() -> Self {
-        // Load .env file if it exists, ignore errors if it doesn't
-        let _ = dotenv();
+        // Load .env file from CWD or rust_api/.env if launched from repository root.
+        if dotenv().is_err() {
+            let _ = dotenvy::from_filename("rust_api/.env");
+        }
         Self::from_env_vars()
     }
 

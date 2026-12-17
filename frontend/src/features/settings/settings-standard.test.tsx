@@ -44,7 +44,9 @@ test.each<[Role, string[]]>([
       "Taxes & VAT",
       "Apps & Features",
       "Accounting & Tally",
+      "My Sessions & Security",
       "Security & Access",
+      "Compliance Centre",
       "Integrations & API",
       "Cleanup",
       "Data & Export",
@@ -62,7 +64,9 @@ test.each<[Role, string[]]>([
       "Taxes & VAT",
       "Apps & Features",
       "Accounting & Tally",
+      "My Sessions & Security",
       "Security & Access",
+      "Compliance Centre",
       "Integrations & API",
       "Data & Export",
     ],
@@ -77,6 +81,7 @@ test.each<[Role, string[]]>([
       "Counter Payment Modes",
       "Taxes & VAT",
       "Apps & Features",
+      "My Sessions & Security",
     ],
   ],
   [
@@ -89,6 +94,7 @@ test.each<[Role, string[]]>([
       "Counter Payment Modes",
       "Taxes & VAT",
       "Apps & Features",
+      "My Sessions & Security",
     ],
   ],
 ])(
@@ -158,7 +164,7 @@ test("section search appears from six sections, filters by name and reports no m
   // Groups with no match disappear with their labels.
   expect(within(nav).queryByText("Business")).toBeNull();
   await user.clear(search);
-  expect(within(nav).getAllByRole("link")).toHaveLength(13);
+  expect(within(nav).getAllByRole("link")).toHaveLength(15);
   await user.type(search, "zzz");
   expect(within(nav).queryAllByRole("link")).toHaveLength(0);
   expect(await screen.findByText(/No sections match/)).toBeVisible();
@@ -184,7 +190,7 @@ test("a denied deep link shows a friendly state, makes no section requests and l
     screen.getByRole("link", { name: "Back to Organization Profile" }),
   ).toHaveAttribute("href", "/org/21/settings/profile");
   const nav = screen.getByRole("navigation", { name: "Settings sections" });
-  expect(within(nav).queryByRole("link", { name: /Security/ })).toBeNull();
+  expect(within(nav).queryByRole("link", { name: "Security & Access" })).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
 });
 

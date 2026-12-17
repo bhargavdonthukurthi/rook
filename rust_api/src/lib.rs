@@ -4,6 +4,7 @@
 #![allow(clippy::type_complexity)]
 
 pub mod ai_extract;
+pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod capabilities;

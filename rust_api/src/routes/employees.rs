@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    audit::AuditContext,
     auth::OrgContext,
     db::employees::{
         CompensationPayload, EmployeeDocumentPayload, EmployeeLeavePayload, EmployeePayload,
@@ -116,6 +117,7 @@ pub async fn get_employee_handler(
 
 pub async fn update_employee(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     ctx: OrgContext,
     Path((_org_id, employee_id)): Path<(i64, i64)>,
     Json(payload): Json<EmployeePayload>,
@@ -123,7 +125,9 @@ pub async fn update_employee(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
-    crate::db::verify_child(&conn, ctx.org_id, "employees", employee_id).await?;
+    let before = get_employee(&conn, ctx.org_id, employee_id, false, false).await?;
+    let salary_changed =
+        payload.salary.is_some() && before.get("salary").and_then(|v| v.as_f64()) != payload.salary;
     let emp = save_employee(
         &conn,
         ctx.org_id,
@@ -132,6 +136,39 @@ pub async fn update_employee(
         Some(employee_id),
     )
     .await?;
+    let actx = audit_ctx.with_org_context(&ctx, None);
+    let diff = crate::audit::diff_json_fields(
+        Some(&json!({
+            "role": before.get("role"),
+            "status": before.get("status"),
+            "salary": if salary_changed { json!("before") } else { json!("unchanged") },
+        })),
+        Some(&json!({
+            "role": emp.get("role"),
+            "status": emp.get("status"),
+            "salary": if salary_changed { json!("after") } else { json!("unchanged") },
+        })),
+        &[
+            ("role", "internal"),
+            ("status", "internal"),
+            ("salary", "restricted"),
+        ],
+        &["salary"],
+    );
+    let action = if salary_changed {
+        "employee.salary.updated"
+    } else {
+        "employee.updated"
+    };
+    let ev = crate::audit::AuditEvent::from_context(
+        &actx,
+        action,
+        crate::audit::AuditCategory::HrPayroll,
+        "employees",
+        Some(employee_id),
+    )
+    .with_changes(diff);
+    let _ = crate::audit::persist_audit_event(&conn, &ev).await;
     Ok(Json(emp))
 }
 

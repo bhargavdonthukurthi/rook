@@ -7,12 +7,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    audit::AuditContext,
     auth::{CurrentUser, OrgContext, organizations_for_user},
     db::organizations::{
         OrgInput, add_member as db_add_member, apply_preset as db_apply_preset,
         create_organization as db_create_organization, find_by_id, list_members as db_list_members,
         list_org_modules as db_list_org_modules, remove_member as db_remove_member,
-        reset_member_password as db_reset_member_password, set_member_role as db_set_member_role,
+        reset_member_password as db_reset_member_password,
+        set_member_role_with_audit as db_set_member_role,
         update_org_modules as db_update_org_modules, update_organization as db_update_organization,
     },
     error::AppError,
@@ -344,6 +346,7 @@ pub async fn add_member(
 
 pub async fn update_member_role(
     State(state): State<AppState>,
+    audit_ctx: AuditContext,
     ctx: OrgContext,
     Path((_org_id, user_id)): Path<(i64, i64)>,
     Json(payload): Json<UpdateMemberRolePayload>,
@@ -352,6 +355,7 @@ pub async fn update_member_role(
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
+    let actx = audit_ctx.with_org_context(&ctx, None);
     let res = db_set_member_role(
         &conn,
         ctx.org_id,
@@ -359,6 +363,7 @@ pub async fn update_member_role(
         ctx.is_super_admin,
         user_id,
         &payload.role,
+        Some(&actx),
     )
     .await?;
     crate::auth::invalidate_org_context_for_org(ctx.org_id);

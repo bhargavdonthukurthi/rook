@@ -296,6 +296,16 @@ pub async fn reverse_payment(
     user_id: i64,
     payment_id: i64,
 ) -> Result<(), AppError> {
+    reverse_payment_with_audit(db, org_id, user_id, payment_id, None).await
+}
+
+pub async fn reverse_payment_with_audit(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payment_id: i64,
+    audit_ctx: Option<&crate::audit::AuditContext>,
+) -> Result<(), AppError> {
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -460,19 +470,34 @@ pub async fn reverse_payment(
     )
     .await?;
 
-    emit_event(
-        &tx,
-        org_id,
-        "payment.reversed",
-        "documents",
-        invoice_id,
-        Some(&json!({
-            "amount": payment.get("amount").and_then(|v| v.as_f64()).unwrap_or(0.0),
+    if let Some(actx) = audit_ctx {
+        let ev = crate::audit::AuditEvent::from_context(
+            actx,
+            "payment.reversed",
+            crate::audit::AuditCategory::Financial,
+            "documents",
+            Some(invoice_id),
+        )
+        .with_metadata(json!({
+            "payment_id": payment_id,
             "amount_minor": payment_amount_minor,
-        })),
-        Some(user_id),
-    )
-    .await?;
+        }));
+        crate::audit::persist_audit_event(&tx, &ev).await?;
+    } else {
+        emit_event(
+            &tx,
+            org_id,
+            "payment.reversed",
+            "documents",
+            invoice_id,
+            Some(&json!({
+                "amount": payment.get("amount").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                "amount_minor": payment_amount_minor,
+            })),
+            Some(user_id),
+        )
+        .await?;
+    }
 
     if new_status != current_status {
         emit_event(

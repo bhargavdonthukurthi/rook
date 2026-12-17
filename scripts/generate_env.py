@@ -52,6 +52,20 @@ KNOWN_SETTINGS_KEYS: List[str] = [
     "AXIOM_EDGE_URL",
     "GEMINI_API_KEY",
     "GEMINI_MODEL",
+    "RESEND_API_KEY",
+    "POSTMARK_SERVER_TOKEN",
+    "EMAIL_FROM_ADDRESS",
+    "EMAIL_WEBHOOK_SECRET",
+    "TRUSTED_PROXY_CIDRS",
+    "TRUST_CF_CONNECTING_IP",
+    "INGRESS_PROXY_SECRET",
+    "AUDIT_SIGNING_KEY",
+    "AUDIT_SIGNING_KEY_ID",
+    "LEGACY_JWT_ALLOW_NO_SID",
+    "AUTH_COOKIE_SECURE",
+    "AUTH_COOKIE_SAMESITE",
+    "AUTH_RATE_LIMIT_PER_MIN",
+    "PUBLIC_RATE_LIMIT_PER_MIN",
 ]
 
 
@@ -105,9 +119,9 @@ def build_env_content(
             if val is not None and val != "":
                 env_dict[key] = val
 
-        # Also apply any other keys present in overrides
+        # Also apply any other keys present in overrides (including overwriting empty placeholders)
         for key, val in overrides.items():
-            if key not in env_dict and val is not None and val != "":
+            if (key not in env_dict or env_dict.get(key, "").strip() == "") and val is not None and val != "":
                 env_dict[key] = val
 
     if "CORS_ORIGINS" not in env_dict or not env_dict["CORS_ORIGINS"].strip():

@@ -862,16 +862,44 @@ pub async fn set_member_role(
     user_id: i64,
     new_role: &str,
 ) -> Result<JsonValue, AppError> {
+    set_member_role_with_audit(
+        db,
+        org_id,
+        actor_id,
+        is_super_admin,
+        user_id,
+        new_role,
+        None,
+    )
+    .await
+}
+
+pub async fn set_member_role_with_audit(
+    db: &Connection,
+    org_id: i64,
+    actor_id: i64,
+    is_super_admin: bool,
+    user_id: i64,
+    new_role: &str,
+    audit_ctx: Option<&crate::audit::AuditContext>,
+) -> Result<JsonValue, AppError> {
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
     let actor_role = current_manager_role(&tx, org_id, actor_id, is_super_admin).await?;
-    if check_member_change(&tx, org_id, &actor_role, user_id, Some(new_role), false)
-        .await?
-        .is_none()
+    let prev_role = match check_member_change(
+        &tx,
+        org_id,
+        &actor_role,
+        user_id,
+        Some(new_role),
+        false,
+    )
+    .await?
     {
-        return Err(AppError::NotFound);
-    }
+        Some(r) => r,
+        None => return Err(AppError::NotFound),
+    };
     tx.execute(
         "UPDATE org_members SET role = ? WHERE org_id = ? AND user_id = ?",
         [
@@ -881,16 +909,35 @@ pub async fn set_member_role(
         ],
     )
     .await?;
-    crate::db::events::emit_event(
-        &tx,
-        org_id,
-        "org.role_changed",
-        "users",
-        user_id,
-        Some(&json!({ "role": new_role })),
-        Some(actor_id),
-    )
-    .await?;
+    if let Some(actx) = audit_ctx {
+        let diff = crate::audit::diff_json_fields(
+            Some(&json!({ "role": prev_role })),
+            Some(&json!({ "role": new_role })),
+            &[("role", "internal")],
+            &[],
+        );
+        let ev = crate::audit::AuditEvent::from_context(
+            actx,
+            "org.role_changed",
+            crate::audit::AuditCategory::Organization,
+            "users",
+            Some(user_id),
+        )
+        .with_changes(diff)
+        .with_metadata(json!({ "role": new_role }));
+        crate::audit::persist_audit_event(&tx, &ev).await?;
+    } else {
+        crate::db::events::emit_event(
+            &tx,
+            org_id,
+            "org.role_changed",
+            "users",
+            user_id,
+            Some(&json!({ "role": new_role })),
+            Some(actor_id),
+        )
+        .await?;
+    }
     tx.commit().await?;
 
     Ok(json!({ "status": "ok", "role": new_role }))

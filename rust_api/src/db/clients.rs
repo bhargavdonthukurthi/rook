@@ -256,6 +256,13 @@ pub async fn delete_client(
     {
         return Err(AppError::Conflict("This client has linked records and cannot be deleted. Keep it archived to preserve its history.".into()));
     }
+    if crate::db::governance::has_active_legal_hold_tx(&tx, org_id, "clients", Some(client_id))
+        .await?
+    {
+        return Err(AppError::Conflict(
+            "This client is under an active legal hold and cannot be deleted.".into(),
+        ));
+    }
     tx.execute(
         "DELETE FROM clients WHERE org_id = ? AND id = ?",
         [

@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -14,7 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::client_ip::extract_client_ip;
+use crate::client_ip::{ResolvedClientIp, extract_client_ip};
+
+const MAX_RATE_LIMIT_BUCKETS: usize = 16_384;
 
 #[derive(Debug, Clone)]
 struct WindowEntry {
@@ -44,8 +47,11 @@ impl RateLimiter {
         let Ok(mut guard) = self.entries.lock() else {
             return Ok(());
         };
-        if guard.len() > 8192 {
+        if guard.len() >= MAX_RATE_LIMIT_BUCKETS && !guard.contains_key(key) {
             guard.retain(|_, entry| now.duration_since(entry.window_start) < self.window);
+            if guard.len() >= MAX_RATE_LIMIT_BUCKETS {
+                return Err(1);
+            }
         }
         let entry = guard.entry(key.to_string()).or_insert(WindowEntry {
             count: 0,
@@ -79,9 +85,31 @@ pub async fn rate_limit_middleware(
         return next.run(request).await;
     }
 
-    let key = extract_client_ip(request.headers(), peer)
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "unknown".to_string());
+    let resolved_ip = request
+        .extensions()
+        .get::<ResolvedClientIp>()
+        .map(|r| r.0)
+        .unwrap_or_else(|| extract_client_ip(request.headers(), peer));
+
+    let key = if let Some(ip) = resolved_ip {
+        format!("ip:{ip}")
+    } else if let Some(addr) = peer {
+        format!("peer:{}", addr.ip())
+    } else if let Some(auth_hdr) = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let digest = Sha256::digest(auth_hdr.as_bytes());
+        let hex_prefix: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        format!("auth:{hex_prefix}")
+    } else {
+        // Bounded shared fallback bucket for unresolved unauthenticated requests;
+        // never generate random per-request keys.
+        "unattributed:anon".to_string()
+    };
 
     if let Err(retry_after) = limiter.check(&key, Instant::now()) {
         let mut resp = (

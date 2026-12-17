@@ -726,6 +726,17 @@ pub async fn request_deletion(
     confirm_slug: &str,
     grace_days: i64,
 ) -> Result<JsonValue, AppError> {
+    request_deletion_with_audit(conn, org_id, user_id, confirm_slug, grace_days, None).await
+}
+
+pub async fn request_deletion_with_audit(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    confirm_slug: &str,
+    grace_days: i64,
+    audit_ctx: Option<&crate::audit::AuditContext>,
+) -> Result<JsonValue, AppError> {
     let mut rows = conn
         .query(
             "SELECT id, slug, status FROM orgs WHERE id = ?",
@@ -761,14 +772,17 @@ pub async fn request_deletion(
     let now = Utc::now();
     let purge_after = (now + Duration::days(grace_days)).to_rfc3339();
 
-    conn.execute(
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    tx.execute(
         "UPDATE orgs SET status = 'pending_deletion', deletion_requested_at = datetime('now'), \
          deletion_requested_by = ?, updated_at = datetime('now') WHERE id = ?",
         [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id)],
     )
     .await?;
 
-    conn.execute(
+    tx.execute(
         "UPDATE api_keys SET revoked_at = datetime('now') WHERE org_id = ? AND revoked_at IS NULL",
         [LibsqlValue::Integer(org_id)],
     )
@@ -779,16 +793,29 @@ pub async fn request_deletion(
         "grace_days": grace_days
     });
 
-    emit_event_full(
-        conn,
-        Some(org_id),
-        "org.deletion_requested",
-        Some("orgs"),
-        Some(org_id),
-        Some(&event_payload),
-        Some(user_id),
-    )
-    .await?;
+    if let Some(actx) = audit_ctx {
+        let ev = crate::audit::AuditEvent::from_context(
+            actx,
+            "org.deletion_requested",
+            crate::audit::AuditCategory::Governance,
+            "orgs",
+            Some(org_id),
+        )
+        .with_metadata(event_payload);
+        crate::audit::persist_audit_event(&tx, &ev).await?;
+    } else {
+        emit_event_full(
+            &tx,
+            Some(org_id),
+            "org.deletion_requested",
+            Some("orgs"),
+            Some(org_id),
+            Some(&event_payload),
+            Some(user_id),
+        )
+        .await?;
+    }
+    tx.commit().await?;
 
     Ok(json!({
         "status": "pending_deletion",
@@ -849,6 +876,16 @@ pub async fn restore_org(
     is_super_admin: bool,
     deleted_org_id: i64,
 ) -> Result<JsonValue, AppError> {
+    restore_org_with_audit(conn, user_id, is_super_admin, deleted_org_id, None).await
+}
+
+pub async fn restore_org_with_audit(
+    conn: &Connection,
+    user_id: i64,
+    is_super_admin: bool,
+    deleted_org_id: i64,
+    audit_ctx: Option<&crate::audit::AuditContext>,
+) -> Result<JsonValue, AppError> {
     let pending = list_pending_deletion(conn, user_id, is_super_admin, 0).await?;
     let is_allowed = pending
         .iter()
@@ -858,7 +895,10 @@ pub async fn restore_org(
         return Err(AppError::NotFound);
     }
 
-    let updated = conn.execute(
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let updated = tx.execute(
         "UPDATE orgs SET status = 'active', deletion_requested_at = NULL, \
          deletion_requested_by = NULL, updated_at = datetime('now') WHERE id = ? AND status = 'pending_deletion' AND purge_started_at IS NULL",
         [LibsqlValue::Integer(deleted_org_id)],
@@ -870,16 +910,30 @@ pub async fn restore_org(
         ));
     }
 
-    emit_event_full(
-        conn,
-        Some(deleted_org_id),
-        "org.deletion_cancelled",
-        Some("orgs"),
-        Some(deleted_org_id),
-        None,
-        Some(user_id),
-    )
-    .await?;
+    if let Some(actx) = audit_ctx {
+        let mut ctx_owned = actx.clone();
+        ctx_owned.org_id = Some(deleted_org_id);
+        let ev = crate::audit::AuditEvent::from_context(
+            &ctx_owned,
+            "org.deletion_cancelled",
+            crate::audit::AuditCategory::Governance,
+            "orgs",
+            Some(deleted_org_id),
+        );
+        crate::audit::persist_audit_event(&tx, &ev).await?;
+    } else {
+        emit_event_full(
+            &tx,
+            Some(deleted_org_id),
+            "org.deletion_cancelled",
+            Some("orgs"),
+            Some(deleted_org_id),
+            None,
+            Some(user_id),
+        )
+        .await?;
+    }
+    tx.commit().await?;
 
     Ok(json!({
         "status": "active",

@@ -19,5 +19,8 @@ pub async fn readiness_check(State(state): State<AppState>) -> Result<Json<Value
         ));
     }
 
-    Ok(Json(json!({ "status": "ready" })))
+    Ok(Json(json!({
+        "status": "ready",
+        "audit_persist_failures": crate::audit::audit_persist_failure_count()
+    })))
 }

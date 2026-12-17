@@ -26,6 +26,8 @@ import { AccountingSection } from "./accounting-section";
 import { EmailSettingsCard } from "./email-settings-card";
 import { ApiKeysSection } from "./api-keys";
 import { SecuritySection } from "./activity-sections";
+import { AccountSecuritySection } from "./account-security-section";
+import { ComplianceSection } from "./compliance-section";
 import { DataSection } from "./data-section";
 import { WorkforceSettingsSection } from "./workforce-settings-section";
 import { CleanupSection } from "./cleanup-section";
@@ -365,8 +367,12 @@ export default function SettingsPage() {
               <AccountingSection />
             ) : section === "api" ? (
               <ApiKeysSection />
+            ) : section === "account-security" ? (
+              <AccountSecuritySection />
             ) : section === "security" ? (
               <SecuritySection />
+            ) : section === "compliance" ? (
+              <ComplianceSection />
             ) : section === "cleanup" ? (
               <CleanupSection />
             ) : section === "data" ? (

@@ -70,6 +70,7 @@ pub fn token_for(user_id: i64) -> String {
         token_version: 1,
         iat: now,
         exp: now + 3600,
+        sid: None,
     };
 
     encode(

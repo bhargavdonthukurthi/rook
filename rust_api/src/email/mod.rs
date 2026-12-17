@@ -73,6 +73,7 @@ pub struct SendEmailInput {
     pub html_body: Option<String>,
     pub attachment_storage_key: Option<String>,
     pub attachment_filename: Option<String>,
+    pub idempotency_key: Option<String>,
 }
 
 fn smtp_fernet(config: &Config) -> Fernet {
@@ -406,7 +407,9 @@ async fn send_via_smtp(
     Ok(format!("smtp-{}", uuid::Uuid::new_v4()))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_via_resend(
+    base_url: &str,
     api_key: &str,
     from: &str,
     reply_to: Option<&str>,
@@ -415,6 +418,7 @@ async fn send_via_resend(
     text: &str,
     html: Option<&str>,
     attachment: Option<(String, Vec<u8>)>,
+    idempotency_key: Option<&str>,
 ) -> Result<String, AppError> {
     let mut payload = json!({
         "from": from,
@@ -438,10 +442,15 @@ async fn send_via_resend(
     }
 
     let client = Client::new();
-    let resp = client
-        .post("https://api.resend.com/emails")
+    let url = format!("{}/emails", base_url.trim_end_matches('/'));
+    let mut req = client
+        .post(&url)
         .header("Authorization", format!("Bearer {}", api_key))
-        .header("Content-Type", "application/json")
+        .header("Content-Type", "application/json");
+    if let Some(idem) = idempotency_key {
+        req = req.header("Idempotency-Key", idem);
+    }
+    let resp = req
         .body(serde_json::to_vec(&payload).unwrap_or_default())
         .send()
         .await
@@ -450,10 +459,15 @@ async fn send_via_resend(
     let status = resp.status();
     let body_text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(AppError::ServiceUnavailable(format!(
-            "Resend rejected email ({}): {}",
-            status, body_text
-        )));
+        let code = status.as_u16();
+        let detail = if code == 401 || code == 403 {
+            format!("Resend authentication failed ({status}): verify RESEND_API_KEY")
+        } else if code == 400 || code == 422 {
+            format!("Resend rejected sender or payload ({status}): {body_text}")
+        } else {
+            format!("Resend rejected email ({status}): {body_text}")
+        };
+        return Err(AppError::ServiceUnavailable(detail));
     }
     let parsed: JsonValue = serde_json::from_str(&body_text).unwrap_or(json!({}));
     Ok(parsed
@@ -463,7 +477,9 @@ async fn send_via_resend(
         .unwrap_or_else(|| format!("resend-{}", uuid::Uuid::new_v4())))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_via_postmark(
+    base_url: &str,
     token: &str,
     from: &str,
     reply_to: Option<&str>,
@@ -497,8 +513,9 @@ async fn send_via_postmark(
     }
 
     let client = Client::new();
+    let url = format!("{}/email", base_url.trim_end_matches('/'));
     let resp = client
-        .post("https://api.postmarkapp.com/email")
+        .post(&url)
         .header("X-Postmark-Server-Token", token)
         .header("Accept", "application/json")
         .header("Content-Type", "application/json")
@@ -510,10 +527,15 @@ async fn send_via_postmark(
     let status = resp.status();
     let body_text = resp.text().await.unwrap_or_default();
     if !status.is_success() {
-        return Err(AppError::ServiceUnavailable(format!(
-            "Postmark rejected email ({}): {}",
-            status, body_text
-        )));
+        let code = status.as_u16();
+        let detail = if code == 401 || code == 403 {
+            format!("Postmark authentication failed ({status}): verify POSTMARK_SERVER_TOKEN")
+        } else if code == 422 {
+            format!("Postmark rejected sender or payload ({status}): {body_text}")
+        } else {
+            format!("Postmark rejected email ({status}): {body_text}")
+        };
+        return Err(AppError::ServiceUnavailable(detail));
     }
     let parsed: JsonValue = serde_json::from_str(&body_text).unwrap_or(json!({}));
     Ok(parsed
@@ -531,7 +553,29 @@ pub async fn send_org_email(
 ) -> Result<JsonValue, AppError> {
     let recipient = validate_email_address(&input.recipient_email)?;
     let (settings, org_name, org_email) = load_raw_email_settings(conn, input.org_id).await?;
-
+    let idempotency_key = input
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|k| {
+            let truncated: String = k.chars().take(200).collect();
+            format!("solohq-org-{}-{}", input.org_id, truncated)
+        })
+        .or_else(|| {
+            input
+                .draft_id
+                .map(|d| format!("solohq-org-{}-draft-{d}", input.org_id))
+        })
+        .unwrap_or_else(|| {
+            format!(
+                "solohq-org-{}-{}-{}-{}",
+                input.org_id,
+                input.entity_type,
+                input.entity_id,
+                uuid::Uuid::new_v4()
+            )
+        });
     let from_name = if settings.from_name.is_empty() {
         if org_name.is_empty() {
             "SoloHQ".to_string()
@@ -591,6 +635,7 @@ pub async fn send_org_email(
         (
             "resend",
             send_via_resend(
+                &config.resend_api_base_url(),
                 &resend_key,
                 &formatted_from,
                 reply_to.as_deref(),
@@ -599,6 +644,7 @@ pub async fn send_org_email(
                 &input.text_body,
                 input.html_body.as_deref(),
                 attachment,
+                Some(&idempotency_key),
             )
             .await,
         )
@@ -606,6 +652,7 @@ pub async fn send_org_email(
         (
             "postmark",
             send_via_postmark(
+                &config.postmark_api_base_url(),
                 &postmark_tok,
                 &formatted_from,
                 reply_to.as_deref(),
