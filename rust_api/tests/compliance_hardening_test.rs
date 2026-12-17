@@ -35,6 +35,8 @@ use std::sync::{
 use std::time::Instant;
 use tower::ServiceExt;
 
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn setup_app() -> (AppState, axum::Router, String) {
     unsafe {
         std::env::set_var("CORS_ORIGINS", "http://localhost:3000");
@@ -303,6 +305,7 @@ async fn immediate_access_token_revocation_across_auth_lifecycles() {
     assert_eq!(get_me(&app, &tok_a).await, StatusCode::UNAUTHORIZED);
 
     // 6. Legacy JWT without `sid`: allowed by default, rejected when LEGACY_JWT_ALLOW_NO_SID=false
+    let _env_guard = ENV_LOCK.lock().await;
     let legacy_tok = make_access_token(&state.config, 1, 2).unwrap();
     assert_eq!(get_me(&app, &legacy_tok).await, StatusCode::OK);
     unsafe {
@@ -317,6 +320,7 @@ async fn immediate_access_token_revocation_across_auth_lifecycles() {
 
 #[tokio::test]
 async fn benchmark_authenticated_requests_session_validation() {
+    let _env_guard = ENV_LOCK.lock().await;
     let (state, app, _) = setup_app().await;
     seed_user(&state, 1, "benchuser", "BenchPass123!").await;
     let (sid_tok, _, _) = login_with_csrf(&app, "benchuser", "BenchPass123!").await;
@@ -771,6 +775,7 @@ async fn checkpoint_if_none_match_crash_recovery_conflict_and_retry_exhaustion()
 
 #[tokio::test]
 async fn email_provider_resolution_resend_postmark_and_generate_env() {
+    let _env_guard = ENV_LOCK.lock().await;
     let (state, _, _) = setup_app().await;
     let conn = state.conn().unwrap();
     conn.execute(
