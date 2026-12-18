@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -14,11 +14,22 @@ import {
 import { FormPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { communicationsApi, type EmailTemplatePreview } from "../../api/communications";
+import {
+  communicationsApi,
+  type EmailTemplateInstance,
+  type EmailTemplatePreview,
+} from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { useAnyDocument } from "./hooks";
 import { createDocumentPdf } from "./pdf";
 import { toDraft, type DocumentRow } from "./model";
+
+function supportsDocumentType(instance: EmailTemplateInstance, documentType: string): boolean {
+  const compatibleTypes = Array.isArray(instance.compatible_document_types_json)
+    ? instance.compatible_document_types_json
+    : [];
+  return compatibleTypes.length === 0 || compatibleTypes.includes(documentType);
+}
 
 export default function EmailComposerPage() {
   const { documentId } = useParams();
@@ -32,6 +43,11 @@ export default function EmailComposerPage() {
     queryKey: ["email-composer-templates", context.orgId],
     queryFn: ({ signal }) =>
       communicationsApi.listEmailTemplates(store.api, context, signal),
+  });
+  const instancesQuery = useQuery({
+    queryKey: ["email-composer-template-instances", context.orgId],
+    queryFn: () =>
+      communicationsApi.listEmailTemplateInstances(store.api, context),
   });
 
   const row = documentQuery.data;
@@ -48,13 +64,34 @@ export default function EmailComposerPage() {
     : kind === "credit_note"
       ? "credit_note"
       : "invoice_issued";
-  const templates = (templatesQuery.data ?? []).filter(
-    (template) => template.supported && !template.centrally_controlled,
+  const fixedTemplates = (templatesQuery.data ?? [])
+    .filter((template) => template.supported && !template.centrally_controlled)
+    .map((template) => ({
+      ...template,
+      label: template.label ?? template.template_key.replaceAll("_", " "),
+    }));
+  const documentType = kind === "invoice" ? "invoice" : kind === "quote" ? "quote" : "credit_note";
+  const compatibleInstances = useMemo(
+    () =>
+      (instancesQuery.data ?? []).filter((instance) =>
+        instance.status === "active" &&
+        !instance.is_system &&
+        instance.purpose ===
+          (kind === "invoice" ? "billing" : kind === "quote" ? "quotation" : "billing") &&
+        supportsDocumentType(instance, documentType),
+      ),
+    [instancesQuery.data, kind, documentType],
   );
-  const templateOptions = templates.length
-    ? templates
-    : [{ template_key: defaultTemplate, subject_template: "", preheader_template: "", message_template: "" }];
-
+  const templateOptions = [
+    ...fixedTemplates,
+    ...compatibleInstances.map((instance) => ({
+      template_key: `instance:${instance.id}`,
+      label: instance.name,
+      subject_template: instance.subject ?? "",
+      preheader_template: instance.preheader ?? "",
+      message_template: instance.message ?? "",
+    })),
+  ];
   const [recipient, setRecipient] = useState("");
   const [senderIdentity, setSenderIdentity] = useState("");
   const [replyTo, setReplyTo] = useState("");
@@ -64,11 +101,17 @@ export default function EmailComposerPage() {
   const [message, setMessage] = useState("");
   const [includePortal, setIncludePortal] = useState(true);
   const [allowPayment, setAllowPayment] = useState(kind === "invoice");
-  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile" | "text">("desktop");
+  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile" | "dark" | "text">("desktop");
   const [preview, setPreview] = useState<EmailTemplatePreview | null>(null);
   const [dirty, setDirty] = useState(false);
   const [cancelConfirm, setCancelConfirm] = useState(false);
   const [sendConfirm, setSendConfirm] = useState(false);
+  const selectedTemplateInstance = templateKey.startsWith("instance:")
+    ? instancesQuery.data?.find(
+        (instance) =>
+          instance.id === Number(templateKey.slice("instance:".length)),
+      )
+    : undefined;
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -89,12 +132,35 @@ export default function EmailComposerPage() {
     const selectedTemplate = templatesQuery.data.find(
       (template) => template.template_key === templateKey,
     );
-    if (!selectedTemplate) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSubject(selectedTemplate.subject_template);
-    setPreheader(selectedTemplate.preheader_template);
-    setMessage(selectedTemplate.message_template);
-  }, [templateKey, templatesQuery.data]);
+    if (selectedTemplate) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSubject(selectedTemplate.subject_template);
+      setPreheader(selectedTemplate.preheader_template);
+      setMessage(selectedTemplate.message_template);
+      return;
+    }
+    const instanceId = templateKey.startsWith("instance:")
+      ? Number(templateKey.slice("instance:".length))
+      : null;
+    const selectedInstance = instancesQuery.data?.find(
+      (instance) => instance.id === instanceId,
+    );
+    if (!selectedInstance) return;
+    setSubject(selectedInstance.subject ?? "");
+    setPreheader(selectedInstance.preheader ?? "");
+    setMessage(selectedInstance.message ?? "");
+  }, [templateKey, templatesQuery.data, instancesQuery.data]);
+
+  useEffect(() => {
+    if (!instancesQuery.data) return;
+    const defaultInstance = compatibleInstances
+      .filter((instance) => instance.is_default === 1)
+      .sort((a, b) => a.is_system - b.is_system)[0];
+    if (defaultInstance) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setTemplateKey(`instance:${defaultInstance.id}`);
+    }
+  }, [instancesQuery.data, kind, compatibleInstances]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -157,6 +223,8 @@ export default function EmailComposerPage() {
         preheader: preheader.trim(),
         message: message.trim(),
         template_id: templateKey,
+        expected_template_version:
+          selectedTemplateInstance?.current_version_id ?? undefined,
         include_portal_link: includePortal,
         allow_payment: kind === "invoice" ? allowPayment : false,
       });
@@ -164,6 +232,10 @@ export default function EmailComposerPage() {
     onSuccess: () => {
       setDirty(false);
       navigate(backPath);
+    },
+    onError: (err) => {
+      console.error("[COMPOSER SEND ERROR]", err);
+      setError(err instanceof Error ? err.message : String(err));
     },
   });
 
@@ -217,7 +289,7 @@ export default function EmailComposerPage() {
             <Button type="button" variant="secondary" onClick={() => dirty ? setCancelConfirm(true) : navigate(backPath)}>
               Cancel
             </Button>
-            <Button type="submit" pending={sendMutation.isPending}>
+            <Button type="submit" pending={sendMutation.isPending} onClick={onSubmit}>
               Send email
             </Button>
           </>
@@ -255,7 +327,7 @@ export default function EmailComposerPage() {
               >
                 {templateOptions.map((template) => (
                   <option key={template.template_key} value={template.template_key}>
-                    {template.template_key.replaceAll("_", " ")}
+                    {template.label}
                   </option>
                 ))}
               </Select>
@@ -300,14 +372,20 @@ export default function EmailComposerPage() {
 
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
-              {(["desktop", "mobile", "text"] as const).map((mode) => (
+              {(["desktop", "mobile", "dark", "text"] as const).map((mode) => (
                 <Button
                   key={mode}
                   type="button"
                   variant={previewMode === mode ? "primary" : "secondary"}
                   onClick={() => setPreviewMode(mode)}
                 >
-                  {mode === "text" ? "Plain text" : mode === "desktop" ? "Desktop" : "Mobile"}
+                  {mode === "text"
+                    ? "Plain text"
+                    : mode === "desktop"
+                      ? "Desktop"
+                      : mode === "mobile"
+                        ? "Mobile"
+                        : "Dark mode"}
                 </Button>
               ))}
             </div>
@@ -319,7 +397,14 @@ export default function EmailComposerPage() {
               <iframe
                 title="Email preview"
                 sandbox=""
-                srcDoc={preview.html_body}
+                srcDoc={
+                  previewMode === "dark"
+                    ? preview.html_body.replace(
+                        "<body style=",
+                        '<body data-preview-theme="dark" style=',
+                      )
+                    : preview.html_body
+                }
                 className="block w-full border bg-surface min-h-96"
               />
             ) : (

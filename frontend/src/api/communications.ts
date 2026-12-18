@@ -31,6 +31,77 @@ export const emailTemplatePreviewSchema = z.object({
 });
 export type EmailTemplatePreview = z.infer<typeof emailTemplatePreviewSchema>;
 
+export const emailTemplateInstanceSchema = z.object({
+  id: z.number().int(),
+  org_id: z.number().int(),
+  name: z.string(),
+  description: z.string(),
+  purpose: z.string(),
+  category: z.string(),
+  compatible_document_types_json: z
+    .union([z.string(), z.array(z.string())])
+    .default([])
+    .transform((val) => {
+      if (Array.isArray(val)) return val;
+      try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? (parsed as string[]) : [];
+      } catch {
+        return [];
+      }
+    }),
+  system_template_key: z.string().nullish(),
+  status: z.string(),
+  is_system: z.number().int(),
+  current_version_id: z.number().int().nullish(),
+  version_number: z.number().int().nullish(),
+  subject: z.string().nullish(),
+  preheader: z.string().nullish(),
+  message: z.string().nullish(),
+  cta_label: z.string().nullish(),
+  closing_content: z.string().nullish(),
+  variable_refs_json: z
+    .union([z.string(), z.array(z.string())])
+    .nullish()
+    .transform((val) => {
+      if (!val) return [];
+      if (Array.isArray(val)) return val;
+      try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? (parsed as string[]) : [];
+      } catch {
+        return [];
+      }
+    }),
+  is_default: z.number().int().nullish(),
+});
+export type EmailTemplateInstance = z.infer<typeof emailTemplateInstanceSchema>;
+
+export const emailTemplateVersionSchema = z.object({
+  id: z.number().int(),
+  version_number: z.number().int(),
+  subject: z.string(),
+  preheader: z.string(),
+  message: z.string(),
+  cta_label: z.string(),
+  closing_content: z.string(),
+  variable_refs_json: z
+    .union([z.string(), z.array(z.string())])
+    .default([])
+    .transform((val) => {
+      if (Array.isArray(val)) return val;
+      try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? (parsed as string[]) : [];
+      } catch {
+        return [];
+      }
+    }),
+  created_by_user_id: z.number().int().nullish(),
+  created_at: z.string(),
+});
+export type EmailTemplateVersion = z.infer<typeof emailTemplateVersionSchema>;
+
 export const emailSettingsSchema = z.object({
   mode: emailProviderModeSchema.default("platform"),
   from_name: z.string().default(""),
@@ -324,6 +395,147 @@ export const communicationsApi = {
       schema: emailTemplatePreviewSchema,
     }),
 
+  listEmailTemplateInstances: (
+    api: ApiClient,
+    context: RequestContext,
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances`, {
+      context,
+      schema: z.array(emailTemplateInstanceSchema),
+    }),
+
+  createEmailTemplateInstance: (
+    api: ApiClient,
+    context: RequestContext,
+    body: {
+      name: string;
+      description?: string;
+      purpose: string;
+      compatible_document_types?: string[];
+      subject: string;
+      preheader: string;
+      message: string;
+      cta_label?: string;
+      closing_content?: string;
+      variable_refs?: string[];
+    },
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances`, {
+      context,
+      method: "POST",
+      body,
+      schema: emailTemplateInstanceSchema,
+    }),
+
+  updateEmailTemplateInstance: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+    body: {
+      name?: string;
+      description?: string;
+      subject?: string;
+      preheader?: string;
+      message?: string;
+      cta_label?: string;
+      closing_content?: string;
+      variable_refs?: string[];
+      expected_version?: number;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances/${templateId}`, {
+      context,
+      method: "PUT",
+      body,
+      schema: emailTemplateInstanceSchema,
+    }),
+
+  duplicateEmailTemplateInstance: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+    name: string,
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances/${templateId}/duplicate`, {
+      context,
+      method: "POST",
+      body: { name },
+      schema: emailTemplateInstanceSchema,
+    }),
+
+  archiveEmailTemplateInstance: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances/${templateId}/archive`, {
+      context,
+      method: "POST",
+      body: {},
+      schema: emailTemplateInstanceSchema,
+    }),
+
+  restoreEmailTemplateInstance: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances/${templateId}/restore`, {
+      context,
+      method: "POST",
+      body: {},
+      schema: emailTemplateInstanceSchema,
+    }),
+
+  deleteEmailTemplateInstance: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances/${templateId}`, {
+      context,
+      method: "DELETE",
+      schema: z.record(z.string(), z.unknown()),
+    }),
+
+  setEmailTemplateDefault: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances/${templateId}/default`, {
+      context,
+      method: "POST",
+      body: { template_id: templateId },
+      schema: z.record(z.string(), z.unknown()),
+    }),
+
+  listEmailTemplateVersions: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+  ) =>
+    api.request(`${orgPath(context)}/email-template-instances/${templateId}/versions`, {
+      context,
+      schema: z.array(emailTemplateVersionSchema),
+    }),
+
+  restoreEmailTemplateVersion: (
+    api: ApiClient,
+    context: RequestContext,
+    templateId: number,
+    versionId: number,
+  ) =>
+    api.request(
+      `${orgPath(context)}/email-template-instances/${templateId}/versions/${versionId}/restore`,
+      {
+        context,
+        method: "POST",
+        body: {},
+        schema: emailTemplateInstanceSchema,
+      },
+    ),
+
   getDocumentTimeline: (
     api: ApiClient,
     context: RequestContext,
@@ -346,6 +558,7 @@ export const communicationsApi = {
       message?: string;
       preheader?: string;
       template_id?: string;
+      expected_template_version?: number;
       include_portal_link?: boolean;
       allow_payment?: boolean;
     },
