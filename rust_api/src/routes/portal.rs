@@ -81,7 +81,11 @@ pub async fn create_org_share_link(
         ctx.require_module(&conn, "clients").await?;
     }
     let created = create_share_link(&conn, ctx.org_id, ctx.user_id, payload).await?;
-    let full_url = format!("{}{}", state.config.public_app_url(), created.portal_path);
+    let app_url = state
+        .config
+        .validated_public_app_url()
+        .map_err(AppError::UnprocessableEntity)?;
+    let full_url = format!("{}{}", app_url, created.portal_path);
     Ok((
         StatusCode::CREATED,
         Json(json!({

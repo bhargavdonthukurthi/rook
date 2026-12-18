@@ -4346,6 +4346,48 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 88: Organization email templates.
+    if !versions.contains(&88) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS email_templates (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                scope_type TEXT NOT NULL CHECK(scope_type IN ('system','organization')),
+                template_key TEXT NOT NULL,
+                category TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                supported INTEGER NOT NULL DEFAULT 1,
+                subject_template TEXT NOT NULL DEFAULT '',
+                preheader_template TEXT NOT NULL DEFAULT '',
+                message_template TEXT NOT NULL DEFAULT '',
+                html_template TEXT NOT NULL DEFAULT '',
+                text_template TEXT NOT NULL DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 1,
+                version INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, template_key)
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_templates_org_scope \
+             ON email_templates(org_id, scope_type, category, template_key)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (88)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

@@ -13,12 +13,18 @@ use crate::{
         record_audit_persist_failure,
     },
     auth::OrgContext,
-    db::documents::{ensure_document_reference, find_by_id, pdf_matches_reference},
+    db::documents::{
+        currency_exponent, ensure_document_reference, find_by_id, pdf_matches_reference,
+    },
     db::portal::{CreateShareLinkPayload, create_share_link},
     email::{
         self, SaveEmailSettingsPayload, SendEmailInput, add_document_follow_up,
         get_org_email_settings, handle_email_webhook, list_document_deliveries,
         list_document_follow_ups, save_org_email_settings, send_org_email, send_test_email,
+        renderer::{
+            EmailBrand, EmailTemplateId, EmailTemplateOverrides, EmailTemplateVariables,
+            render_email,
+        },
     },
     error::AppError,
     routes::documents::document_module,
@@ -31,6 +37,10 @@ pub struct SendDocumentEmailPayload {
     pub subject: String,
     #[serde(default)]
     pub message: String,
+    #[serde(default)]
+    pub preheader: String,
+    #[serde(default)]
+    pub template_id: Option<String>,
     #[serde(default = "default_true")]
     pub include_portal_link: bool,
     #[serde(default)]
@@ -55,6 +65,38 @@ fn default_channel() -> String {
 #[derive(Debug, Deserialize)]
 pub struct TestEmailPayload {
     pub recipient_email: String,
+}
+
+fn clean_optional_email(value: String) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn org_currency(doc: &JsonValue) -> String {
+    doc.get("currency")
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|currency| !currency.is_empty())
+        .unwrap_or("AED")
+        .to_string()
+}
+
+fn format_minor_for_email(minor: i64, currency: &str) -> String {
+    let exponent = currency_exponent(Some(currency));
+    if exponent == 0 {
+        return minor.to_string();
+    }
+    let scale = 10_i64.pow(exponent as u32);
+    let abs_minor = minor.abs();
+    let whole = abs_minor / scale;
+    let fraction = abs_minor % scale;
+    format!(
+        "{}{}.{:0width$}",
+        if minor < 0 { "-" } else { "" },
+        whole,
+        fraction,
+        width = exponent as usize,
+    )
 }
 
 pub async fn get_email_settings(
@@ -220,6 +262,10 @@ pub async fn send_document_email(
 
     let mut portal_url: Option<String> = None;
     if payload.include_portal_link {
+        let app_url = state
+            .config
+            .validated_public_app_url()
+            .map_err(AppError::UnprocessableEntity)?;
         let created = create_share_link(
             &conn,
             ctx.org_id,
@@ -233,10 +279,97 @@ pub async fn send_document_email(
             },
         )
         .await?;
-        let full_url = format!("{}{}", state.config.public_app_url(), created.portal_path);
+        let full_url = format!("{}{}", app_url, created.portal_path);
         body = format!("{}\n\nView online: {}", body, full_url);
         portal_url = Some(full_url);
     }
+
+    let template = payload
+        .template_id
+        .as_deref()
+        .and_then(EmailTemplateId::parse_key)
+        .unwrap_or(match kind {
+            "quote" => EmailTemplateId::QuotationIssued,
+            "credit_note" => EmailTemplateId::CreditNote,
+            _ => EmailTemplateId::InvoiceIssued,
+        });
+    let mut org_rows = conn
+        .query(
+            "SELECT name, email, currency FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(ctx.org_id)],
+        )
+        .await?;
+    let (org_name, support_email, org_currency) =
+        if let Some(row) = org_rows.next().await? {
+            (
+                row.get::<Option<String>>(0)?
+                    .unwrap_or_else(|| "SoloHQ".to_string()),
+                row.get::<Option<String>>(1)?.filter(|v| !v.trim().is_empty()),
+                row.get::<Option<String>>(2)?.unwrap_or_else(|| "AED".to_string()),
+            )
+        } else {
+            ("SoloHQ".to_string(), None, org_currency(&doc))
+        };
+    let amount = doc
+        .get("total_minor")
+        .and_then(JsonValue::as_i64)
+        .map(|minor| format_minor_for_email(minor, &org_currency));
+    let date = doc
+        .get("issue_date")
+        .or_else(|| doc.get("document_date"))
+        .and_then(JsonValue::as_str)
+        .map(str::to_string);
+    let contact_name = doc
+        .get("recipient")
+        .or_else(|| doc.get("client_name"))
+        .and_then(JsonValue::as_str)
+        .map(str::to_string);
+    let rendered = render_email(
+        template,
+        &EmailTemplateVariables {
+            contact_name,
+            organization_name: Some(org_name.clone()),
+            product_name: Some("SoloHQ".to_string()),
+            document_type: Some(kind.replace('_', " ")),
+            document_reference: Some(reference.to_string()),
+            revision_number: doc.get("revision_number").and_then(JsonValue::as_i64),
+            amount,
+            currency: doc
+                .get("currency")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string)
+                .or(Some(org_currency)),
+            date,
+            due_date: doc
+                .get("due_date")
+                .and_then(JsonValue::as_str)
+                .map(str::to_string),
+            reason: None,
+            receipt_number: None,
+            otp_code: None,
+            expiry_description: None,
+            message: Some(body.clone()),
+            action_url: portal_url.clone(),
+            action_label: Some(if kind == "invoice" {
+                "View invoice".to_string()
+            } else {
+                "Open document".to_string()
+            }),
+        },
+        &EmailBrand {
+            organization_name: org_name.clone(),
+            from_name: org_name,
+            support_email,
+            website_url: None,
+            logo_url: None,
+            brand_color: None,
+        },
+        Some(&EmailTemplateOverrides {
+            subject: Some(payload.subject.clone()),
+            preheader: clean_optional_email(payload.preheader.clone()),
+            message: Some(body.clone()),
+        }),
+    );
 
     let delivery = send_org_email(
         &conn,
@@ -249,15 +382,20 @@ pub async fn send_document_email(
             entity_id: document_id,
             draft_id: None,
             recipient_email: payload.recipient_email,
-            subject: payload.subject,
-            text_body: body,
-            html_body: None,
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
             attachment_storage_key: storage_key,
             attachment_filename: Some(format!("{}.pdf", reference)),
             idempotency_key: headers
                 .get("idempotency-key")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string),
+            sender_purpose: Some(if kind == "quote" {
+                crate::email::renderer::EmailPurpose::Quotation
+            } else {
+                crate::email::renderer::EmailPurpose::Billing
+            }),
         },
     )
     .await?;
@@ -335,6 +473,10 @@ pub async fn send_client_statement_email(
 
     let mut portal_url: Option<String> = None;
     if payload.include_portal_link {
+        let app_url = state
+            .config
+            .validated_public_app_url()
+            .map_err(AppError::UnprocessableEntity)?;
         let created = create_share_link(
             &conn,
             ctx.org_id,
@@ -348,10 +490,54 @@ pub async fn send_client_statement_email(
             },
         )
         .await?;
-        let full_url = format!("{}{}", state.config.public_app_url(), created.portal_path);
+        let full_url = format!("{}{}", app_url, created.portal_path);
         body = format!("{}\n\nView statement online: {}", body, full_url);
         portal_url = Some(full_url);
     }
+
+    let mut org_rows = conn
+        .query(
+            "SELECT name, email FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(ctx.org_id)],
+        )
+        .await?;
+    let (org_name, support_email) =
+        if let Some(row) = org_rows.next().await? {
+            (
+                row.get::<Option<String>>(0)?
+                    .unwrap_or_else(|| "SoloHQ".to_string()),
+                row.get::<Option<String>>(1)?.filter(|v| !v.trim().is_empty()),
+            )
+        } else {
+            ("SoloHQ".to_string(), None)
+        };
+    let rendered = render_email(
+        EmailTemplateId::CustomerStatement,
+        &EmailTemplateVariables {
+            contact_name: Some(client_name.clone()),
+            organization_name: Some(org_name.clone()),
+            product_name: Some("SoloHQ".to_string()),
+            document_type: Some("Customer statement".to_string()),
+            document_reference: Some(client_name.clone()),
+            message: Some(body.clone()),
+            action_url: portal_url.clone(),
+            action_label: Some("View statement".to_string()),
+            ..Default::default()
+        },
+        &EmailBrand {
+            organization_name: org_name.clone(),
+            from_name: org_name,
+            support_email,
+            website_url: None,
+            logo_url: None,
+            brand_color: None,
+        },
+        Some(&EmailTemplateOverrides {
+            subject: Some(payload.subject.clone()),
+            preheader: clean_optional_email(payload.preheader.clone()),
+            message: Some(body.clone()),
+        }),
+    );
 
     let delivery = email::send_org_email(
         &conn,
@@ -364,15 +550,16 @@ pub async fn send_client_statement_email(
             entity_id: client_id,
             draft_id: None,
             recipient_email: payload.recipient_email,
-            subject: payload.subject,
-            text_body: body,
-            html_body: None,
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
             attachment_storage_key: None,
             attachment_filename: None,
             idempotency_key: headers
                 .get("idempotency-key")
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string),
+            sender_purpose: Some(crate::email::renderer::EmailPurpose::Billing),
         },
     )
     .await?;

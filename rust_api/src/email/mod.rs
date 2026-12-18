@@ -19,6 +19,8 @@ use crate::error::AppError;
 use crate::rate_limit::RateLimiter;
 use crate::storage::ObjectStorage;
 
+pub mod renderer;
+
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct OrgEmailSettings {
     #[serde(default = "default_mode")]
@@ -29,6 +31,8 @@ pub struct OrgEmailSettings {
     pub from_email: String,
     #[serde(default)]
     pub reply_to: String,
+    #[serde(default)]
+    pub purpose_senders: Option<JsonValue>,
     #[serde(default)]
     pub resend_api_key_enc: Option<String>,
     #[serde(default)]
@@ -88,6 +92,7 @@ pub struct SaveEmailSettingsPayload {
     pub from_name: Option<String>,
     pub from_email: Option<String>,
     pub reply_to: Option<String>,
+    pub purpose_senders: Option<JsonValue>,
     pub resend_api_key: Option<String>,
     pub clear_resend_api_key: Option<bool>,
     pub smtp_host: Option<String>,
@@ -113,6 +118,7 @@ pub struct SendEmailInput {
     pub attachment_storage_key: Option<String>,
     pub attachment_filename: Option<String>,
     pub idempotency_key: Option<String>,
+    pub sender_purpose: Option<renderer::EmailPurpose>,
 }
 
 fn primary_credential_fernets(config: &Config) -> Result<Vec<Fernet>, AppError> {
@@ -462,7 +468,7 @@ async fn load_raw_email_settings(
     Ok((parsed, org_name, org_email))
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum ResolvedEmailProvider {
     PlatformResend { api_key: String, from_addr: String },
     PlatformPostmark { token: String, from_addr: String },
@@ -491,6 +497,47 @@ impl ResolvedEmailProvider {
         }
     }
 
+    fn for_purpose(
+        mut self,
+        settings: &OrgEmailSettings,
+        purpose: Option<renderer::EmailPurpose>,
+    ) -> Result<Self, AppError> {
+        let Some(purpose) = purpose else {
+            return Ok(self);
+        };
+        let purpose_key = match purpose {
+            renderer::EmailPurpose::Quotation => "quotation",
+            renderer::EmailPurpose::Billing => "billing",
+            renderer::EmailPurpose::AccountSecurity => "account_security",
+            renderer::EmailPurpose::Payroll => "payroll",
+            renderer::EmailPurpose::General => "general",
+        };
+        let purpose_config = settings
+            .purpose_senders
+            .as_ref()
+            .and_then(JsonValue::as_object)
+            .and_then(|map| map.get(purpose_key))
+            .and_then(JsonValue::as_object);
+        let Some(configured_from) = purpose_config
+            .and_then(|entry| entry.get("from_email"))
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return Ok(self);
+        };
+        let configured_from = validate_email_address(configured_from)?;
+        match &mut self {
+            Self::PlatformResend { from_addr, .. }
+            | Self::PlatformPostmark { from_addr, .. }
+            | Self::PlatformDevSandbox { from_addr } => {
+                *from_addr = configured_from;
+            }
+            Self::CustomResend { .. } | Self::CustomSmtp { .. } => {}
+        }
+        Ok(self)
+    }
+
     fn verification_fingerprint(&self, settings: &OrgEmailSettings) -> String {
         match self {
             Self::PlatformResend { from_addr, .. } => format!("platform:resend:{from_addr}"),
@@ -506,6 +553,31 @@ impl ResolvedEmailProvider {
             ),
         }
     }
+}
+
+fn purpose_reply_to(
+    settings: &OrgEmailSettings,
+    purpose: Option<renderer::EmailPurpose>,
+) -> Option<String> {
+    let purpose = purpose?;
+    let key = match purpose {
+        renderer::EmailPurpose::Quotation => "quotation",
+        renderer::EmailPurpose::Billing => "billing",
+        renderer::EmailPurpose::AccountSecurity => "account_security",
+        renderer::EmailPurpose::Payroll => "payroll",
+        renderer::EmailPurpose::General => "general",
+    };
+    settings
+        .purpose_senders
+        .as_ref()
+        .and_then(JsonValue::as_object)
+        .and_then(|map| map.get(key))
+        .and_then(JsonValue::as_object)
+        .and_then(|entry| entry.get("reply_to"))
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 fn resolve_email_provider(
@@ -642,6 +714,7 @@ pub async fn get_org_email_settings(
         "from_name": if settings.from_name.is_empty() { org_name } else { settings.from_name },
         "from_email": settings.from_email,
         "reply_to": if settings.reply_to.is_empty() { org_email.unwrap_or_default() } else { settings.reply_to },
+        "purpose_senders": settings.purpose_senders.unwrap_or_else(|| json!({})),
         "has_resend_api_key": has_resend_key,
         "smtp_host": settings.smtp_host,
         "smtp_port": settings.smtp_port,
@@ -666,6 +739,7 @@ fn serialize_email_settings_json(settings: &OrgEmailSettings) -> String {
         "from_name": settings.from_name,
         "from_email": settings.from_email,
         "reply_to": settings.reply_to,
+        "purpose_senders": settings.purpose_senders,
         "resend_api_key_enc": settings.resend_api_key_enc,
         "smtp_host": settings.smtp_host,
         "smtp_port": settings.smtp_port,
@@ -731,6 +805,7 @@ pub async fn save_org_email_settings(
     if payload.reset_to_platform.unwrap_or(false) {
         current.mode = "platform".to_string();
         current.from_email.clear();
+        current.purpose_senders = None;
         current.resend_api_key_enc = None;
         current.smtp_host.clear();
         current.smtp_port = 587;
@@ -773,6 +848,40 @@ pub async fn save_org_email_settings(
             } else {
                 current.reply_to.clear();
             }
+        }
+        if let Some(purpose_senders) = payload.purpose_senders {
+            if !purpose_senders.is_object() {
+                return Err(AppError::UnprocessableEntity(
+                    "purpose_senders must be an object".to_string(),
+                ));
+            }
+            let map = purpose_senders.as_object().unwrap();
+            for (purpose, value) in map {
+                if !matches!(purpose.as_str(), "quotation" | "billing" | "account_security" | "payroll" | "general") {
+                    return Err(AppError::UnprocessableEntity(
+                        "purpose_senders contains an unsupported purpose".to_string(),
+                    ));
+                }
+                if let Some(entry) = value.as_object() {
+                    if let Some(from_email) = entry.get("from_email").and_then(JsonValue::as_str)
+                        && !from_email.trim().is_empty()
+                    {
+                        validate_email_address(from_email)?;
+                    }
+                    if let Some(reply_to) = entry.get("reply_to").and_then(JsonValue::as_str)
+                        && !reply_to.trim().is_empty()
+                    {
+                        validate_email_address(reply_to)?;
+                    }
+                } else {
+                    return Err(AppError::UnprocessableEntity(
+                        "Each purpose sender must contain a purpose configuration object"
+                            .to_string(),
+                    ));
+                }
+            }
+            current.purpose_senders = Some(purpose_senders);
+            delivery_config_changed = true;
         }
         if payload.clear_resend_api_key.unwrap_or(false) {
             if current.resend_api_key_enc.is_some() {
@@ -984,6 +1093,7 @@ async fn send_via_smtp(
     recipient: &str,
     subject: &str,
     text_body: &str,
+    html_body: Option<&str>,
     attachment: Option<(String, Vec<u8>)>,
 ) -> Result<String, AppError> {
     let from_mb: Mailbox = format!("{} <{}>", from_name.replace(['<', '>'], ""), from_addr)
@@ -1002,19 +1112,46 @@ async fn send_via_smtp(
         builder = builder.reply_to(rt_mb);
     }
 
-    let message = if let Some((filename, bytes)) = attachment {
-        let ct = ContentType::parse("application/pdf").unwrap_or(ContentType::TEXT_PLAIN);
-        builder
+    let text_part = SinglePart::plain(text_body.to_string());
+    let html_part = html_body
+        .map(str::trim)
+        .filter(|html| !html.is_empty())
+        .map(|html| SinglePart::html(html.to_string()));
+    let message = match (attachment, html_part) {
+        (Some((filename, bytes)), Some(html)) => {
+            let ct = ContentType::parse("application/pdf").unwrap_or(ContentType::TEXT_PLAIN);
+            builder
+                .multipart(
+                    MultiPart::mixed()
+                        .multipart(
+                            MultiPart::alternative()
+                                .singlepart(text_part)
+                                .singlepart(html),
+                        )
+                        .singlepart(Attachment::new(filename).body(bytes, ct)),
+                )
+                .map_err(|e| AppError::Internal(format!("SMTP MIME build failed: {}", e)))?
+        }
+        (Some((filename, bytes)), None) => {
+            let ct = ContentType::parse("application/pdf").unwrap_or(ContentType::TEXT_PLAIN);
+            builder
+                .multipart(
+                    MultiPart::mixed()
+                        .singlepart(text_part)
+                        .singlepart(Attachment::new(filename).body(bytes, ct)),
+                )
+                .map_err(|e| AppError::Internal(format!("SMTP MIME build failed: {}", e)))?
+        }
+        (None, Some(html)) => builder
             .multipart(
-                MultiPart::mixed()
-                    .singlepart(SinglePart::plain(text_body.to_string()))
-                    .singlepart(Attachment::new(filename).body(bytes, ct)),
+                MultiPart::alternative()
+                    .singlepart(text_part)
+                    .singlepart(html),
             )
-            .map_err(|e| AppError::Internal(format!("SMTP MIME build failed: {}", e)))?
-    } else {
-        builder
+            .map_err(|e| AppError::Internal(format!("SMTP MIME build failed: {}", e)))?,
+        (None, None) => builder
             .body(text_body.to_string())
-            .map_err(|e| AppError::Internal(format!("SMTP message build failed: {}", e)))?
+            .map_err(|e| AppError::Internal(format!("SMTP message build failed: {}", e)))?,
     };
 
     let connect_target =
@@ -1282,6 +1419,7 @@ async fn dispatch_resolved_email(
                 recipient,
                 &clean_subject,
                 text_body,
+                html_body,
                 attachment,
             )
             .await
@@ -1352,9 +1490,14 @@ pub async fn send_test_email(
     } else {
         org_email.clone()
     };
-
     let resolved = match resolve_email_provider(&settings, config, org_email.as_deref()) {
-        Ok(p) => p,
+        Ok(p) => match p.for_purpose(
+            &settings,
+            Some(renderer::EmailPurpose::General),
+        ) {
+            Ok(resolved) => resolved,
+            Err(err) => return Err(err),
+        },
         Err(err) => {
             settings.last_test_sent_at = None;
             settings.last_test_fingerprint = None;
@@ -1379,16 +1522,50 @@ pub async fn send_test_email(
     }
     let provider_name = resolved.provider_name();
     let idem = format!("solohq-org-{org_id}-test-{}", uuid::Uuid::new_v4());
+    let rendered = renderer::render_email(
+        renderer::EmailTemplateId::ProviderTest,
+        &renderer::EmailTemplateVariables {
+            contact_name: None,
+            organization_name: Some(if org_name.is_empty() {
+                "SoloHQ".to_string()
+            } else {
+                org_name.clone()
+            }),
+            product_name: Some("SoloHQ".to_string()),
+            ..Default::default()
+        },
+        &renderer::EmailBrand {
+            organization_name: org_name.clone(),
+            from_name: from_name.clone(),
+            support_email: org_email.clone(),
+            website_url: None,
+            logo_url: None,
+            brand_color: None,
+        },
+        None,
+    );
+    let resolved_reply_to = if matches!(
+        resolved,
+        ResolvedEmailProvider::PlatformResend { .. }
+            | ResolvedEmailProvider::PlatformPostmark { .. }
+            | ResolvedEmailProvider::PlatformDevSandbox { .. }
+    ) {
+        purpose_reply_to(&settings, Some(renderer::EmailPurpose::General))
+            .map(|value| value)
+            .or(reply_to.clone())
+    } else {
+        reply_to.clone()
+    };
     let result = dispatch_resolved_email(
         &resolved,
         &settings,
         config,
         &from_name,
-        reply_to.as_deref(),
+        resolved_reply_to.as_deref(),
         &recipient,
-        "SoloHQ Test Email",
-        "This is a test email verifying your SoloHQ outbound email configuration.",
-        None,
+        &rendered.subject,
+        &rendered.text_body,
+        Some(&rendered.html_body),
         None,
         Some(&idem),
     )
@@ -1486,6 +1663,46 @@ pub async fn send_org_email(
         org_email.clone()
     };
 
+    let fallback_render = if input.html_body.is_some() {
+        None
+    } else {
+        Some(renderer::render_email(
+            renderer::EmailTemplateId::GenericDocument,
+            &renderer::EmailTemplateVariables {
+                contact_name: None,
+                organization_name: Some(org_name.clone()),
+                product_name: Some("SoloHQ".to_string()),
+                message: Some(input.text_body.clone()),
+                ..Default::default()
+            },
+            &renderer::EmailBrand {
+                organization_name: org_name.clone(),
+                from_name: from_name.clone(),
+                support_email: org_email.clone(),
+                website_url: None,
+                logo_url: None,
+                brand_color: None,
+            },
+            Some(&renderer::EmailTemplateOverrides {
+                subject: Some(input.subject.clone()),
+                preheader: None,
+                message: Some(input.text_body.clone()),
+            }),
+        ))
+    };
+    let render_subject = fallback_render
+        .as_ref()
+        .map(|rendered| rendered.subject.as_str())
+        .unwrap_or(input.subject.as_str());
+    let render_text = fallback_render
+        .as_ref()
+        .map(|rendered| rendered.text_body.as_str())
+        .unwrap_or(input.text_body.as_str());
+    let render_html = fallback_render
+        .as_ref()
+        .map(|rendered| rendered.html_body.as_str())
+        .or(input.html_body.as_deref());
+
     let mut attachment: Option<(String, Vec<u8>)> = None;
     if let Some(ref key) = input.attachment_storage_key
         && !key.trim().is_empty()
@@ -1502,6 +1719,22 @@ pub async fn send_org_email(
     let (provider_name, send_result) =
         match resolve_email_provider(&settings, config, org_email.as_deref()) {
             Ok(resolved) => {
+                let resolved = match resolved.for_purpose(&settings, input.sender_purpose) {
+                    Ok(resolved) => resolved,
+                    Err(err) => return Err(err),
+                };
+                let resolved_reply_to = if matches!(
+                    resolved,
+                    ResolvedEmailProvider::PlatformResend { .. }
+                        | ResolvedEmailProvider::PlatformPostmark { .. }
+                        | ResolvedEmailProvider::PlatformDevSandbox { .. }
+                ) {
+                    purpose_reply_to(&settings, input.sender_purpose)
+                        .map(|value| value)
+                        .or(reply_to.clone())
+                } else {
+                    reply_to.clone()
+                };
                 if matches!(
                     resolved,
                     ResolvedEmailProvider::PlatformResend { .. }
@@ -1519,11 +1752,11 @@ pub async fn send_org_email(
                         &settings,
                         config,
                         &from_name,
-                        reply_to.as_deref(),
+                        resolved_reply_to.as_deref(),
                         &recipient,
-                        &input.subject,
-                        &input.text_body,
-                        input.html_body.as_deref(),
+                        render_subject,
+                        render_text,
+                        render_html,
                         attachment,
                         Some(&idempotency_key),
                     )

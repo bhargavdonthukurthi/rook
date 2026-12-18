@@ -189,6 +189,34 @@ impl Config {
         "http://localhost:3000".to_string()
     }
 
+    pub fn validated_public_app_url(&self) -> Result<String, String> {
+        let raw = self.public_app_url();
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Err("PUBLIC_APP_URL is not configured".to_string());
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("://localhost")
+            || lower.contains("://127.0.0.1")
+            || lower.contains("://0.0.0.0")
+            || lower.contains(".localhost")
+        {
+            if self.is_dev_or_test_env() {
+                return Ok(trimmed.to_string());
+            }
+            return Err(
+                "PUBLIC_APP_URL must not use localhost or loopback in production".to_string(),
+            );
+        }
+        if !lower.starts_with("https://") && !self.is_dev_or_test_env() {
+            return Err("PUBLIC_APP_URL must use HTTPS in production".to_string());
+        }
+        if !lower.starts_with("http://") && !lower.starts_with("https://") {
+            return Err("PUBLIC_APP_URL must be an absolute HTTP(S) URL".to_string());
+        }
+        Ok(trimmed.to_string())
+    }
+
     pub fn resend_api_key(&self) -> Option<String> {
         env::var("RESEND_API_KEY")
             .ok()
