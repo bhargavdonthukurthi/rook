@@ -393,7 +393,7 @@ AssertionError: expected 'Draft' to equal 'Sent'
         c_targeted = Check(
             id="targeted-rust",
             name="Targeted Non-matching Test",
-            command=["python3", "-c", "import sys; print('running 0 tests\\n\\ntest result: ok. 0 passed; 0 failed'); sys.exit(0)"],
+            command=["python3", "-c", "import sys; print('running 0 tests\\n\\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'); sys.exit(0)"],
             working_dir=".",
             parser="cargo-test",
         )
@@ -406,6 +406,30 @@ AssertionError: expected 'Draft' to equal 'Sent'
         summary = runner.execute([c_targeted])
         self.assertEqual(summary.overall_status, Status.FAILED)
         self.assertTrue(any("matched 0 tests" in line for line in summary.results[0].failure_summary))
+
+    def test_targeted_test_multi_binary_aggregation(self):
+        # Multi-binary scenario: binary 1 has 0 matches, but binary 2 matches 1 test.
+        # Must aggregate across binaries and SUCCEED.
+        multi_binary_output = (
+            "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+            "running 1 test\ntest my_target_test ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        )
+        c_targeted = Check(
+            id="targeted-rust",
+            name="Targeted Matching Multi-Binary Test",
+            command=["python3", "-c", f"import sys; print({repr(multi_binary_output)}); sys.exit(0)"],
+            working_dir=".",
+            parser="cargo-test",
+        )
+        runner = VerificationRunner(
+            repo_root=self.repo_root,
+            run_dir=self.run_dir,
+            run_id="test_run_001",
+            profile="targeted-rust",
+        )
+        summary = runner.execute([c_targeted])
+        self.assertEqual(summary.overall_status, Status.PASSED)
+        self.assertEqual(summary.results[0].test_counts.get("passed"), 1)
 
     def test_interrupted_execution(self):
         from scripts.verification.runner import _signal_handler

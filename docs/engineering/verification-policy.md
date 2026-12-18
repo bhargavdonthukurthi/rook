@@ -50,21 +50,26 @@ Developers run verification locally using `scripts/verify.sh`:
 
 ---
 
-## 4. Confirmed Agent Discovery Mechanisms
+## 4. Confirmed Agent Discovery & Compatibility
 
-Instruction files are automatically discovered by specific tools according to their native configuration:
+Instruction discovery mechanisms vary by tooling environment:
 
-| Agent / Tool | Primary Instruction Path | Fallback / Global Discovery | Confirmed Mechanism |
-| :--- | :--- | :--- | :--- |
-| **OpenCode** | `AGENTS.md` | `CLAUDE.md`, `.opencode/` | Auto-loads `AGENTS.md` in workspace root. |
-| **Claude Code** | `CLAUDE.md` | Workspace root instructions | Auto-loads `CLAUDE.md` at session start. |
-| **Gemini CLI / Antigravity** | `GEMINI.md` | `AGENTS.md`, `.agents/skills/` | Loads `GEMINI.md` and active `.agents/skills/`. |
-| **ChatGPT / OpenAI** | `CHATGPT.md` | `.chatgpt/SKILLS_MANIFEST.md` | Custom GPT Knowledge / Project context. |
-| **GitHub Copilot** | `.github/copilot-instructions.md` | Repository root | Native Copilot workspace instructions. |
-| **Cursor** | `.cursorrules` | `.cursor/rules/*.mdc` | Project rules and rule directory standards. |
-| **Cline** | `.clinerules` | Workspace root instructions | Cline system prompt integration. |
-| **Kilo** | `.kilorules` | Workspace root instructions | Kilo agent instruction integration. |
-| **Codex** | `AGENTS.md` | Workspace root instructions | Codex workspace context. |
+### A. Confirmed Native Automatic Discovery
+* **OpenCode**: Automatically discovers and loads `AGENTS.md` (and `CLAUDE.md`) from repository root.
+* **Claude Code**: Automatically discovers and loads `CLAUDE.md` from repository root at session start.
+* **GitHub Copilot**: Automatically discovers `.github/copilot-instructions.md` across supported IDEs and web review.
+* **Cursor**: Automatically discovers `.cursorrules` and rules under `.cursor/rules/*.mdc`.
+* **Cline**: Automatically injects `.clinerules` into the agent system prompt.
+* **Kilo**: Automatically injects `.kilorules` into workspace context.
+* **Codex**: Automatically reads `AGENTS.md` in repository root.
+
+### B. Compatibility Files & Manual Project Context
+The following files provide guidance and compatibility templates, but are **not** guaranteed to be auto-discovered without manual configuration:
+* **`CHATGPT.md`**: Compatibility reference; must be manually pasted into ChatGPT Custom GPT instructions, OpenAI Project Knowledge, or session system prompt.
+* **`GEMINI.md`**: Companion guidance for Antigravity / Gemini CLI; must be referenced or provided in conversational project context.
+* **`frontend/AGENTS.md`**: Directory-scoped rules; referenced by root `AGENTS.md` and consulted when operating within `frontend/`.
+
+All files maintain synchronized core governance blocks via `python3 scripts/sync_agent_rules.py`.
 
 ---
 

@@ -177,16 +177,9 @@ python3 scripts/sync_agent_rules.py --check
 python3 scripts/sync_agent_rules.py
 ```
 
-### Agent Instruction Targets
-* `AGENTS.md` (Antigravity CLI, OpenCode, Codex, universal agents)
-* `CLAUDE.md` (Claude Code)
-* `GEMINI.md` (Gemini CLI)
-* `CHATGPT.md` (OpenAI / ChatGPT)
-* `frontend/AGENTS.md` (Frontend agent policy)
-* `.github/copilot-instructions.md` (GitHub Copilot)
-* `.cursorrules` / `.cursor/rules/verification.mdc` (Cursor)
-* `.clinerules` (Cline)
-* `.kilorules` (Kilo)
+### Confirmed Discovery vs. Manual Compatibility
+* **Confirmed Native Automatic Discovery**: `AGENTS.md` (OpenCode, Codex), `CLAUDE.md` (Claude Code), `.github/copilot-instructions.md` (Copilot), `.cursorrules` / `.cursor/rules/*.mdc` (Cursor), `.clinerules` (Cline), `.kilorules` (Kilo).
+* **Manual / Project Context Loading**: `CHATGPT.md` (requires manual loading into Custom GPT or OpenAI Project Knowledge), `GEMINI.md` (manual or prompt-referenced project context), `frontend/AGENTS.md` (referenced from root `AGENTS.md`).
 
 ### Enforcement Boundaries & Limitations
 Prompt instruction files align agent behavior but do not substitute for OS-level permissions. For maximum protection:

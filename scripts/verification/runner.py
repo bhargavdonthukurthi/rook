@@ -305,13 +305,14 @@ class VerificationRunner:
         test_counts = parse_test_counts(check.parser, sanitized_output)
         failures = []
 
-        # Guard against targeted tests silently passing when 0 tests matched
+        # Guard against targeted tests silently passing when 0 tests matched across all targets
+        total_tests = test_counts.get("passed", 0) + test_counts.get("failed", 0)
         if check.id.startswith("targeted-") and status == Status.PASSED:
-            if test_counts.get("passed", 0) == 0 and test_counts.get("failed", 0) == 0:
+            if total_tests == 0:
                 if any(k in sanitized_output for k in ("0 passed", "0 tests", "No test files found", "running 0 tests")):
                     status = Status.FAILED
                     exit_code = 1
-                    failures = [f"Targeted filter '{' '.join(check.command[2:])}' matched 0 tests. No tests were executed."]
+                    failures = [f"Targeted filter '{' '.join(check.command[2:])}' matched 0 tests across all test targets. No tests were executed."]
 
         if status in (Status.FAILED, Status.INTERRUPTED):
             if not failures:
