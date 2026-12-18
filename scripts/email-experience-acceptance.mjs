@@ -46,6 +46,15 @@ function hashPassword(password, tempDir) {
   ).trim();
 }
 
+async function chooseComboboxOption(page, controlLocator, optionText) {
+  await controlLocator.click();
+  const listbox = page.getByRole("listbox");
+  await listbox.waitFor({ timeout: 10000 });
+  const option = listbox.getByRole("option").filter({ hasText: optionText }).first();
+  await option.waitFor({ timeout: 10000 });
+  await option.click();
+}
+
 async function waitForHttp(url, timeoutMs = 30000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -129,6 +138,17 @@ conn.close()`,
     page = await context.newPage();
     const pageErrors = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error" || msg.text().includes("ERROR")) {
+        console.log(`[BROWSER ${msg.type()}] ${msg.text()}`);
+      }
+    });
+    page.on("response", async (res) => {
+      if (res.status() >= 400 && res.url().includes("/api/")) {
+        const bodyText = await res.text().catch(() => "");
+        console.log(`[API ERROR ${res.status()}] ${res.url()} -> ${bodyText.slice(0, 300)}`);
+      }
+    });
 
     await page.goto(`${APP_BASE}/login`, { waitUntil: "networkidle" });
     await page.getByLabel("Email or username").fill("email-owner@example.invalid");
@@ -136,8 +156,39 @@ conn.close()`,
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.waitForURL(/\/org\/1/, { timeout: 15000 });
 
+    const loginResponse = await fetch(`${API_BASE}/api/v1/auth/login`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: APP_BASE,
+        "x-requested-with": "solohq",
+      },
+      body: JSON.stringify({
+        email: "email-owner@example.invalid",
+        password,
+      }),
+    });
+    if (!loginResponse.ok) {
+      throw new Error(`API login failed: ${loginResponse.status}`);
+    }
+    const loginBody = await loginResponse.json();
+    const token = loginBody.tokens?.access_token;
+    if (!token) throw new Error("API login did not return an access token");
+    const apiRequest = async (path, init = {}) => {
+      const response = await fetch(`${API_BASE}${path}`, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+          ...(init.headers ?? {}),
+        },
+      });
+      const body = await response.json().catch(() => null);
+      return { status: response.status, body };
+    };
+
     await page.goto(`${APP_BASE}/org/1/settings/email`, { waitUntil: "networkidle" });
-    await page.getByLabel("Purpose-specific sender identities").waitFor({ timeout: 10000 }).catch(() => {});
+    await page.getByText("Purpose-specific sender identities").waitFor({ timeout: 10000 });
     await page.screenshot({
       path: path.join(ARTIFACT_DIR, "email_settings_desktop.png"),
       fullPage: true,
@@ -160,6 +211,33 @@ conn.close()`,
     });
     await page.setViewportSize({ width: 1280, height: 800 });
 
+    await page.getByLabel("Template name").fill("Acceptance custom quotation");
+    await chooseComboboxOption(page, page.getByLabel("New template purpose"), "Quotation");
+    await page.getByRole("button", { name: "Create template" }).click();
+    await page.getByText("Acceptance custom quotation").waitFor({ timeout: 10000 });
+    const customRow = page
+      .getByText("Acceptance custom quotation")
+      .locator("xpath=ancestor::div[contains(@class,'p-4')][1]");
+    await customRow.getByRole("button", { name: "Edit" }).click();
+    await page.getByLabel("Template subject").fill("Custom quotation ready");
+    await page.getByLabel("Template preheader").fill("Review your custom quotation");
+    await page.getByLabel("Template message").fill("Your custom quotation is ready for review.");
+    await page.getByRole("button", { name: "Save new version" }).click();
+    await page.getByText(/v2/).first().waitFor({ timeout: 10000 });
+    await customRow.getByRole("button", { name: "Set default" }).click();
+    await customRow.getByRole("button", { name: "Duplicate" }).click();
+    await page.getByText("Acceptance custom quotation Copy").waitFor({ timeout: 10000 });
+    await page.screenshot({
+      path: path.join(ARTIFACT_DIR, "email_template_editing_desktop.png"),
+      fullPage: true,
+    });
+
+    const duplicateRow = page
+      .getByText("Acceptance custom quotation Copy")
+      .locator("xpath=ancestor::div[contains(@class,'p-4')][1]");
+    await duplicateRow.getByRole("button", { name: "Archive" }).click();
+    await duplicateRow.getByRole("button", { name: "Restore" }).click();
+
     await page.goto(`${APP_BASE}/org/1/quotes/new`, { waitUntil: "networkidle" });
     await page.getByLabel(/^Client name/).fill("Email Customer");
     await page.getByLabel("Item 1 description").fill("Email acceptance services");
@@ -170,8 +248,31 @@ conn.close()`,
     await page.goto(`${APP_BASE}/org/1/quotes/1/compose-email`, {
       waitUntil: "networkidle",
     });
+    await page.getByLabel("Recipient").fill("customer@example.invalid");
+    await page.waitForFunction(
+      () => {
+        const input = document.querySelector('input[aria-label="Email template"]');
+        return input?.value?.includes("Acceptance custom quotation") ?? false;
+      },
+      null,
+      { timeout: 10000 },
+    );
+    await chooseComboboxOption(
+      page,
+      page.getByLabel("Email template"),
+      "Acceptance custom quotation",
+    );
     await page.getByRole("button", { name: "Generate preview" }).click();
     await page.getByTitle("Email preview").waitFor({ timeout: 10000 });
+    const renderedHtml = await page
+      .locator('iframe[title="Email preview"]')
+      .getAttribute("srcdoc");
+    if (!renderedHtml) throw new Error("Composer did not render an HTML email preview");
+    fs.writeFileSync(
+      path.join(ARTIFACT_DIR, "email_preview_desktop.html"),
+      renderedHtml,
+    );
+    await page.getByRole("button", { name: "Dark mode" }).click();
     await page.screenshot({
       path: path.join(ARTIFACT_DIR, "email_composer_desktop.png"),
       fullPage: true,
@@ -185,6 +286,124 @@ conn.close()`,
     const mobileOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );
+    await page.getByRole("button", { name: "Plain text" }).click();
+    const renderedText = await page.locator("pre").first().textContent();
+    if (!renderedText?.includes("Your custom quotation is ready for review.")) {
+      throw new Error("Plain-text preview did not use the selected template");
+    }
+    fs.writeFileSync(
+      path.join(ARTIFACT_DIR, "email_preview_plain.txt"),
+      renderedText,
+    );
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("button", { name: "Send email" }).click();
+    const dialog = page.getByRole("alertdialog");
+    await dialog.waitFor({ timeout: 10000 });
+    await dialog.getByRole("button", { name: "Send email" }).click();
+    await page.waitForURL(/\/org\/1\/quotes\/1$/, { timeout: 15000 });
+
+    const timelineBefore = await apiRequest(
+      "/api/v1/organizations/1/documents/1/deliveries",
+    );
+    if (timelineBefore.status !== 200 || !timelineBefore.body?.deliveries?.length) {
+      throw new Error(
+        `Historical delivery was not recorded: ${JSON.stringify(timelineBefore)}`,
+      );
+    }
+    const historical = timelineBefore.body.deliveries[0];
+    if (!historical.rendered_subject || !historical.template_id || !historical.template_version) {
+      throw new Error(
+        `Historical snapshot is incomplete: ${JSON.stringify(historical)}`,
+      );
+    }
+
+    const instancesBeforeEdit = await apiRequest(
+      "/api/v1/organizations/1/email-template-instances",
+    );
+    if (instancesBeforeEdit.status !== 200) {
+      throw new Error(
+        `Could not list template instances: ${JSON.stringify(instancesBeforeEdit)}`,
+      );
+    }
+    const original = instancesBeforeEdit.body.find(
+      (instance) => instance.name === "Acceptance custom quotation",
+    );
+    if (!original) throw new Error("Original custom template was not found");
+    const edited = await apiRequest(
+      `/api/v1/organizations/1/email-template-instances/${original.id}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          subject: "Edited after send",
+          expected_version: original.version_number,
+        }),
+      },
+    );
+    if (edited.status !== 200) {
+      throw new Error(`Template edit failed: ${JSON.stringify(edited)}`);
+    }
+    const timelineAfter = await apiRequest(
+      "/api/v1/organizations/1/documents/1/deliveries",
+    );
+    if (
+      timelineAfter.status !== 200 ||
+      timelineAfter.body.deliveries[0].rendered_subject !== historical.rendered_subject
+    ) {
+      throw new Error("Editing a template changed historical communication content");
+    }
+
+    const securityList = await apiRequest(
+      "/api/v1/organizations/1/email-template-instances",
+    );
+    const protectedTemplate = securityList.body.find(
+      (instance) => instance.system_template_key === "portal_otp",
+    );
+    if (!protectedTemplate || !protectedTemplate.is_system) {
+      throw new Error("Protected portal OTP template is missing");
+    }
+    const protectedUpdate = await apiRequest(
+      `/api/v1/organizations/1/email-template-instances/${protectedTemplate.id}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ subject: "Tenant-controlled OTP" }),
+      },
+    );
+    if (![403, 404].includes(protectedUpdate.status)) {
+      throw new Error(
+        `Protected template update was not rejected: ${JSON.stringify(protectedUpdate)}`,
+      );
+    }
+    const protectedAfter = await apiRequest(
+      "/api/v1/organizations/1/email-template-instances",
+    );
+    const unchanged = protectedAfter.body.find(
+      (instance) => instance.id === protectedTemplate.id,
+    );
+    if (!unchanged || unchanged.subject !== protectedTemplate.subject) {
+      throw new Error("Protected template content changed after a rejected update");
+    }
+
+    execFileSync(
+      "python3",
+      [
+        "-c",
+        `import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("INSERT OR IGNORE INTO orgs (id, slug, name, status) VALUES (2, 'other-org', 'Other Org', 'active')")
+conn.commit()
+conn.close()`,
+        dbPath,
+      ],
+      { stdio: "ignore" },
+    );
+    const crossTenant = await apiRequest(
+      "/api/v1/organizations/2/email-template-instances",
+    );
+    if (![403, 404].includes(crossTenant.status)) {
+      throw new Error(
+        `Cross-tenant template access was not rejected: ${JSON.stringify(crossTenant)}`,
+      );
+    }
 
     if (mobileOverflow || pageErrors.length > 0) {
       throw new Error(
