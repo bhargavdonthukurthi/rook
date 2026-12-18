@@ -2,31 +2,60 @@ import { z } from "zod";
 import { ApiClient, type RequestContext } from "./client";
 import { orgPath } from "./organizations";
 
+export const emailProviderModeSchema = z.enum(["platform", "resend", "smtp"]);
+export type EmailProviderMode = z.infer<typeof emailProviderModeSchema>;
+
+export const smtpEncryptionSchema = z.enum(["starttls", "smtps", "none"]);
+export type SmtpEncryption = z.infer<typeof smtpEncryptionSchema>;
+
 export const emailSettingsSchema = z.object({
-  mode: z.enum(["platform", "smtp"]).default("platform"),
+  mode: emailProviderModeSchema.default("platform"),
   from_name: z.string().default(""),
   from_email: z.string().default(""),
   reply_to: z.string().default(""),
+  has_resend_api_key: z.boolean().default(false),
   smtp_host: z.string().default(""),
   smtp_port: z.number().int().default(587),
   smtp_username: z.string().default(""),
   smtp_use_tls: z.boolean().default(true),
+  smtp_encryption: smtpEncryptionSchema.default("starttls"),
   has_smtp_password: z.boolean().default(false),
+  platform_from_email: z.string().default(""),
+  platform_configured: z.boolean().default(false),
+  provider_configured: z.boolean().default(false),
+  provider_verified: z.boolean().default(false),
+  config_version: z.number().int().default(0),
+  last_test_sent_at: z.string().nullish(),
+  last_test_error: z.string().nullish(),
 });
 export type EmailSettings = z.infer<typeof emailSettingsSchema>;
 
 export const saveEmailSettingsSchema = z.object({
-  mode: z.enum(["platform", "smtp"]).default("platform"),
+  mode: emailProviderModeSchema.default("platform"),
   from_name: z.string().default(""),
   from_email: z.string().default(""),
   reply_to: z.string().default(""),
+  resend_api_key: z.string().optional(),
+  clear_resend_api_key: z.boolean().optional(),
   smtp_host: z.string().default(""),
   smtp_port: z.number().int().default(587),
   smtp_username: z.string().default(""),
   smtp_password: z.string().optional(),
+  clear_smtp_password: z.boolean().optional(),
   smtp_use_tls: z.boolean().default(true),
+  smtp_encryption: smtpEncryptionSchema.optional(),
+  reset_to_platform: z.boolean().optional(),
 });
 export type SaveEmailSettingsPayload = z.infer<typeof saveEmailSettingsSchema>;
+
+export const testEmailResultSchema = z.object({
+  ok: z.boolean(),
+  provider: z.string(),
+  from_email: z.string(),
+  sent_at: z.string(),
+  provider_message_id: z.string().nullish(),
+});
+export type TestEmailResult = z.infer<typeof testEmailResultSchema>;
 
 export const emailDeliverySchema = z.object({
   id: z.number().int(),
@@ -192,6 +221,18 @@ export const communicationsApi = {
       method: "PUT",
       body,
       schema: emailSettingsSchema,
+    }),
+
+  testEmailSettings: (
+    api: ApiClient,
+    context: RequestContext,
+    recipientEmail: string,
+  ) =>
+    api.request(`${orgPath(context)}/email-settings/test`, {
+      context,
+      method: "POST",
+      body: { recipient_email: recipientEmail },
+      schema: testEmailResultSchema,
     }),
 
   getDocumentTimeline: (
