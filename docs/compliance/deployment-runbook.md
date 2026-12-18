@@ -121,8 +121,12 @@ Allow dynamic-group solohq-api-par to manage objects in compartment <compartment
      ./target/release/restore_backup v2 /path/to/backup.bin --confirm-empty-target
    ```
 
-4. **Deploy API & Worker (Migration 85):**
+4. **Deploy API & Worker (Migrations 86–87):**
+   - Migration 86 rebuilds `quote_responses` to retain revision, approval-round, receipt, and OTP evidence fields. It also deduplicates active document/quotation-family portal links by revoking older duplicates and keeping the newest active link. This is a data-changing table rebuild/deduplication, not a purely additive migration.
+   - Migration 87 adds quotation commercial-stage, ownership, follow-up, withdrawal, transition-history, and internal-approval schema.
+   - Before deployment, take and verify an encrypted backup. In staging, confirm that response rows are retained and review portal links that Migration 86 revokes; communicate replacement links to customers if needed. Migrations run at API startup.
    - Set `ENVIRONMENT=production`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_PROXY_CIDRS`, `CORS_ORIGINS`, `FIREBASE_PROJECT_ID`, and all Section 2 keys.
+   - Set `PUBLIC_APP_URL` to the canonical customer-facing frontend origin used by portal links. Configure a real outbound email provider and verified sender for OTP delivery; no customer email is sent by this acceptance review.
    - Keep `LEGACY_JWT_ALLOW_NO_SID=true` during the initial deploy so in-flight 15-minute access tokens issued before cutover do not fail mid-request.
    - Verify `startup_integration_diagnostics` in structured logs shows expected `email_provider`, `oci_storage_configured=true`, `backup_key_configured=true`, `audit_signing_configured=true`, and `pii_key_count >= 1`.
 
@@ -147,5 +151,5 @@ Allow dynamic-group solohq-api-par to manage objects in compartment <compartment
    - **Checkpoint Exhaustion Recovery:** If `mirror_attempts` reaches `10`, `audit_checkpoint_mirror_exhausted` is logged and `POST /api/v1/organizations/{org_id}/audit-checkpoints/{checkpoint_id}/retry-mirror` resets the checkpoint for bounded retry.
 
 8. **Rollback Procedure:**
-   - If an application regression occurs, roll back the `rust_api` and `frontend` binaries; Migration 85 is additive (`auth_sessions` backfill + index + nullable `audit_checkpoints.mirror_*` columns) and remains backward-compatible with the prior binary.
-   - If database restoration is required, restore the pre-cutover backup into a fresh target using `restore_backup` and repoint `DATABASE_URL`.
+   - If an application regression occurs, roll back the `rust_api` and `frontend` binaries only after validating their compatibility with the migrated quotation schema. Migration 86 rebuilds response storage and revokes duplicate active links; those revoked links are not restored by rolling binaries back.
+   - If schema/data rollback is required, restore the verified pre-deployment backup into a fresh target using `restore_backup` and repoint `DATABASE_URL`. Do not attempt to reverse the table rebuild or portal-link deduplication with ad hoc SQL.
