@@ -19,6 +19,16 @@ class DeploymentChangesTests(unittest.TestCase):
             ([".github/workflows/deploy.yml"], (True, True)),
             ([".github/workflows/deploy-staging.yml"], (True, True)),
             (["docs/OPERATIONS.md", "README.md"], (False, False)),
+            # Non-deployment verification, documentation, and agent instruction changes
+            (["scripts/verify.sh"], (False, False)),
+            (["scripts/verification/runner.py"], (False, False)),
+            (["scripts/sync_agent_rules.py"], (False, False)),
+            ([".github/workflows/ci.yml"], (False, False)),
+            ([".github/copilot-instructions.md"], (False, False)),
+            ([".cursorrules"], (False, False)),
+            ([".clinerules"], (False, False)),
+            ([".kilorules"], (False, False)),
+            (["AGENTS.md", "CLAUDE.md", "docs/developer-verification.md"], (False, False)),
         ]
         for paths, expected in cases:
             with self.subTest(paths=paths):

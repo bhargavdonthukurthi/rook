@@ -1,4 +1,23 @@
 # GEMINI.md
+
+<!-- BEGIN MANAGED VERIFICATION POLICY -->
+### Universal AI Agent Verification & Governance Policy
+1. **Division of Responsibility**: AI agents implement code, reason, review, write tests, and diagnose defects. Developers and GitHub Actions execute application verification.
+2. **Execution Prohibitions (without explicit developer authorization)**:
+   - Do NOT run application tests (`cargo test`, `pnpm test`), builds (`pnpm build`, `cargo check`), lint (`pnpm lint`, `cargo clippy`).
+   - Do NOT run browser acceptance or Playwright suites (`pnpm test:e2e*`).
+   - Do NOT trigger or rerun CI workflows or jobs.
+   - Do NOT reinstall dependencies (`pnpm install`) or clear build caches (`cargo clean`).
+   - Do NOT push, merge, or deploy (`git push`, PR merges, releases).
+3. **Mandatory Agent Obligations**:
+   - Provide exact developer verification commands after implementation (`scripts/verify.sh <profile>`).
+   - Inspect existing verification reports under `.verification/runs/latest/` instead of repeating successful checks.
+   - Investigate failure reports without executing unapproved suites or unrelated changes.
+   - Never fabricate passing results, weaken tests, or bypass security controls.
+   - Explicitly report verification as pending (`Verification: PENDING`) when verification has not been executed.
+* **Canonical Policy**: See `docs/engineering/verification-policy.md`. Synchronize with `python3 scripts/sync_agent_rules.py`.
+<!-- END MANAGED VERIFICATION POLICY -->
+
 ## Guidance for Gemini / Antigravity CLI
 
 Status as of 2026-12-01: the client is the **React web app** in `frontend/` (React 19, Vite, TypeScript, Tailwind 4, Radix/shadcn, TanStack Query, Vitest, Storybook, Playwright; pnpm). The Flutter client (`lib/`) and the Python backend are archived (git tag `archive/python-flutter-20261201`) and are not part of the build. The backend is Rust (`rust_api/`). Shared facts and commands: [`CLAUDE.md`](./CLAUDE.md).

@@ -1,5 +1,9 @@
 name: CI
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop' }}
+
 on:
   pull_request:
   push:
@@ -7,6 +11,20 @@ on:
       - develop
   workflow_dispatch:
     inputs:
+      profile:
+        description: 'Verification profile to run'
+        required: false
+        type: choice
+        options:
+          - full
+          - quick
+          - backend
+          - frontend
+          - security
+          - migration
+          - email
+          - browser
+        default: full
       run_browser_e2e:
         description: 'Run Playwright E2E browser checks'
         required: false
@@ -14,6 +32,11 @@ on:
         default: false
   workflow_call:
     inputs:
+      profile:
+        description: 'Verification profile to run'
+        required: false
+        type: string
+        default: full
       run_browser_e2e:
         description: 'Run Playwright E2E browser checks'
         required: false
@@ -23,6 +46,7 @@ on:
 jobs:
   rust-tests:
     name: Rust Backend tests
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'full' || inputs.profile == 'quick' || inputs.profile == 'backend' || inputs.profile == 'security' || inputs.profile == 'migration' || inputs.profile == 'email'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -30,9 +54,6 @@ jobs:
 
       - name: Free disk space on runner
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-
-      - name: Test deployment selection
-        run: python3 -m unittest discover -s scripts -p test_deployment_changes.py
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -42,22 +63,46 @@ jobs:
         with:
           workspaces: rust_api
 
-      - name: Run cargo check
-        working-directory: rust_api
+      - name: Execute backend verification via shared engine
         env:
+          PROFILE: ${{ inputs.profile || 'backend' }}
+          EVENT_NAME: ${{ github.event_name }}
           CARGO_PROFILE_TEST_DEBUG: "0"
-        run: cargo check --all-targets
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "push" ]; then
+            ./scripts/verify.sh backend
+          elif [ "$PROFILE" = "quick" ]; then
+            python3 scripts/verification/cli.py --check policy-sync --check deployment-selection --check rust-fmt --check rust-check
+          elif [ "$PROFILE" = "security" ]; then
+            ./scripts/verify.sh security
+          elif [ "$PROFILE" = "migration" ]; then
+            ./scripts/verify.sh migration
+          elif [ "$PROFILE" = "email" ]; then
+            ./scripts/verify.sh email
+          elif [ "$PROFILE" = "backend" ] || [ "$PROFILE" = "full" ]; then
+            ./scripts/verify.sh backend
+          fi
 
-      - name: Run cargo test
-        working-directory: rust_api
-        env:
-          CARGO_PROFILE_TEST_DEBUG: "0"
-        run: cargo test --all-targets
+      - name: Publish backend verification summary
+        if: always()
+        run: |
+          if [ -f .verification/latest/summary.md ]; then
+            cat .verification/latest/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload sanitized backend verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-report-backend-${{ github.sha }}
+          path: .verification/
+          retention-days: 7
 
   # Advisory for now: the existing code has not been run through fmt/clippy in CI.
   # Make required once green (drop continue-on-error).
   rust-lint:
     name: Rust fmt & clippy (advisory)
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'full' || inputs.profile == 'quick'
     runs-on: ubuntu-latest
     continue-on-error: true # make required once green
     steps:
@@ -74,20 +119,23 @@ jobs:
         with:
           workspaces: rust_api
 
-      - name: Run cargo fmt
-        working-directory: rust_api
-        run: cargo fmt --all -- --check
+      - name: Run Rust fmt and clippy via shared engine
+        run: python3 scripts/verification/cli.py --check rust-fmt --check rust-lint
 
-      - name: Run cargo clippy
-        working-directory: rust_api
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Publish lint verification summary
+        if: always()
+        run: |
+          if [ -f .verification/latest/summary.md ]; then
+            cat .verification/latest/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   frontend-tests:
     name: React build, lint and unit tests
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'full' || inputs.profile == 'quick' || inputs.profile == 'frontend'
     runs-on: ubuntu-24.04
     defaults:
       run:
-        working-directory: frontend
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
       - name: Install system dependencies (pdftotext for PDF engine tests)
@@ -100,7 +148,9 @@ jobs:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
       - name: Cache TypeScript incremental build info
         uses: actions/cache@v4
         with:
@@ -109,22 +159,42 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-
             ${{ runner.os }}-tsbuildinfo-
-      - run: pnpm lint
-      - run: node --test scripts/benchmark-inputs.test.mjs
-      - run: node scripts/check-fixture-cors.mjs
-      - run: pnpm test
-      - name: Verify build
-        run: pnpm build
-      - name: Verify Storybook builds
-        run: pnpm exec storybook build --output-dir "$RUNNER_TEMP/storybook-check" --quiet
+
+      - name: Run frontend verification via shared engine
+        env:
+          PROFILE: ${{ inputs.profile || 'frontend' }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "push" ]; then
+            ./scripts/verify.sh frontend
+          elif [ "$PROFILE" = "quick" ]; then
+            python3 scripts/verification/cli.py --check frontend-lint --check frontend-typecheck --check frontend-benchmarks --check frontend-cors
+          elif [ "$PROFILE" = "frontend" ] || [ "$PROFILE" = "full" ]; then
+            ./scripts/verify.sh frontend
+          fi
+
+      - name: Publish frontend verification summary
+        if: always()
+        run: |
+          if [ -f .verification/latest/summary.md ]; then
+            cat .verification/latest/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload sanitized frontend verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-report-frontend-${{ github.sha }}
+          path: .verification/
+          retention-days: 7
 
   frontend-e2e:
     name: Playwright E2E & Browser Gates
-    if: github.event_name == 'pull_request' || inputs.run_browser_e2e == true
+    if: github.event_name == 'pull_request' || inputs.run_browser_e2e == true || inputs.profile == 'browser' || inputs.profile == 'full'
     runs-on: ubuntu-24.04
     defaults:
       run:
-        working-directory: frontend
+        working-directory: .
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -135,7 +205,9 @@ jobs:
           node-version: 24.19.0
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
       - name: Cache TypeScript incremental build info
         uses: actions/cache@v4
         with:
@@ -144,20 +216,27 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-tsbuildinfo-${{ hashFiles('frontend/pnpm-lock.yaml', 'frontend/tsconfig.json') }}-
             ${{ runner.os }}-tsbuildinfo-
-      - run: pnpm build
-      - name: Build Storybook for browser checks
-        run: pnpm exec storybook build --output-dir storybook-static --quiet
-      - run: pnpm exec playwright install --with-deps chromium
-      - name: Existing shared foundation browser checks
-        run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e
-      - name: Retail screens browser checks
-        run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e:retail
-      - name: Template editor browser checks
-        run: env -u NO_COLOR -u FORCE_COLOR pnpm test:e2e:templates
+
+      - name: Install Playwright browsers
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run browser acceptance via shared engine
+        run: ./scripts/verify.sh browser
+
+      - name: Publish browser verification summary
+        if: always()
+        run: |
+          if [ -f .verification/latest/summary.md ]; then
+            cat .verification/latest/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: react-browser-evidence
+          retention-days: 7
           path: |
             frontend/playwright-report
             frontend/test-results
+            .verification/

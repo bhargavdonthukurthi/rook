@@ -64,6 +64,7 @@ coverage/
 
 # Agent session artifacts
 .superpowers/
+.verification/
 
 rust_api/target/
 rust_api/.env
