@@ -25,6 +25,7 @@ export type RequestOptions<T> = {
   refresh?: boolean;
   /** Existing org-scoped POST replay contract; callers own one opaque key per command. */
   idempotencyKey?: string;
+  headers?: Readonly<Record<string, string>>;
 };
 export type SseFrame = {
   event: string;
@@ -299,6 +300,11 @@ export class ApiClient {
       if (token) headers.set("Authorization", `Bearer ${token}`);
       if (options.idempotencyKey)
         headers.set("Idempotency-Key", options.idempotencyKey);
+      if (options.headers) {
+        for (const [k, v] of Object.entries(options.headers)) {
+          headers.set(k, v);
+        }
+      }
       if (isCredentialedAuth) headers.set("X-Requested-With", "solohq");
       if (options.body !== undefined && !multipart)
         headers.set("Content-Type", "application/json");

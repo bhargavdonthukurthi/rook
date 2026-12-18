@@ -102,16 +102,22 @@ export type SessionOptions = {
   channel?: AuthChannel;
 };
 
+export function queryScopeKey(context: RequestContext): readonly unknown[] {
+  return [
+    context.sessionKey,
+    context.userId,
+    context.generation,
+    context.orgId,
+  ];
+}
+
 export function queryKey(
   context: RequestContext,
   resource: string,
   ...parts: unknown[]
 ): readonly unknown[] {
   return [
-    context.sessionKey,
-    context.userId,
-    context.generation,
-    context.orgId,
+    ...queryScopeKey(context),
     resource,
     ...parts,
   ];

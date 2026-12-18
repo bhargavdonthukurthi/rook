@@ -1,5 +1,5 @@
 import { beforeAll, afterAll, afterEach, test, expect } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup } from "../../test/core-fixtures";
@@ -227,7 +227,7 @@ test("quotes use the quote status groups with a New quote action", async () => {
   // The quote "Pending" group keeps its existing meaning: open plus pending approval.
   expect(tab(/^Pending/)).toHaveAccessibleName("Pending 2");
   expect(tab(/^Approved/)).toHaveAccessibleName("Approved 1");
-  expect(tab(/^Rejected/)).toHaveAccessibleName("Rejected 0");
+  expect(tab(/^Declined/)).toHaveAccessibleName("Declined 0");
   expect(screen.queryByRole("tab", { name: /^Unpaid/ })).toBeNull();
   expect(screen.getByRole("link", { name: "New quote" })).toHaveAttribute(
     "href",
@@ -239,4 +239,26 @@ test("quotes use the quote status groups with a New quote action", async () => {
   expect(within(table).getByText("Q-2")).toBeVisible();
   expect(within(table).getByText("Q-3")).toBeVisible();
   expect(within(table).queryByText("Q-1")).toBeNull();
+});
+
+test("quotes Kanban pipeline renders columns and invokes backend issue command", async () => {
+  let issuedId: number | null = null;
+  server.use(
+    http.post(`${base}/organizations/21/quotes/:id/issue`, ({ params }) => {
+      issuedId = Number(params.id);
+      return HttpResponse.json(row(issuedId, { kind: "quote", reference: "Q-1", status: "open" }));
+    }),
+  );
+  const { user } = await open("/org/21/quotes", "owner", [
+    row(1, { kind: "quote", reference: "Q-1", status: "draft" }),
+    row(2, { kind: "quote", reference: "Q-2", status: "open", commercial_stage: "under_negotiation" }),
+  ]);
+
+  await user.click(await screen.findByRole("button", { name: "Kanban pipeline" }));
+  const board = await screen.findByTestId("quote-kanban-board");
+  expect(within(board).getByText("Q-1")).toBeVisible();
+  expect(within(board).getByText("Q-2")).toBeVisible();
+
+  await user.click(within(board).getByRole("button", { name: "Issue" }));
+  await waitFor(() => expect(issuedId).toBe(1));
 });

@@ -104,8 +104,12 @@ export const statusRegistry: Readonly<
     pending_approval: status("Pending approval", "warning", Clock),
     draft: status("Draft", "neutral", Clock),
     open: status("Open", "info", Info),
+    changes_requested: status("Changes requested", "warning", Clock),
     approved: status("Approved", "success", CircleCheck),
-    rejected: status("Rejected", "danger", TriangleAlert),
+    rejected: status("Declined", "danger", TriangleAlert),
+    expired: status("Expired", "danger", TriangleAlert),
+    superseded: status("Superseded", "neutral", Minus),
+    withdrawn: status("Withdrawn", "neutral", Minus),
   },
   payment_application: {
     draft: status("Draft", "neutral", Clock),

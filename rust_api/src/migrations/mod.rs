@@ -4082,6 +4082,270 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 86: Quotation Lifecycle, Revision Engine, Persistent Portal Links,
+    // Approval Rounds & Portal Email OTP Verification.
+    if !versions.contains(&86) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        if table_exists(&tx, "documents").await? {
+            for stmt in [
+                "ALTER TABLE documents ADD COLUMN quote_family_id INTEGER",
+                "ALTER TABLE documents ADD COLUMN revision_number INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE documents ADD COLUMN supersedes_document_id INTEGER",
+                "ALTER TABLE documents ADD COLUMN is_latest_revision INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE documents ADD COLUMN quote_expires_at TEXT",
+                "ALTER TABLE documents ADD COLUMN issued_at TEXT",
+                "ALTER TABLE documents ADD COLUMN issued_pdf_storage_key TEXT",
+                "ALTER TABLE documents ADD COLUMN source_quote_revision INTEGER",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            tx.execute(
+                "UPDATE documents SET quote_family_id = id \
+                 WHERE kind = 'quote' AND quote_family_id IS NULL",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_documents_quote_family \
+                 ON documents(org_id, quote_family_id, revision_number)",
+                (),
+            )
+            .await?;
+        }
+
+        if table_exists(&tx, "document_share_links").await? {
+            for stmt in [
+                "ALTER TABLE document_share_links ADD COLUMN quote_family_id INTEGER",
+                "ALTER TABLE document_share_links ADD COLUMN portal_permissions_json TEXT NOT NULL DEFAULT '{}'",
+                "ALTER TABLE document_share_links ADD COLUMN require_otp INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE document_share_links ADD COLUMN allowed_email TEXT",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+            tx.execute(
+                "UPDATE document_share_links \
+                 SET quote_family_id = ( \
+                     SELECT d.quote_family_id FROM documents d \
+                     WHERE d.org_id = document_share_links.org_id \
+                       AND d.id = document_share_links.entity_id \
+                       AND d.kind = 'quote' \
+                 ) \
+                 WHERE entity_type = 'document' AND quote_family_id IS NULL",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "UPDATE document_share_links SET revoked_at = datetime('now') \
+                 WHERE entity_type = 'document' AND revoked_at IS NULL \
+                   AND id NOT IN ( \
+                       SELECT MAX(id) FROM document_share_links \
+                       WHERE entity_type = 'document' AND revoked_at IS NULL \
+                       GROUP BY org_id, entity_type, entity_id \
+                   )",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "UPDATE document_share_links SET revoked_at = datetime('now') \
+                 WHERE quote_family_id IS NOT NULL AND revoked_at IS NULL \
+                   AND id NOT IN ( \
+                       SELECT MAX(id) FROM document_share_links \
+                       WHERE quote_family_id IS NOT NULL AND revoked_at IS NULL \
+                       GROUP BY org_id, quote_family_id \
+                   )",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_share_links_quote_family \
+                 ON document_share_links(org_id, quote_family_id)",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_active_doc_share_link \
+                 ON document_share_links(org_id, entity_type, entity_id) \
+                 WHERE revoked_at IS NULL AND entity_type = 'document'",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_active_quote_family_share_link \
+                 ON document_share_links(org_id, quote_family_id) \
+                 WHERE revoked_at IS NULL AND quote_family_id IS NOT NULL",
+                (),
+            )
+            .await?;
+        }
+
+        if table_exists(&tx, "quote_responses").await? {
+            tx.execute(
+                "CREATE TABLE IF NOT EXISTS quote_responses_v86 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    org_id INTEGER NOT NULL,
+                    document_id INTEGER NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('accepted','rejected','changes_requested')),
+                    responder_name TEXT NOT NULL DEFAULT '',
+                    responder_email TEXT NOT NULL DEFAULT '',
+                    reason TEXT NOT NULL DEFAULT '',
+                    responder_ip TEXT,
+                    responded_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    revision_number INTEGER NOT NULL DEFAULT 1,
+                    approval_round INTEGER NOT NULL DEFAULT 1,
+                    receipt_number TEXT,
+                    otp_verified INTEGER NOT NULL DEFAULT 0
+                )",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "INSERT INTO quote_responses_v86 \
+                 (id, org_id, document_id, decision, responder_name, responder_email, reason, responder_ip, responded_at) \
+                 SELECT id, org_id, document_id, decision, responder_name, responder_email, reason, responder_ip, responded_at \
+                 FROM quote_responses",
+                (),
+            )
+            .await?;
+            tx.execute("DROP TABLE quote_responses", ()).await?;
+            tx.execute(
+                "ALTER TABLE quote_responses_v86 RENAME TO quote_responses",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_quote_responses_doc \
+                 ON quote_responses(org_id, document_id, responded_at DESC)",
+                (),
+            )
+            .await?;
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_quote_responses_doc_rev \
+                 ON quote_responses(org_id, document_id, revision_number)",
+                (),
+            )
+            .await?;
+        }
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS portal_otp_challenges (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                share_link_id INTEGER NOT NULL,
+                email TEXT NOT NULL,
+                code_hash TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                verified_at TEXT,
+                session_token_hash TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_portal_otp_link \
+             ON portal_otp_challenges(share_link_id, email, created_at)",
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (86)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 87: Quotation commercial pipeline, manual decisions, internal approvals & transition history.
+    if !versions.contains(&87) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        if table_exists(&tx, "documents").await? {
+            for col_sql in [
+                "ALTER TABLE documents ADD COLUMN commercial_stage TEXT",
+                "ALTER TABLE documents ADD COLUMN assigned_user_id INTEGER",
+                "ALTER TABLE documents ADD COLUMN next_follow_up_at TEXT",
+                "ALTER TABLE documents ADD COLUMN internal_notes TEXT",
+                "ALTER TABLE documents ADD COLUMN withdrawn_at TEXT",
+                "ALTER TABLE documents ADD COLUMN withdrawn_reason TEXT",
+            ] {
+                execute_ignore_dup(&tx, col_sql).await?;
+            }
+            tx.execute(
+                "CREATE INDEX IF NOT EXISTS idx_documents_quote_followup \
+                 ON documents(org_id, kind, next_follow_up_at)",
+                (),
+            )
+            .await?;
+        }
+        if table_exists(&tx, "quote_responses").await? {
+            for col_sql in [
+                "ALTER TABLE quote_responses ADD COLUMN decision_source TEXT NOT NULL DEFAULT 'portal'",
+                "ALTER TABLE quote_responses ADD COLUMN recorded_by_user_id INTEGER",
+                "ALTER TABLE quote_responses ADD COLUMN evidence_attachment_id INTEGER",
+            ] {
+                execute_ignore_dup(&tx, col_sql).await?;
+            }
+        }
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS quote_status_transitions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                document_id INTEGER NOT NULL,
+                from_status TEXT NOT NULL,
+                to_status TEXT NOT NULL,
+                transition_kind TEXT NOT NULL DEFAULT 'lifecycle',
+                actor_user_id INTEGER,
+                actor_name TEXT NOT NULL DEFAULT '',
+                reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_transitions_doc \
+             ON quote_status_transitions(org_id, document_id, id DESC)",
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS quote_internal_approvals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                document_id INTEGER NOT NULL,
+                revision_number INTEGER NOT NULL DEFAULT 1,
+                decision TEXT NOT NULL CHECK(decision IN ('approved','rejected')),
+                approver_user_id INTEGER NOT NULL,
+                required_role TEXT NOT NULL DEFAULT 'admin',
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_internal_approvals_doc \
+             ON quote_internal_approvals(org_id, document_id, revision_number, id DESC)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (87)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

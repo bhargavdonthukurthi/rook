@@ -68,6 +68,7 @@ import {
 
 import { profileCountries } from "./profile-countries";
 import { EmailSettingsCard } from "./email-settings-card";
+import { QuoteApprovalPolicyCard } from "./quote-approval-policy-card";
 
 /* =========================================================================
    1. Profile Section
@@ -907,6 +908,7 @@ export function PreferencesSection() {
       </SettingsFormActions>
     </form>
     <EmailSettingsCard />
+    <QuoteApprovalPolicyCard />
     </div>
   );
 }

@@ -1,5 +1,7 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
+import { QuoteKanbanBoard } from "./quote-kanban-board";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChevronDown, Copy, FileText, Pencil, Plus, Receipt, Upload } from "lucide-react";
@@ -51,6 +53,7 @@ import {
 import { safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
 import { ExportButton } from "../exports/public";
@@ -68,7 +71,16 @@ const ALL = "all";
  * working); "unpaid" and the quote "pending" group are derived filters, the rest are server statuses.
  */
 const STATUS_TABS = {
-  quote: [ALL, "draft", "pending", "approved", "rejected"],
+  quote: [
+    ALL,
+    "draft",
+    "pending",
+    "changes_requested",
+    "approved",
+    "rejected",
+    "withdrawn",
+    "superseded",
+  ],
   invoice: [
     ALL,
     "unpaid",
@@ -139,6 +151,11 @@ export default function DocumentsPage() {
   const capabilities = useWorkspaceCapabilities();
   const [importOpen, setImportOpen] = useState(false);
   const query = useAnyDocuments(kind);
+  const analyticsQuery = useQuery({
+    queryKey: queryKey(context, "quote-analytics"),
+    queryFn: ({ signal }) => documentsApi.quoteAnalytics(store.api, context, signal),
+    enabled: kind === "quote" && context.orgId !== null,
+  });
   const [params, setParams] = useSearchParams();
   const filters: Filters = {
     status: params.get(STATUS_PARAM) ?? ALL,
@@ -179,7 +196,12 @@ export default function DocumentsPage() {
           accessorKey: "reference",
           header: "Reference",
           cell: ({ row }) => (
-            <Link to={`${path}/${row.original.id}`}>{row.original.reference || "Draft"}</Link>
+            <Link to={`${path}/${row.original.id}`}>
+              {row.original.reference || "Draft"}
+              {kind === "quote" && row.original.revision_number > 1
+                ? ` (Rev ${row.original.revision_number})`
+                : ""}
+            </Link>
           ),
         },
         "reference",
@@ -642,6 +664,40 @@ export default function DocumentsPage() {
                   )}
                 </section>
               ))}
+              {kind === "quote" && analyticsQuery.data && (
+                <section aria-label="Quotation negotiation analytics" className="metric-grid">
+                  <StatCard
+                    label="Win rate"
+                    scope="Approved vs declined"
+                    value={`${analyticsQuery.data.win_rate_percent}%`}
+                  />
+                  <StatCard
+                    label="Converted to invoice"
+                    scope="Approved quotes"
+                    value={String(analyticsQuery.data.converted_count)}
+                  />
+                  <StatCard
+                    label="Avg revisions"
+                    scope="Per quotation"
+                    value={String(analyticsQuery.data.avg_revisions)}
+                  />
+                  <StatCard
+                    label="Avg approval rounds"
+                    scope="Customer decisions"
+                    value={String(analyticsQuery.data.avg_approval_rounds)}
+                  />
+                  <StatCard
+                    label="Under negotiation"
+                    scope="Active pipeline"
+                    value={String(analyticsQuery.data.under_negotiation_count)}
+                  />
+                  <StatCard
+                    label="Overdue follow-ups"
+                    scope="Action needed"
+                    value={String(analyticsQuery.data.overdue_follow_ups_count)}
+                  />
+                </section>
+              )}
             </>
           )
         }
@@ -652,6 +708,40 @@ export default function DocumentsPage() {
             currency; no conversion has been made.
           </InlineAlert>
         )}
+        {kind === "quote" && (
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              size="sm"
+              variant={!params.get("view") || params.get("view") === "list" ? "secondary" : "ghost"}
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.set("view", "list");
+                setParams(next, { replace: true });
+              }}
+            >
+              List view
+            </Button>
+            <Button
+              size="sm"
+              variant={params.get("view") === "kanban" ? "secondary" : "ghost"}
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                next.set("view", "kanban");
+                setParams(next, { replace: true });
+              }}
+            >
+              Kanban pipeline
+            </Button>
+          </div>
+        )}
+        {kind === "quote" && params.get("view") === "kanban" && context.orgId !== null ? (
+          <QuoteKanbanBoard
+            rows={rows}
+            orgId={context.orgId}
+            canManage={canManage(role)}
+            canEdit={canEdit}
+          />
+        ) : (
         <TabsContent value={status}>
           <DataTable
             label={kind === "quote" ? "Quotes" : "Invoices"}
@@ -721,6 +811,7 @@ export default function DocumentsPage() {
             onRetry={() => void query.refetch()}
           />
         </TabsContent>
+        )}
       </ListPage>
       {importOpen && kind !== "credit_note" && (
         <DraftImportDialog

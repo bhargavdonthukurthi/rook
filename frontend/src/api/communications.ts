@@ -52,12 +52,28 @@ export const followUpSchema = z.object({
 });
 export type DocumentFollowUp = z.infer<typeof followUpSchema>;
 
+export const portalPermissionsSchema = z.object({
+  can_accept: z.boolean().default(true),
+  can_decline: z.boolean().default(true),
+  can_request_changes: z.boolean().default(true),
+  can_download_pdf: z.boolean().default(true),
+});
+export type PortalPermissions = z.infer<typeof portalPermissionsSchema>;
+
 export const quoteResponseSchema = z.object({
   id: z.number().int().optional(),
+  document_id: z.number().int().optional(),
   decision: z.string(),
   responder_name: z.string(),
   responder_email: z.string().default(""),
   reason: z.string().default(""),
+  revision_number: z.number().int().default(1),
+  approval_round: z.number().int().default(1),
+  receipt_number: z.string().nullish(),
+  otp_verified: z
+    .union([z.boolean(), z.number()])
+    .optional()
+    .transform((v) => v === true || v === 1),
   responded_at: z.string(),
 });
 export type QuoteResponseRow = z.infer<typeof quoteResponseSchema>;
@@ -77,6 +93,13 @@ export const shareLinkSchema = z.object({
   allow_payment: z
     .union([z.boolean(), z.number()])
     .transform((v) => v === true || v === 1),
+  quote_family_id: z.number().int().nullish(),
+  portal_permissions_json: z.string().nullish(),
+  require_otp: z
+    .union([z.boolean(), z.number()])
+    .optional()
+    .transform((v) => v === true || v === 1),
+  allowed_email: z.string().nullish(),
   expires_at: z.string().nullish(),
   last_viewed_at: z.string().nullish(),
   revoked_at: z.string().nullish(),
@@ -121,6 +144,15 @@ export type PortalCurrencyTotal = z.infer<typeof portalCurrencyTotalSchema>;
 
 export const publicPortalSchema = z.object({
   entity_type: z.string(),
+  otp_required: z.boolean().default(false),
+  otp_verified: z.boolean().default(true),
+  allowed_email_hint: z.string().nullish(),
+  portal_permissions: portalPermissionsSchema.default({
+    can_accept: true,
+    can_decline: true,
+    can_request_changes: true,
+    can_download_pdf: true,
+  }),
   allow_payment: z.boolean().default(false),
   expires_at: z.string().nullish(),
   stripe_enabled: z.boolean().default(false),
@@ -257,6 +289,9 @@ export const communicationsApi = {
       entity_id: number;
       allow_payment?: boolean;
       expires_in_days?: number;
+      permissions?: PortalPermissions;
+      require_otp?: boolean;
+      allowed_email?: string;
     },
   ) =>
     api.request(`${orgPath(context)}/share-links`, {
@@ -264,6 +299,25 @@ export const communicationsApi = {
       method: "POST",
       body,
       schema: createdShareLinkSchema,
+    }),
+
+  updateShareLink: (
+    api: ApiClient,
+    context: RequestContext,
+    linkId: number,
+    body: {
+      allow_payment?: boolean;
+      expires_in_days?: number;
+      permissions?: PortalPermissions;
+      require_otp?: boolean;
+      allowed_email?: string;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/share-links/${linkId}`, {
+      context,
+      method: "PATCH",
+      body,
+      schema: shareLinkSchema,
     }),
 
   revokeShareLink: (
@@ -277,11 +331,62 @@ export const communicationsApi = {
       response: "void",
     }),
 
-  getPublicPortal: (api: ApiClient, token: string, signal?: AbortSignal) =>
+  getPublicPortal: (
+    api: ApiClient,
+    token: string,
+    signal?: AbortSignal,
+    otpSessionToken?: string | null,
+  ) =>
     api.request(`/public/portal/${encodeURIComponent(token)}`, {
       signal,
       refresh: false,
+      headers: otpSessionToken ? { "X-Portal-Otp-Session": otpSessionToken } : undefined,
       schema: publicPortalSchema,
+    }),
+
+  requestPortalOtp: (api: ApiClient, token: string, email: string) =>
+    api.request(`/public/portal/${encodeURIComponent(token)}/otp/request`, {
+      method: "POST",
+      body: { email },
+      refresh: false,
+      schema: z.object({ ok: z.boolean(), expires_at: z.string() }),
+    }),
+
+  verifyPortalOtp: (api: ApiClient, token: string, email: string, code: string) =>
+    api.request(`/public/portal/${encodeURIComponent(token)}/otp/verify`, {
+      method: "POST",
+      body: { email, code },
+      refresh: false,
+      schema: z.object({
+        verified: z.boolean(),
+        otp_session_token: z.string(),
+        expires_at: z.string(),
+      }),
+    }),
+
+  getPublicPortalReceipt: (
+    api: ApiClient,
+    token: string,
+    otpSessionToken?: string | null,
+  ) =>
+    api.request(`/public/portal/${encodeURIComponent(token)}/receipt`, {
+      refresh: false,
+      headers: otpSessionToken ? { "X-Portal-Otp-Session": otpSessionToken } : undefined,
+      schema: z.record(z.string(), z.unknown()),
+    }),
+
+  publicPdfUrl: (api: ApiClient, token: string): string =>
+    `${api.baseUrl}/public/portal/${encodeURIComponent(token)}/pdf`,
+
+  downloadPublicPdf: (
+    api: ApiClient,
+    token: string,
+    otpSessionToken?: string | null,
+  ) =>
+    api.request(`/public/portal/${encodeURIComponent(token)}/pdf`, {
+      refresh: false,
+      headers: otpSessionToken ? { "X-Portal-Otp-Session": otpSessionToken } : undefined,
+      response: "blob",
     }),
 
   publicLogoUrl: (
@@ -303,16 +408,18 @@ export const communicationsApi = {
     api: ApiClient,
     token: string,
     body: {
-      decision: "accepted" | "rejected";
+      decision: "accepted" | "rejected" | "changes_requested";
       responder_name: string;
       responder_email?: string;
       reason?: string;
     },
+    otpSessionToken?: string | null,
   ) =>
     api.request(`/public/portal/${encodeURIComponent(token)}/respond`, {
       method: "POST",
       body,
       refresh: false,
+      headers: otpSessionToken ? { "X-Portal-Otp-Session": otpSessionToken } : undefined,
       schema: z.record(z.string(), z.unknown()),
     }),
 

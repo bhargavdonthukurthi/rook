@@ -171,11 +171,22 @@ impl Config {
     }
 
     pub fn public_app_url(&self) -> String {
-        env::var("PUBLIC_APP_URL")
+        if let Some(explicit) = env::var("PUBLIC_APP_URL")
             .ok()
             .map(|v| v.trim().trim_end_matches('/').to_string())
             .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "http://localhost:3000".to_string())
+        {
+            return explicit;
+        }
+        if !self.is_dev_or_test_env()
+            && let Some(origin) = self
+                .cors_origins()
+                .into_iter()
+                .find(|o| o.starts_with("https://") && !o.contains("localhost"))
+        {
+            return origin.trim_end_matches('/').to_string();
+        }
+        "http://localhost:3000".to_string()
     }
 
     pub fn resend_api_key(&self) -> Option<String> {

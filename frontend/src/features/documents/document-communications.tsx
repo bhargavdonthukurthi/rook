@@ -240,6 +240,13 @@ export function SharePortalDialog({
   const manage = canManage(role);
 
   const [allowPayment, setAllowPayment] = useState(allowPaymentOption);
+  const [canAccept, setCanAccept] = useState(true);
+  const [canDecline, setCanDecline] = useState(true);
+  const [canRequestChanges, setCanRequestChanges] = useState(true);
+  const [canDownloadPdf, setCanDownloadPdf] = useState(true);
+  const [requireOtp, setRequireOtp] = useState(false);
+  const [allowedEmail, setAllowedEmail] = useState("");
+  const [expiresInDays, setExpiresInDays] = useState("30");
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -261,7 +268,21 @@ export function SharePortalDialog({
         entity_type: entityType,
         entity_id: entityId,
         allow_payment: allowPaymentOption ? allowPayment : false,
-        expires_in_days: 30,
+        expires_in_days: Number(expiresInDays) || 30,
+        ...(entityType === "document"
+          ? {
+              permissions: {
+                can_accept: canAccept,
+                can_decline: canDecline,
+                can_request_changes: canRequestChanges,
+                can_download_pdf: canDownloadPdf,
+              },
+              require_otp: requireOtp,
+              ...(requireOtp && allowedEmail.trim()
+                ? { allowed_email: allowedEmail.trim() }
+                : {}),
+            }
+          : {}),
       });
       const localUrl = `${window.location.origin}${created.portal_path}`;
       setCreatedUrl(localUrl);
@@ -332,9 +353,72 @@ export function SharePortalDialog({
             disabled={busy}
           />
         )}
-        <div className="flex justify-between items-center">
-          <span className="text-sm text-muted-foreground">
-            Links expire automatically after 30 days.
+        {entityType === "document" && (
+          <div className="space-y-3 border border-border p-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Portal Permissions &amp; Security
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Checkbox
+                checked={canAccept}
+                onCheckedChange={(v) => setCanAccept(v === true)}
+                label="Allow customer approval"
+                disabled={busy}
+              />
+              <Checkbox
+                checked={canDecline}
+                onCheckedChange={(v) => setCanDecline(v === true)}
+                label="Allow customer decline"
+                disabled={busy}
+              />
+              <Checkbox
+                checked={canRequestChanges}
+                onCheckedChange={(v) => setCanRequestChanges(v === true)}
+                label="Allow change requests"
+                disabled={busy}
+              />
+              <Checkbox
+                checked={canDownloadPdf}
+                onCheckedChange={(v) => setCanDownloadPdf(v === true)}
+                label="Allow PDF download"
+                disabled={busy}
+              />
+            </div>
+            <Checkbox
+              checked={requireOtp}
+              onCheckedChange={(v) => setRequireOtp(v === true)}
+              label="Require email OTP verification before viewing"
+              disabled={busy}
+            />
+            {requireOtp && (
+              <FormField label="Restrict OTP to email (optional)">
+                <Input
+                  type="email"
+                  value={allowedEmail}
+                  onChange={(e) => setAllowedEmail(e.target.value)}
+                  placeholder="buyer@client.com"
+                  disabled={busy}
+                />
+              </FormField>
+            )}
+            <FormField label="Link expiry">
+              <Select
+                value={expiresInDays}
+                onChange={(e) => setExpiresInDays(e.target.value)}
+                disabled={busy}
+              >
+                <option value="7">7 days</option>
+                <option value="14">14 days</option>
+                <option value="30">30 days</option>
+                <option value="60">60 days</option>
+                <option value="90">90 days</option>
+              </Select>
+            </FormField>
+          </div>
+        )}
+        <div className="flex flex-wrap justify-between items-center gap-2">
+          <span className="text-xs text-muted-foreground">
+            Only 1 active portal link exists per document; generating a new link replaces any previous one.
           </span>
           <Button type="button" pending={busy} onClick={() => void createLink()}>
             <Link2 aria-hidden="true" />
@@ -358,6 +442,7 @@ export function SharePortalDialog({
                       {link.revoked_at ? "Revoked" : "Active"}
                     </Badge>
                     {link.allow_payment && <Badge tone="info">Pay enabled</Badge>}
+                    {link.require_otp && <Badge tone="warning">OTP required</Badge>}
                   </div>
                   <p className="text-muted-foreground">
                     Created <DateText value={link.created_at} />

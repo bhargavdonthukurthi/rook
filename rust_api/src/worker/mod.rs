@@ -96,6 +96,9 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "pos_shifts",
     "purchase_entries",
     "quote_responses",
+    "quote_status_transitions",
+    "quote_internal_approvals",
+    "portal_otp_challenges",
     "recurring_schedules",
     "suppliers",
 ];
@@ -1239,6 +1242,189 @@ pub async fn purge_expired_orgs(
 }
 
 // ---------------------------------------------------------------------- Runner
+pub async fn detect_quote_followups_and_expiry(
+    conn: &Connection,
+    now: DateTime<Utc>,
+) -> Result<(usize, usize, usize), AppError> {
+    let now_iso = now.to_rfc3339();
+    let soon_iso = (now + chrono::Duration::days(3)).to_rfc3339();
+
+    let mut expired_count = 0usize;
+    let mut exp_rows = conn
+        .query(
+            "SELECT id, org_id, status, reference, quote_expires_at \
+             FROM documents \
+             WHERE kind = 'quote' AND archived_at IS NULL \
+               AND status IN ('open', 'pending_approval', 'changes_requested') \
+               AND quote_expires_at IS NOT NULL AND quote_expires_at != '' \
+               AND quote_expires_at < ? \
+             LIMIT 100",
+            [LibsqlValue::Text(now_iso.clone())],
+        )
+        .await?;
+    while let Some(r) = exp_rows.next().await? {
+        let id = r.get::<i64>(0).unwrap_or(0);
+        let org_id = r.get::<i64>(1).unwrap_or(0);
+        let prev_status = r.get::<String>(2).unwrap_or_default();
+        let reference = r.get::<String>(3).unwrap_or_default();
+        let expires_at = r.get::<String>(4).unwrap_or_default();
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        let affected = tx
+            .execute(
+                "UPDATE documents SET status = 'expired', updated_at = datetime('now') \
+                 WHERE id = ? AND org_id = ? AND status IN ('open', 'pending_approval', 'changes_requested') \
+                   AND quote_expires_at IS NOT NULL AND quote_expires_at != '' \
+                   AND quote_expires_at < ?",
+                [
+                    LibsqlValue::Integer(id),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(now_iso.clone()),
+                ],
+            )
+            .await?;
+        if affected == 1 {
+            tx.execute(
+                "INSERT INTO quote_status_transitions \
+                 (org_id, document_id, from_status, to_status, transition_kind, actor_name, reason) \
+                 VALUES (?, ?, ?, 'expired', 'worker_expiry', 'system', ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(id),
+                    LibsqlValue::Text(prev_status),
+                    LibsqlValue::Text(expires_at.clone()),
+                ],
+            )
+            .await?;
+            crate::db::events::emit_event(
+                &tx,
+                org_id,
+                "quote.expired",
+                "documents",
+                id,
+                Some(&json!({ "reference": reference, "quote_expires_at": expires_at })),
+                None,
+            )
+            .await?;
+            tx.commit().await?;
+            expired_count += 1;
+        } else {
+            tx.rollback().await?;
+        }
+    }
+
+    let mut followup_count = 0usize;
+    let mut fu_rows = conn
+        .query(
+            "SELECT id, org_id, reference, next_follow_up_at \
+             FROM documents d \
+             WHERE d.kind = 'quote' AND d.archived_at IS NULL AND d.is_latest_revision = 1 \
+               AND d.status IN ('open', 'pending_approval', 'changes_requested') \
+               AND d.next_follow_up_at IS NOT NULL AND d.next_follow_up_at != '' \
+               AND d.next_follow_up_at <= ? \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM events e \
+                   WHERE e.org_id = d.org_id AND e.event_type = 'quote.follow_up_due' \
+                     AND e.entity_id = d.id AND e.payload_json LIKE '%' || d.next_follow_up_at || '%' \
+               ) \
+             LIMIT 100",
+            [LibsqlValue::Text(now_iso.clone())],
+        )
+        .await?;
+    while let Some(r) = fu_rows.next().await? {
+        let id = r.get::<i64>(0).unwrap_or(0);
+        let org_id = r.get::<i64>(1).unwrap_or(0);
+        let reference = r.get::<String>(2).unwrap_or_default();
+        let due_at = r.get::<String>(3).unwrap_or_default();
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        let mut seen = tx
+            .query(
+                "SELECT 1 FROM events WHERE org_id = ? AND event_type = 'quote.follow_up_due' AND entity_id = ? AND payload_json LIKE ? LIMIT 1",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(id),
+                    LibsqlValue::Text(format!("%{due_at}%")),
+                ],
+            )
+            .await?;
+        if seen.next().await?.is_none() {
+            crate::db::events::emit_event(
+                &tx,
+                org_id,
+                "quote.follow_up_due",
+                "documents",
+                id,
+                Some(&json!({ "reference": reference, "next_follow_up_at": due_at })),
+                None,
+            )
+            .await?;
+            tx.commit().await?;
+            followup_count += 1;
+        } else {
+            tx.rollback().await?;
+        }
+    }
+
+    let mut soon_count = 0usize;
+    let mut soon_rows = conn
+        .query(
+            "SELECT id, org_id, reference, quote_expires_at \
+             FROM documents d \
+             WHERE d.kind = 'quote' AND d.archived_at IS NULL AND d.is_latest_revision = 1 \
+               AND d.status IN ('open', 'pending_approval', 'changes_requested') \
+               AND d.quote_expires_at IS NOT NULL AND d.quote_expires_at != '' \
+               AND d.quote_expires_at BETWEEN ? AND ? \
+               AND NOT EXISTS ( \
+                   SELECT 1 FROM events e \
+                   WHERE e.org_id = d.org_id AND e.event_type = 'quote.expiring_soon' \
+                     AND e.entity_id = d.id AND e.payload_json LIKE '%' || d.quote_expires_at || '%' \
+               ) \
+             LIMIT 100",
+            [LibsqlValue::Text(now_iso), LibsqlValue::Text(soon_iso)],
+        )
+        .await?;
+    while let Some(r) = soon_rows.next().await? {
+        let id = r.get::<i64>(0).unwrap_or(0);
+        let org_id = r.get::<i64>(1).unwrap_or(0);
+        let reference = r.get::<String>(2).unwrap_or_default();
+        let exp_at = r.get::<String>(3).unwrap_or_default();
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        let mut seen = tx
+            .query(
+                "SELECT 1 FROM events WHERE org_id = ? AND event_type = 'quote.expiring_soon' AND entity_id = ? AND payload_json LIKE ? LIMIT 1",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(id),
+                    LibsqlValue::Text(format!("%{exp_at}%")),
+                ],
+            )
+            .await?;
+        if seen.next().await?.is_none() {
+            crate::db::events::emit_event(
+                &tx,
+                org_id,
+                "quote.expiring_soon",
+                "documents",
+                id,
+                Some(&json!({ "reference": reference, "quote_expires_at": exp_at })),
+                None,
+            )
+            .await?;
+            tx.commit().await?;
+            soon_count += 1;
+        } else {
+            tx.rollback().await?;
+        }
+    }
+
+    Ok((expired_count, followup_count, soon_count))
+}
+
 pub async fn run_once_with_storage(
     conn: &Connection,
     storage: Option<&crate::storage::ObjectStorage>,
@@ -1257,6 +1443,7 @@ pub async fn run_once_with_storage(
     let overdue_count = detect_overdue_invoices(conn, today, &DEFAULT_OVERDUE_THRESHOLDS).await?;
     let retention_count = detect_retention_due(conn, today).await?;
     let budget_count = detect_budget_thresholds(conn, &DEFAULT_BUDGET_THRESHOLDS).await?;
+    let _ = detect_quote_followups_and_expiry(conn, now).await;
     let drafts_created = run_consumer(conn, 200).await?;
     let drafts_expired = expire_stale_drafts(conn, now).await?;
     let today_str = today.format("%Y-%m-%d").to_string();

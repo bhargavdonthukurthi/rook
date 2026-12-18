@@ -93,6 +93,7 @@ jobs:
           ENVIRONMENT: ${{ secrets.ENVIRONMENT }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           CORS_ORIGINS: ${{ secrets.CORS_ORIGINS }}
+          PUBLIC_APP_URL: ${{ secrets.PUBLIC_APP_URL }}
           FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
           OCI_PAR_URL: ${{ secrets.OCI_PAR_URL }}
           AXIOM_TOKEN: ${{ secrets.AXIOM_TOKEN }}

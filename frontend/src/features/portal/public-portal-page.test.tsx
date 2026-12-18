@@ -364,3 +364,200 @@ test("renders Statement portal from backend documents + currency_totals with fil
   expect(within(ledger).getByText("INV-1001")).toBeVisible();
   expect(within(ledger).queryByText("INV-1002")).toBeNull();
 });
+
+test("public portal enforces OTP gate and unlocks document after verification", async () => {
+  let otpHeaderSeen = "";
+  server.use(
+    http.get(`${base}/public/portal/otp-token-1234567890`, ({ request }) => {
+      const otpHeader = request.headers.get("X-Portal-Otp-Session") ?? "";
+      otpHeaderSeen = otpHeader;
+      if (otpHeader !== "verified-otp-session-token") {
+        return HttpResponse.json({
+          entity_type: "document",
+          otp_required: true,
+          otp_verified: false,
+          allowed_email_hint: "t***@company.com",
+          organization: { name: "Acme UAE LLC", currency: "AED" },
+        });
+      }
+      return HttpResponse.json({
+        entity_type: "document",
+        otp_required: true,
+        otp_verified: true,
+        allow_payment: false,
+        stripe_enabled: false,
+        portal_permissions: {
+          can_accept: true,
+          can_decline: true,
+          can_request_changes: true,
+          can_download_pdf: true,
+        },
+        organization: { name: "Acme UAE LLC", currency: "AED" },
+        document: {
+          id: 14,
+          kind: "quote",
+          reference: "QUO-0014",
+          revision_number: 2,
+          recipient: "Emirates Build Co",
+          status: "open",
+          issue_date: "2026-12-01",
+          due_date: "2026-12-30",
+          currency: "AED",
+          subtotal_minor: 50_000,
+          tax_percent: 5,
+          tax_amount_minor: 2_500,
+          total_minor: 52_500,
+          balance_due_minor: 52_500,
+          items_json: "[]",
+        },
+        quote_responses: [],
+      });
+    }),
+    http.post(`${base}/public/portal/otp-token-1234567890/otp/request`, () =>
+      HttpResponse.json({ ok: true, expires_at: "2026-12-30T00:00:00Z" }),
+    ),
+    http.post(`${base}/public/portal/otp-token-1234567890/otp/verify`, () =>
+      HttpResponse.json({
+        verified: true,
+        otp_session_token: "verified-otp-session-token",
+        expires_at: "2026-12-30T00:00:00Z",
+      }),
+    ),
+  );
+
+  const user = userEvent.setup();
+  renderPortal("otp-token-1234567890");
+
+  expect(
+    await screen.findByText("Verify your email to view this document"),
+  ).toBeVisible();
+  expect(screen.getByText(/t\*\*\*@company\.com/)).toBeVisible();
+
+  await user.type(screen.getByPlaceholderText("buyer@company.com"), "tariq@company.com");
+  await user.click(screen.getByRole("button", { name: "Send verification code" }));
+
+  const codeInput = await screen.findByPlaceholderText("123456");
+  await user.type(codeInput, "654321");
+  await user.click(screen.getByRole("button", { name: /Verify/i }));
+
+  expect(await screen.findByRole("heading", { name: "QUO-0014" })).toBeVisible();
+  expect(otpHeaderSeen).toBe("verified-otp-session-token");
+});
+
+test("public portal respects permissions, supports Request changes, and renders approval receipt", async () => {
+  let decisionPayload: { decision?: string; reason?: string } = {};
+  server.use(
+    http.get(`${base}/public/portal/perm-token-1234567890`, () =>
+      HttpResponse.json({
+        entity_type: "document",
+        allow_payment: false,
+        stripe_enabled: false,
+        portal_permissions: {
+          can_accept: true,
+          can_decline: false,
+          can_request_changes: true,
+          can_download_pdf: false,
+        },
+        organization: { name: "Acme UAE LLC", currency: "AED" },
+        document: {
+          id: 15,
+          kind: "quote",
+          reference: "QUO-0015",
+          revision_number: 2,
+          recipient: "Emirates Build Co",
+          status: "open",
+          issue_date: "2026-12-01",
+          due_date: "2026-12-30",
+          currency: "AED",
+          subtotal_minor: 100_000,
+          tax_percent: 5,
+          tax_amount_minor: 5_000,
+          total_minor: 105_000,
+          balance_due_minor: 105_000,
+          items_json: "[]",
+        },
+        quote_responses: [],
+      }),
+    ),
+    http.post(`${base}/public/portal/perm-token-1234567890/respond`, async ({ request }) => {
+      decisionPayload = (await request.json()) as { decision?: string; reason?: string };
+      return HttpResponse.json({
+        decision: decisionPayload.decision,
+        status: "changes_requested",
+        receipt_number: "ACK-2026-0001",
+      });
+    }),
+  );
+
+  const user = userEvent.setup();
+  renderPortal("perm-token-1234567890");
+
+  expect(await screen.findByRole("heading", { name: "QUO-0015" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Accept quote" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Request changes" })).toBeVisible();
+
+  await user.type(screen.getByPlaceholderText("Full name"), "Tariq");
+  await user.type(
+    screen.getByPlaceholderText("PO number, requested revisions, or feedback..."),
+    "Please split phase 2",
+  );
+  await user.click(screen.getByRole("button", { name: "Request changes" }));
+
+  expect(await screen.findByText(/ACK-2026-0001/)).toBeVisible();
+  expect(decisionPayload).toMatchObject({
+    decision: "changes_requested",
+    reason: "Please split phase 2",
+  });
+});
+
+test("public portal renders approval confirmation receipt on approved quote", async () => {
+  server.use(
+    http.get(`${base}/public/portal/approved-token-123456`, () =>
+      HttpResponse.json({
+        entity_type: "document",
+        allow_payment: false,
+        stripe_enabled: false,
+        organization: { name: "Acme UAE LLC", currency: "AED" },
+        document: {
+          id: 16,
+          kind: "quote",
+          reference: "QUO-0016",
+          revision_number: 2,
+          recipient: "Emirates Build Co",
+          status: "approved",
+          issue_date: "2026-12-01",
+          due_date: "2026-12-30",
+          currency: "AED",
+          subtotal_minor: 100_000,
+          tax_percent: 5,
+          tax_amount_minor: 5_000,
+          total_minor: 105_000,
+          balance_due_minor: 105_000,
+          items_json: "[]",
+        },
+        quote_responses: [
+          {
+            id: 91,
+            document_id: 16,
+            decision: "accepted",
+            responder_name: "Tariq Al Mansoor",
+            responder_email: "",
+            reason: "",
+            revision_number: 2,
+            approval_round: 1,
+            receipt_number: "ACK-2026-0099",
+            otp_verified: false,
+            responded_at: "2026-12-02T10:00:00Z",
+          },
+        ],
+      }),
+    ),
+  );
+
+  renderPortal("approved-token-123456");
+
+  expect(await screen.findByText("Approval Confirmation")).toBeVisible();
+  expect(screen.getAllByText(/ACK-2026-0099/)[0]).toBeVisible();
+  expect(screen.getAllByText(/Tariq Al Mansoor/)[0]).toBeVisible();
+});

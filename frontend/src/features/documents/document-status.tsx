@@ -26,7 +26,7 @@ const PATH_STEPS: Record<Kind, readonly string[]> = {
 /** Statuses that sit between two path steps; shown as an extra step only while the document is in them. */
 const PATH_INSERT_AFTER: Record<Kind, Readonly<Record<string, string>>> = {
   invoice: { open: "draft", overdue: "approved", paid_retention: "partially_paid" },
-  quote: { open: "draft" },
+  quote: { open: "draft", changes_requested: "pending_approval" },
   credit_note: { open: "draft" },
 };
 /** Reached only through recorded payments (backend rule), never by a manual transition. */
@@ -81,9 +81,11 @@ const ACTION_LABELS: Record<Kind, Readonly<Record<string, string>>> = {
   },
   quote: {
     approved: "Approve quote",
-    rejected: "Reject quote",
+    rejected: "Decline quote",
+    changes_requested: "Mark changes requested",
+    expired: "Mark expired",
     pending_approval: "Submit for approval",
-    open: "Mark open",
+    open: "Issue quote",
     draft: "Return to draft",
   },
   credit_note: {

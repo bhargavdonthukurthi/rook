@@ -126,6 +126,22 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/public/portal/{token}/pay",
             post(portal::pay_public_invoice),
         )
+        .route(
+            "/api/v1/public/portal/{token}/otp/request",
+            post(portal::request_public_portal_otp),
+        )
+        .route(
+            "/api/v1/public/portal/{token}/otp/verify",
+            post(portal::verify_public_portal_otp),
+        )
+        .route(
+            "/api/v1/public/portal/{token}/receipt",
+            get(portal::get_public_portal_receipt_handler),
+        )
+        .route(
+            "/api/v1/public/portal/{token}/pdf",
+            get(portal::get_public_portal_pdf_handler),
+        )
         .layer(from_fn_with_state(public_limiter, rate_limit_middleware));
 
     Router::new()
@@ -432,6 +448,51 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/api/v1/organizations/{org_id}/letters/{letter_id}/archive", post(letters::archive_letter))
         .route("/api/v1/organizations/{org_id}/letters/{letter_id}/restore", post(letters::restore_letter))
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/analytics",
+            get(documents::get_quote_analytics),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/approval-policy",
+            get(documents::get_quote_approval_policy)
+                .put(documents::update_quote_approval_policy),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/revisions",
+            get(documents::list_quote_revisions).post(documents::create_quote_revision),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/revisions/compare",
+            get(documents::compare_quote_revisions),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/issue",
+            post(documents::issue_quote_revision),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/reopen",
+            post(documents::reopen_quote),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/internal-approve",
+            post(documents::internal_approve_quote),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/internal-reject",
+            post(documents::internal_reject_quote),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/withdraw",
+            post(documents::withdraw_quote),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/manual-decision",
+            post(documents::record_manual_quote_decision),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/quotes/{quote_id}/commercial",
+            patch(documents::update_quote_commercial),
+        )
         .route(
             "/api/v1/organizations/{org_id}/quotes/{quote_id}/convert-to-invoice",
             post(documents::convert_quote_to_invoice),
@@ -1394,7 +1455,7 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/share-links/{link_id}",
-            delete(portal::revoke_org_share_link),
+            patch(portal::update_org_share_link).delete(portal::revoke_org_share_link),
         )
         .route(
             "/api/v1/webhooks/email/{provider}",

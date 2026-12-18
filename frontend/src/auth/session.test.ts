@@ -7,6 +7,8 @@ import { z } from "zod";
 import {
   LOGOUT_PENDING_STORAGE_KEY,
   SessionStore,
+  queryKey,
+  queryScopeKey,
   type AuthBroadcastMessage,
   type AuthChannel,
 } from "./session";
@@ -27,6 +29,31 @@ afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
 const schema = z.object({ value: z.string() });
+
+test("query scope key matches the shared session, user, generation, and org prefix", async () => {
+  const queryClient = new QueryClient();
+  const context = {
+    sessionKey: "session-a",
+    userId: 7,
+    generation: 3,
+    orgId: 21,
+  };
+  const key = queryKey(context, "documents", "quote");
+  queryClient.setQueryData(key, ["quote"]);
+  queryClient.setQueryData(
+    queryKey({ ...context, orgId: 22 }, "documents", "quote"),
+    ["other org quote"],
+  );
+
+  await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
+
+  expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+  expect(
+    queryClient.getQueryState(
+      queryKey({ ...context, orgId: 22 }, "documents", "quote"),
+    )?.isInvalidated,
+  ).toBe(false);
+});
 
 function createTestBus() {
   const listeners = new Set<(msg: AuthBroadcastMessage) => void>();
