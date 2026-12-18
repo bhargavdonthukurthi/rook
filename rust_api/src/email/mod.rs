@@ -119,6 +119,11 @@ pub struct SendEmailInput {
     pub attachment_filename: Option<String>,
     pub idempotency_key: Option<String>,
     pub sender_purpose: Option<renderer::EmailPurpose>,
+    pub template_id: Option<i64>,
+    pub template_version: Option<i64>,
+    pub template_key: Option<String>,
+    pub rendered_snapshot: Option<(String, String, String)>,
+    pub attachment_refs_json: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -138,6 +143,47 @@ pub struct EmailTemplatePreviewPayload {
     pub preheader_template: Option<String>,
     #[serde(default)]
     pub message_template: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateEmailTemplatePayload {
+    pub name: String,
+    pub description: Option<String>,
+    pub purpose: String,
+    #[serde(default)]
+    pub compatible_document_types: Vec<String>,
+    pub subject: String,
+    pub preheader: String,
+    pub message: String,
+    #[serde(default)]
+    pub cta_label: String,
+    #[serde(default)]
+    pub closing_content: String,
+    #[serde(default)]
+    pub variable_refs: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateEmailTemplatePayload {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub subject: Option<String>,
+    pub preheader: Option<String>,
+    pub message: Option<String>,
+    pub cta_label: Option<String>,
+    pub closing_content: Option<String>,
+    pub variable_refs: Option<Vec<String>>,
+    pub expected_version: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DuplicateEmailTemplatePayload {
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SetEmailTemplateDefaultPayload {
+    pub template_id: i64,
 }
 
 fn primary_credential_fernets(config: &Config) -> Result<Vec<Fernet>, AppError> {
@@ -209,6 +255,42 @@ fn open_secret(config: &Config, token: &str) -> Option<String> {
         return Some(text);
     }
     None
+}
+
+fn seal_snapshot(config: &Config, snapshot: &str) -> Option<String> {
+    primary_credential_fernets(config).ok().and_then(|fernets| {
+        fernets
+            .first()
+            .map(|fernet| fernet.encrypt(snapshot.as_bytes()))
+    })
+}
+
+fn redact_snapshot(snapshot: &str) -> String {
+    let mut cleaned = snapshot.to_string();
+    for key in [
+        "token",
+        "code",
+        "otp",
+        "password_reset",
+        "payment_token",
+        "session",
+    ] {
+        let patterns = [format!("?{key}="), format!("&{key}="), format!("{key}=")];
+        for pattern in patterns {
+            const REDACTED: &str = "[REDACTED]";
+            let mut search_from = 0;
+            while let Some(offset) = cleaned[search_from..].find(&pattern) {
+                let value_start = search_from + offset + pattern.len();
+                let value_end = cleaned[value_start..]
+                    .find(|ch: char| ch.is_whitespace() || ch == '&' || ch == '"' || ch == '<')
+                    .map(|offset| value_start + offset)
+                    .unwrap_or(cleaned.len());
+                cleaned.replace_range(value_start..value_end, REDACTED);
+                search_from = value_start + REDACTED.len();
+            }
+        }
+    }
+    cleaned
 }
 
 fn sanitize_provider_error(raw: &str) -> String {
@@ -1048,6 +1130,7 @@ pub async fn save_org_email_settings(
 
 async fn insert_delivery_row(
     conn: &Connection,
+    config: &Config,
     input: &SendEmailInput,
     provider: &str,
     provider_message_id: Option<&str>,
@@ -1063,8 +1146,10 @@ async fn insert_delivery_row(
     conn.execute(
         "INSERT INTO email_deliveries (
             org_id, entity_type, entity_id, draft_id, recipient_email, subject,
-            provider, provider_message_id, status, error_message, sent_at, created_by_user_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            provider, provider_message_id, status, error_message, sent_at, created_by_user_id,
+            template_id, template_version, rendered_subject, rendered_html_enc,
+            rendered_text_enc, sender_identity, attachment_refs_json, snapshot_redaction_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             LibsqlValue::Integer(input.org_id),
             LibsqlValue::Text(input.entity_type.clone()),
@@ -1088,6 +1173,52 @@ async fn insert_delivery_row(
                 .user_id
                 .map(LibsqlValue::Integer)
                 .unwrap_or(LibsqlValue::Null),
+            input
+                .template_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            input
+                .template_version
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            input
+                .rendered_snapshot
+                .as_ref()
+                .map(|(subject, _, _)| LibsqlValue::Text(subject.clone()))
+                .unwrap_or(LibsqlValue::Null),
+            input
+                .rendered_snapshot
+                .as_ref()
+                .and_then(|(_, html, _)| {
+                    seal_snapshot(config, &redact_snapshot(html)).map(LibsqlValue::Text)
+                })
+                .unwrap_or(LibsqlValue::Null),
+            input
+                .rendered_snapshot
+                .as_ref()
+                .and_then(|(_, _, text)| {
+                    seal_snapshot(config, &redact_snapshot(text)).map(LibsqlValue::Text)
+                })
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(
+                input
+                    .sender_purpose
+                    .map(|purpose| match purpose {
+                        renderer::EmailPurpose::Quotation => "quotation",
+                        renderer::EmailPurpose::Billing => "billing",
+                        renderer::EmailPurpose::AccountSecurity => "account_security",
+                        renderer::EmailPurpose::Payroll => "payroll",
+                        renderer::EmailPurpose::General => "general",
+                    })
+                    .unwrap_or("general")
+                    .to_string(),
+            ),
+            input
+                .attachment_refs_json
+                .as_ref()
+                .map(|json| LibsqlValue::Text(json.clone()))
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(json!({"secure_urls":"redacted","otp":"excluded"}).to_string()),
         ],
     )
     .await?;
@@ -1103,7 +1234,9 @@ async fn insert_delivery_row(
         .next()
         .await?
         .ok_or_else(|| AppError::Internal("Inserted delivery row missing".to_string()))?;
-    row_to_json(&row)
+    let delivery = row_to_json(&row)?;
+    while rows.next().await?.is_some() {}
+    Ok(delivery)
 }
 
 async fn send_via_smtp(
@@ -1817,6 +1950,736 @@ pub async fn update_email_template(
     }))
 }
 
+fn validate_template_purpose(purpose: &str) -> Result<&'static str, AppError> {
+    match purpose {
+        "quotation" => Ok("quotation"),
+        "billing" => Ok("billing"),
+        "account_security" => Ok("account_security"),
+        "payroll" => Ok("payroll"),
+        "general" => Ok("general"),
+        _ => Err(AppError::UnprocessableEntity(
+            "Unsupported email template purpose".to_string(),
+        )),
+    }
+}
+
+async fn get_template_instance(
+    conn: &Connection,
+    org_id: i64,
+    template_id: i64,
+) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT i.*, v.version_number, v.subject, v.preheader, v.message, v.cta_label, \
+                    v.closing_content, v.variable_refs_json, \
+                    CASE \
+                      WHEN i.org_id = 0 THEN \
+                        EXISTS (SELECT 1 FROM email_template_defaults od \
+                                WHERE od.org_id = ? AND od.purpose = i.purpose AND od.template_id = i.id) \
+                        OR (NOT EXISTS (SELECT 1 FROM email_template_defaults od \
+                                        WHERE od.org_id = ? AND od.purpose = i.purpose) \
+                            AND d.template_id IS NOT NULL) \
+                      ELSE d.template_id IS NOT NULL \
+                    END AS is_default \
+             FROM email_template_instances i \
+             LEFT JOIN email_template_versions v ON v.id = i.current_version_id \
+             LEFT JOIN email_template_defaults d ON d.org_id = i.org_id AND d.purpose = i.purpose AND d.template_id = i.id \
+             WHERE i.org_id = ? AND i.id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(template_id),
+            ],
+        )
+        .await?;
+    let Some(row) = rows.next().await? else {
+        return Err(AppError::ResourceNotFound);
+    };
+    let instance = row_to_json(&row)?;
+    while rows.next().await?.is_some() {}
+    Ok(instance)
+}
+
+pub async fn list_email_template_instances(
+    conn: &Connection,
+    org_id: i64,
+) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT i.*, v.version_number, v.subject, v.preheader, v.message, v.cta_label, \
+                    v.closing_content, v.variable_refs_json, \
+                    CASE \
+                      WHEN i.org_id = 0 THEN \
+                        EXISTS (SELECT 1 FROM email_template_defaults od \
+                                WHERE od.org_id = ? AND od.purpose = i.purpose AND od.template_id = i.id) \
+                        OR (NOT EXISTS (SELECT 1 FROM email_template_defaults od \
+                                        WHERE od.org_id = ? AND od.purpose = i.purpose) \
+                            AND d.template_id IS NOT NULL) \
+                      ELSE d.template_id IS NOT NULL \
+                    END AS is_default \
+             FROM email_template_instances i \
+             LEFT JOIN email_template_versions v ON v.id = i.current_version_id \
+             LEFT JOIN email_template_defaults d ON d.org_id = i.org_id AND d.purpose = i.purpose AND d.template_id = i.id \
+             WHERE i.org_id IN (?, 0) AND i.status != 'deleted' \
+             ORDER BY i.is_system DESC, i.purpose, i.name",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await? {
+        out.push(row_to_json(&row)?);
+    }
+    Ok(JsonValue::Array(out))
+}
+
+pub async fn create_email_template_instance(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payload: CreateEmailTemplatePayload,
+) -> Result<JsonValue, AppError> {
+    let purpose = validate_template_purpose(payload.purpose.trim())?.to_string();
+    let name = reject_header_injection(&payload.name, "Template name")?;
+    let description = reject_header_injection(
+        payload.description.as_deref().unwrap_or_default(),
+        "Template description",
+    )?;
+    if name.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Template name is required".to_string(),
+        ));
+    }
+    let subject = reject_header_injection(&payload.subject, "Email subject")?;
+    let preheader = reject_header_injection(&payload.preheader, "Email preheader")?;
+    let message = reject_header_injection(&payload.message, "Email message")?;
+    if subject.is_empty() || preheader.is_empty() || message.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Subject, preheader, and message are required".to_string(),
+        ));
+    }
+    if let Err(detail) =
+        renderer::validate_variable_refs_for_purpose(&payload.variable_refs, &purpose)
+    {
+        return Err(AppError::UnprocessableEntity(detail.to_string()));
+    }
+    let compatible = serde_json::to_string(&payload.compatible_document_types)
+        .unwrap_or_else(|_| "[]".to_string());
+    let variable_refs =
+        serde_json::to_string(&payload.variable_refs).unwrap_or_else(|_| "[]".to_string());
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    tx.execute(
+        "INSERT INTO email_template_instances \
+         (org_id,name,description,purpose,category,compatible_document_types_json,is_system,status,created_by_user_id,updated_by_user_id) \
+         VALUES (?, ?, ?, ?, 'customer', ?, 0, 'active', ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(name),
+            LibsqlValue::Text(description),
+            LibsqlValue::Text(purpose.clone()),
+            LibsqlValue::Text(compatible),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await
+    .map_err(|err| {
+        if err.to_string().to_lowercase().contains("unique") {
+            AppError::Conflict("A template with this name already exists".to_string())
+        } else {
+            AppError::Database(err)
+        }
+    })?;
+    let template_id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO email_template_versions \
+         (org_id,template_id,version_number,subject,preheader,message,cta_label,closing_content,variable_refs_json,created_by_user_id) \
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+            LibsqlValue::Text(subject),
+            LibsqlValue::Text(preheader),
+            LibsqlValue::Text(message),
+            LibsqlValue::Text(payload.cta_label),
+            LibsqlValue::Text(payload.closing_content),
+            LibsqlValue::Text(variable_refs),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await?;
+    let version_id = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE email_template_instances SET current_version_id = ? WHERE id = ? AND org_id = ?",
+        [
+            LibsqlValue::Integer(version_id),
+            LibsqlValue::Integer(template_id),
+            LibsqlValue::Integer(org_id),
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+    get_template_instance(conn, org_id, template_id).await
+}
+
+pub async fn update_email_template_instance(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    template_id: i64,
+    payload: UpdateEmailTemplatePayload,
+) -> Result<JsonValue, AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut rows = tx
+        .query(
+            "SELECT id, is_system, status, current_version_id, name, description, purpose \
+             FROM email_template_instances WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(template_id),
+            ],
+        )
+        .await?;
+    let Some(row) = rows.next().await? else {
+        return Err(AppError::ResourceNotFound);
+    };
+    let is_system = row.get::<i64>(1).unwrap_or(0) == 1;
+    let status = row.get::<String>(2).unwrap_or_default();
+    let current_version_id = row.get::<i64>(3).unwrap_or(0);
+    let existing_name = row.get::<String>(4).unwrap_or_default();
+    let existing_description = row.get::<String>(5).unwrap_or_default();
+    let purpose = row
+        .get::<String>(6)
+        .unwrap_or_else(|_| "general".to_string());
+    while rows.next().await?.is_some() {}
+    if is_system {
+        return Err(AppError::Forbidden);
+    }
+    if status == "deleted" {
+        return Err(AppError::Conflict(
+            "Deleted templates cannot be edited".to_string(),
+        ));
+    }
+    let mut version_rows = tx
+        .query(
+            "SELECT version_number, subject, preheader, message, cta_label, closing_content, variable_refs_json \
+             FROM email_template_versions WHERE id = ? AND org_id = ?",
+            [LibsqlValue::Integer(current_version_id), LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let Some(version_row) = version_rows.next().await? else {
+        return Err(AppError::Conflict(
+            "Template has no current version".to_string(),
+        ));
+    };
+    let current_version = version_row.get::<i64>(0).unwrap_or(1);
+    let existing_subject = version_row.get::<String>(1).unwrap_or_default();
+    let existing_preheader = version_row.get::<String>(2).unwrap_or_default();
+    let existing_message = version_row.get::<String>(3).unwrap_or_default();
+    let existing_cta = version_row.get::<String>(4).unwrap_or_default();
+    let existing_closing = version_row.get::<String>(5).unwrap_or_default();
+    let existing_variable_refs = version_row
+        .get::<String>(6)
+        .unwrap_or_else(|_| "[]".to_string());
+    while version_rows.next().await?.is_some() {}
+    if let Some(expected) = payload.expected_version
+        && expected != current_version
+    {
+        return Err(AppError::Conflict(
+            "Template changed concurrently; reload and retry".to_string(),
+        ));
+    }
+    let subject = payload
+        .subject
+        .map(|v| reject_header_injection(&v, "Email subject"))
+        .transpose()?
+        .unwrap_or(existing_subject);
+    let preheader = payload
+        .preheader
+        .map(|v| reject_header_injection(&v, "Email preheader"))
+        .transpose()?
+        .unwrap_or(existing_preheader);
+    let message = payload
+        .message
+        .map(|v| reject_header_injection(&v, "Email message"))
+        .transpose()?
+        .unwrap_or(existing_message);
+    let cta = payload.cta_label.unwrap_or(existing_cta);
+    let closing = payload.closing_content.unwrap_or(existing_closing);
+    if let Some(ref refs) = payload.variable_refs
+        && let Err(detail) = renderer::validate_variable_refs_for_purpose(refs, &purpose)
+    {
+        return Err(AppError::UnprocessableEntity(detail.to_string()));
+    }
+    let variable_refs = payload
+        .variable_refs
+        .map(|values| serde_json::to_string(&values).unwrap_or_else(|_| "[]".to_string()))
+        .unwrap_or(existing_variable_refs);
+    if subject.is_empty() || preheader.is_empty() || message.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Subject, preheader, and message are required".to_string(),
+        ));
+    }
+    let name = payload
+        .name
+        .map(|v| reject_header_injection(&v, "Template name"))
+        .transpose()?
+        .unwrap_or(existing_name);
+    let description = payload
+        .description
+        .map(|v| reject_header_injection(&v, "Template description"))
+        .transpose()?
+        .unwrap_or(existing_description);
+    let next_version = current_version.saturating_add(1);
+    tx.execute(
+        "UPDATE email_template_instances SET name = ?, description = ?, updated_by_user_id = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Text(name),
+            LibsqlValue::Text(description),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+        ],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO email_template_versions \
+         (org_id,template_id,version_number,subject,preheader,message,cta_label,closing_content,variable_refs_json,created_by_user_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+            LibsqlValue::Integer(next_version),
+            LibsqlValue::Text(subject),
+            LibsqlValue::Text(preheader),
+            LibsqlValue::Text(message),
+            LibsqlValue::Text(cta),
+            LibsqlValue::Text(closing),
+            LibsqlValue::Text(variable_refs),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await?;
+    let version_id = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE email_template_instances SET current_version_id = ? WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(version_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+    get_template_instance(conn, org_id, template_id).await
+}
+
+pub async fn duplicate_email_template_instance(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    template_id: i64,
+    payload: DuplicateEmailTemplatePayload,
+) -> Result<JsonValue, AppError> {
+    let source = get_template_instance(conn, org_id, template_id).await?;
+    if source["is_system"].as_i64() == Some(1) {
+        return Err(AppError::Forbidden);
+    }
+    let purpose = source["purpose"].as_str().unwrap_or("general").to_string();
+    let category = source["category"]
+        .as_str()
+        .unwrap_or("customer")
+        .to_string();
+    let compatible = source["compatible_document_types_json"]
+        .as_str()
+        .unwrap_or("[]");
+    let current_version_id = source["current_version_id"].as_i64().unwrap_or(0);
+    let mut rows = conn
+        .query(
+            "SELECT subject, preheader, message, cta_label, closing_content, variable_refs_json \
+             FROM email_template_versions WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(current_version_id),
+            ],
+        )
+        .await?;
+    let Some(row) = rows.next().await? else {
+        return Err(AppError::Conflict(
+            "Source template has no version".to_string(),
+        ));
+    };
+    let version = (
+        row.get::<String>(0).unwrap_or_default(),
+        row.get::<String>(1).unwrap_or_default(),
+        row.get::<String>(2).unwrap_or_default(),
+        row.get::<String>(3).unwrap_or_default(),
+        row.get::<String>(4).unwrap_or_default(),
+        row.get::<String>(5).unwrap_or_else(|_| "[]".to_string()),
+    );
+    while rows.next().await?.is_some() {}
+    let name = reject_header_injection(&payload.name, "Template name")?;
+    if name.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Template name is required".to_string(),
+        ));
+    }
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    tx.execute(
+        "INSERT INTO email_template_instances \
+         (org_id,name,description,purpose,category,compatible_document_types_json,is_system,status,created_by_user_id,updated_by_user_id) \
+         VALUES (?, ?, 'Duplicated template', ?, ?, ?, 0, 'active', ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(name),
+            LibsqlValue::Text(purpose),
+            LibsqlValue::Text(category),
+            LibsqlValue::Text(compatible.to_string()),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await
+    .map_err(|err| {
+        if err.to_string().to_lowercase().contains("unique") {
+            AppError::Conflict("A template with this name already exists".to_string())
+        } else {
+            AppError::Database(err)
+        }
+    })?;
+    let duplicate_id = tx.last_insert_rowid();
+    tx.execute(
+        "INSERT INTO email_template_versions \
+         (org_id,template_id,version_number,subject,preheader,message,cta_label,closing_content,variable_refs_json,created_by_user_id) \
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(duplicate_id),
+            LibsqlValue::Text(version.0),
+            LibsqlValue::Text(version.1),
+            LibsqlValue::Text(version.2),
+            LibsqlValue::Text(version.3),
+            LibsqlValue::Text(version.4),
+            LibsqlValue::Text(version.5),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await?;
+    let version_id = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE email_template_instances SET current_version_id = ? WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(version_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(duplicate_id),
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+    get_template_instance(conn, org_id, duplicate_id).await
+}
+
+async fn revert_template_default_to_system(
+    tx: &libsql::Transaction,
+    org_id: i64,
+    purpose: &str,
+) -> Result<(), AppError> {
+    tx.execute(
+        "DELETE FROM email_template_defaults WHERE org_id = ? AND purpose = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(purpose.to_string()),
+        ],
+    )
+    .await?;
+    tx.execute(
+        "INSERT OR IGNORE INTO email_template_defaults (org_id,purpose,template_id) \
+         SELECT ?, ?, id FROM email_template_instances \
+         WHERE org_id = 0 AND purpose = ? AND is_system = 1 AND status = 'active' ORDER BY id LIMIT 1",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(purpose.to_string()),
+            LibsqlValue::Text(purpose.to_string()),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+pub async fn archive_email_template_instance(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    template_id: i64,
+) -> Result<JsonValue, AppError> {
+    let instance = get_template_instance(conn, org_id, template_id).await?;
+    if instance["is_system"].as_i64() == Some(1) {
+        return Err(AppError::Forbidden);
+    }
+    let purpose = instance["purpose"]
+        .as_str()
+        .unwrap_or("general")
+        .to_string();
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    tx.execute(
+        "UPDATE email_template_instances SET status = 'archived', updated_by_user_id = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+        ],
+    )
+    .await?;
+    let mut default_rows = tx
+        .query(
+            "SELECT 1 FROM email_template_defaults WHERE org_id = ? AND purpose = ? AND template_id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(purpose.clone()),
+                LibsqlValue::Integer(template_id),
+            ],
+        )
+        .await?;
+    let was_default = default_rows.next().await?.is_some();
+    while default_rows.next().await?.is_some() {}
+    drop(default_rows);
+    if was_default {
+        revert_template_default_to_system(&tx, org_id, &purpose).await?;
+    }
+    tx.commit().await?;
+    get_template_instance(conn, org_id, template_id).await
+}
+
+pub async fn restore_archived_email_template_instance(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    template_id: i64,
+) -> Result<JsonValue, AppError> {
+    let instance = get_template_instance(conn, org_id, template_id).await?;
+    if instance["is_system"].as_i64() == Some(1) {
+        return Err(AppError::Forbidden);
+    }
+    conn.execute(
+        "UPDATE email_template_instances SET status = 'active', updated_by_user_id = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+        ],
+    )
+    .await?;
+    get_template_instance(conn, org_id, template_id).await
+}
+
+pub async fn delete_email_template_instance(
+    conn: &Connection,
+    org_id: i64,
+    template_id: i64,
+) -> Result<JsonValue, AppError> {
+    let instance = get_template_instance(conn, org_id, template_id).await?;
+    if instance["is_system"].as_i64() == Some(1) {
+        return Err(AppError::Forbidden);
+    }
+    if instance["status"].as_str() != Some("archived") {
+        return Err(AppError::Conflict(
+            "Only archived templates can be deleted".to_string(),
+        ));
+    }
+    let mut refs = conn
+        .query(
+            "SELECT 1 FROM email_deliveries WHERE org_id = ? AND template_id = ? LIMIT 1",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(template_id),
+            ],
+        )
+        .await?;
+    let has_history = refs.next().await?.is_some();
+    while refs.next().await?.is_some() {}
+    drop(refs);
+    if has_history {
+        return Err(AppError::Conflict(
+            "Template has historical communications and cannot be deleted; keep it archived"
+                .to_string(),
+        ));
+    }
+    conn.execute(
+        "DELETE FROM email_template_versions WHERE org_id = ? AND template_id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+        ],
+    )
+    .await?;
+    conn.execute(
+        "DELETE FROM email_template_instances WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+        ],
+    )
+    .await?;
+    Ok(json!({"template_id": template_id, "deleted": true}))
+}
+
+pub async fn set_email_template_default(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    template_id: i64,
+) -> Result<JsonValue, AppError> {
+    let instance = get_template_instance(conn, org_id, template_id).await?;
+    if instance["status"].as_str() != Some("active") {
+        return Err(AppError::Conflict(
+            "Archived templates cannot be organization defaults".to_string(),
+        ));
+    }
+    let purpose = instance["purpose"]
+        .as_str()
+        .unwrap_or("general")
+        .to_string();
+    conn.execute(
+        "INSERT INTO email_template_defaults (org_id,purpose,template_id,updated_by_user_id) \
+         VALUES (?, ?, ?, ?) \
+         ON CONFLICT(org_id,purpose) DO UPDATE SET template_id=excluded.template_id, \
+         updated_by_user_id=excluded.updated_by_user_id, updated_at=datetime('now')",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(purpose.clone()),
+            LibsqlValue::Integer(template_id),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await?;
+    Ok(json!({"purpose": purpose, "template_id": template_id, "is_default": true}))
+}
+
+pub async fn list_email_template_versions(
+    conn: &Connection,
+    org_id: i64,
+    template_id: i64,
+) -> Result<JsonValue, AppError> {
+    get_template_instance(conn, org_id, template_id).await?;
+    let mut rows = conn
+        .query(
+            "SELECT id, version_number, subject, preheader, message, cta_label, closing_content, \
+                    variable_refs_json, created_by_user_id, created_at \
+             FROM email_template_versions WHERE org_id = ? AND template_id = ? \
+             ORDER BY version_number DESC",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(template_id),
+            ],
+        )
+        .await?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await? {
+        out.push(row_to_json(&row)?);
+    }
+    Ok(JsonValue::Array(out))
+}
+
+pub async fn restore_email_template_version(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    template_id: i64,
+    version_id: i64,
+) -> Result<JsonValue, AppError> {
+    let instance = get_template_instance(conn, org_id, template_id).await?;
+    if instance["is_system"].as_i64() == Some(1) {
+        return Err(AppError::Forbidden);
+    }
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let mut rows = tx
+        .query(
+            "SELECT version_number, subject, preheader, message, cta_label, closing_content, variable_refs_json \
+             FROM email_template_versions WHERE org_id = ? AND template_id = ? AND id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(template_id),
+                LibsqlValue::Integer(version_id),
+            ],
+        )
+        .await?;
+    let Some(row) = rows.next().await? else {
+        return Err(AppError::ResourceNotFound);
+    };
+    let version = (
+        row.get::<String>(1).unwrap_or_default(),
+        row.get::<String>(2).unwrap_or_default(),
+        row.get::<String>(3).unwrap_or_default(),
+        row.get::<String>(4).unwrap_or_default(),
+        row.get::<String>(5).unwrap_or_default(),
+        row.get::<String>(6).unwrap_or_else(|_| "[]".to_string()),
+    );
+    while rows.next().await?.is_some() {}
+    drop(rows);
+    let mut current_rows = tx
+        .query(
+            "SELECT COALESCE(MAX(version_number),0) FROM email_template_versions \
+             WHERE org_id = ? AND template_id = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(template_id),
+            ],
+        )
+        .await?;
+    let next_version = current_rows
+        .next()
+        .await?
+        .and_then(|r| r.get::<i64>(0).ok())
+        .unwrap_or(0)
+        .saturating_add(1);
+    drop(current_rows);
+    tx.execute(
+        "INSERT INTO email_template_versions \
+         (org_id,template_id,version_number,subject,preheader,message,cta_label,closing_content,variable_refs_json,created_by_user_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+            LibsqlValue::Integer(next_version),
+            LibsqlValue::Text(version.0),
+            LibsqlValue::Text(version.1),
+            LibsqlValue::Text(version.2),
+            LibsqlValue::Text(version.3),
+            LibsqlValue::Text(version.4),
+            LibsqlValue::Text(version.5),
+            LibsqlValue::Integer(user_id),
+        ],
+    )
+    .await?;
+    let new_version_id = tx.last_insert_rowid();
+    tx.execute(
+        "UPDATE email_template_instances SET current_version_id = ?, updated_by_user_id = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(new_version_id),
+            LibsqlValue::Integer(user_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(template_id),
+        ],
+    )
+    .await?;
+    tx.commit().await?;
+    get_template_instance(conn, org_id, template_id).await
+}
+
 pub async fn restore_email_template(
     conn: &Connection,
     org_id: i64,
@@ -1845,10 +2708,33 @@ pub async fn preview_email_template(
     template_key: &str,
     payload: EmailTemplatePreviewPayload,
 ) -> Result<JsonValue, AppError> {
-    let Some(template) = renderer::EmailTemplateId::parse_key(template_key) else {
-        return Err(AppError::UnprocessableEntity(
-            "Unknown email template".to_string(),
-        ));
+    let template = if let Some(raw_id) = template_key.strip_prefix("instance:") {
+        let id = raw_id.parse::<i64>().map_err(|_| {
+            AppError::UnprocessableEntity("Invalid email template instance id".to_string())
+        })?;
+        let mut rows = conn
+            .query(
+                "SELECT system_template_key FROM email_template_instances \
+                 WHERE org_id = ? AND id = ? AND status = 'active'",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id)],
+            )
+            .await?;
+        if let Some(row) = rows.next().await? {
+            let key = row
+                .get::<Option<String>>(0)?
+                .unwrap_or_else(|| "generic_document".to_string());
+            renderer::EmailTemplateId::parse_key(&key)
+                .unwrap_or(renderer::EmailTemplateId::GenericDocument)
+        } else {
+            return Err(AppError::ResourceNotFound);
+        }
+    } else {
+        let Some(template) = renderer::EmailTemplateId::parse_key(template_key) else {
+            return Err(AppError::UnprocessableEntity(
+                "Unknown email template".to_string(),
+            ));
+        };
+        template
     };
     let mut subject_override = payload.subject_template;
     let mut preheader_override = payload.preheader_template;
@@ -2107,11 +2993,16 @@ pub async fn send_org_email(
         org_email.clone()
     };
 
+    let fallback_template = input
+        .template_key
+        .as_deref()
+        .and_then(renderer::EmailTemplateId::parse_key)
+        .unwrap_or(renderer::EmailTemplateId::GenericDocument);
     let fallback_render = if input.html_body.is_some() {
         None
     } else {
         Some(renderer::render_email(
-            renderer::EmailTemplateId::GenericDocument,
+            fallback_template,
             &renderer::EmailTemplateVariables {
                 contact_name: None,
                 organization_name: Some(org_name.clone()),
@@ -2209,8 +3100,77 @@ pub async fn send_org_email(
             Err(err) => (settings.mode.as_str(), Err(err)),
         };
 
+    let mut resolved_template_id = input.template_id;
+    let mut resolved_template_version = input.template_version;
+    if resolved_template_id.is_none()
+        && let Some(key) = input.template_key.as_deref()
+    {
+        let mut template_rows = match conn
+            .query(
+                "SELECT id, current_version_id FROM email_template_instances \
+                 WHERE org_id IN (?, 0) AND system_template_key = ? AND status = 'active' \
+                 ORDER BY CASE WHEN org_id = ? THEN 0 ELSE 1 END LIMIT 1",
+                [
+                    LibsqlValue::Integer(input.org_id),
+                    LibsqlValue::Text(key.to_string()),
+                    LibsqlValue::Integer(input.org_id),
+                ],
+            )
+            .await
+        {
+            Ok(rows) => rows,
+            Err(_) => {
+                return Err(AppError::Internal(
+                    "Unable to resolve email template for delivery".to_string(),
+                ));
+            }
+        };
+        if let Some(row) = template_rows.next().await.unwrap_or(None) {
+            resolved_template_id = row.get::<i64>(0).ok();
+            resolved_template_version = row.get::<i64>(1).ok();
+        }
+        while template_rows.next().await?.is_some() {}
+    } else if resolved_template_id.is_some() && resolved_template_version.is_none() {
+        let mut version_rows = conn
+            .query(
+                "SELECT current_version_id FROM email_template_instances \
+                 WHERE org_id = ? AND id = ? AND status = 'active'",
+                [
+                    LibsqlValue::Integer(input.org_id),
+                    LibsqlValue::Integer(resolved_template_id.unwrap_or(0)),
+                ],
+            )
+            .await?;
+        if let Some(row) = version_rows.next().await? {
+            resolved_template_version = row.get::<i64>(0).ok();
+        }
+        while version_rows.next().await?.is_some() {}
+    }
+
+    let sensitive_template = input.template_key.as_deref().is_some_and(|key| {
+        matches!(
+            key,
+            "portal_otp"
+                | "email_verification"
+                | "password_reset"
+                | "password_changed"
+                | "new_sign_in"
+        )
+    });
+    let rendered_snapshot = if sensitive_template {
+        None
+    } else {
+        Some((
+            render_subject.to_string(),
+            render_html.unwrap_or("").to_string(),
+            render_text.to_string(),
+        ))
+    };
     let clean_input = SendEmailInput {
         recipient_email: recipient,
+        template_id: resolved_template_id,
+        template_version: resolved_template_version,
+        rendered_snapshot,
         ..input
     };
 
@@ -2218,6 +3178,7 @@ pub async fn send_org_email(
         Ok(msg_id) => {
             let delivery = insert_delivery_row(
                 conn,
+                config,
                 &clean_input,
                 provider_name,
                 Some(&msg_id),
@@ -2263,6 +3224,7 @@ pub async fn send_org_email(
             let msg = err.to_string();
             let _ = insert_delivery_row(
                 conn,
+                config,
                 &clean_input,
                 provider_name,
                 None,
@@ -2352,7 +3314,7 @@ pub async fn add_document_follow_up(
         ));
     }
 
-    conn.execute(
+    if let Err(error) = conn.execute(
         "INSERT INTO document_follow_ups (org_id, document_id, channel, note, created_by_user_id) VALUES (?, ?, ?, ?, ?)",
         [
             LibsqlValue::Integer(org_id),
@@ -2362,7 +3324,10 @@ pub async fn add_document_follow_up(
             user_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null),
         ],
     )
-    .await?;
+    .await
+    {
+        return Err(AppError::Database(error));
+    }
     let id = conn.last_insert_rowid();
 
     let _ = emit_event_full(
@@ -2480,6 +3445,38 @@ pub async fn handle_email_webhook(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smtp_mime_alternative_and_pdf_attachment_are_buildable() {
+        let from = "Billing <billing@example.com>".parse::<Mailbox>().unwrap();
+        let to = "Customer <customer@example.com>"
+            .parse::<Mailbox>()
+            .unwrap();
+        let message = Message::builder()
+            .from(from)
+            .to(to)
+            .subject("UTF-8: Invoice INV-1")
+            .multipart(
+                MultiPart::mixed()
+                    .multipart(
+                        MultiPart::alternative()
+                            .singlepart(SinglePart::plain("Plain invoice text".to_string()))
+                            .singlepart(SinglePart::html("<p>HTML invoice text</p>".to_string())),
+                    )
+                    .singlepart(Attachment::new("INV-1.pdf".to_string()).body(
+                        b"%PDF-1.4 test".to_vec(),
+                        ContentType::parse("application/pdf").unwrap(),
+                    )),
+            )
+            .unwrap();
+        let formatted = message.formatted();
+        let raw = String::from_utf8_lossy(&formatted);
+        assert!(raw.contains("multipart/alternative"));
+        assert!(raw.contains("multipart/mixed"));
+        assert!(raw.contains("Plain invoice text"));
+        assert!(raw.contains("HTML invoice text"));
+        assert!(raw.contains("INV-1.pdf"));
+    }
 
     #[test]
     fn email_webhook_requires_matching_token_when_secret_is_configured() {
@@ -2768,5 +3765,65 @@ mod tests {
                 None => std::env::remove_var("PII_ENCRYPTION_KEY"),
             }
         }
+    }
+
+    #[test]
+    fn historical_snapshot_redacts_authentication_secrets() {
+        let snapshot = concat!(
+            "<a href=\"https://app.example.test/portal/abc?token=secret-token-123&code=987654\">Open</a> ",
+            "otp=112233 reset_password=true payment_token=secret-payment",
+        );
+        let redacted = redact_snapshot(snapshot);
+        assert!(!redacted.contains("secret-token-123"));
+        assert!(!redacted.contains("987654"));
+        assert!(!redacted.contains("112233"));
+        assert!(!redacted.contains("secret-payment"));
+        assert!(redacted.contains("[REDACTED]"));
+        assert!(redacted.contains("https://app.example.test/portal/abc"));
+    }
+
+    #[test]
+    fn template_variable_validation_rejects_unknown_and_unsafe_refs() {
+        assert!(
+            renderer::validate_variable_refs(&[
+                "document_reference".to_string(),
+                "amount".to_string(),
+                "action_url".to_string(),
+            ])
+            .is_ok()
+        );
+        for refs in [
+            vec!["unknown_variable".to_string()],
+            vec!["document.reference".to_string()],
+            vec!["action_url<script>".to_string()],
+        ] {
+            assert!(renderer::validate_variable_refs(&refs).is_err());
+        }
+        assert!(
+            renderer::validate_variable_refs_for_purpose(
+                &["otp_code".to_string()],
+                "account_security"
+            )
+            .is_ok()
+        );
+        assert!(
+            renderer::validate_variable_refs_for_purpose(&["otp_code".to_string()], "quotation")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn protected_security_templates_reject_tenant_overrides() {
+        for key in [
+            "portal_otp",
+            "email_verification",
+            "password_reset",
+            "password_changed",
+            "new_sign_in",
+        ] {
+            assert!(centrally_controlled_template_key(key));
+        }
+        assert!(!centrally_controlled_template_key("invoice_issued"));
+        assert!(!centrally_controlled_template_key("quotation_issued"));
     }
 }

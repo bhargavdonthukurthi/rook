@@ -4388,6 +4388,330 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Migration 89: Email template instances, immutable versions, organization defaults,
+    // and historical sent-content metadata.
+    if !versions.contains(&89) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS email_template_instances (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                purpose TEXT NOT NULL,
+                category TEXT NOT NULL,
+                compatible_document_types_json TEXT NOT NULL DEFAULT '[]',
+                system_template_key TEXT,
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','archived','deleted')),
+                is_system INTEGER NOT NULL DEFAULT 0,
+                current_version_id INTEGER,
+                created_by_user_id INTEGER,
+                updated_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_email_template_instances_org_name \
+             ON email_template_instances(org_id, name)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_template_instances_org_purpose \
+             ON email_template_instances(org_id, purpose, status)",
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS email_template_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                template_id INTEGER NOT NULL,
+                version_number INTEGER NOT NULL,
+                subject TEXT NOT NULL DEFAULT '',
+                preheader TEXT NOT NULL DEFAULT '',
+                message TEXT NOT NULL DEFAULT '',
+                cta_label TEXT NOT NULL DEFAULT '',
+                closing_content TEXT NOT NULL DEFAULT '',
+                variable_refs_json TEXT NOT NULL DEFAULT '[]',
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, template_id, version_number)
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_template_versions_template \
+             ON email_template_versions(org_id, template_id, version_number DESC)",
+            (),
+        )
+        .await?;
+
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS email_template_defaults (
+                org_id INTEGER NOT NULL,
+                purpose TEXT NOT NULL,
+                template_id INTEGER NOT NULL,
+                updated_by_user_id INTEGER,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY(org_id, purpose)
+            )"#,
+            (),
+        )
+        .await?;
+
+        if table_exists(&tx, "email_deliveries").await? {
+            for stmt in [
+                "ALTER TABLE email_deliveries ADD COLUMN template_id INTEGER",
+                "ALTER TABLE email_deliveries ADD COLUMN template_version INTEGER",
+                "ALTER TABLE email_deliveries ADD COLUMN rendered_subject TEXT",
+                "ALTER TABLE email_deliveries ADD COLUMN rendered_html_enc TEXT",
+                "ALTER TABLE email_deliveries ADD COLUMN rendered_text_enc TEXT",
+                "ALTER TABLE email_deliveries ADD COLUMN sender_identity TEXT",
+                "ALTER TABLE email_deliveries ADD COLUMN attachment_refs_json TEXT",
+                "ALTER TABLE email_deliveries ADD COLUMN snapshot_redaction_json TEXT",
+            ] {
+                execute_ignore_dup(&tx, stmt).await?;
+            }
+        }
+
+        // Seed system template instances for all supported fixed templates.
+        let system_templates = [
+            (
+                "quotation_issued",
+                "quotation",
+                "customer",
+                "Quotation Issued",
+            ),
+            (
+                "revised_quotation",
+                "quotation",
+                "customer",
+                "Revised Quotation",
+            ),
+            ("invoice_issued", "billing", "customer", "Invoice Issued"),
+            ("credit_note", "billing", "customer", "Credit Note"),
+            (
+                "customer_statement",
+                "billing",
+                "customer",
+                "Customer Statement",
+            ),
+            ("overdue_payment", "billing", "customer", "Overdue Payment"),
+            (
+                "quote_approval_notification",
+                "quotation",
+                "portal",
+                "Quotation Approval Notification",
+            ),
+            (
+                "quote_rejection_notification",
+                "quotation",
+                "portal",
+                "Quotation Rejection Notification",
+            ),
+            (
+                "quote_changes_notification",
+                "quotation",
+                "portal",
+                "Changes Requested Notification",
+            ),
+            ("portal_otp", "quotation", "portal", "Portal OTP"),
+            (
+                "generic_document",
+                "general",
+                "customer",
+                "Generic Document",
+            ),
+            (
+                "notification_draft",
+                "general",
+                "customer",
+                "Notification Draft",
+            ),
+            ("provider_test", "general", "account", "Provider Test"),
+        ];
+        for (key, purpose, category, name) in system_templates {
+            let affected = tx
+                .execute(
+                    "INSERT OR IGNORE INTO email_template_instances \
+                 (org_id,name,description,purpose,category,system_template_key,is_system,status) \
+                 VALUES (0,?, ?, ?, ?, ?, 1, 'active')",
+                    [
+                        LibsqlValue::Text(name.to_string()),
+                        LibsqlValue::Text(format!("System default for {name}")),
+                        LibsqlValue::Text(purpose.to_string()),
+                        LibsqlValue::Text(category.to_string()),
+                        LibsqlValue::Text(key.to_string()),
+                    ],
+                )
+                .await?;
+            if affected > 0 {
+                let template_id = tx.last_insert_rowid();
+                let (subject, preheader, message) =
+                    crate::email::renderer::system_template_defaults(
+                        crate::email::renderer::EmailTemplateId::parse_key(key)
+                            .expect("all seeded template keys must parse"),
+                    );
+                tx.execute(
+                    "INSERT OR IGNORE INTO email_template_versions \
+                     (org_id,template_id,version_number,subject,preheader,message,variable_refs_json) \
+                     VALUES (0,?,1,?,?,?,?)",
+                    [
+                        LibsqlValue::Integer(template_id),
+                        LibsqlValue::Text(subject),
+                        LibsqlValue::Text(preheader),
+                        LibsqlValue::Text(message),
+                        LibsqlValue::Text("[]".to_string()),
+                    ],
+                )
+                .await?;
+                tx.execute(
+                    "UPDATE email_template_instances SET current_version_id = ? WHERE id = ?",
+                    [
+                        LibsqlValue::Integer(tx.last_insert_rowid()),
+                        LibsqlValue::Integer(template_id),
+                    ],
+                )
+                .await?;
+            }
+        }
+        for purpose in [
+            "quotation",
+            "billing",
+            "account_security",
+            "payroll",
+            "general",
+        ] {
+            tx.execute(
+                "INSERT OR IGNORE INTO email_template_defaults \
+                 (org_id,purpose,template_id) \
+                 SELECT 0, ?, id FROM email_template_instances \
+                 WHERE org_id = 0 AND purpose = ? AND is_system = 1 AND status = 'active' \
+                 ORDER BY id LIMIT 1",
+                [
+                    LibsqlValue::Text(purpose.to_string()),
+                    LibsqlValue::Text(purpose.to_string()),
+                ],
+            )
+            .await?;
+        }
+
+        // Migrate existing Migration 88 organization overrides into organization-owned
+        // instances and immutable version records.
+        if table_exists(&tx, "email_templates").await? {
+            let mut rows = tx
+                .query(
+                    "SELECT org_id, template_key, category, purpose, subject_template, preheader_template, message_template, COALESCE(version,1) \
+                     FROM email_templates WHERE scope_type = 'organization'",
+                    (),
+                )
+                .await?;
+            let mut overrides = Vec::new();
+            while let Some(row) = rows.next().await? {
+                overrides.push((
+                    row.get::<i64>(0)?,
+                    row.get::<String>(1)?,
+                    row.get::<String>(2)?,
+                    row.get::<String>(3)?,
+                    row.get::<String>(4)?,
+                    row.get::<String>(5)?,
+                    row.get::<String>(6)?,
+                    row.get::<i64>(7)?,
+                ));
+            }
+            drop(rows);
+            for (org_id, key, category, purpose, subject, preheader, message, version) in overrides
+            {
+                let name = key
+                    .replace('_', " ")
+                    .split_whitespace()
+                    .map(|word| {
+                        let mut chars = word.chars();
+                        match chars.next() {
+                            None => String::new(),
+                            Some(first) => first.to_uppercase().chain(chars).collect(),
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                tx.execute(
+                    "INSERT OR IGNORE INTO email_template_instances \
+                     (org_id,name,description,purpose,category,system_template_key,is_system,status) \
+                     VALUES (?, ?, 'Migrated from Migration 88 override', ?, ?, ?, 0, 'active')",
+                    [
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Text(name.clone()),
+                        LibsqlValue::Text(purpose.clone()),
+                        LibsqlValue::Text(category.clone()),
+                        LibsqlValue::Text(key.clone()),
+                    ],
+                )
+                .await?;
+                let instance_id = tx
+                    .query(
+                        "SELECT id FROM email_template_instances WHERE org_id = ? AND name = ?",
+                        [LibsqlValue::Integer(org_id), LibsqlValue::Text(name)],
+                    )
+                    .await?
+                    .next()
+                    .await?
+                    .map(|row| row.get::<i64>(0).unwrap_or(0))
+                    .unwrap_or(0);
+                if instance_id > 0 {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO email_template_versions \
+                         (org_id,template_id,version_number,subject,preheader,message,variable_refs_json) \
+                         VALUES (?, ?, ?, ?, ?, ?, '[]')",
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Integer(instance_id),
+                            LibsqlValue::Integer(version.max(1)),
+                            LibsqlValue::Text(subject),
+                            LibsqlValue::Text(preheader),
+                            LibsqlValue::Text(message),
+                        ],
+                    )
+                    .await?;
+                    let version_id = tx.last_insert_rowid();
+                    tx.execute(
+                        "UPDATE email_template_instances SET current_version_id = ? WHERE id = ?",
+                        [
+                            LibsqlValue::Integer(version_id),
+                            LibsqlValue::Integer(instance_id),
+                        ],
+                    )
+                    .await?;
+                    tx.execute(
+                        "INSERT OR IGNORE INTO email_template_defaults \
+                         (org_id,purpose,template_id) VALUES (?, ?, ?)",
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Text(purpose),
+                            LibsqlValue::Integer(instance_id),
+                        ],
+                    )
+                    .await?;
+                }
+            }
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (89)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

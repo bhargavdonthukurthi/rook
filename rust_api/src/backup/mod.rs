@@ -17,6 +17,16 @@ pub use streaming::{
 };
 
 pub const FORMAT: &str = "rook-backup-v1";
+/// Tables seeded by migrations with global (`org_id = 0`) reference rows.
+///
+/// Those rows are recreated by `migrate` on the restore target, so streaming
+/// backups and empty-target checks must ignore them while preserving tenant rows.
+pub const MIGRATION_SYSTEM_TABLES: &[&str] = &[
+    "email_template_defaults",
+    "email_template_instances",
+    "email_template_versions",
+];
+
 pub const SKIP_TABLES: &[&str] = &[
     "schema_migrations",
     "worker_leases",

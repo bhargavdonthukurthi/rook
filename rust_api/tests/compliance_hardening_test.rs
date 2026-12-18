@@ -850,6 +850,11 @@ async fn email_provider_resolution_resend_postmark_and_generate_env() {
         attachment_filename: None,
         idempotency_key: None,
         sender_purpose: Some(rust_api::email::renderer::EmailPurpose::Billing),
+        template_id: None,
+        template_version: None,
+        template_key: None,
+        rendered_snapshot: None,
+        attachment_refs_json: None,
     };
 
     // 1. Missing credentials outside dev -> 503 ServiceUnavailable

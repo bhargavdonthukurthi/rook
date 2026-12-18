@@ -18,16 +18,21 @@ use crate::{
     },
     db::portal::{CreateShareLinkPayload, create_share_link},
     email::{
-        self, EmailTemplatePreviewPayload, EmailTemplateUpdatePayload, SaveEmailSettingsPayload,
-        SendEmailInput, add_document_follow_up, get_org_email_settings, handle_email_webhook,
-        list_document_deliveries, list_document_follow_ups, list_email_templates,
+        self, CreateEmailTemplatePayload, DuplicateEmailTemplatePayload,
+        EmailTemplatePreviewPayload, EmailTemplateUpdatePayload, SaveEmailSettingsPayload,
+        SendEmailInput, SetEmailTemplateDefaultPayload, UpdateEmailTemplatePayload,
+        add_document_follow_up, archive_email_template_instance, create_email_template_instance,
+        delete_email_template_instance, duplicate_email_template_instance, get_org_email_settings,
+        handle_email_webhook, list_document_deliveries, list_document_follow_ups,
+        list_email_template_instances, list_email_template_versions, list_email_templates,
         preview_email_template,
         renderer::{
             EmailBrand, EmailTemplateId, EmailTemplateOverrides, EmailTemplateVariables,
             render_email,
         },
-        restore_email_template, save_org_email_settings, send_org_email, send_test_email,
-        update_email_template,
+        restore_archived_email_template_instance, restore_email_template,
+        restore_email_template_version, save_org_email_settings, send_org_email, send_test_email,
+        set_email_template_default, update_email_template, update_email_template_instance,
     },
     error::AppError,
     routes::documents::document_module,
@@ -44,6 +49,8 @@ pub struct SendDocumentEmailPayload {
     pub preheader: String,
     #[serde(default)]
     pub template_id: Option<String>,
+    #[serde(default)]
+    pub expected_template_version: Option<i64>,
     #[serde(default = "default_true")]
     pub include_portal_link: bool,
     #[serde(default)]
@@ -68,6 +75,22 @@ fn default_channel() -> String {
 #[derive(Debug, Deserialize)]
 pub struct TestEmailPayload {
     pub recipient_email: String,
+}
+
+fn attachment_snapshot_json(
+    storage_key: &Option<String>,
+    filename: &Option<String>,
+) -> Option<String> {
+    if storage_key.is_none() && filename.is_none() {
+        return None;
+    }
+    Some(
+        json!({
+            "storage_key_present": storage_key.is_some(),
+            "filename": filename.clone().unwrap_or_default(),
+        })
+        .to_string(),
+    )
 }
 
 fn clean_optional_email(value: String) -> Option<String> {
@@ -244,6 +267,219 @@ pub async fn preview_email_template_handler(
         .map(Json)
 }
 
+pub async fn list_email_template_instances_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    list_email_template_instances(&conn, ctx.org_id)
+        .await
+        .map(Json)
+}
+
+pub async fn create_email_template_instance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Json(payload): Json<CreateEmailTemplatePayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = create_email_template_instance(&conn, ctx.org_id, ctx.user_id, payload).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.created",
+        AuditCategory::Organization,
+        "email_template_instances",
+        Some(res["id"].as_i64().unwrap_or(0)),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn update_email_template_instance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_id)): Path<(i64, i64)>,
+    Json(payload): Json<UpdateEmailTemplatePayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = update_email_template_instance(&conn, ctx.org_id, ctx.user_id, template_id, payload)
+        .await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.updated",
+        AuditCategory::Organization,
+        "email_template_instances",
+        Some(template_id),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn duplicate_email_template_instance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_id)): Path<(i64, i64)>,
+    Json(payload): Json<DuplicateEmailTemplatePayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res =
+        duplicate_email_template_instance(&conn, ctx.org_id, ctx.user_id, template_id, payload)
+            .await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.duplicated",
+        AuditCategory::Organization,
+        "email_template_instances",
+        res["id"].as_i64(),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn archive_email_template_instance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_id)): Path<(i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = archive_email_template_instance(&conn, ctx.org_id, ctx.user_id, template_id).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.archived",
+        AuditCategory::Organization,
+        "email_template_instances",
+        Some(template_id),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn restore_archived_email_template_instance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_id)): Path<(i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = restore_archived_email_template_instance(&conn, ctx.org_id, ctx.user_id, template_id)
+        .await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.restored",
+        AuditCategory::Organization,
+        "email_template_instances",
+        Some(template_id),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn delete_email_template_instance_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_id)): Path<(i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = delete_email_template_instance(&conn, ctx.org_id, template_id).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.deleted",
+        AuditCategory::Organization,
+        "email_template_instances",
+        Some(template_id),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn set_email_template_default_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_id)): Path<(i64, i64)>,
+    Json(payload): Json<SetEmailTemplateDefaultPayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    if payload.template_id != template_id {
+        return Err(AppError::UnprocessableEntity(
+            "Template ID in the body must match the URL".to_string(),
+        ));
+    }
+    let res = set_email_template_default(&conn, ctx.org_id, ctx.user_id, template_id).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.default_set",
+        AuditCategory::Organization,
+        "email_template_instances",
+        Some(template_id),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn list_email_template_versions_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, template_id)): Path<(i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    list_email_template_versions(&conn, ctx.org_id, template_id)
+        .await
+        .map(Json)
+}
+
+pub async fn restore_email_template_version_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_id, version_id)): Path<(i64, i64, i64)>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res =
+        restore_email_template_version(&conn, ctx.org_id, ctx.user_id, template_id, version_id)
+            .await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.version_restored",
+        AuditCategory::Organization,
+        "email_template_versions",
+        Some(version_id),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
 pub async fn get_document_timeline(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -376,6 +612,38 @@ pub async fn send_document_email(
         } else {
             EmailTemplateId::InvoiceIssued
         });
+    let mut template_instance_id: Option<i64> = None;
+    let mut template_instance_version: Option<i64> = None;
+    let mut template_key = Some(template.key().to_string());
+    if let Some(requested) = payload.template_id.as_deref()
+        && let Some(raw_id) = requested.strip_prefix("instance:")
+        && let Ok(id) = raw_id.parse::<i64>()
+    {
+        let mut instance_rows = conn
+            .query(
+                "SELECT id, current_version_id, system_template_key \
+                 FROM email_template_instances WHERE org_id = ? AND id = ? AND status = 'active'",
+                [LibsqlValue::Integer(ctx.org_id), LibsqlValue::Integer(id)],
+            )
+            .await?;
+        if let Some(row) = instance_rows.next().await? {
+            template_instance_id = row.get::<i64>(0).ok();
+            template_instance_version = row.get::<i64>(1).ok();
+            template_key = row
+                .get::<Option<String>>(2)?
+                .filter(|v| !v.trim().is_empty());
+        }
+        while instance_rows.next().await?.is_some() {}
+        if let Some(expected) = payload.expected_template_version
+            && template_instance_id.is_some()
+            && expected != template_instance_version.unwrap_or(0)
+        {
+            return Err(AppError::Conflict(
+                "The selected email template changed after the preview. Refresh and retry"
+                    .to_string(),
+            ));
+        }
+    }
     let mut org_rows = conn
         .query(
             "SELECT name, email, currency FROM orgs WHERE id = ?",
@@ -394,6 +662,7 @@ pub async fn send_document_email(
     } else {
         ("SoloHQ".to_string(), None, org_currency(&doc))
     };
+    while org_rows.next().await?.is_some() {}
     let amount = doc
         .get("total_minor")
         .and_then(JsonValue::as_i64)
@@ -469,7 +738,7 @@ pub async fn send_document_email(
             subject: rendered.subject,
             text_body: rendered.text_body,
             html_body: Some(rendered.html_body),
-            attachment_storage_key: storage_key,
+            attachment_storage_key: storage_key.clone(),
             attachment_filename: Some(format!("{}.pdf", reference)),
             idempotency_key: headers
                 .get("idempotency-key")
@@ -480,6 +749,14 @@ pub async fn send_document_email(
             } else {
                 crate::email::renderer::EmailPurpose::Billing
             }),
+            template_id: template_instance_id,
+            template_version: template_instance_version,
+            template_key,
+            rendered_snapshot: None,
+            attachment_refs_json: attachment_snapshot_json(
+                &storage_key,
+                &Some(format!("{}.pdf", reference)),
+            ),
         },
     )
     .await?;
@@ -644,6 +921,11 @@ pub async fn send_client_statement_email(
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string),
             sender_purpose: Some(crate::email::renderer::EmailPurpose::Billing),
+            template_id: None,
+            template_version: None,
+            template_key: None,
+            rendered_snapshot: None,
+            attachment_refs_json: None,
         },
     )
     .await?;

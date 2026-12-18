@@ -100,6 +100,7 @@ pub struct EmailBrand {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EmailTemplateVariables {
     pub contact_name: Option<String>,
     pub organization_name: Option<String>,
@@ -134,6 +135,112 @@ pub struct RenderedEmail {
     pub preheader: String,
     pub text_body: String,
     pub html_body: String,
+}
+
+pub fn validate_variable_refs_for_purpose(
+    refs: &[String],
+    purpose: &str,
+) -> Result<(), &'static str> {
+    const QUOTATION: &[&str] = &[
+        "contact_name",
+        "organization_name",
+        "product_name",
+        "document_type",
+        "document_reference",
+        "revision_number",
+        "amount",
+        "currency",
+        "date",
+        "message",
+        "action_url",
+        "action_label",
+    ];
+    const BILLING: &[&str] = &[
+        "contact_name",
+        "organization_name",
+        "product_name",
+        "document_type",
+        "document_reference",
+        "amount",
+        "currency",
+        "date",
+        "due_date",
+        "message",
+        "action_url",
+        "action_label",
+    ];
+    const ACCOUNT_SECURITY: &[&str] = &[
+        "contact_name",
+        "organization_name",
+        "product_name",
+        "otp_code",
+        "expiry_description",
+        "message",
+    ];
+    const PAYROLL: &[&str] = &[
+        "contact_name",
+        "organization_name",
+        "product_name",
+        "amount",
+        "currency",
+        "date",
+        "message",
+    ];
+    const GENERAL: &[&str] = &[
+        "contact_name",
+        "organization_name",
+        "product_name",
+        "document_type",
+        "document_reference",
+        "amount",
+        "currency",
+        "date",
+        "message",
+        "action_url",
+        "action_label",
+    ];
+    let allowed = match purpose {
+        "quotation" => QUOTATION,
+        "billing" => BILLING,
+        "account_security" => ACCOUNT_SECURITY,
+        "payroll" => PAYROLL,
+        "general" => GENERAL,
+        _ => return Err("Unknown email template purpose"),
+    };
+    for reference in refs {
+        if !allowed.contains(&reference.as_str()) {
+            return Err("Variable is not compatible with this email purpose");
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_variable_refs(refs: &[String]) -> Result<(), &'static str> {
+    const APPROVED: &[&str] = &[
+        "contact_name",
+        "organization_name",
+        "product_name",
+        "document_type",
+        "document_reference",
+        "revision_number",
+        "amount",
+        "currency",
+        "date",
+        "due_date",
+        "reason",
+        "receipt_number",
+        "otp_code",
+        "expiry_description",
+        "message",
+        "action_url",
+        "action_label",
+    ];
+    for reference in refs {
+        if !APPROVED.contains(&reference.as_str()) {
+            return Err("Unknown or incompatible email template variable");
+        }
+    }
+    Ok(())
 }
 
 fn escape_html(value: &str) -> String {

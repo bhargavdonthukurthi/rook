@@ -1397,6 +1397,11 @@ pub async fn respond_to_public_quote(
                     attachment_filename: None,
                     idempotency_key: Some(format!("quote-resp-{}", receipt_number)),
                     sender_purpose: Some(crate::email::renderer::EmailPurpose::Quotation),
+                    template_id: None,
+                    template_version: None,
+                    template_key: None,
+                    rendered_snapshot: None,
+                    attachment_refs_json: None,
                 },
             )
             .await;
@@ -1522,6 +1527,11 @@ pub async fn request_portal_otp(
             attachment_filename: None,
             idempotency_key: Some(format!("portal-otp-{}", challenge_id)),
             sender_purpose: Some(crate::email::renderer::EmailPurpose::Quotation),
+            template_id: None,
+            template_version: None,
+            template_key: None,
+            rendered_snapshot: None,
+            attachment_refs_json: None,
         },
     )
     .await?;

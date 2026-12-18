@@ -3,6 +3,7 @@ use axum::{
     http::{Request, StatusCode},
 };
 use http_body_util::BodyExt;
+use libsql::Value as LibsqlValue;
 use rust_api::{
     auth::make_access_token, config::Config, migrations::migrate, routes::create_router,
     state::AppState,
@@ -195,7 +196,8 @@ async fn test_email_dispatch_timeline_and_delivery_webhook() {
                 "subject": "Invoice INV-0001 from Acme UAE",
                 "message": "Please review your invoice.",
                 "include_portal_link": true,
-                "allow_payment": true
+                "allow_payment": true,
+                "template_id": "invoice_issued"
             })
             .to_string(),
         ))
@@ -206,6 +208,24 @@ async fn test_email_dispatch_timeline_and_delivery_webhook() {
         .as_str()
         .unwrap()
         .to_string();
+    let delivery_conn = state.conn().unwrap();
+    let mut delivery_rows = delivery_conn
+        .query(
+            "SELECT template_id, template_version, rendered_subject, rendered_html_enc, rendered_text_enc, attachment_refs_json \
+             FROM email_deliveries WHERE org_id = 1 AND provider_message_id = ?",
+            [LibsqlValue::Text(provider_msg_id.clone())],
+        )
+        .await
+        .unwrap();
+    let delivery_row = delivery_rows.next().await.unwrap().unwrap();
+    assert!(delivery_row.get::<i64>(0).unwrap() > 0);
+    assert!(delivery_row.get::<i64>(1).unwrap() > 0);
+    assert!(!delivery_row.get::<String>(2).unwrap_or_default().is_empty());
+    assert!(!delivery_row.get::<String>(3).unwrap_or_default().is_empty());
+    assert!(!delivery_row.get::<String>(4).unwrap_or_default().is_empty());
+    while delivery_rows.next().await.unwrap().is_some() {}
+    drop(delivery_rows);
+    drop(delivery_conn);
 
     // Log a manual follow-up
     let req = Request::builder()
@@ -1160,4 +1180,271 @@ async fn email_template_overrides_preview_and_central_security_restriction() {
         .unwrap();
     let (status, _) = read_json(app.clone().oneshot(central_req).await.unwrap()).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn email_template_instances_support_crud_defaults_versions_and_tenant_isolation() {
+    let (state, token) = setup_phase3_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name) VALUES (2, 'tenant-two', 'Tenant Two')",
+        (),
+    )
+    .await
+    .unwrap();
+    let app = create_router(state);
+
+    let create_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/email-template-instances")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "Standard Quotation",
+                "description": "Primary quotation template",
+                "purpose": "quotation",
+                "compatible_document_types": ["quote"],
+                "subject": "Quotation ready",
+                "preheader": "Review securely",
+                "message": "Your quotation is ready.",
+                "cta_label": "Open quotation",
+                "closing_content": "Thank you",
+                "variable_refs": ["document_reference","action_url"]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, created) = read_json(app.clone().oneshot(create_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    let template_id = created["id"].as_i64().unwrap();
+
+    let duplicate_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{template_id}/duplicate"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"name": "Duplicate Quotation"}).to_string(),
+        ))
+        .unwrap();
+    let (status, duplicate) = read_json(app.clone().oneshot(duplicate_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    let duplicate_id = duplicate["id"].as_i64().unwrap();
+
+    let update_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{template_id}"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "subject": "Quotation revision ready",
+                "preheader": "A revised quotation is ready",
+                "message": "Your revised quotation is ready.",
+                "expected_version": 1
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, updated) = read_json(app.clone().oneshot(update_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(updated["current_version_id"].as_i64().is_some());
+
+    let stale_update_req = Request::builder()
+        .method("PUT")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{template_id}"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"subject": "Stale", "expected_version": 1}).to_string(),
+        ))
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(stale_update_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let default_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{template_id}/default"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"template_id": template_id}).to_string()))
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(default_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let list_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/email-template-instances")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, list) = read_json(app.clone().oneshot(list_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = list.as_array().unwrap();
+    let custom = items
+        .iter()
+        .find(|item| item["id"].as_i64() == Some(template_id))
+        .unwrap();
+    assert_eq!(custom["is_default"], json!(1));
+    let system = items
+        .iter()
+        .find(|item| item["system_template_key"] == "quotation_issued")
+        .unwrap();
+    assert_eq!(system["is_default"], json!(0));
+
+    let archive_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{duplicate_id}/archive"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, archived) = read_json(app.clone().oneshot(archive_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(archived["status"], "archived");
+
+    let restore_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{duplicate_id}/restore"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, restored) = read_json(app.clone().oneshot(restore_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(restored["status"], "active");
+
+    let archive_again_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{duplicate_id}/archive"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(archive_again_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let delete_req = Request::builder()
+        .method("DELETE")
+        .uri(format!(
+            "/api/v1/organizations/1/email-template-instances/{duplicate_id}"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(delete_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let cross_tenant_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/2/email-template-instances")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(cross_tenant_req).await.unwrap()).await;
+    assert!(status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn email_send_rejects_stale_template_version() {
+    let (state, token) = setup_phase3_db().await;
+    let app = create_router(state);
+
+    let create_template_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/email-template-instances")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "name": "Versioned invoice template",
+                "purpose": "billing",
+                "compatible_document_types": ["invoice"],
+                "subject": "Invoice ready",
+                "preheader": "Review securely",
+                "message": "Your invoice is ready.",
+                "variable_refs": ["document_reference", "amount"]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, template) =
+        read_json(app.clone().oneshot(create_template_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    let template_id = template["id"].as_i64().unwrap();
+    let version_id = template["current_version_id"].as_i64().unwrap();
+
+    let create_invoice_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/documents")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "kind": "invoice",
+                "client_id": 1,
+                "recipient": "Emirates Build Co",
+                "client_email": "tariq@emiratesbuild.ae",
+                "status": "approved",
+                "currency": "AED",
+                "items": [{"description": "Design", "quantity": 1, "unitPrice": 1000.0}]
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, invoice) = read_json(app.clone().oneshot(create_invoice_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    let invoice_id = invoice["id"].as_i64().unwrap();
+
+    let send_body = json!({
+        "recipient_email": "tariq@emiratesbuild.ae",
+        "subject": "Invoice ready",
+        "message": "Your invoice is ready.",
+        "template_id": format!("instance:{template_id}"),
+        "expected_template_version": version_id
+    });
+    let send_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{invoice_id}/send"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(send_body.to_string()))
+        .unwrap();
+    let (status, sent) = read_json(app.clone().oneshot(send_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sent["delivery"]["template_id"], json!(template_id));
+    assert_eq!(sent["delivery"]["template_version"], json!(version_id));
+
+    let stale_body = json!({
+        "recipient_email": "tariq@emiratesbuild.ae",
+        "subject": "Invoice ready",
+        "message": "Your invoice is ready.",
+        "template_id": format!("instance:{template_id}"),
+        "expected_template_version": version_id + 99
+    });
+    let stale_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/documents/{invoice_id}/send"
+        ))
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(stale_body.to_string()))
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(stale_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
 }
