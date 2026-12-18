@@ -374,6 +374,12 @@ pub async fn approve_notification_draft(
                     attachment_storage_key: None,
                     attachment_filename: None,
                     idempotency_key: None,
+                    sender_purpose: Some(crate::email::renderer::EmailPurpose::General),
+                    template_id: None,
+                    template_version: None,
+                    template_key: Some("notification_draft".to_string()),
+                    rendered_snapshot: None,
+                    attachment_refs_json: None,
                 },
             )
             .await?,

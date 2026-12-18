@@ -6,7 +6,6 @@ use serde_json::Value;
 #[derive(Clone, Debug)]
 pub enum EntityId {
     Integer(i64),
-    #[allow(dead_code)]
     Latest(&'static str),
 }
 
@@ -89,7 +88,6 @@ impl<'a> UnitOfWork<'a> {
         }
     }
 
-    #[allow(dead_code)]
     pub fn with_user(mut self, user_id: i64) -> Self {
         self.user_id = Some(user_id);
         self

@@ -4,7 +4,6 @@ use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[allow(dead_code)]
 pub const PAGE_DEFAULT: i64 = 50;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

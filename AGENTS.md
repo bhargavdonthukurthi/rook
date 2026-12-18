@@ -20,7 +20,7 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
 * **Business Presets**: Subcontracting, Digital Agency, Professional Services, Direct Sales, and Custom (`rust_api/src/modules.rs`).
 * **Soft Toggling**: Safe, non-destructive module enabling/disabling.
 * **AI Tool Ready**: Deterministic request/response structs and event bus subscriptions.
-* **Conventions**: money is integer `*_minor`, retail quantities are `*_milli`; migrations are sequential and idempotent. Migration 86 includes a documented `quote_responses` table rebuild and active portal-link deduplication; Migration 87 adds quotation pipeline fields.
+* **Conventions**: money is integer `*_minor`, retail quantities are `*_milli`; migrations are sequential and idempotent. Migration 86 includes a documented `quote_responses` table rebuild and active portal-link deduplication; Migration 87 adds quotation pipeline fields; Migration 88 adds tenant/system email-template records; Migration 89 adds template instances, versions, defaults and sent snapshots.
 
 ---
 

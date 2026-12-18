@@ -56,7 +56,7 @@ Read from the environment / `rust_api/.env` (`src/config.rs`, template `.env.exa
 
 ## 5. Migrations
 
-`migrations::migrate` in `src/migrations/mod.rs` runs at API startup. Each step is `if !versions.contains(&N) { ...; INSERT OR IGNORE INTO schema_migrations (version) VALUES (N) }`. **The latest is 87.** Add migration 88 next. Use additive, idempotent changes wherever possible (`CREATE TABLE IF NOT EXISTS`, `execute_ignore_dup` for `ALTER TABLE ADD COLUMN`) and test every migration. Migration 86 is a documented exception: it rebuilds `quote_responses` to add revision-bound response evidence and revokes older duplicate active portal links, retaining only the newest active link per document/family. Back up before deploying it and verify expected link revocations. Migration 87 adds quotation commercial fields and tables. Never edit an applied step.
+`migrations::migrate` in `src/migrations/mod.rs` runs at API startup. Each step is `if !versions.contains(&N) { ...; INSERT OR IGNORE INTO schema_migrations (version) VALUES (N) }`. **The latest is 89.** Migration 89 expands email templates into instances, immutable versions, defaults and sent-content metadata; Migration 88 remains the initial tenant/system template table. Use additive, idempotent changes wherever possible (`CREATE TABLE IF NOT EXISTS`, `execute_ignore_dup` for `ALTER TABLE ADD COLUMN`) and test every migration. Migration 86 rebuilds `quote_responses` and deduplicates active portal links; back up before deploying it and verify link revocations. Migration 87 adds quotation commercial fields and tables. Never edit an applied step.
 
 ## 6. Data conventions
 

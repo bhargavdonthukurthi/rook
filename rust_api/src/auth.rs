@@ -1578,7 +1578,6 @@ pub fn serialize_user(user: &serde_json::Value) -> serde_json::Value {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct CurrentUser {
     pub user_id: i64,
     pub is_super_admin: bool,
@@ -1953,7 +1952,6 @@ where
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct OrgMembership {
     pub role: String,
     pub plan_id: String,
@@ -1961,7 +1959,6 @@ pub struct OrgMembership {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct OrgContext {
     pub org_id: i64,
     pub user_id: i64,
@@ -1972,7 +1969,6 @@ pub struct OrgContext {
     pub api_key_scopes: Option<HashSet<String>>,
 }
 
-#[allow(dead_code)]
 impl OrgContext {
     pub fn new(
         org_id: i64,
@@ -2360,29 +2356,6 @@ pub async fn check_org_membership(
         Ok(None)
     } else {
         Ok(None)
-    }
-}
-
-#[allow(dead_code)]
-pub async fn check_is_super_admin(db: &Connection, user_id: i64) -> bool {
-    let mut rows = match db
-        .query(
-            "SELECT is_super_admin FROM users WHERE id = ?1 AND status = 'active'",
-            [LibsqlValue::Integer(user_id)],
-        )
-        .await
-    {
-        Ok(r) => r,
-        Err(_) => return false,
-    };
-    match rows.next().await {
-        Ok(Some(row)) => row
-            .get_value(0)
-            .ok()
-            .and_then(|v| v.as_integer().copied())
-            .map(|i| i == 1)
-            .unwrap_or(false),
-        _ => false,
     }
 }
 

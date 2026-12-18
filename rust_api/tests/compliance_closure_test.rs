@@ -278,6 +278,19 @@ async fn encrypted_backup_restore_and_pre_82_migration_verify_all_invariants() {
         .unwrap();
     src_conn.execute("INSERT INTO documents (id, org_id, kind, reference, status, total_minor) VALUES (1, 1, 'invoice', 'INV-1', 'approved', 9900)", ()).await.unwrap();
     src_conn.execute("INSERT INTO payroll_runs (id, org_id, run_number, title, period_start, period_end, pay_date, total_net_minor, status) VALUES (1, 1, 'PR-1', 'Jan', '2026-01-01', '2026-01-31', '2026-02-01', 50000, 'APPROVED')", ()).await.unwrap();
+    src_conn.execute("INSERT INTO email_template_instances (id, org_id, name, purpose, category, status, is_system, current_version_id) VALUES (1000, 1, 'Closure custom', 'billing', 'customer', 'active', 0, 1001)", ()).await.unwrap();
+    src_conn.execute("INSERT INTO email_template_versions (id, org_id, template_id, version_number, subject, preheader, message, variable_refs_json) VALUES (1001, 1, 1000, 1, 'Closure subject', '', 'Hello', '[]')", ()).await.unwrap();
+    src_conn.execute("INSERT INTO email_template_defaults (org_id, purpose, template_id) VALUES (1, 'billing', 1000)", ()).await.unwrap();
+    let mut sys_r = src_conn
+        .query(
+            "SELECT COUNT(*) FROM email_template_instances WHERE org_id = 0",
+            (),
+        )
+        .await
+        .unwrap();
+    let system_template_count = sys_r.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+    while sys_r.next().await.unwrap().is_some() {}
+    assert!(system_template_count > 0);
     let ctx = AuditContext::worker(Some(1));
     persist_audit_event(
         &src_conn,
@@ -366,6 +379,75 @@ async fn encrypted_backup_restore_and_pre_82_migration_verify_all_invariants() {
     assert_eq!(
         ev_r.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
         1
+    );
+
+    let mut template_r = dst_conn
+        .query(
+            "SELECT name FROM email_template_instances WHERE org_id = 1 AND id = 1000",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        template_r
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "Closure custom"
+    );
+    let mut version_r = dst_conn
+        .query(
+            "SELECT subject FROM email_template_versions WHERE org_id = 1 AND template_id = 1000",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        version_r
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+        "Closure subject"
+    );
+    let mut default_r = dst_conn
+        .query(
+            "SELECT template_id FROM email_template_defaults WHERE org_id = 1 AND purpose = 'billing'",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        default_r
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<i64>(0)
+            .unwrap(),
+        1000
+    );
+    let mut restored_system_r = dst_conn
+        .query(
+            "SELECT COUNT(*) FROM email_template_instances WHERE org_id = 0",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        restored_system_r
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<i64>(0)
+            .unwrap(),
+        system_template_count
     );
 }
 

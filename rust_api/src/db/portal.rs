@@ -18,7 +18,11 @@ use crate::db::documents::{
 use crate::db::events::emit_event_full;
 use crate::db::payments::get_paid_minor;
 use crate::db::row::row_to_json;
-use crate::email::{SendEmailInput, send_org_email, validate_email_address};
+use crate::email::{
+    SendEmailInput,
+    renderer::{EmailBrand, EmailTemplateId, EmailTemplateVariables, render_email},
+    send_org_email, validate_email_address,
+};
 use crate::error::AppError;
 use crate::storage::{ObjectStorage, detect_raster_image_mime};
 
@@ -1319,25 +1323,61 @@ pub async fn respond_to_public_quote(
     // Best-effort notification to the organization's email address
     if let Ok(mut org_rows) = conn
         .query(
-            "SELECT email FROM orgs WHERE id = ? LIMIT 1",
+            "SELECT name, email FROM orgs WHERE id = ? LIMIT 1",
             [LibsqlValue::Integer(target.org_id)],
         )
         .await
         && let Ok(Some(orow)) = org_rows.next().await
-        && let Ok(Some(org_email)) = orow.get::<Option<String>>(0)
+        && let Ok(Some(org_email)) = orow.get::<Option<String>>(1)
     {
         let clean_org_email = org_email.trim();
         if !clean_org_email.is_empty() && validate_email_address(clean_org_email).is_ok() {
-            let portal_url = format!("{}/portal/{}", config.public_app_url(), raw_token.trim());
-            let subject = format!(
-                "Quotation {} (Rev {}): {}",
-                reference,
-                revision_number,
-                decision.replace('_', " ")
-            );
-            let body = format!(
-                "{}\n\nReceipt: {}\nPortal link: {}",
-                follow_note, receipt_number, portal_url
+            let portal_url = config
+                .validated_public_app_url()
+                .ok()
+                .map(|app_url| format!("{}/portal/{}", app_url, raw_token.trim()))
+                .unwrap_or_default();
+            let org_name = orow
+                .get::<Option<String>>(0)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "SoloHQ".to_string());
+            let template = if decision == "accepted" {
+                EmailTemplateId::QuoteApprovalNotification
+            } else if decision == "rejected" {
+                EmailTemplateId::QuoteRejectionNotification
+            } else {
+                EmailTemplateId::QuoteChangesNotification
+            };
+            let rendered = render_email(
+                template,
+                &EmailTemplateVariables {
+                    contact_name: Some(name.to_string()),
+                    organization_name: Some(org_name.clone()),
+                    product_name: Some("SoloHQ".to_string()),
+                    document_type: Some("Quotation".to_string()),
+                    document_reference: Some(reference.clone()),
+                    revision_number: Some(revision_number),
+                    reason: if decision == "changes_requested" || decision == "rejected" {
+                        Some(payload.reason.trim().to_string())
+                    } else {
+                        None
+                    },
+                    receipt_number: Some(receipt_number.clone()),
+                    message: Some(follow_note.clone()),
+                    action_url: Some(portal_url.clone()),
+                    action_label: Some("View quotation".to_string()),
+                    ..Default::default()
+                },
+                &EmailBrand {
+                    organization_name: org_name,
+                    from_name: "SoloHQ".to_string(),
+                    support_email: Some(clean_org_email.to_string()),
+                    website_url: None,
+                    logo_url: None,
+                    brand_color: None,
+                },
+                None,
             );
             let _ = send_org_email(
                 conn,
@@ -1350,12 +1390,18 @@ pub async fn respond_to_public_quote(
                     entity_id: target.entity_id,
                     draft_id: None,
                     recipient_email: clean_org_email.to_string(),
-                    subject,
-                    text_body: body,
-                    html_body: None,
+                    subject: rendered.subject,
+                    text_body: rendered.text_body,
+                    html_body: Some(rendered.html_body),
                     attachment_storage_key: None,
                     attachment_filename: None,
                     idempotency_key: Some(format!("quote-resp-{}", receipt_number)),
+                    sender_purpose: Some(crate::email::renderer::EmailPurpose::Quotation),
+                    template_id: None,
+                    template_version: None,
+                    template_key: None,
+                    rendered_snapshot: None,
+                    attachment_refs_json: None,
                 },
             )
             .await;
@@ -1427,6 +1473,42 @@ pub async fn request_portal_otp(
     .await?;
 
     let challenge_id = conn.last_insert_rowid();
+    let mut org_rows = conn
+        .query(
+            "SELECT name, email FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(target.org_id)],
+        )
+        .await?;
+    let (org_name, support_email) = if let Some(row) = org_rows.next().await? {
+        (
+            row.get::<Option<String>>(0)?
+                .unwrap_or_else(|| "SoloHQ".to_string()),
+            row.get::<Option<String>>(1)?
+                .filter(|v| !v.trim().is_empty()),
+        )
+    } else {
+        ("SoloHQ".to_string(), None)
+    };
+    let rendered = render_email(
+        EmailTemplateId::PortalOtp,
+        &EmailTemplateVariables {
+            contact_name: None,
+            organization_name: Some(org_name.clone()),
+            product_name: Some("SoloHQ".to_string()),
+            otp_code: Some(code.clone()),
+            expiry_description: Some("10 minutes".to_string()),
+            ..Default::default()
+        },
+        &EmailBrand {
+            organization_name: org_name,
+            from_name: "SoloHQ".to_string(),
+            support_email,
+            website_url: None,
+            logo_url: None,
+            brand_color: None,
+        },
+        None,
+    );
     send_org_email(
         conn,
         config,
@@ -1438,15 +1520,18 @@ pub async fn request_portal_otp(
             entity_id: target.entity_id,
             draft_id: None,
             recipient_email: clean_email.clone(),
-            subject: "Your SoloHQ Portal Verification Code".to_string(),
-            text_body: format!(
-                "Your verification code is: {}\n\nThis code expires in 10 minutes.",
-                code
-            ),
-            html_body: None,
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
             attachment_storage_key: None,
             attachment_filename: None,
             idempotency_key: Some(format!("portal-otp-{}", challenge_id)),
+            sender_purpose: Some(crate::email::renderer::EmailPurpose::Quotation),
+            template_id: None,
+            template_version: None,
+            template_key: None,
+            rendered_snapshot: None,
+            attachment_refs_json: None,
         },
     )
     .await?;
@@ -1691,7 +1776,10 @@ pub async fn create_stripe_checkout_session(
 
     let unit_amount = balance_minor;
 
-    let portal_url = format!("{}/portal/{}", config.public_app_url(), raw_token);
+    let app_url = config
+        .validated_public_app_url()
+        .map_err(AppError::UnprocessableEntity)?;
+    let portal_url = format!("{}/portal/{}", app_url, raw_token);
     let params = [
         ("mode", "payment".to_string()),
         ("success_url", format!("{}?paid=1", portal_url)),

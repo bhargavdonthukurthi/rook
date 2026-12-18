@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use super::{FORMAT, list_tables, stamp, unseal};
+use super::{FORMAT, MIGRATION_SYSTEM_TABLES, list_tables, stamp, unseal};
 use crate::error::AppError;
 
 pub const STREAM_FORMAT: &str = "rook-backup-v2";
@@ -155,6 +155,14 @@ fn from_cell(cell: Cell) -> Result<DbValue, AppError> {
     })
 }
 
+fn migration_seeded_row(name: &str, fields: &[String], values: &[DbValue]) -> bool {
+    MIGRATION_SYSTEM_TABLES.contains(&name)
+        && fields
+            .iter()
+            .position(|field| field == "org_id")
+            .is_some_and(|index| matches!(values.get(index), Some(DbValue::Integer(0))))
+}
+
 pub async fn write_stream_backup(
     conn: &Connection,
     output: impl Write,
@@ -269,10 +277,19 @@ async fn empty_target(conn: &Connection) -> Result<HashSet<String>, AppError> {
     }
     drop(tables);
     for name in &all {
+        let predicate = if MIGRATION_SYSTEM_TABLES.contains(&name.as_str()) {
+            " WHERE org_id != 0"
+        } else {
+            ""
+        };
         let mut rows = conn
-            .query(&format!("SELECT 1 FROM {} LIMIT 1", quoted(name)), ())
+            .query(
+                &format!("SELECT 1 FROM {}{} LIMIT 1", quoted(name), predicate),
+                (),
+            )
             .await?;
         if rows.next().await?.is_some() {
+            while rows.next().await?.is_some() {}
             return Err(AppError::BadRequest(format!(
                 "Restore target table is not empty: {name}"
             )));
@@ -402,7 +419,9 @@ pub async fn restore_stream_backup(
                     .into_iter()
                     .map(from_cell)
                     .collect::<Result<Vec<_>, _>>()?;
-                insert_row(&tx, name, fields, values).await?;
+                if !migration_seeded_row(name, fields, &values) {
+                    insert_row(&tx, name, fields, values).await?;
+                }
                 *count += 1;
             }
             Record::EndTable { count } if !ended => {
@@ -546,7 +565,9 @@ pub async fn restore_legacy_backup(
                 };
                 values.push(val);
             }
-            insert_row(&tx, name, &fields, values).await?;
+            if !migration_seeded_row(name, &fields, &values) {
+                insert_row(&tx, name, &fields, values).await?;
+            }
         }
     }
     tx.commit().await?;

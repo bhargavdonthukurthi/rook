@@ -7,6 +7,7 @@ import {
   test,
 } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { base, server } from "../../test/identity-fixtures";
 import { coreSetup, coreOrg } from "../../test/core-fixtures";
@@ -318,4 +319,99 @@ test("branding settings warns on stored PDF logo and blocks uploading PDF to log
     await screen.findByText(/PDF files are only supported for Letterhead/i),
   ).toBeVisible();
   expect(uploaded).toBe(false);
+});
+
+test("Email settings supports platform read-only sender, custom Resend, test email, and reset to platform", async () => {
+  let savedPayload: Record<string, unknown> | null = null;
+  let testPayload: Record<string, unknown> | null = null;
+  let currentSettings: Record<string, unknown> = {
+    mode: "platform",
+    from_name: "SoloHQ Billing",
+    from_email: "",
+    reply_to: "reply@acme.test",
+    has_resend_api_key: false,
+    smtp_host: "",
+    smtp_port: 587,
+    smtp_username: "",
+    smtp_use_tls: true,
+    smtp_encryption: "starttls",
+    has_smtp_password: false,
+    platform_from_email: "noreply@solohq.app",
+    platform_configured: true,
+    provider_configured: true,
+    last_test_sent_at: null,
+    last_test_error: null,
+  };
+  server.use(
+    http.get(`${base}/organizations/21/email-settings`, () =>
+      HttpResponse.json(currentSettings),
+    ),
+    http.put(`${base}/organizations/21/email-settings`, async ({ request }) => {
+      savedPayload = (await request.json()) as Record<string, unknown>;
+      currentSettings = {
+        ...currentSettings,
+        mode: savedPayload.reset_to_platform ? "platform" : (savedPayload.mode ?? "platform"),
+        from_name: savedPayload.from_name ?? "",
+        from_email: savedPayload.from_email ?? "",
+        reply_to: savedPayload.reply_to ?? "",
+        has_resend_api_key: savedPayload.reset_to_platform
+          ? false
+          : Boolean(savedPayload.resend_api_key || currentSettings.has_resend_api_key),
+      };
+      return HttpResponse.json(currentSettings);
+    }),
+    http.post(`${base}/organizations/21/email-settings/test`, async ({ request }) => {
+      testPayload = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({
+        ok: true,
+        provider: "resend",
+        from_email: "billing@acme.test",
+        sent_at: "2026-12-17T12:00:00Z",
+        provider_message_id: "re_msg_123",
+      });
+    }),
+  );
+
+  await coreSetup("/org/21/settings/email", "owner", ["clients"], coreOrg);
+
+  const platformFrom = await screen.findByDisplayValue("noreply@solohq.app");
+  expect(platformFrom).toHaveAttribute("readonly");
+
+  const user = userEvent.setup();
+  const providerSelect = screen.getByLabelText("Email provider");
+  await user.click(providerSelect);
+  await user.click(await screen.findByRole("option", { name: "Custom Resend" }));
+
+  const fromInput = await screen.findByPlaceholderText("billing@company.ae");
+  fireEvent.change(fromInput, { target: { value: "billing@acme.test" } });
+
+  const keyInput = await screen.findByPlaceholderText("re_...");
+  fireEvent.change(keyInput, { target: { value: "re_org_secret_123456" } });
+
+  fireEvent.click(screen.getByRole("button", { name: "Save email settings" }));
+  expect(await screen.findByText("Email delivery settings saved.")).toBeVisible();
+  expect(savedPayload).toMatchObject({
+    mode: "resend",
+    from_email: "billing@acme.test",
+    resend_api_key: "re_org_secret_123456",
+  });
+
+  const testInput = screen.getByLabelText("Test recipient email");
+  fireEvent.change(testInput, { target: { value: "qa@acme.test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send test email" }));
+  expect(
+    await screen.findByText(/Test email sent via resend from billing@acme.test/i),
+  ).toBeVisible();
+  expect(testPayload).toEqual({ recipient_email: "qa@acme.test" });
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Reset to platform-managed email" }),
+  );
+  expect(
+    await screen.findByText("Reset to platform-managed email delivery."),
+  ).toBeVisible();
+  expect(savedPayload).toMatchObject({
+    mode: "platform",
+    reset_to_platform: true,
+  });
 });

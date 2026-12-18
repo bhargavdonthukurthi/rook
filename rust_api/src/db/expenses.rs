@@ -4,7 +4,6 @@ use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ExpensePayload {
     pub r#type: Option<String>,
@@ -33,7 +32,6 @@ pub async fn list_by_project(db: &Connection, project_id: i64) -> Result<Vec<Val
     Ok(expenses)
 }
 
-#[allow(dead_code)]
 pub async fn find_by_id(
     db: &Connection,
     org_id: i64,
@@ -60,7 +58,6 @@ pub async fn find_by_id(
     }
 }
 
-#[allow(dead_code)]
 pub async fn save_expense(
     db: &Connection,
     org_id: i64,
@@ -228,7 +225,6 @@ pub async fn save_expense(
     }
 }
 
-#[allow(dead_code)]
 pub async fn delete_expense(
     db: &Connection,
     org_id: i64,

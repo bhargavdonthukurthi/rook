@@ -121,9 +121,11 @@ Allow dynamic-group solohq-api-par to manage objects in compartment <compartment
      ./target/release/restore_backup v2 /path/to/backup.bin --confirm-empty-target
    ```
 
-4. **Deploy API & Worker (Migrations 86–87):**
+4. **Deploy API & Worker (Migrations 86–89):**
    - Migration 86 rebuilds `quote_responses` to retain revision, approval-round, receipt, and OTP evidence fields. It also deduplicates active document/quotation-family portal links by revoking older duplicates and keeping the newest active link. This is a data-changing table rebuild/deduplication, not a purely additive migration.
    - Migration 87 adds quotation commercial-stage, ownership, follow-up, withdrawal, transition-history, and internal-approval schema.
+   - Migration 88 adds the additive `email_templates` table for tenant overrides and centrally controlled template metadata. No existing email data is rewritten.
+   - Migration 89 creates template instances, immutable versions, purpose defaults and delivery snapshot columns. Existing Migration 88 organization overrides are migrated into organization-owned instances without deletion.
    - Before deployment, take and verify an encrypted backup. In staging, confirm that response rows are retained and review portal links that Migration 86 revokes; communicate replacement links to customers if needed. Migrations run at API startup.
    - Set `ENVIRONMENT=production`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_PROXY_CIDRS`, `CORS_ORIGINS`, `FIREBASE_PROJECT_ID`, and all Section 2 keys.
    - Set `PUBLIC_APP_URL` to the canonical customer-facing frontend origin used by portal links. Configure a real outbound email provider and verified sender for OTP delivery; no customer email is sent by this acceptance review.
@@ -141,8 +143,10 @@ Allow dynamic-group solohq-api-par to manage objects in compartment <compartment
    - **Verification:** Confirm `startup_integration_diagnostics` logs `legacy_jwt_allow_no_sid=false` and verify an access token lacking `sid` receives `401 Unauthorized`.
    - **Rollback:** If an emergency rollback to a pre-`sid` binary is required, temporarily set `LEGACY_JWT_ALLOW_NO_SID=true` only for the duration of the rollback and re-disable once forward-fixed.
 
-7. **Outbound Email Provider (Resend), Trusted Proxy (Cloudflare Option A) & Rate Limiting:**
-   - **Email Precedence:** Organization SMTP override (`settings.mode == "smtp" && !smtp_host.is_empty()`) -> `RESEND_API_KEY` -> `POSTMARK_SERVER_TOKEN` -> `dev_sandbox` (`ENVIRONMENT=development|test` only) -> `503 ServiceUnavailable`.
+7. **Outbound Email Provider (Multi-Tenant + Platform), Trusted Proxy (Cloudflare Option A) & Rate Limiting:**
+   - **Email Precedence & Modes:** Organizations explicitly choose `platform`, `resend` (Custom Resend), or `smtp` (Custom SMTP) in Organization Settings without silent fallback on custom provider failure. `EMAIL_FROM_ADDRESS` remains the default platform-managed sender, with global `RESEND_API_KEY` or `POSTMARK_SERVER_TOKEN` -> `dev_sandbox` (`ENVIRONMENT=development|test` only) -> `503 ServiceUnavailable`.
+   - **Outbound Email Rate Limits:** Process-local per-minute limits default to `EMAIL_ORG_RATE_LIMIT_PER_MIN=10`, `EMAIL_TEST_RATE_LIMIT_PER_MIN=3`, and `EMAIL_PLATFORM_RATE_LIMIT_PER_MIN=30`. Invalid, zero, negative, or out-of-bounds overrides fail startup validation. Before horizontal scaling or significant customer growth, migrate these process-local limiters to shared persistent rate limiting and subscription-based daily/monthly quotas.
+   - **Email Credential Key Separation:** Organization Resend API keys and SMTP passwords are encrypted with `PII_ENCRYPTION_KEY` (or `ROOK_PII_KEYS` key ring). `BACKUP_ENCRYPTION_KEY` is never used to seal new credentials and is retained only as a legacy decryption fallback; to re-encrypt any legacy credential onto `PII_ENCRYPTION_KEY`, re-save the credential in Organization Settings while both keys are configured.
    - **Resend Sender & Idempotency:** Verify the sending domain in Resend and set `EMAIL_FROM_ADDRESS` (or org `from_email`) to an address on that verified domain. Resend receives a deterministic `Idempotency-Key` header when `Idempotency-Key` is supplied by the caller or `draft_id` is present (Postmark does not support header-based idempotency). Confirm `startup_integration_diagnostics` logs `email_provider="resend"` and `email_from_configured=true`. Never log `RESEND_API_KEY`.
    - **Local Email Troubleshooting:** If local requests report `No outbound email provider configured`, check (a) `frontend/.env.local` sets `VITE_API_BASE_URL=http://localhost:8081` rather than hitting production from `frontend/.env.development`, (b) no empty `RESEND_API_KEY=""` shell variable shadows `rust_api/.env`, and (c) `ENVIRONMENT=development` vs `production` matches the intended path.
    - **Cloudflare Architecture (Option A):** Browser requests go directly to `https://api.nikithtechservice.com` -> Cloudflare Edge -> `cloudflared` tunnel -> `127.0.0.1:8081` -> Docker bridge -> `rust_api:8081`. Option B (Pages Function proxy) is rejected as redundant.

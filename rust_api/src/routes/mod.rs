@@ -1434,6 +1434,57 @@ pub fn create_router(state: AppState) -> Router {
             get(communications::get_email_settings).put(communications::update_email_settings),
         )
         .route(
+            "/api/v1/organizations/{org_id}/email-settings/test",
+            post(communications::test_email_settings),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-templates",
+            get(communications::list_email_templates_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-templates/{template_key}",
+            put(communications::update_email_template_handler)
+                .post(communications::restore_email_template_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-templates/{template_key}/preview",
+            post(communications::preview_email_template_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances",
+            get(communications::list_email_template_instances_handler)
+                .post(communications::create_email_template_instance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances/{template_id}",
+            put(communications::update_email_template_instance_handler)
+                .delete(communications::delete_email_template_instance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances/{template_id}/duplicate",
+            post(communications::duplicate_email_template_instance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances/{template_id}/archive",
+            post(communications::archive_email_template_instance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances/{template_id}/restore",
+            post(communications::restore_archived_email_template_instance_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances/{template_id}/default",
+            post(communications::set_email_template_default_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances/{template_id}/versions",
+            get(communications::list_email_template_versions_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-template-instances/{template_id}/versions/{version_id}/restore",
+            post(communications::restore_email_template_version_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/documents/{document_id}/deliveries",
             get(communications::get_document_timeline),
         )
