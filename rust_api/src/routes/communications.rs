@@ -18,15 +18,16 @@ use crate::{
     },
     db::portal::{CreateShareLinkPayload, create_share_link},
     email::{
-        self, EmailTemplatePreviewPayload, EmailTemplateUpdatePayload, SaveEmailSettingsPayload, SendEmailInput, add_document_follow_up,
-        get_org_email_settings, handle_email_webhook, list_document_deliveries,
-        list_document_follow_ups, list_email_templates, preview_email_template,
-        restore_email_template, save_org_email_settings, send_org_email, send_test_email,
-        update_email_template,
+        self, EmailTemplatePreviewPayload, EmailTemplateUpdatePayload, SaveEmailSettingsPayload,
+        SendEmailInput, add_document_follow_up, get_org_email_settings, handle_email_webhook,
+        list_document_deliveries, list_document_follow_ups, list_email_templates,
+        preview_email_template,
         renderer::{
             EmailBrand, EmailTemplateId, EmailTemplateOverrides, EmailTemplateVariables,
             render_email,
         },
+        restore_email_template, save_org_email_settings, send_org_email, send_test_email,
+        update_email_template,
     },
     error::AppError,
     routes::documents::document_module,
@@ -238,7 +239,8 @@ pub async fn preview_email_template_handler(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    preview_email_template(&conn, &state.config, ctx.org_id, &template_key, payload).await
+    preview_email_template(&conn, &state.config, ctx.org_id, &template_key, payload)
+        .await
         .map(Json)
 }
 
@@ -380,17 +382,18 @@ pub async fn send_document_email(
             [LibsqlValue::Integer(ctx.org_id)],
         )
         .await?;
-    let (org_name, support_email, org_currency) =
-        if let Some(row) = org_rows.next().await? {
-            (
-                row.get::<Option<String>>(0)?
-                    .unwrap_or_else(|| "SoloHQ".to_string()),
-                row.get::<Option<String>>(1)?.filter(|v| !v.trim().is_empty()),
-                row.get::<Option<String>>(2)?.unwrap_or_else(|| "AED".to_string()),
-            )
-        } else {
-            ("SoloHQ".to_string(), None, org_currency(&doc))
-        };
+    let (org_name, support_email, org_currency) = if let Some(row) = org_rows.next().await? {
+        (
+            row.get::<Option<String>>(0)?
+                .unwrap_or_else(|| "SoloHQ".to_string()),
+            row.get::<Option<String>>(1)?
+                .filter(|v| !v.trim().is_empty()),
+            row.get::<Option<String>>(2)?
+                .unwrap_or_else(|| "AED".to_string()),
+        )
+    } else {
+        ("SoloHQ".to_string(), None, org_currency(&doc))
+    };
     let amount = doc
         .get("total_minor")
         .and_then(JsonValue::as_i64)
@@ -582,16 +585,16 @@ pub async fn send_client_statement_email(
             [LibsqlValue::Integer(ctx.org_id)],
         )
         .await?;
-    let (org_name, support_email) =
-        if let Some(row) = org_rows.next().await? {
-            (
-                row.get::<Option<String>>(0)?
-                    .unwrap_or_else(|| "SoloHQ".to_string()),
-                row.get::<Option<String>>(1)?.filter(|v| !v.trim().is_empty()),
-            )
-        } else {
-            ("SoloHQ".to_string(), None)
-        };
+    let (org_name, support_email) = if let Some(row) = org_rows.next().await? {
+        (
+            row.get::<Option<String>>(0)?
+                .unwrap_or_else(|| "SoloHQ".to_string()),
+            row.get::<Option<String>>(1)?
+                .filter(|v| !v.trim().is_empty()),
+        )
+    } else {
+        ("SoloHQ".to_string(), None)
+    };
     let rendered = render_email(
         EmailTemplateId::CustomerStatement,
         &EmailTemplateVariables {

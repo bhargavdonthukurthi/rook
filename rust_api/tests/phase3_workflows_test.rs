@@ -1084,10 +1084,12 @@ async fn email_template_overrides_preview_and_central_security_restriction() {
         .unwrap();
     let (status, list) = read_json(app.clone().oneshot(list_req).await.unwrap()).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(list.as_array().unwrap().iter().any(|row| {
-        row["template_key"] == "quotation_issued"
-            && row["supported"] == true
-    }));
+    assert!(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .any(|row| { row["template_key"] == "quotation_issued" && row["supported"] == true })
+    );
 
     let update_req = Request::builder()
         .method("PUT")
@@ -1129,8 +1131,18 @@ async fn email_template_overrides_preview_and_central_security_restriction() {
     let (status, preview) = read_json(app.clone().oneshot(preview_req).await.unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(preview["subject"], "Quotation ready");
-    assert!(preview["html_body"].as_str().unwrap().contains("&lt;Customer&gt;"));
-    assert!(!preview["html_body"].as_str().unwrap().contains("javascript:"));
+    assert!(
+        preview["html_body"]
+            .as_str()
+            .unwrap()
+            .contains("&lt;Customer&gt;")
+    );
+    assert!(
+        !preview["html_body"]
+            .as_str()
+            .unwrap()
+            .contains("javascript:")
+    );
 
     let central_req = Request::builder()
         .method("PUT")

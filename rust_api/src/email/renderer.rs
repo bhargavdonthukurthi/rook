@@ -183,9 +183,10 @@ fn document_summary(vars: &EmailTemplateVariables) -> String {
     if let Some(revision) = vars.revision_number {
         parts.push(format!("Revision {revision}"));
     }
-    if let (Some(amount), Some(currency)) =
-        (clean_optional(vars.amount.as_deref()), clean_optional(vars.currency.as_deref()))
-    {
+    if let (Some(amount), Some(currency)) = (
+        clean_optional(vars.amount.as_deref()),
+        clean_optional(vars.currency.as_deref()),
+    ) {
         parts.push(format!("{amount} {currency}"));
     } else if let Some(amount) = clean_optional(vars.amount.as_deref()) {
         parts.push(amount);
@@ -238,7 +239,9 @@ fn preheader(template: EmailTemplateId, _vars: &EmailTemplateVariables) -> Strin
         EmailTemplateId::OverduePayment => "An invoice payment is overdue.",
         EmailTemplateId::QuoteApprovalNotification => "A customer has approved this quotation.",
         EmailTemplateId::QuoteRejectionNotification => "A customer has rejected this quotation.",
-        EmailTemplateId::QuoteChangesNotification => "A customer requested changes to this quotation.",
+        EmailTemplateId::QuoteChangesNotification => {
+            "A customer requested changes to this quotation."
+        }
         EmailTemplateId::PortalOtp => "Use this code within 10 minutes.",
         EmailTemplateId::GenericDocument => "Review the attached or linked document.",
         EmailTemplateId::NotificationDraft => "A message from your SoloHQ workspace.",
@@ -258,8 +261,9 @@ fn default_message(template: EmailTemplateId, vars: &EmailTemplateVariables) -> 
         }
         EmailTemplateId::InvoiceIssued => format!("{} is ready for review and payment.", summary),
         EmailTemplateId::CreditNote => format!("{} has been issued.", summary),
-        EmailTemplateId::CustomerStatement => "Your latest customer statement is ready for review."
-            .to_string(),
+        EmailTemplateId::CustomerStatement => {
+            "Your latest customer statement is ready for review.".to_string()
+        }
         EmailTemplateId::OverduePayment => {
             if summary.is_empty() {
                 "This invoice payment is overdue. Please arrange payment at your earliest convenience."
@@ -315,16 +319,18 @@ fn default_message(template: EmailTemplateId, vars: &EmailTemplateVariables) -> 
             format!(
                 "Your verification code is {}. It expires in {}.",
                 vars.otp_code.as_deref().unwrap_or(""),
-                vars.expiry_description
-                    .as_deref()
-                    .unwrap_or("10 minutes")
+                vars.expiry_description.as_deref().unwrap_or("10 minutes")
             )
         }
-        EmailTemplateId::GenericDocument => clean_optional(vars.message.as_deref())
-            .unwrap_or_else(|| "Please review the document attached or linked with this email."
-                .to_string()),
+        EmailTemplateId::GenericDocument => {
+            clean_optional(vars.message.as_deref()).unwrap_or_else(|| {
+                "Please review the document attached or linked with this email.".to_string()
+            })
+        }
         EmailTemplateId::NotificationDraft => clean_optional(vars.message.as_deref())
-            .unwrap_or_else(|| "You have a new notification from your SoloHQ workspace.".to_string()),
+            .unwrap_or_else(|| {
+                "You have a new notification from your SoloHQ workspace.".to_string()
+            }),
         EmailTemplateId::ProviderTest => {
             "This test confirms that SoloHQ can send email with the selected provider.".to_string()
         }
@@ -354,15 +360,15 @@ pub fn render_email(
     let org_name = clean_optional(Some(&brand.organization_name))
         .or_else(|| clean_optional(Some(&brand.from_name)))
         .unwrap_or_else(|| "SoloHQ".to_string());
-    let product_name = clean_optional(vars.product_name.as_deref())
-        .unwrap_or_else(|| "SoloHQ".to_string());
+    let product_name =
+        clean_optional(vars.product_name.as_deref()).unwrap_or_else(|| "SoloHQ".to_string());
     let name = greeting(vars);
     let safe_message = escape_html(&message);
     let safe_org = escape_html(&org_name);
     let safe_product = escape_html(&product_name);
     let action_url = safe_url(vars.action_url.as_deref());
-    let action_label = clean_optional(vars.action_label.as_deref())
-        .unwrap_or_else(|| "Open document".to_string());
+    let action_label =
+        clean_optional(vars.action_label.as_deref()).unwrap_or_else(|| "Open document".to_string());
 
     let summary = clean_optional(Some(document_summary(vars).as_str()));
     let summary_html = summary
@@ -388,7 +394,7 @@ pub fn render_email(
         .map(|url| {
             format!(
                 "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:24px\"><tr><td style=\"background:#0F3284;border-radius:6px\"><a href=\"{}\" style=\"display:inline-block;padding:12px 20px;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:700\">{}</a></td></tr></table>",
-                escape_html(&url),
+                escape_html(url),
                 escape_html(&action_label)
             )
         })
@@ -398,7 +404,12 @@ pub fn render_email(
         .map(|email| format!(" | {}", escape_html(&email)))
         .unwrap_or_default();
     let website = safe_url(brand.website_url.as_deref())
-        .map(|url| format!(" | <a href=\"{}\" style=\"color:#64748B\">Website</a>", escape_html(&url)))
+        .map(|url| {
+            format!(
+                " | <a href=\"{}\" style=\"color:#64748B\">Website</a>",
+                escape_html(&url)
+            )
+        })
         .unwrap_or_default();
 
     let html_body = format!(
@@ -458,9 +469,7 @@ pub fn render_email(
     if let Some(url) = action_url {
         text_body.push_str(&format!("\n\n{action_label}: {url}"));
     }
-    text_body.push_str(&format!(
-        "\n\n{org_name} | Sent with {product_name}",
-    ));
+    text_body.push_str(&format!("\n\n{org_name} | Sent with {product_name}",));
 
     RenderedEmail {
         template_id: template,
@@ -471,9 +480,7 @@ pub fn render_email(
     }
 }
 
-pub fn system_template_defaults(
-    template: EmailTemplateId,
-) -> (String, String, String) {
+pub fn system_template_defaults(template: EmailTemplateId) -> (String, String, String) {
     let vars = EmailTemplateVariables {
         contact_name: Some("Customer".to_string()),
         organization_name: Some("Example Business".to_string()),
@@ -568,10 +575,7 @@ mod tests {
             EmailTemplateId::NotificationDraft,
             EmailTemplateId::ProviderTest,
         ] {
-            assert_eq!(
-                EmailTemplateId::parse_key(template.key()),
-                Some(template)
-            );
+            assert_eq!(EmailTemplateId::parse_key(template.key()), Some(template));
         }
     }
 }

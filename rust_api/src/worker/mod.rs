@@ -90,6 +90,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "document_import_jobs",
     "document_share_links",
     "email_deliveries",
+    "email_templates",
     "employee_invites",
     "online_payment_sessions",
     "payment_allocations",

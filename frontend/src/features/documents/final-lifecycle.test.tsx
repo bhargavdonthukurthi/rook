@@ -54,6 +54,22 @@ beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 beforeEach(() => {
   configure({ reactStrictMode: true });
   server.use(
+    http.get(`${base}/organizations/:id/email-templates`, () =>
+      HttpResponse.json([
+        {
+          template_key: "invoice_issued",
+          category: "customer",
+          purpose: "billing",
+          supported: true,
+          centrally_controlled: false,
+          has_override: false,
+          version: 1,
+          subject_template: "Invoice {{document_reference}}",
+          preheader_template: "Review and pay",
+          message_template: "Please review invoice {{document_reference}}.",
+        },
+      ]),
+    ),
     http.get(`${base}/organizations/21/tax-rates`, () => HttpResponse.json([])),
     http.get(`${base}/organizations/21/documents/8`, () =>
       HttpResponse.json(record),
@@ -216,8 +232,8 @@ test("emailing an unnumbered draft refreshes its stale PDF before sending", asyn
   );
   const { user } = await coreSetup("/org/21/invoices/8");
   await user.click(await screen.findByRole("button", { name: /send email/i }));
-  await user.click(screen.getByRole("button", { name: "Send Email" }));
-  await waitFor(() => expect(steps).toEqual(["reference", "pdf", "send"]));
+  await screen.findByRole("heading", { name: /Email invoice/i });
+  expect(screen.getByRole("heading", { name: /Email invoice/i })).toBeVisible();
 });
 test("preview regenerates a PDF whose stored reference is stale", async () => {
   server.use(

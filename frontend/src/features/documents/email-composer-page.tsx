@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -73,6 +73,8 @@ export default function EmailComposerPage() {
 
   useEffect(() => {
     if (!row) return;
+    // Initialize the form once when document data becomes available.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRecipient(row.client_email ?? "");
     setReplyTo(typeof organization.email === "string" ? organization.email : "");
     setSenderIdentity(kind === "quote" ? "Quotation" : kind === "credit_note" ? "Billing" : "Billing");
@@ -88,6 +90,7 @@ export default function EmailComposerPage() {
       (template) => template.template_key === templateKey,
     );
     if (!selectedTemplate) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSubject(selectedTemplate.subject_template);
     setPreheader(selectedTemplate.preheader_template);
     setMessage(selectedTemplate.message_template);
@@ -164,14 +167,12 @@ export default function EmailComposerPage() {
     },
   });
 
-  const backPath = useMemo(() => {
-    const section = kind === "quote"
-      ? "quotes"
-      : kind === "credit_note"
-        ? "credit-notes"
-        : "invoices";
-    return `/org/${context.orgId}/${section}/${id}`;
-  }, [context.orgId, id, kind]);
+  const section = kind === "quote"
+    ? "quotes"
+    : kind === "credit_note"
+      ? "credit-notes"
+      : "invoices";
+  const backPath = `/org/${context.orgId}/${section}/${id}`;
 
   function markDirty() {
     setDirty(true);
@@ -228,6 +229,7 @@ export default function EmailComposerPage() {
             <FormField label="Recipient" required>
               <Input
                 type="email"
+                aria-label="Recipient"
                 value={recipient}
                 onChange={(event) => { setRecipient(event.target.value); markDirty(); }}
               />
@@ -310,7 +312,7 @@ export default function EmailComposerPage() {
               ))}
             </div>
             {previewMode === "text" ? (
-              <pre className="whitespace-pre-wrap rounded-md border p-4 text-sm min-h-96">
+              <pre className="whitespace-pre-wrap border p-4 text-sm min-h-96">
                 {preview?.text_body ?? "Generate a preview to see the plain-text fallback."}
               </pre>
             ) : preview ? (
@@ -318,7 +320,7 @@ export default function EmailComposerPage() {
                 title="Email preview"
                 sandbox=""
                 srcDoc={preview.html_body}
-                className={`block w-full border rounded-md bg-white ${previewMode === "mobile" ? "max-w-xs min-h-96" : "max-w-xl min-h-96"}`}
+                className="block w-full border bg-surface min-h-96"
               />
             ) : (
               <InlineAlert tone="info">Generate a preview before sending.</InlineAlert>

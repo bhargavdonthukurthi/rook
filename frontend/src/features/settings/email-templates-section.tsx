@@ -62,7 +62,10 @@ export function EmailTemplatesSection() {
     enabled: manage,
   });
 
-  const templates = templatesQuery.data ?? [];
+  const templates = useMemo(
+    () => templatesQuery.data ?? [],
+    [templatesQuery.data],
+  );
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return templates.filter((template) => {
@@ -161,7 +164,7 @@ export function EmailTemplatesSection() {
                 </Select>
               </div>
 
-              <div className="divide-y border rounded-md">
+              <div className="divide-y border">
                 {filtered.map((template) => {
                   const label =
                     template.label ??
@@ -169,14 +172,15 @@ export function EmailTemplatesSection() {
                       c.toUpperCase(),
                     );
                   return (
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
                       key={template.template_key}
-                      className="w-full min-h-14 px-4 py-3 text-left hover:bg-muted"
+                      className="w-full min-h-14 px-4 py-3 justify-start text-left"
                       onClick={() => selectTemplate(template)}
                       disabled={!template.supported && template.centrally_controlled}
                     >
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center justify-between gap-3 w-full">
                         <span className="font-medium">{label}</span>
                         <Badge tone={template.supported ? "success" : "neutral"}>
                           {template.supported ? "Available" : "Unavailable"}
@@ -192,7 +196,7 @@ export function EmailTemplatesSection() {
                           Organization override
                         </p>
                       )}
-                    </button>
+                    </Button>
                   );
                 })}
                 {filtered.length === 0 && (
@@ -290,7 +294,7 @@ export function EmailTemplatesSection() {
                   </div>
 
                   {preview && previewMode === "text" ? (
-                    <pre className="whitespace-pre-wrap rounded-md border p-4 text-sm">
+                    <pre className="whitespace-pre-wrap border p-4 text-sm">
                       {preview.text_body}
                     </pre>
                   ) : preview ? (
@@ -298,9 +302,7 @@ export function EmailTemplatesSection() {
                       title="Email template preview"
                       sandbox=""
                       srcDoc={preview.html_body}
-                      className={`block w-full border rounded-md bg-white ${
-                        previewMode === "mobile" ? "max-w-xs min-h-96" : "max-w-xl min-h-96"
-                      }`}
+                      className="block w-full border bg-surface min-h-96"
                     />
                   ) : (
                     <InlineAlert tone="info">Preview is generated from realistic sample data.</InlineAlert>

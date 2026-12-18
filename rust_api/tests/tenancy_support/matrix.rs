@@ -473,7 +473,6 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("PUT", "/email-templates/{template_key}"),
     ("POST", "/email-templates/{template_key}"),
     ("POST", "/email-templates/{template_key}/preview"),
-    ("POST", "/email-settings/test"),
     ("GET", "/documents/{document_id}/deliveries"),
     ("POST", "/documents/{document_id}/send"),
     ("POST", "/documents/{document_id}/follow-ups"),

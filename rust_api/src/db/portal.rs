@@ -19,9 +19,9 @@ use crate::db::events::emit_event_full;
 use crate::db::payments::get_paid_minor;
 use crate::db::row::row_to_json;
 use crate::email::{
-    SendEmailInput, renderer::{
-        EmailBrand, EmailTemplateId, EmailTemplateVariables, render_email,
-    }, send_org_email, validate_email_address,
+    SendEmailInput,
+    renderer::{EmailBrand, EmailTemplateId, EmailTemplateVariables, render_email},
+    send_org_email, validate_email_address,
 };
 use crate::error::AppError;
 use crate::storage::{ObjectStorage, detect_raster_image_mime};
@@ -1358,9 +1358,7 @@ pub async fn respond_to_public_quote(
                     document_type: Some("Quotation".to_string()),
                     document_reference: Some(reference.clone()),
                     revision_number: Some(revision_number),
-                    reason: if decision == "changes_requested" {
-                        Some(payload.reason.trim().to_string())
-                    } else if decision == "rejected" {
+                    reason: if decision == "changes_requested" || decision == "rejected" {
                         Some(payload.reason.trim().to_string())
                     } else {
                         None
@@ -1476,16 +1474,16 @@ pub async fn request_portal_otp(
             [LibsqlValue::Integer(target.org_id)],
         )
         .await?;
-    let (org_name, support_email) =
-        if let Some(row) = org_rows.next().await? {
-            (
-                row.get::<Option<String>>(0)?
-                    .unwrap_or_else(|| "SoloHQ".to_string()),
-                row.get::<Option<String>>(1)?.filter(|v| !v.trim().is_empty()),
-            )
-        } else {
-            ("SoloHQ".to_string(), None)
-        };
+    let (org_name, support_email) = if let Some(row) = org_rows.next().await? {
+        (
+            row.get::<Option<String>>(0)?
+                .unwrap_or_else(|| "SoloHQ".to_string()),
+            row.get::<Option<String>>(1)?
+                .filter(|v| !v.trim().is_empty()),
+        )
+    } else {
+        ("SoloHQ".to_string(), None)
+    };
     let rendered = render_email(
         EmailTemplateId::PortalOtp,
         &EmailTemplateVariables {

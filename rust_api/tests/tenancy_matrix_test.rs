@@ -1213,6 +1213,9 @@ async fn sharing_a_draft_numbers_it_and_rejects_a_stale_pdf() {
     .unwrap();
     let links = org_url("/share-links", TENANT_A.org_id, &TENANT_A);
     let payload = format!(r#"{{"entity_type":"document","entity_id":{id}}}"#);
+    unsafe {
+        std::env::set_var("PUBLIC_APP_URL", "https://app.example.test");
+    }
     let share = h.call("POST", &links, Some(OWNER_A), Some(&payload)).await;
     assert_eq!(share.status, StatusCode::CREATED, "{}", share.snippet());
     let share: serde_json::Value = serde_json::from_str(&share.text).unwrap();

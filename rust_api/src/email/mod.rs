@@ -876,7 +876,10 @@ pub async fn save_org_email_settings(
             }
             let map = purpose_senders.as_object().unwrap();
             for (purpose, value) in map {
-                if !matches!(purpose.as_str(), "quotation" | "billing" | "account_security" | "payroll" | "general") {
+                if !matches!(
+                    purpose.as_str(),
+                    "quotation" | "billing" | "account_security" | "payroll" | "general"
+                ) {
                     return Err(AppError::UnprocessableEntity(
                         "purpose_senders contains an unsupported purpose".to_string(),
                     ));
@@ -1482,25 +1485,38 @@ async fn dispatch_resolved_email(
 fn centrally_controlled_template_key(key: &str) -> bool {
     matches!(
         key,
-        "portal_otp"
-            | "email_verification"
-            | "password_reset"
-            | "password_changed"
-            | "new_sign_in"
+        "portal_otp" | "email_verification" | "password_reset" | "password_changed" | "new_sign_in"
     )
 }
 
-pub async fn list_email_templates(
-    conn: &Connection,
-    org_id: i64,
-) -> Result<JsonValue, AppError> {
+pub async fn list_email_templates(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
     let supported = [
-        (renderer::EmailTemplateId::QuotationIssued, "customer", "quotation"),
-        (renderer::EmailTemplateId::RevisedQuotation, "customer", "quotation"),
-        (renderer::EmailTemplateId::InvoiceIssued, "customer", "billing"),
+        (
+            renderer::EmailTemplateId::QuotationIssued,
+            "customer",
+            "quotation",
+        ),
+        (
+            renderer::EmailTemplateId::RevisedQuotation,
+            "customer",
+            "quotation",
+        ),
+        (
+            renderer::EmailTemplateId::InvoiceIssued,
+            "customer",
+            "billing",
+        ),
         (renderer::EmailTemplateId::CreditNote, "customer", "billing"),
-        (renderer::EmailTemplateId::CustomerStatement, "customer", "billing"),
-        (renderer::EmailTemplateId::OverduePayment, "customer", "billing"),
+        (
+            renderer::EmailTemplateId::CustomerStatement,
+            "customer",
+            "billing",
+        ),
+        (
+            renderer::EmailTemplateId::OverduePayment,
+            "customer",
+            "billing",
+        ),
         (
             renderer::EmailTemplateId::QuoteApprovalNotification,
             "portal",
@@ -1516,14 +1532,26 @@ pub async fn list_email_templates(
             "portal",
             "quotation",
         ),
-        (renderer::EmailTemplateId::PortalOtp, "portal", "account_security"),
-        (renderer::EmailTemplateId::GenericDocument, "customer", "general"),
+        (
+            renderer::EmailTemplateId::PortalOtp,
+            "portal",
+            "account_security",
+        ),
+        (
+            renderer::EmailTemplateId::GenericDocument,
+            "customer",
+            "general",
+        ),
         (
             renderer::EmailTemplateId::NotificationDraft,
             "customer",
             "general",
         ),
-        (renderer::EmailTemplateId::ProviderTest, "account", "general"),
+        (
+            renderer::EmailTemplateId::ProviderTest,
+            "account",
+            "general",
+        ),
     ];
     let mut templates = Vec::new();
     for (template, category, purpose) in supported {
@@ -1566,28 +1594,123 @@ pub async fn list_email_templates(
     }
 
     for (key, category, purpose, label) in [
-        ("email_verification", "account", "account_security", "Email verification"),
-        ("password_reset", "account", "account_security", "Password reset"),
-        ("password_changed", "account", "account_security", "Password changed"),
-        ("team_invitation", "account", "account_security", "Team invitation"),
+        (
+            "email_verification",
+            "account",
+            "account_security",
+            "Email verification",
+        ),
+        (
+            "password_reset",
+            "account",
+            "account_security",
+            "Password reset",
+        ),
+        (
+            "password_changed",
+            "account",
+            "account_security",
+            "Password changed",
+        ),
+        (
+            "team_invitation",
+            "account",
+            "account_security",
+            "Team invitation",
+        ),
         ("new_sign_in", "account", "account_security", "New sign-in"),
-        ("trial_ending", "account", "account_security", "Trial ending"),
-        ("subscription_paid", "account", "account_security", "Subscription paid"),
-        ("payment_failed", "account", "account_security", "Payment failed"),
-        ("subscription_cancelled", "account", "account_security", "Subscription cancelled"),
+        (
+            "trial_ending",
+            "account",
+            "account_security",
+            "Trial ending",
+        ),
+        (
+            "subscription_paid",
+            "account",
+            "account_security",
+            "Subscription paid",
+        ),
+        (
+            "payment_failed",
+            "account",
+            "account_security",
+            "Payment failed",
+        ),
+        (
+            "subscription_cancelled",
+            "account",
+            "account_security",
+            "Subscription cancelled",
+        ),
         ("payslip_ready", "payroll", "payroll", "Payslip ready"),
-        ("quotation_follow_up", "portal", "quotation", "Quotation follow-up"),
-        ("quotation_expiry", "portal", "quotation", "Quotation expiry reminder"),
-        ("payment_due_soon", "customer", "billing", "Payment due soon"),
-        ("payment_due_today", "customer", "billing", "Payment due today"),
+        (
+            "quotation_follow_up",
+            "portal",
+            "quotation",
+            "Quotation follow-up",
+        ),
+        (
+            "quotation_expiry",
+            "portal",
+            "quotation",
+            "Quotation expiry reminder",
+        ),
+        (
+            "payment_due_soon",
+            "customer",
+            "billing",
+            "Payment due soon",
+        ),
+        (
+            "payment_due_today",
+            "customer",
+            "billing",
+            "Payment due today",
+        ),
         ("payment_receipt", "customer", "billing", "Payment receipt"),
-        ("payment_certificate", "customer", "billing", "Payment certificate"),
-        ("quote_approval_receipt", "portal", "quotation", "Approval receipt"),
-        ("internal_approval_request", "portal", "quotation", "Internal approval request"),
-        ("internal_approval_outcome", "portal", "quotation", "Internal approval outcome"),
-        ("customer_approval_confirmation", "portal", "quotation", "Customer approval confirmation"),
-        ("customer_rejection_confirmation", "portal", "quotation", "Customer rejection confirmation"),
-        ("customer_changes_confirmation", "portal", "quotation", "Changes-requested confirmation"),
+        (
+            "payment_certificate",
+            "customer",
+            "billing",
+            "Payment certificate",
+        ),
+        (
+            "quote_approval_receipt",
+            "portal",
+            "quotation",
+            "Approval receipt",
+        ),
+        (
+            "internal_approval_request",
+            "portal",
+            "quotation",
+            "Internal approval request",
+        ),
+        (
+            "internal_approval_outcome",
+            "portal",
+            "quotation",
+            "Internal approval outcome",
+        ),
+        (
+            "customer_approval_confirmation",
+            "portal",
+            "quotation",
+            "Customer approval confirmation",
+        ),
+        (
+            "customer_rejection_confirmation",
+            "portal",
+            "quotation",
+            "Customer rejection confirmation",
+        ),
+        (
+            "customer_changes_confirmation",
+            "portal",
+            "quotation",
+            "Changes-requested confirmation",
+        ),
     ] {
         templates.push(json!({
             "template_key": key,
@@ -1737,7 +1860,9 @@ pub async fn preview_email_template(
         )
         .await?;
     if let Some(row) = rows.next().await?
-        && (subject_override.is_none() && preheader_override.is_none() && message_override.is_none())
+        && (subject_override.is_none()
+            && preheader_override.is_none()
+            && message_override.is_none())
     {
         subject_override = Some(row.get::<String>(0)?);
         preheader_override = Some(row.get::<String>(1)?);
@@ -1749,16 +1874,16 @@ pub async fn preview_email_template(
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
-    let (org_name, support_email) =
-        if let Some(row) = org_rows.next().await? {
-            (
-                row.get::<Option<String>>(0)?
-                    .unwrap_or_else(|| "SoloHQ".to_string()),
-                row.get::<Option<String>>(1)?.filter(|v| !v.trim().is_empty()),
-            )
-        } else {
-            ("SoloHQ".to_string(), None)
-        };
+    let (org_name, support_email) = if let Some(row) = org_rows.next().await? {
+        (
+            row.get::<Option<String>>(0)?
+                .unwrap_or_else(|| "SoloHQ".to_string()),
+            row.get::<Option<String>>(1)?
+                .filter(|v| !v.trim().is_empty()),
+        )
+    } else {
+        ("SoloHQ".to_string(), None)
+    };
     let rendered = renderer::render_email(
         template,
         &payload.variables,
@@ -1815,10 +1940,7 @@ pub async fn send_test_email(
         org_email.clone()
     };
     let resolved = match resolve_email_provider(&settings, config, org_email.as_deref()) {
-        Ok(p) => match p.for_purpose(
-            &settings,
-            Some(renderer::EmailPurpose::General),
-        ) {
+        Ok(p) => match p.for_purpose(&settings, Some(renderer::EmailPurpose::General)) {
             Ok(resolved) => resolved,
             Err(err) => return Err(err),
         },
@@ -1874,9 +1996,7 @@ pub async fn send_test_email(
             | ResolvedEmailProvider::PlatformPostmark { .. }
             | ResolvedEmailProvider::PlatformDevSandbox { .. }
     ) {
-        purpose_reply_to(&settings, Some(renderer::EmailPurpose::General))
-            .map(|value| value)
-            .or(reply_to.clone())
+        purpose_reply_to(&settings, Some(renderer::EmailPurpose::General)).or(reply_to.clone())
     } else {
         reply_to.clone()
     };
@@ -2053,9 +2173,7 @@ pub async fn send_org_email(
                         | ResolvedEmailProvider::PlatformPostmark { .. }
                         | ResolvedEmailProvider::PlatformDevSandbox { .. }
                 ) {
-                    purpose_reply_to(&settings, input.sender_purpose)
-                        .map(|value| value)
-                        .or(reply_to.clone())
+                    purpose_reply_to(&settings, input.sender_purpose).or(reply_to.clone())
                 } else {
                     reply_to.clone()
                 };
