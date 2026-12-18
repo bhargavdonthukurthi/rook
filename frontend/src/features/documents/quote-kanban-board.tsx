@@ -1,0 +1,250 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, ArrowRight, Send } from "lucide-react";
+import {
+  Badge,
+  Button,
+  DateText,
+  InlineAlert,
+  MoneyText,
+  StatusBadge,
+  useToast,
+} from "../../design-system";
+import { useAuth } from "../../auth/provider";
+import { queryScopeKey } from "../../auth/session";
+import { useWorkspace } from "../../app/workspace-context";
+import { documentsApi } from "../../api/documents";
+import { safeMessage } from "../../api/errors";
+import { type AnyDocumentRow } from "./model";
+import { deriveCommercialStage, isFollowUpOverdue } from "./quote-commercial-controls";
+
+type KanbanColumnId =
+  | "draft"
+  | "issued"
+  | "under_negotiation"
+  | "changes_requested"
+  | "on_hold"
+  | "won"
+  | "closed_lost"
+  | "withdrawn";
+
+const COLUMNS: { id: KanbanColumnId; title: string }[] = [
+  { id: "draft", title: "Draft" },
+  { id: "issued", title: "Issued" },
+  { id: "under_negotiation", title: "Under negotiation" },
+  { id: "changes_requested", title: "Changes requested" },
+  { id: "on_hold", title: "On hold" },
+  { id: "won", title: "Approved / Won" },
+  { id: "closed_lost", title: "Declined / Lost" },
+  { id: "withdrawn", title: "Withdrawn" },
+];
+
+function columnForQuote(row: AnyDocumentRow): KanbanColumnId {
+  if (row.status === "withdrawn") return "withdrawn";
+  if (row.status === "approved") return "won";
+  if (row.status === "draft") return "draft";
+  if (row.status === "changes_requested") return "changes_requested";
+  const stage = deriveCommercialStage(row);
+  if (stage === "on_hold") return "on_hold";
+  if (stage === "under_negotiation") return "under_negotiation";
+  if (stage === "closed_lost" || row.status === "rejected" || row.status === "expired") {
+    return "closed_lost";
+  }
+  return "issued";
+}
+
+export function QuoteKanbanBoard({
+  rows,
+  orgId,
+  canManage,
+  canEdit,
+}: {
+  rows: AnyDocumentRow[];
+  orgId: number;
+  canManage: boolean;
+  canEdit: boolean;
+}) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const { notify } = useToast();
+  const queryClient = useQueryClient();
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [error, setError] = useState("");
+
+  const activeRows = rows.filter((r) => r.status !== "superseded");
+
+  async function runAction(id: number, fn: () => Promise<unknown>, msg: string) {
+    setBusyId(id);
+    setError("");
+    try {
+      await fn();
+      await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
+      notify({ tone: "success", title: msg });
+    } catch (err) {
+      setError(safeMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-3" data-testid="quote-kanban-board">
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        {COLUMNS.map((col) => {
+          const cards = activeRows.filter((r) => columnForQuote(r) === col.id);
+          return (
+            <section
+              key={col.id}
+              aria-label={`${col.title} column`}
+              className="border border-border bg-surface-subtle p-3 space-y-2.5 min-h-40"
+            >
+              <header className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground">
+                  {col.title}
+                </h3>
+                <Badge tone="neutral">{cards.length}</Badge>
+              </header>
+              {cards.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-3">No quotations</p>
+              ) : (
+                <div className="space-y-2">
+                  {cards.map((row) => {
+                    const overdue = isFollowUpOverdue(row);
+                    const pending = busyId === row.id;
+                    return (
+                      <article
+                        key={row.id}
+                        className="border border-border bg-card p-2.5 space-y-2 text-xs"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <Link
+                            to={`/org/${orgId}/quotes/${row.id}`}
+                            className="font-semibold text-foreground hover:underline"
+                          >
+                            {row.reference || `Draft #${row.id}`}
+                          </Link>
+                          <Badge tone="neutral">Rev {row.revision_number}</Badge>
+                        </div>
+                        <p className="text-muted-foreground truncate">
+                          {row.recipient || "No client"}
+                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium tabular-nums text-foreground">
+                            <MoneyText
+                              currency={row.currency}
+                              minor={row.total_minor ?? 0}
+                            />
+                          </span>
+                          <StatusBadge domain="quote" value={row.status} />
+                        </div>
+                        {row.next_follow_up_at && (
+                          <div className="flex items-center gap-1.5 text-muted-foreground">
+                            {overdue && (
+                              <AlertTriangle
+                                className="h-3.5 w-3.5 text-muted-foreground shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>
+                              Follow-up:{" "}
+                              <DateText value={row.next_follow_up_at} kind="date" />
+                            </span>
+                            {overdue && <Badge tone="warning">Overdue</Badge>}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border">
+                          {canManage && row.status === "draft" && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              pending={pending}
+                              onClick={() =>
+                                void runAction(
+                                  row.id,
+                                  () =>
+                                    documentsApi.issueQuote(
+                                      store.api,
+                                      context,
+                                      row.id,
+                                    ),
+                                  "Quotation issued.",
+                                )
+                              }
+                            >
+                              <Send aria-hidden="true" />
+                              Issue
+                            </Button>
+                          )}
+                          {canEdit &&
+                            ["open", "pending_approval", "changes_requested"].includes(
+                              row.status,
+                            ) &&
+                            col.id !== "under_negotiation" && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                pending={pending}
+                                onClick={() =>
+                                  void runAction(
+                                    row.id,
+                                    () =>
+                                      documentsApi.updateCommercial(
+                                        store.api,
+                                        context,
+                                        row.id,
+                                        { commercial_stage: "under_negotiation" },
+                                      ),
+                                    "Moved to Under negotiation.",
+                                  )
+                                }
+                              >
+                                Negotiate
+                              </Button>
+                            )}
+                          {canEdit &&
+                            ["open", "pending_approval", "changes_requested"].includes(
+                              row.status,
+                            ) &&
+                            col.id !== "on_hold" && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                pending={pending}
+                                onClick={() =>
+                                  void runAction(
+                                    row.id,
+                                    () =>
+                                      documentsApi.updateCommercial(
+                                        store.api,
+                                        context,
+                                        row.id,
+                                        { commercial_stage: "on_hold" },
+                                      ),
+                                    "Placed On hold.",
+                                  )
+                                }
+                              >
+                                Hold
+                              </Button>
+                            )}
+                          <Link
+                            to={`/org/${orgId}/quotes/${row.id}`}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline ml-auto"
+                          >
+                            Open <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                          </Link>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

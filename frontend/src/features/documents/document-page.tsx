@@ -1,5 +1,11 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
 import { DocumentBillingActions } from "../billing/public";
+import { QuoteRevisionsPanel } from "./quote-revisions-panel";
+import {
+  ManualDecisionDialog,
+  QuoteCommercialPanel,
+  WithdrawQuoteDialog,
+} from "./quote-commercial-controls";
 import { DocumentTableView } from "./table-view";
 import { documentPdfSpec } from "./pdf";
 import { extraFields } from "./model";
@@ -65,7 +71,19 @@ import {
   SendDocumentEmailDialog,
   SharePortalDialog,
 } from "./document-communications";
-import { Copy, FileText, Link2, Mail, Pencil, Plus, Receipt, ReceiptText } from "lucide-react";
+import {
+  Copy,
+  FileText,
+  GitBranch,
+  Link2,
+  Mail,
+  Pencil,
+  Plus,
+  Receipt,
+  ReceiptText,
+  RotateCcw,
+  Send,
+} from "lucide-react";
 
 type DocKind = "invoice" | "quote" | "credit_note";
 const kindSegment = (k: DocKind) =>
@@ -75,7 +93,7 @@ const kindPlural = (k: DocKind) =>
 const kindNoun = (k: DocKind) =>
   k === "quote" ? "Quote" : k === "credit_note" ? "Credit note" : "Invoice";
 
-const DOCUMENT_TABS = ["details", "related", "follow_ups"] as const;
+const DOCUMENT_TABS = ["details", "revisions", "related", "follow_ups"] as const;
 type DocumentTab = (typeof DOCUMENT_TABS)[number];
 
 export default function DocumentPage() {
@@ -156,6 +174,8 @@ function DocumentDetail({
   const [payment, setPayment] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [manualDecisionOpen, setManualDecisionOpen] = useState(false);
+  const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [creditOpen, setCreditOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
@@ -225,6 +245,31 @@ function DocumentDetail({
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const customFields = extraFields(row.meta_json);
   const canEdit = role !== "viewer" && !row.archived_at;
+  const quoteIssuedOrDecided =
+    kind === "quote" &&
+    (Boolean(row.issued_at) ||
+      [
+        "approved",
+        "rejected",
+        "changes_requested",
+        "superseded",
+        "expired",
+      ].includes(row.status));
+  const canCreateRevision =
+    canEdit &&
+    quoteIssuedOrDecided &&
+    row.status !== "approved" &&
+    row.is_latest_revision;
+  const canReopenQuote =
+    canManage(role) &&
+    !row.archived_at &&
+    kind === "quote" &&
+    ["rejected", "changes_requested", "expired"].includes(row.status);
+  const canIssueQuote =
+    canManage(role) &&
+    !row.archived_at &&
+    kind === "quote" &&
+    ["draft", "pending_approval"].includes(row.status);
   const canRecordPayment =
     canEdit &&
     kind === "invoice" &&
@@ -502,13 +547,107 @@ function DocumentDetail({
         highlights={
           <HighlightsPanel
             icon={<Receipt />}
-            objectLabel={noun}
+            objectLabel={kind === "quote" ? `${noun} · Rev ${row.revision_number}` : noun}
             title={row.reference || "Draft"}
             status={<StatusBadge domain={kind === "credit_note" ? "invoice" : kind} value={row.status} />}
             fields={fields}
             actions={
               <>
-                {moves?.primary && (
+                {canIssueQuote && (
+                  <Button
+                    pending={action.pending}
+                    onClick={() =>
+                      void action.run(
+                        () => documentsApi.issueQuote(store.api, context, id),
+                        ["documents", "document", "quote-revisions"],
+                        "Quotation issued.",
+                      )
+                    }
+                  >
+                    <Send aria-hidden="true" />
+                    Issue quotation
+                  </Button>
+                )}
+                {canCreateRevision && (
+                  <Button
+                    variant="secondary"
+                    pending={action.pending}
+                    onClick={() =>
+                      void action.run(
+                        async () => {
+                          const rev = await documentsApi.createRevision(
+                            store.api,
+                            context,
+                            id,
+                          );
+                          navigate(`${base}/${rev.id}/edit`);
+                        },
+                        ["documents", "document", "quote-revisions"],
+                        "Revision created.",
+                      )
+                    }
+                  >
+                    <GitBranch aria-hidden="true" />
+                    Create revision
+                  </Button>
+                )}
+                {canReopenQuote && (
+                  <Button
+                    variant="secondary"
+                    pending={action.pending}
+                    onClick={() =>
+                      void action.run(
+                        () => documentsApi.reopenQuote(store.api, context, id),
+                        ["documents", "document", "quote-revisions"],
+                        "Quotation reopened for approval.",
+                      )
+                    }
+                  >
+                    <RotateCcw aria-hidden="true" />
+                    Reopen
+                  </Button>
+                )}
+                {canManage(role) &&
+                  !row.archived_at &&
+                  kind === "quote" &&
+                  ["open", "pending_approval", "changes_requested"].includes(row.status) && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => setManualDecisionOpen(true)}
+                    >
+                      Record decision
+                    </Button>
+                  )}
+                {canManage(role) &&
+                  !row.archived_at &&
+                  kind === "quote" &&
+                  row.status === "pending_approval" && (
+                    <Button
+                      variant="secondary"
+                      pending={action.pending}
+                      onClick={() =>
+                        void action.run(
+                          () => documentsApi.internalApprove(store.api, context, id),
+                          ["documents", "document", "quote-revisions"],
+                          "Internal approval recorded.",
+                        )
+                      }
+                    >
+                      Internal approve
+                    </Button>
+                  )}
+                {canManage(role) &&
+                  !row.archived_at &&
+                  kind === "quote" &&
+                  !["approved", "superseded", "withdrawn"].includes(row.status) && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => setWithdrawOpen(true)}
+                    >
+                      Withdraw
+                    </Button>
+                  )}
+                {moves?.primary && !canIssueQuote && (
                   <Button
                     variant={canRecordPayment ? "secondary" : "primary"}
                     onClick={() => setTarget(moves.primary!.target)}
@@ -541,7 +680,7 @@ function DocumentDetail({
                       )}
                   </>
                 )}
-                {canEdit && kind !== "credit_note" && (
+                {canEdit && kind !== "credit_note" && !quoteIssuedOrDecided && (
                   <Link
                     className={buttonVariants({ variant: "secondary" })}
                     to={`${base}/${id}/edit`}
@@ -576,6 +715,9 @@ function DocumentDetail({
         tabs={
           <TabsList label={`${noun} sections`}>
             <TabsTrigger value="details">Details</TabsTrigger>
+            {kind === "quote" && (
+              <TabsTrigger value="revisions">Revisions</TabsTrigger>
+            )}
             <TabsTrigger value="related">Related</TabsTrigger>
             <TabsTrigger value="follow_ups">Follow-ups</TabsTrigger>
           </TabsList>
@@ -718,6 +860,9 @@ function DocumentDetail({
               <DetailGrid items={additionalItems} />
             </DetailPanel>
           )}
+          {kind === "quote" && (
+            <QuoteCommercialPanel quote={row} canEdit={canEdit} />
+          )}
         </TabsContent>
         <TabsContent value="follow_ups" className="page-content document-record">
           <DocumentActivityTimelinePanel documentId={id} canEdit={canEdit} />
@@ -763,6 +908,11 @@ function DocumentDetail({
             </RelatedList>
           )}
         </TabsContent>
+        {kind === "quote" && (
+          <TabsContent value="revisions">
+            <QuoteRevisionsPanel quoteId={id} currency={currency} />
+          </TabsContent>
+        )}
       </RecordPage>
       {payment && row.kind === "invoice" && (
         <PaymentDialog
@@ -792,6 +942,22 @@ function DocumentDetail({
         title={row.reference || "Draft"}
         allowPaymentOption={kind === "invoice"}
       />
+      {kind === "quote" && (
+        <>
+          <ManualDecisionDialog
+            open={manualDecisionOpen}
+            onOpenChange={setManualDecisionOpen}
+            quoteId={id}
+            reference={row.reference || `Quote #${id}`}
+          />
+          <WithdrawQuoteDialog
+            open={withdrawOpen}
+            onOpenChange={setWithdrawOpen}
+            quoteId={id}
+            reference={row.reference || `Quote #${id}`}
+          />
+        </>
+      )}
       {lifecycle && <ConfirmDialog open title={`${lifecycle === "delete" ? "Delete" : lifecycle === "archive" ? "Archive" : "Restore"} ${noun.toLowerCase()}?`} description={lifecycle === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle === "archive" ? "Archive" : "Restore"} ${row.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle === "delete" ? "Confirm deletion" : lifecycle === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await lifecycleAction.run(() => lifecycle === "delete" ? documentsApi.remove(store.api, context, id) : documentsApi[lifecycle](store.api, context, id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); if (lifecycle === "delete") navigate(base); setLifecycle(null); }} />}
       {kind === "invoice" && (
         <IssueCreditNoteDialog

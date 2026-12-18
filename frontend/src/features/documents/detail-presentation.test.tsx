@@ -56,10 +56,7 @@ test("sparse quote retains business controls and line items without empty contac
   const summary = screen.getByRole("region", { name: "DOC-8 summary" });
   expect(within(summary).getByText("KWD 12.345")).toBeVisible();
   expect(within(summary).getByText("Approved")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Edit quote" })).toHaveAttribute(
-    "href",
-    "/org/21/quotes/8/edit",
-  );
+  expect(screen.queryByRole("link", { name: "Edit quote" })).toBeNull();
   // Duplicate moved from a header button into the overflow menu.
   await user.click(screen.getByRole("button", { name: "Actions for DOC-8" }));
   expect(

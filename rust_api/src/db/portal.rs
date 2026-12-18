@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use sha2::{Digest, Sha256};
 
+use subtle::ConstantTimeEq;
+
 use crate::config::Config;
 use crate::db::documents::{
     currency_exponent, ensure_document_reference, find_by_id, from_minor, get_credited_minor,
@@ -16,21 +18,64 @@ use crate::db::documents::{
 use crate::db::events::emit_event_full;
 use crate::db::payments::get_paid_minor;
 use crate::db::row::row_to_json;
+use crate::email::{SendEmailInput, send_org_email, validate_email_address};
 use crate::error::AppError;
 use crate::storage::{ObjectStorage, detect_raster_image_mime};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortalPermissions {
+    #[serde(default = "default_true")]
+    pub can_accept: bool,
+    #[serde(default = "default_true")]
+    pub can_decline: bool,
+    #[serde(default = "default_true")]
+    pub can_request_changes: bool,
+    #[serde(default = "default_true")]
+    pub can_download_pdf: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for PortalPermissions {
+    fn default() -> Self {
+        Self {
+            can_accept: true,
+            can_decline: true,
+            can_request_changes: true,
+            can_download_pdf: true,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub struct CreateShareLinkPayload {
     pub entity_type: String, // "document" | "statement"
     pub entity_id: i64,
     #[serde(default)]
     pub allow_payment: bool,
     pub expires_in_days: Option<i64>,
+    #[serde(default)]
+    pub permissions: Option<PortalPermissions>,
+    #[serde(default)]
+    pub require_otp: bool,
+    #[serde(default)]
+    pub allowed_email: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateShareLinkPayload {
+    pub allow_payment: Option<bool>,
+    pub expires_in_days: Option<i64>,
+    pub permissions: Option<PortalPermissions>,
+    pub require_otp: Option<bool>,
+    pub allowed_email: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct QuoteRespondPayload {
-    pub decision: String, // "accepted" | "rejected"
+    pub decision: String, // "accepted" | "rejected" | "declined" | "changes_requested"
     pub responder_name: String,
     #[serde(default)]
     pub responder_email: String,
@@ -80,8 +125,30 @@ pub async fn create_share_link(
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
     let conn = &tx;
+    let mut quote_family_id: Option<i64> = None;
     if et == "document" {
         ensure_document_reference(conn, org_id, payload.entity_id, Some(user_id)).await?;
+        let mut q_rows = conn
+            .query(
+                "SELECT kind, quote_family_id FROM documents WHERE org_id = ? AND id = ? LIMIT 1",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(payload.entity_id),
+                ],
+            )
+            .await?;
+        if let Some(qr) = q_rows.next().await? {
+            let kind = qr.get::<String>(0).unwrap_or_default();
+            if kind == "quote" {
+                quote_family_id = Some(
+                    qr.get::<Option<i64>>(1)
+                        .ok()
+                        .flatten()
+                        .filter(|&id| id > 0)
+                        .unwrap_or(payload.entity_id),
+                );
+            }
+        }
     } else {
         let mut c_rows = conn
             .query(
@@ -104,10 +171,49 @@ pub async fn create_share_link(
 
     let days = payload.expires_in_days.unwrap_or(30).clamp(1, 365);
     let expires_at = (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339();
+    let perms = payload.permissions.unwrap_or_default();
+    let perms_json = serde_json::to_string(&perms).unwrap_or_else(|_| "{}".to_string());
+    let clean_allowed_email = payload
+        .allowed_email
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(validate_email_address)
+        .transpose()?;
+
+    // Enforce at most 1 active portal link per document / quotation family:
+    // revoke any prior active link atomically before inserting the new one.
+    if et == "document" {
+        if let Some(fam_id) = quote_family_id {
+            conn.execute(
+                "UPDATE document_share_links SET revoked_at = datetime('now') \
+                 WHERE org_id = ? AND entity_type = 'document' AND revoked_at IS NULL \
+                   AND (entity_id = ? OR quote_family_id = ?)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(payload.entity_id),
+                    LibsqlValue::Integer(fam_id),
+                ],
+            )
+            .await?;
+        } else {
+            conn.execute(
+                "UPDATE document_share_links SET revoked_at = datetime('now') \
+                 WHERE org_id = ? AND entity_type = 'document' AND entity_id = ? AND revoked_at IS NULL",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(payload.entity_id),
+                ],
+            )
+            .await?;
+        }
+    }
 
     conn.execute(
-        "INSERT INTO document_share_links (org_id, token_hash, entity_type, entity_id, allow_payment, expires_at, created_by_user_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO document_share_links \
+         (org_id, token_hash, entity_type, entity_id, allow_payment, expires_at, created_by_user_id, \
+          quote_family_id, portal_permissions_json, require_otp, allowed_email) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Text(token_hash),
@@ -116,6 +222,14 @@ pub async fn create_share_link(
             LibsqlValue::Integer(if payload.allow_payment { 1 } else { 0 }),
             LibsqlValue::Text(expires_at.clone()),
             LibsqlValue::Integer(user_id),
+            quote_family_id
+                .map(LibsqlValue::Integer)
+                .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(perms_json),
+            LibsqlValue::Integer(if payload.require_otp { 1 } else { 0 }),
+            clean_allowed_email
+                .map(LibsqlValue::Text)
+                .unwrap_or(LibsqlValue::Null),
         ],
     )
     .await?;
@@ -151,9 +265,35 @@ pub async fn list_share_links(
     entity_type: &str,
     entity_id: i64,
 ) -> Result<Vec<JsonValue>, AppError> {
-    let mut rows = conn
-        .query(
-            "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at \
+    let mut quote_family_id: Option<i64> = None;
+    if entity_type == "document" {
+        let mut q_rows = conn
+            .query(
+                "SELECT quote_family_id FROM documents WHERE org_id = ? AND id = ? AND kind = 'quote' LIMIT 1",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
+            )
+            .await?;
+        if let Some(qr) = q_rows.next().await? {
+            quote_family_id = qr.get::<Option<i64>>(0).ok().flatten().filter(|&id| id > 0);
+        }
+    }
+    let mut rows = if let Some(fam_id) = quote_family_id {
+        conn.query(
+            "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at, \
+             quote_family_id, portal_permissions_json, require_otp, allowed_email \
+             FROM document_share_links WHERE org_id = ? AND entity_type = ? AND (entity_id = ? OR quote_family_id = ?) ORDER BY id DESC LIMIT 50",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Text(entity_type.to_string()),
+                LibsqlValue::Integer(entity_id),
+                LibsqlValue::Integer(fam_id),
+            ],
+        )
+        .await?
+    } else {
+        conn.query(
+            "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at, \
+             quote_family_id, portal_permissions_json, require_otp, allowed_email \
              FROM document_share_links WHERE org_id = ? AND entity_type = ? AND entity_id = ? ORDER BY id DESC LIMIT 50",
             [
                 LibsqlValue::Integer(org_id),
@@ -161,7 +301,8 @@ pub async fn list_share_links(
                 LibsqlValue::Integer(entity_id),
             ],
         )
-        .await?;
+        .await?
+    };
     let mut out = Vec::new();
     while let Some(r) = rows.next().await? {
         out.push(row_to_json(&r)?);
@@ -245,13 +386,113 @@ pub async fn revoke_share_link(
     Ok(())
 }
 
+pub async fn update_share_link_settings(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    link_id: i64,
+    payload: UpdateShareLinkPayload,
+) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT id, allow_payment, expires_at, portal_permissions_json, require_otp, allowed_email \
+             FROM document_share_links WHERE org_id = ? AND id = ? AND revoked_at IS NULL LIMIT 1",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(link_id)],
+        )
+        .await?;
+    let r = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let mut allow_payment = r.get::<i64>(1).unwrap_or(0) != 0;
+    let mut expires_at = r.get::<Option<String>>(2).ok().flatten();
+    let mut perms_json = r
+        .get::<Option<String>>(3)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "{}".to_string());
+    let mut require_otp = r.get::<i64>(4).unwrap_or(0) != 0;
+    let mut allowed_email = r.get::<Option<String>>(5).ok().flatten();
+
+    if let Some(ap) = payload.allow_payment {
+        allow_payment = ap;
+    }
+    if let Some(days) = payload.expires_in_days {
+        let clamped = days.clamp(1, 365);
+        expires_at = Some((chrono::Utc::now() + chrono::Duration::days(clamped)).to_rfc3339());
+    }
+    if let Some(perms) = payload.permissions {
+        perms_json = serde_json::to_string(&perms).unwrap_or_else(|_| "{}".to_string());
+    }
+    if let Some(req_otp) = payload.require_otp {
+        require_otp = req_otp;
+    }
+    let allowed_email_changed = payload.allowed_email.is_some();
+    let require_otp_enabled = payload.require_otp == Some(true);
+    if let Some(ae) = payload.allowed_email {
+        let trimmed = ae.trim();
+        allowed_email = if trimmed.is_empty() {
+            None
+        } else {
+            Some(validate_email_address(trimmed)?)
+        };
+    }
+
+    conn.execute(
+        "UPDATE document_share_links \
+         SET allow_payment = ?, expires_at = ?, portal_permissions_json = ?, require_otp = ?, allowed_email = ? \
+         WHERE org_id = ? AND id = ?",
+        [
+            LibsqlValue::Integer(if allow_payment { 1 } else { 0 }),
+            expires_at.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Text(perms_json),
+            LibsqlValue::Integer(if require_otp { 1 } else { 0 }),
+            allowed_email.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(link_id),
+        ],
+    )
+    .await?;
+
+    if allowed_email_changed || require_otp_enabled {
+        conn.execute(
+            "UPDATE portal_otp_challenges SET session_token_hash = NULL WHERE share_link_id = ?",
+            [LibsqlValue::Integer(link_id)],
+        )
+        .await?;
+    }
+
+    let _ = emit_event_full(
+        conn,
+        Some(org_id),
+        "portal.link_updated",
+        Some("document_share_links"),
+        Some(link_id),
+        Some(&json!({ "require_otp": require_otp, "allow_payment": allow_payment })),
+        Some(user_id),
+    )
+    .await;
+
+    let mut out_rows = conn
+        .query(
+            "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at, \
+             quote_family_id, portal_permissions_json, require_otp, allowed_email \
+             FROM document_share_links WHERE org_id = ? AND id = ? LIMIT 1",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(link_id)],
+        )
+        .await?;
+    let out_row = out_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    row_to_json(&out_row)
+}
+
 struct ShareTarget {
     link_id: i64,
     org_id: i64,
     entity_type: String,
     entity_id: i64,
+    quote_family_id: Option<i64>,
     allow_payment: bool,
     expires_at: Option<String>,
+    permissions: PortalPermissions,
+    require_otp: bool,
+    allowed_email: Option<String>,
 }
 
 async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<ShareTarget, AppError> {
@@ -264,7 +505,8 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
     let token_hash = hash_share_token(token);
     let mut rows = conn
         .query(
-            "SELECT l.id, l.org_id, l.entity_type, l.entity_id, l.allow_payment, l.expires_at, l.revoked_at \
+            "SELECT l.id, l.org_id, l.entity_type, l.entity_id, l.allow_payment, l.expires_at, l.revoked_at, \
+                    l.quote_family_id, l.portal_permissions_json, l.require_otp, l.allowed_email \
              FROM document_share_links l \
              JOIN orgs o ON o.id = l.org_id AND o.status = 'active' \
              WHERE l.token_hash = ? LIMIT 1",
@@ -291,22 +533,119 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
         ));
     }
 
+    let org_id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+    let entity_type = r
+        .get_value(2)?
+        .as_text()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let mut entity_id = r.get_value(3)?.as_integer().copied().unwrap_or(0);
+    let quote_family_id = r.get_value(7)?.as_integer().copied().filter(|&id| id > 0);
+    let perms_raw = r
+        .get_value(8)?
+        .as_text()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "{}".to_string());
+    let permissions: PortalPermissions = serde_json::from_str(&perms_raw).unwrap_or_default();
+    let require_otp = r.get_value(9)?.as_integer().copied().unwrap_or(0) != 0;
+    let allowed_email = r
+        .get_value(10)?
+        .as_text()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    // Persistent quotation portal link: resolve the latest non-draft revision in the family.
+    // If that latest revision is archived or withdrawn/superseded, do NOT fall back to an older revision.
+    if entity_type == "document"
+        && let Some(fam_id) = quote_family_id
+    {
+        let mut q_rows = conn
+            .query(
+                "SELECT id, status, archived_at FROM documents \
+                 WHERE org_id = ? AND quote_family_id = ? AND kind = 'quote' \
+                   AND status != 'draft' \
+                 ORDER BY revision_number DESC, id DESC \
+                 LIMIT 1",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(fam_id)],
+            )
+            .await?;
+        if let Some(qr) = q_rows.next().await? {
+            let rev_id = qr.get::<i64>(0).unwrap_or(entity_id);
+            let rev_status = qr.get::<String>(1).unwrap_or_default();
+            let rev_archived = qr
+                .get_value(2)
+                .ok()
+                .and_then(|v| v.as_text().map(|s| !s.trim().is_empty()))
+                .unwrap_or(false);
+            if rev_archived || matches!(rev_status.as_str(), "withdrawn" | "superseded") {
+                return Err(AppError::CustomNotFound(
+                    "This quotation is no longer available.".to_string(),
+                ));
+            }
+            entity_id = rev_id;
+        } else {
+            return Err(AppError::CustomNotFound(
+                "This quotation has not been issued yet.".to_string(),
+            ));
+        }
+    }
+
     Ok(ShareTarget {
         link_id: r.get_value(0)?.as_integer().copied().unwrap_or(0),
-        org_id: r.get_value(1)?.as_integer().copied().unwrap_or(0),
-        entity_type: r
-            .get_value(2)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default(),
-        entity_id: r.get_value(3)?.as_integer().copied().unwrap_or(0),
+        org_id,
+        entity_type,
+        entity_id,
+        quote_family_id,
         allow_payment: r.get_value(4)?.as_integer().copied().unwrap_or(0) != 0,
         expires_at: r
             .get_value(5)?
             .as_text()
             .map(|s| s.to_string())
             .filter(|s| !s.is_empty()),
+        permissions,
+        require_otp,
+        allowed_email,
     })
+}
+
+async fn verified_portal_otp_email(
+    conn: &Connection,
+    link_id: i64,
+    otp_session_token: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let Some(raw) = otp_session_token.map(str::trim).filter(|s| s.len() >= 16) else {
+        return Ok(None);
+    };
+    let hash = hash_share_token(raw);
+    let mut rows = conn
+        .query(
+            "SELECT expires_at, email FROM portal_otp_challenges \
+             WHERE share_link_id = ? AND session_token_hash = ? AND verified_at IS NOT NULL \
+             ORDER BY id DESC LIMIT 1",
+            [LibsqlValue::Integer(link_id), LibsqlValue::Text(hash)],
+        )
+        .await?;
+    let Some(r) = rows.next().await? else {
+        return Ok(None);
+    };
+    let email = r.get::<String>(1).unwrap_or_default();
+    if let Ok(exp) = r.get::<String>(0)
+        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&exp)
+        && dt <= chrono::Utc::now()
+    {
+        return Ok(None);
+    }
+    Ok(Some(email))
+}
+
+async fn is_portal_otp_verified(
+    conn: &Connection,
+    link_id: i64,
+    otp_session_token: Option<&str>,
+) -> Result<bool, AppError> {
+    Ok(verified_portal_otp_email(conn, link_id, otp_session_token)
+        .await?
+        .is_some())
 }
 
 async fn public_org_profile(
@@ -465,6 +804,7 @@ pub async fn get_public_portal(
     conn: &Connection,
     config: &Config,
     raw_token: &str,
+    otp_session_token: Option<&str>,
 ) -> Result<JsonValue, AppError> {
     let target = resolve_active_link(conn, raw_token).await?;
     let _ = conn
@@ -475,6 +815,31 @@ pub async fn get_public_portal(
         .await;
 
     let organization = public_org_profile(conn, target.org_id, raw_token).await?;
+    let otp_verified = if target.require_otp {
+        is_portal_otp_verified(conn, target.link_id, otp_session_token).await?
+    } else {
+        true
+    };
+    if target.require_otp && !otp_verified {
+        let masked_hint = target.allowed_email.as_deref().map(|e| {
+            if let Some((local, dom)) = e.split_once('@') {
+                let head: String = local.chars().take(2).collect();
+                format!("{head}***@{dom}")
+            } else {
+                "***".to_string()
+            }
+        });
+        return Ok(json!({
+            "entity_type": target.entity_type,
+            "otp_required": true,
+            "otp_verified": false,
+            "allowed_email_hint": masked_hint,
+            "expires_at": target.expires_at,
+            "organization": organization,
+            "portal_permissions": target.permissions,
+        }));
+    }
+
     let org_currency = organization
         .get("currency")
         .and_then(|v| v.as_str())
@@ -491,18 +856,36 @@ pub async fn get_public_portal(
                  issue_date, due_date, project, notes, tax_percent, prices_include_tax, tax_summary_json, payment_link_url, \
                  items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
                  adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
-                 retention_amount_minor, retention_status, payment_terms, bank_details, meta_json \
+                 retention_amount_minor, retention_status, payment_terms, bank_details, meta_json, \
+                 quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key \
                  FROM documents WHERE org_id = ? AND id = ?",
                 [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
             )
             .await?;
         let row = doc_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
-        let doc = row_to_json(&row)?;
+        let mut doc = row_to_json(&row)?;
         let doc_kind = doc
             .get("kind")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        if doc_kind == "quote" && doc.get("status").and_then(|v| v.as_str()) == Some("draft") {
+            return Err(AppError::CustomNotFound(
+                "This quotation revision is not available in the portal.".to_string(),
+            ));
+        }
+        let has_issued_pdf = doc
+            .get("issued_pdf_storage_key")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty());
+        if let JsonValue::Object(ref mut map) = doc {
+            map.remove("issued_pdf_storage_key");
+            map.insert(
+                "has_issued_pdf".to_string(),
+                JsonValue::Bool(has_issued_pdf),
+            );
+        }
+
         let client_id = doc.get("client_id").and_then(|v| v.as_i64());
 
         let mut client_tax_id = JsonValue::Null;
@@ -545,20 +928,41 @@ pub async fn get_public_portal(
             }
         }
 
-        let mut resp_rows = conn
-            .query(
-                "SELECT decision, responder_name, responder_email, reason, responded_at \
-                 FROM quote_responses WHERE org_id = ? AND document_id = ? ORDER BY id DESC LIMIT 10",
-                [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
-            )
-            .await?;
         let mut responses = Vec::new();
-        while let Some(rr) = resp_rows.next().await? {
-            responses.push(row_to_json(&rr)?);
+        if let Some(fam_id) = target.quote_family_id {
+            let mut resp_rows = conn
+                .query(
+                    "SELECT qr.decision, qr.responder_name, qr.responder_email, qr.reason, \
+                            qr.revision_number, qr.approval_round, qr.receipt_number, qr.otp_verified, qr.responded_at \
+                     FROM quote_responses qr \
+                     JOIN documents d ON d.id = qr.document_id AND d.org_id = qr.org_id \
+                     WHERE qr.org_id = ? AND d.quote_family_id = ? \
+                     ORDER BY qr.id DESC LIMIT 25",
+                    [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(fam_id)],
+                )
+                .await?;
+            while let Some(rr) = resp_rows.next().await? {
+                responses.push(row_to_json(&rr)?);
+            }
+        } else {
+            let mut resp_rows = conn
+                .query(
+                    "SELECT decision, responder_name, responder_email, reason, \
+                            revision_number, approval_round, receipt_number, otp_verified, responded_at \
+                     FROM quote_responses WHERE org_id = ? AND document_id = ? ORDER BY id DESC LIMIT 10",
+                    [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
+                )
+                .await?;
+            while let Some(rr) = resp_rows.next().await? {
+                responses.push(row_to_json(&rr)?);
+            }
         }
 
         return Ok(json!({
             "entity_type": "document",
+            "otp_required": target.require_otp,
+            "otp_verified": otp_verified,
+            "portal_permissions": target.permissions,
             "allow_payment": target.allow_payment,
             "expires_at": target.expires_at,
             "stripe_enabled": stripe_enabled,
@@ -622,6 +1026,9 @@ pub async fn get_public_portal(
 
     Ok(json!({
         "entity_type": "statement",
+        "otp_required": target.require_otp,
+        "otp_verified": otp_verified,
+        "portal_permissions": target.permissions,
         "allow_payment": target.allow_payment,
         "expires_at": target.expires_at,
         "stripe_enabled": stripe_enabled,
@@ -635,9 +1042,12 @@ pub async fn get_public_portal(
 
 pub async fn respond_to_public_quote(
     conn: &Connection,
+    config: &Config,
+    storage: &ObjectStorage,
     raw_token: &str,
     payload: QuoteRespondPayload,
     responder_ip: Option<&str>,
+    otp_session_token: Option<&str>,
 ) -> Result<JsonValue, AppError> {
     let target = resolve_active_link(conn, raw_token).await?;
     if target.entity_type != "document" {
@@ -646,16 +1056,66 @@ pub async fn respond_to_public_quote(
         ));
     }
 
-    let decision = payload.decision.trim().to_ascii_lowercase();
-    if decision != "accepted" && decision != "rejected" {
-        return Err(AppError::UnprocessableEntity(
-            "decision must be 'accepted' or 'rejected'".to_string(),
-        ));
+    let verified_email = if target.require_otp {
+        let Some(email) =
+            verified_portal_otp_email(conn, target.link_id, otp_session_token).await?
+        else {
+            return Err(AppError::Unauthorized(
+                "Email verification is required before responding to this quotation.".to_string(),
+            ));
+        };
+        Some(email)
+    } else {
+        None
+    };
+    let otp_verified = verified_email.is_some();
+    let recorded_responder_email = match &verified_email {
+        Some(v_email) => {
+            let trimmed = payload.responder_email.trim();
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(v_email) {
+                return Err(AppError::UnprocessableEntity(
+                    "Responder email must match the verified email address.".to_string(),
+                ));
+            }
+            v_email.clone()
+        }
+        None => payload.responder_email.trim().to_string(),
+    };
+
+    let raw_decision = payload.decision.trim().to_ascii_lowercase();
+    let decision = match raw_decision.as_str() {
+        "accepted" => "accepted",
+        "rejected" | "declined" => "rejected",
+        "changes_requested" => "changes_requested",
+        _ => {
+            return Err(AppError::UnprocessableEntity(
+                "decision must be 'accepted', 'rejected', or 'changes_requested'".to_string(),
+            ));
+        }
+    };
+
+    match decision {
+        "accepted" if !target.permissions.can_accept => {
+            return Err(AppError::Forbidden);
+        }
+        "rejected" if !target.permissions.can_decline => {
+            return Err(AppError::Forbidden);
+        }
+        "changes_requested" if !target.permissions.can_request_changes => {
+            return Err(AppError::Forbidden);
+        }
+        _ => {}
     }
+
     let name = payload.responder_name.trim();
     if name.is_empty() {
         return Err(AppError::UnprocessableEntity(
             "Responder name is required".to_string(),
+        ));
+    }
+    if decision == "changes_requested" && payload.reason.trim().is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Please describe the requested changes before submitting.".to_string(),
         ));
     }
 
@@ -664,7 +1124,8 @@ pub async fn respond_to_public_quote(
         .await?;
     let mut doc_rows = tx
         .query(
-            "SELECT id, kind, status, reference FROM documents WHERE org_id = ? AND id = ?",
+            "SELECT id, kind, status, reference, revision_number, quote_family_id, quote_expires_at \
+             FROM documents WHERE org_id = ? AND id = ?",
             [
                 LibsqlValue::Integer(target.org_id),
                 LibsqlValue::Integer(target.entity_id),
@@ -687,13 +1148,36 @@ pub async fn respond_to_public_quote(
         .as_text()
         .map(|s| s.to_string())
         .unwrap_or_default();
+    let revision_number = r.get_value(4)?.as_integer().copied().unwrap_or(1).max(1);
+    let quote_family_id = r
+        .get_value(5)?
+        .as_integer()
+        .copied()
+        .filter(|&id| id > 0)
+        .unwrap_or(target.entity_id);
+    let quote_expires_at = r
+        .get_value(6)?
+        .as_text()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     if kind != "quote" {
         return Err(AppError::UnprocessableEntity(
             "Customer accept/reject is only available for quotes".to_string(),
         ));
     }
-    if !matches!(status.as_str(), "draft" | "open" | "pending_approval") {
+    if let Some(exp) = quote_expires_at.as_deref()
+        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
+        && dt < chrono::Utc::now()
+    {
+        return Err(AppError::Conflict(
+            "This quotation has expired. Please request a revised quotation.".to_string(),
+        ));
+    }
+    if !matches!(
+        status.as_str(),
+        "draft" | "open" | "pending_approval" | "changes_requested"
+    ) {
         return Err(AppError::Conflict(format!(
             "Quote has already been marked as '{}'",
             status
@@ -705,25 +1189,54 @@ pub async fn respond_to_public_quote(
         reference = ensure_document_reference(&tx, target.org_id, target.entity_id, None).await?;
     }
 
-    let new_doc_status = if decision == "accepted" {
-        "approved"
+    let mut round_rows = tx
+        .query(
+            "SELECT COUNT(*) FROM quote_responses qr \
+             JOIN documents d ON d.id = qr.document_id AND d.org_id = qr.org_id \
+             WHERE qr.org_id = ? AND COALESCE(d.quote_family_id, d.id) = ?",
+            [
+                LibsqlValue::Integer(target.org_id),
+                LibsqlValue::Integer(quote_family_id),
+            ],
+        )
+        .await?;
+    let approval_round = if let Some(rr) = round_rows.next().await? {
+        rr.get::<i64>(0).unwrap_or(0) + 1
     } else {
-        "rejected"
+        1
+    };
+    let receipt_number = format!(
+        "ACK-{}-R{}-{:03}",
+        reference.replace(' ', ""),
+        revision_number,
+        approval_round
+    );
+
+    let new_doc_status = match decision {
+        "accepted" => "approved",
+        "changes_requested" => "changes_requested",
+        _ => "rejected",
     };
 
     tx.execute(
-        "INSERT INTO quote_responses (org_id, document_id, decision, responder_name, responder_email, reason, responder_ip) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO quote_responses \
+         (org_id, document_id, decision, responder_name, responder_email, reason, responder_ip, \
+          revision_number, approval_round, receipt_number, otp_verified) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             LibsqlValue::Integer(target.org_id),
             LibsqlValue::Integer(target.entity_id),
-            LibsqlValue::Text(decision.clone()),
+            LibsqlValue::Text(decision.to_string()),
             LibsqlValue::Text(name.to_string()),
-            LibsqlValue::Text(payload.responder_email.trim().to_string()),
+            LibsqlValue::Text(recorded_responder_email),
             LibsqlValue::Text(payload.reason.trim().to_string()),
             responder_ip
                 .map(|s| LibsqlValue::Text(s.to_string()))
                 .unwrap_or(LibsqlValue::Null),
+            LibsqlValue::Integer(revision_number),
+            LibsqlValue::Integer(approval_round),
+            LibsqlValue::Text(receipt_number.clone()),
+            LibsqlValue::Integer(if otp_verified { 1 } else { 0 }),
         ],
     )
     .await?;
@@ -738,16 +1251,34 @@ pub async fn respond_to_public_quote(
     )
     .await?;
 
+    let _ = tx
+        .execute(
+            "INSERT INTO quote_status_transitions \
+             (org_id, document_id, from_status, to_status, transition_kind, actor_name, reason) \
+             VALUES (?, ?, ?, ?, 'customer_portal', ?, ?)",
+            [
+                LibsqlValue::Integer(target.org_id),
+                LibsqlValue::Integer(target.entity_id),
+                LibsqlValue::Text(status.to_string()),
+                LibsqlValue::Text(new_doc_status.to_string()),
+                LibsqlValue::Text(name.to_string()),
+                LibsqlValue::Text(receipt_number.clone()),
+            ],
+        )
+        .await;
+
     let follow_note = if payload.reason.trim().is_empty() {
         format!(
-            "Customer {} quote {} via portal ({})",
-            decision, reference, name
+            "Customer {} quote {} (Rev {}, Round {}) via portal ({})",
+            decision, reference, revision_number, approval_round, name
         )
     } else {
         format!(
-            "Customer {} quote {} via portal ({}): {}",
+            "Customer {} quote {} (Rev {}, Round {}) via portal ({}): {}",
             decision,
             reference,
+            revision_number,
+            approval_round,
             name,
             payload.reason.trim()
         )
@@ -757,7 +1288,7 @@ pub async fn respond_to_public_quote(
         [
             LibsqlValue::Integer(target.org_id),
             LibsqlValue::Integer(target.entity_id),
-            LibsqlValue::Text(follow_note),
+            LibsqlValue::Text(follow_note.clone()),
         ],
     )
     .await?;
@@ -771,6 +1302,10 @@ pub async fn respond_to_public_quote(
         Some(&json!({
             "decision": decision,
             "new_status": new_doc_status,
+            "revision_number": revision_number,
+            "approval_round": approval_round,
+            "receipt_number": receipt_number,
+            "otp_verified": otp_verified,
             "responder_name": name,
             "responder_email": payload.responder_email.trim(),
             "reason": payload.reason.trim()
@@ -781,17 +1316,336 @@ pub async fn respond_to_public_quote(
 
     tx.commit().await?;
 
+    // Best-effort notification to the organization's email address
+    if let Ok(mut org_rows) = conn
+        .query(
+            "SELECT email FROM orgs WHERE id = ? LIMIT 1",
+            [LibsqlValue::Integer(target.org_id)],
+        )
+        .await
+        && let Ok(Some(orow)) = org_rows.next().await
+        && let Ok(Some(org_email)) = orow.get::<Option<String>>(0)
+    {
+        let clean_org_email = org_email.trim();
+        if !clean_org_email.is_empty() && validate_email_address(clean_org_email).is_ok() {
+            let portal_url = format!("{}/portal/{}", config.public_app_url(), raw_token.trim());
+            let subject = format!(
+                "Quotation {} (Rev {}): {}",
+                reference,
+                revision_number,
+                decision.replace('_', " ")
+            );
+            let body = format!(
+                "{}\n\nReceipt: {}\nPortal link: {}",
+                follow_note, receipt_number, portal_url
+            );
+            let _ = send_org_email(
+                conn,
+                config,
+                storage,
+                SendEmailInput {
+                    org_id: target.org_id,
+                    user_id: None,
+                    entity_type: "document".to_string(),
+                    entity_id: target.entity_id,
+                    draft_id: None,
+                    recipient_email: clean_org_email.to_string(),
+                    subject,
+                    text_body: body,
+                    html_body: None,
+                    attachment_storage_key: None,
+                    attachment_filename: None,
+                    idempotency_key: Some(format!("quote-resp-{}", receipt_number)),
+                },
+            )
+            .await;
+        }
+    }
+
     Ok(json!({
         "decision": decision,
         "status": new_doc_status,
-        "responder_name": name
+        "responder_name": name,
+        "revision_number": revision_number,
+        "approval_round": approval_round,
+        "receipt_number": receipt_number,
+        "otp_verified": otp_verified,
     }))
+}
+
+pub async fn request_portal_otp(
+    conn: &Connection,
+    config: &Config,
+    storage: &ObjectStorage,
+    raw_token: &str,
+    email: &str,
+) -> Result<JsonValue, AppError> {
+    let target = resolve_active_link(conn, raw_token).await?;
+    let clean_email = validate_email_address(email)?.to_ascii_lowercase();
+    if let Some(ref allowed) = target.allowed_email
+        && !allowed.eq_ignore_ascii_case(&clean_email)
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    let mut recent_rows = conn
+        .query(
+            "SELECT COUNT(*) FROM portal_otp_challenges \
+             WHERE share_link_id = ? AND email = ? AND created_at > datetime('now', '-10 minutes')",
+            [
+                LibsqlValue::Integer(target.link_id),
+                LibsqlValue::Text(clean_email.clone()),
+            ],
+        )
+        .await?;
+    if let Some(rr) = recent_rows.next().await?
+        && rr.get::<i64>(0).unwrap_or(0) >= 3
+    {
+        return Err(AppError::TooManyRequests {
+            detail: "Too many verification code requests. Please wait before trying again."
+                .to_string(),
+            retry_after: 120,
+        });
+    }
+
+    let code_num = (rand::thread_rng().next_u32() % 900_000) + 100_000;
+    let code = format!("{code_num:06}");
+    let code_hash = hash_share_token(&format!("{}:{}:{}", target.link_id, clean_email, code));
+    let expires_at = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
+
+    conn.execute(
+        "INSERT INTO portal_otp_challenges (org_id, share_link_id, email, code_hash, expires_at) \
+         VALUES (?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(target.org_id),
+            LibsqlValue::Integer(target.link_id),
+            LibsqlValue::Text(clean_email.clone()),
+            LibsqlValue::Text(code_hash),
+            LibsqlValue::Text(expires_at.clone()),
+        ],
+    )
+    .await?;
+
+    let challenge_id = conn.last_insert_rowid();
+    send_org_email(
+        conn,
+        config,
+        storage,
+        SendEmailInput {
+            org_id: target.org_id,
+            user_id: None,
+            entity_type: target.entity_type.clone(),
+            entity_id: target.entity_id,
+            draft_id: None,
+            recipient_email: clean_email.clone(),
+            subject: "Your SoloHQ Portal Verification Code".to_string(),
+            text_body: format!(
+                "Your verification code is: {}\n\nThis code expires in 10 minutes.",
+                code
+            ),
+            html_body: None,
+            attachment_storage_key: None,
+            attachment_filename: None,
+            idempotency_key: Some(format!("portal-otp-{}", challenge_id)),
+        },
+    )
+    .await?;
+
+    Ok(json!({
+        "ok": true,
+        "expires_at": expires_at,
+    }))
+}
+
+pub async fn verify_portal_otp(
+    conn: &Connection,
+    raw_token: &str,
+    email: &str,
+    code: &str,
+) -> Result<JsonValue, AppError> {
+    let target = resolve_active_link(conn, raw_token).await?;
+    let clean_email = validate_email_address(email)?.to_ascii_lowercase();
+    let clean_code = code.trim();
+    if clean_code.len() != 6 || !clean_code.chars().all(|c| c.is_ascii_digit()) {
+        return Err(AppError::UnprocessableEntity(
+            "A 6-digit verification code is required".to_string(),
+        ));
+    }
+
+    let mut rows = conn
+        .query(
+            "SELECT id, code_hash, expires_at, attempts FROM portal_otp_challenges \
+             WHERE share_link_id = ? AND email = ? AND verified_at IS NULL \
+             ORDER BY id DESC LIMIT 1",
+            [
+                LibsqlValue::Integer(target.link_id),
+                LibsqlValue::Text(clean_email.clone()),
+            ],
+        )
+        .await?;
+    let r = rows.next().await?.ok_or_else(|| {
+        AppError::Unauthorized("No active verification code found. Request a new code.".into())
+    })?;
+    let cid = r.get::<i64>(0).unwrap_or(0);
+    let stored_hash = r.get::<String>(1).unwrap_or_default();
+    let exp_str = r.get::<String>(2).unwrap_or_default();
+    let attempts = r.get::<i64>(3).unwrap_or(0);
+
+    if attempts >= 5 {
+        return Err(AppError::TooManyRequests {
+            detail: "Maximum verification attempts exceeded. Request a new code.".to_string(),
+            retry_after: 300,
+        });
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&exp_str)
+        && dt < chrono::Utc::now()
+    {
+        return Err(AppError::Unauthorized(
+            "Verification code has expired. Request a new code.".to_string(),
+        ));
+    }
+
+    let updated = conn
+        .execute(
+            "UPDATE portal_otp_challenges \
+             SET attempts = attempts + 1 \
+             WHERE id = ? AND verified_at IS NULL AND attempts < 5",
+            [LibsqlValue::Integer(cid)],
+        )
+        .await?;
+    if updated == 0 {
+        return Err(AppError::TooManyRequests {
+            detail: "Maximum verification attempts exceeded. Request a new code.".to_string(),
+            retry_after: 300,
+        });
+    }
+
+    let presented_hash = hash_share_token(&format!(
+        "{}:{}:{}",
+        target.link_id, clean_email, clean_code
+    ));
+    if !bool::from(stored_hash.as_bytes().ct_eq(presented_hash.as_bytes())) {
+        return Err(AppError::Unauthorized(
+            "Invalid verification code.".to_string(),
+        ));
+    }
+
+    let mut raw_sess = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut raw_sess);
+    let session_token = general_purpose::URL_SAFE_NO_PAD.encode(raw_sess);
+    let session_hash = hash_share_token(&session_token);
+    let sess_expires = (chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339();
+
+    conn.execute(
+        "UPDATE portal_otp_challenges \
+         SET verified_at = datetime('now'), session_token_hash = ?, expires_at = ? \
+         WHERE id = ?",
+        [
+            LibsqlValue::Text(session_hash),
+            LibsqlValue::Text(sess_expires.clone()),
+            LibsqlValue::Integer(cid),
+        ],
+    )
+    .await?;
+
+    Ok(json!({
+        "verified": true,
+        "otp_session_token": session_token,
+        "expires_at": sess_expires,
+    }))
+}
+
+pub async fn get_public_portal_receipt(
+    conn: &Connection,
+    raw_token: &str,
+    otp_session_token: Option<&str>,
+) -> Result<JsonValue, AppError> {
+    let target = resolve_active_link(conn, raw_token).await?;
+    if target.require_otp
+        && !is_portal_otp_verified(conn, target.link_id, otp_session_token).await?
+    {
+        return Err(AppError::Unauthorized(
+            "Email verification is required to view this receipt.".to_string(),
+        ));
+    }
+    if target.entity_type != "document" {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    let organization = public_org_profile(conn, target.org_id, raw_token).await?;
+    let fam_id = target.quote_family_id.unwrap_or(target.entity_id);
+    let mut rows = conn
+        .query(
+            "SELECT qr.receipt_number, qr.decision, qr.responder_name, qr.responder_email, qr.reason, \
+                    qr.revision_number, qr.approval_round, qr.otp_verified, qr.responded_at, \
+                    d.reference, d.total_minor, d.currency, d.recipient \
+             FROM quote_responses qr \
+             JOIN documents d ON d.id = qr.document_id AND d.org_id = qr.org_id \
+             WHERE qr.org_id = ? AND COALESCE(d.quote_family_id, d.id) = ? \
+             ORDER BY qr.id DESC LIMIT 1",
+            [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(fam_id)],
+        )
+        .await?;
+    let r = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let mut receipt = row_to_json(&r)?;
+    if let JsonValue::Object(ref mut map) = receipt {
+        map.insert("organization".to_string(), organization);
+    }
+    Ok(receipt)
+}
+
+pub async fn get_public_portal_pdf(
+    conn: &Connection,
+    storage: &ObjectStorage,
+    raw_token: &str,
+    otp_session_token: Option<&str>,
+) -> Result<(Vec<u8>, String), AppError> {
+    let target = resolve_active_link(conn, raw_token).await?;
+    if target.require_otp
+        && !is_portal_otp_verified(conn, target.link_id, otp_session_token).await?
+    {
+        return Err(AppError::Unauthorized(
+            "Email verification is required to download this PDF.".to_string(),
+        ));
+    }
+    if !target.permissions.can_download_pdf {
+        return Err(AppError::Forbidden);
+    }
+    if target.entity_type != "document" {
+        return Err(AppError::ResourceNotFound);
+    }
+    let doc = find_by_id(conn, target.org_id, target.entity_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    let key = doc
+        .get("issued_pdf_storage_key")
+        .and_then(|v| v.as_str())
+        .or_else(|| doc.get("pdf_storage_key").and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or(AppError::ResourceNotFound)?;
+    if !storage.configured() {
+        return Err(AppError::ServiceUnavailable(
+            "Object storage is not configured".to_string(),
+        ));
+    }
+    let (bytes, _) = storage.download(key).await?;
+    let reference = doc
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .unwrap_or("document");
+    let rev = doc
+        .get("revision_number")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(1);
+    Ok((bytes, format!("{reference}-rev{rev}.pdf")))
 }
 
 pub async fn create_stripe_checkout_session(
     conn: &Connection,
     config: &Config,
     raw_token: &str,
+    otp_session_token: Option<&str>,
 ) -> Result<JsonValue, AppError> {
     let secret = config.stripe_secret_key().ok_or_else(|| {
         AppError::ServiceUnavailable("Online Stripe card payments are not configured".to_string())
@@ -800,6 +1654,13 @@ pub async fn create_stripe_checkout_session(
     let target = resolve_active_link(conn, raw_token).await?;
     if target.entity_type != "document" || !target.allow_payment {
         return Err(AppError::Forbidden);
+    }
+    if target.require_otp
+        && !is_portal_otp_verified(conn, target.link_id, otp_session_token).await?
+    {
+        return Err(AppError::Unauthorized(
+            "Email verification is required before paying this invoice.".to_string(),
+        ));
     }
 
     let doc = find_by_id(conn, target.org_id, target.entity_id)

@@ -20,7 +20,7 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
 * **Business Presets**: Subcontracting, Digital Agency, Professional Services, Direct Sales, and Custom (`rust_api/src/modules.rs`).
 * **Soft Toggling**: Safe, non-destructive module enabling/disabling.
 * **AI Tool Ready**: Deterministic request/response structs and event bus subscriptions.
-* **Conventions**: money is integer `*_minor`, retail quantities are `*_milli`; migrations are additive and idempotent (latest is 48 in `rust_api/src/migrations/mod.rs`).
+* **Conventions**: money is integer `*_minor`, retail quantities are `*_milli`; migrations are sequential and idempotent. Migration 86 includes a documented `quote_responses` table rebuild and active portal-link deduplication; Migration 87 adds quotation pipeline fields.
 
 ---
 
@@ -54,9 +54,9 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
    - Every org-scoped handler must extract `ctx: OrgContext`, call `ctx.require_module(&conn, "<module>")`, and enforce the exact role guard (`require_read`, `require_counter`, `require_edit`, `require_manage`, or `require_role`).
    - Scope every tenant SQL query by `WHERE org_id = ?` using `ctx.org_id` (never trust an `org_id` from a request body) and verify child IDs with `db::verify_child`.
    - **Tenancy Matrix Gate**: Register every new org-scoped route in `rust_api/tests/tenancy_matrix_test.rs` (`tenancy_support/matrix.rs`) so non-member, foreign-org, and role-floor rejections are tested automatically.
-2. **Database Connections & Additive Migrations**:
+2. **Database Connections & Migrations**:
    - Acquire one connection per request via `state.conn()?`, wrap multi-statement writes in `db::uow`, and drain `Rows` completely on `RETURNING`/prepared reads.
-   - Migrations (`rust_api/src/migrations/mod.rs`) must be strictly sequential, additive, and idempotent (`CREATE TABLE IF NOT EXISTS`, `execute_ignore_dup` for `ALTER TABLE ADD COLUMN`) with a test; never modify an applied migration.
+   - Migrations (`rust_api/src/migrations/mod.rs`) must be strictly sequential and idempotent, using additive changes where possible and tests. Migration 86's table rebuild and active-link deduplication are documented exceptions; never modify an applied migration.
 3. **Data & API Contract Discipline**:
    - Store money as integer `*_minor` and retail quantities/percentages as integer `*_milli`; use `AppError` (`{"detail": ...}`) and paged `{ data, total, limit, offset }` envelopes for retail/paged lists.
    - Keep `frontend/src/api/` typed adapters (and `docs/retail-api-contract.md` where applicable) aligned whenever backend routes or payloads change.

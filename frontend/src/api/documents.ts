@@ -174,6 +174,305 @@ export const documentsApi = {
       schema: anyDocumentRowSchema,
       refresh: false,
     }),
+  createRevision: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    reason?: string,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/revisions`, {
+      context,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body: reason ? { reason } : {},
+      schema: anyDocumentRowSchema,
+      refresh: false,
+    }),
+  issueQuote: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    expiresAt?: string,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/issue`, {
+      context,
+      method: "POST",
+      body: expiresAt ? { expires_at: expiresAt } : {},
+      schema: anyDocumentRowSchema,
+      refresh: false,
+    }),
+  reopenQuote: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    reason?: string,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/reopen`, {
+      context,
+      method: "POST",
+      body: reason ? { reason } : {},
+      schema: anyDocumentRowSchema,
+      refresh: false,
+    }),
+  listRevisions: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/revisions`, {
+      context,
+      signal,
+      schema: z.object({
+        quote_family_id: z.number().int(),
+        revisions: z.array(anyDocumentRowSchema).default([]),
+        responses: z
+          .array(
+            z.object({
+              id: z.number().int().optional(),
+              document_id: z.number().int().optional(),
+              revision_number: z.number().int().default(1),
+              approval_round: z.number().int().default(1),
+              decision: z.string(),
+              responder_name: z.string(),
+              responder_email: z.string().default(""),
+              reason: z.string().default(""),
+              receipt_number: z.string().nullish(),
+              otp_verified: z
+                .union([z.boolean(), z.number()])
+                .optional()
+                .transform((v) => v === true || v === 1),
+              decision_source: z.string().default("portal"),
+              recorded_by_user_id: z.number().int().nullish(),
+              recorded_by_name: z.string().nullish(),
+              evidence_attachment_id: z.number().int().nullish(),
+              responded_at: z.string(),
+            }),
+          )
+          .default([]),
+        transitions: z
+          .array(
+            z.object({
+              id: z.number().int(),
+              document_id: z.number().int(),
+              from_status: z.string(),
+              to_status: z.string(),
+              transition_kind: z.string().default("lifecycle"),
+              actor_user_id: z.number().int().nullish(),
+              actor_name: z.string().default(""),
+              reason: z.string().default(""),
+              created_at: z.string(),
+            }),
+          )
+          .default([]),
+        internal_approvals: z
+          .array(
+            z.object({
+              id: z.number().int(),
+              document_id: z.number().int(),
+              revision_number: z.number().int().default(1),
+              decision: z.string(),
+              approver_user_id: z.number().int(),
+              approver_name: z.string().nullish(),
+              required_role: z.string().default("admin"),
+              note: z.string().default(""),
+              created_at: z.string(),
+            }),
+          )
+          .default([]),
+      }),
+    }),
+  compareRevisions: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    from: number,
+    to: number,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/revisions/compare`, {
+      context,
+      query: { from, to },
+      signal,
+      schema: z.object({
+        from_revision: z.number().int(),
+        to_revision: z.number().int(),
+        from_document: anyDocumentRowSchema,
+        to_document: anyDocumentRowSchema,
+        subtotal_delta_minor: z.number().int().default(0),
+        tax_delta_minor: z.number().int().default(0),
+        total_delta_minor: z.number().int().default(0),
+        items: z
+          .array(
+            z.object({
+              index: z.number().int(),
+              change: z.enum(["added", "removed", "modified", "unchanged"]),
+              from: z.record(z.string(), z.unknown()).nullish(),
+              to: z.record(z.string(), z.unknown()).nullish(),
+            }),
+          )
+          .default([]),
+      }),
+    }),
+  quoteAnalytics: (
+    api: ApiClient,
+    context: RequestContext,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/analytics`, {
+      context,
+      signal,
+      schema: z.object({
+        total_quotations: z.number().int().default(0),
+        draft_count: z.number().int().default(0),
+        awaiting_response_count: z.number().int().default(0),
+        changes_requested_count: z.number().int().default(0),
+        approved_count: z.number().int().default(0),
+        declined_count: z.number().int().default(0),
+        expired_count: z.number().int().default(0),
+        withdrawn_count: z.number().int().default(0),
+        under_negotiation_count: z.number().int().default(0),
+        on_hold_count: z.number().int().default(0),
+        closed_lost_count: z.number().int().default(0),
+        overdue_follow_ups_count: z.number().int().default(0),
+        expiring_soon_count: z.number().int().default(0),
+        converted_count: z.number().int().default(0),
+        win_rate_percent: z.number().default(0),
+        avg_revisions: z.number().default(1),
+        avg_approval_rounds: z.number().default(0),
+        total_customer_responses: z.number().int().default(0),
+        by_currency: z
+          .array(
+            z.object({
+              currency: z.string(),
+              approved_minor: z.number().int().default(0),
+              pipeline_minor: z.number().int().default(0),
+            }),
+          )
+          .default([]),
+        by_decision_source: z
+          .array(
+            z.object({
+              source: z.string(),
+              count: z.number().int().default(0),
+            }),
+          )
+          .default([]),
+      }),
+    }),
+  getApprovalPolicy: (
+    api: ApiClient,
+    context: RequestContext,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/approval-policy`, {
+      context,
+      signal,
+      schema: z.object({
+        enabled: z.boolean().default(false),
+        threshold_minor: z.number().int().default(0),
+        required_role: z.string().default("admin"),
+      }),
+    }),
+  updateApprovalPolicy: (
+    api: ApiClient,
+    context: RequestContext,
+    body: { enabled: boolean; threshold_minor: number; required_role: string },
+  ) =>
+    api.request(`${orgPath(context)}/quotes/approval-policy`, {
+      context,
+      method: "PUT",
+      body,
+      schema: z.object({
+        enabled: z.boolean().default(false),
+        threshold_minor: z.number().int().default(0),
+        required_role: z.string().default("admin"),
+      }),
+    }),
+  internalApprove: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    note?: string,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/internal-approve`, {
+      context,
+      method: "POST",
+      body: { note },
+      schema: anyDocumentRowSchema,
+    }),
+  internalReject: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    note?: string,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/internal-reject`, {
+      context,
+      method: "POST",
+      body: { note },
+      schema: anyDocumentRowSchema,
+    }),
+  withdrawQuote: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    reason?: string,
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/withdraw`, {
+      context,
+      method: "POST",
+      body: { reason },
+      schema: anyDocumentRowSchema,
+    }),
+  recordManualDecision: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    body: {
+      decision: "accepted" | "rejected" | "changes_requested";
+      decision_source:
+        | "whatsapp"
+        | "email"
+        | "phone"
+        | "signed_document"
+        | "purchase_order"
+        | "in_person";
+      responder_name: string;
+      responder_email?: string;
+      reason?: string;
+      evidence_attachment_id?: number;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/manual-decision`, {
+      context,
+      method: "POST",
+      body,
+      schema: anyDocumentRowSchema,
+    }),
+  updateCommercial: (
+    api: ApiClient,
+    context: RequestContext,
+    quoteId: number,
+    body: {
+      commercial_stage?:
+        | "new"
+        | "under_negotiation"
+        | "on_hold"
+        | "won"
+        | "closed_lost";
+      assigned_user_id?: number;
+      clear_assigned_user?: boolean;
+      next_follow_up_at?: string;
+      internal_notes?: string;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/quotes/${quoteId}/commercial`, {
+      context,
+      method: "PATCH",
+      body,
+      schema: anyDocumentRowSchema,
+    }),
 };
 export const paymentsApi = {
   archived: (api: ApiClient, context: RequestContext) => api.request(`${orgPath(context)}/payment-archives`, { context, schema: z.array(z.object({ id: z.number().int(), invoice_ref: z.string().nullish(), payment_date: z.string(), amount_minor: z.number().int().safe(), currency: z.string(), can_reverse: z.boolean(), reverse_reason: z.string().nullish() })) }),

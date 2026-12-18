@@ -87,6 +87,22 @@ export const documentRowSchema = z.object({
   tax_amount_minor: minorSchema,
   storage_key: z.string().nullish(),
   pdf_reference: z.string().nullish(),
+  quote_family_id: idSchema.nullish(),
+  revision_number: z.number().int().default(1),
+  supersedes_document_id: idSchema.nullish(),
+  is_latest_revision: z
+    .union([z.boolean(), z.number()])
+    .default(1)
+    .transform((v) => v === true || v === 1),
+  quote_expires_at: z.string().nullish(),
+  issued_at: z.string().nullish(),
+  source_quote_revision: z.number().int().nullish(),
+  commercial_stage: z.string().nullish(),
+  assigned_user_id: z.number().int().nullish(),
+  next_follow_up_at: z.string().nullish(),
+  internal_notes: z.string().nullish(),
+  withdrawn_at: z.string().nullish(),
+  withdrawn_reason: z.string().nullish(),
   meta_json: metadataSchema,
   created_at: rowText,
   updated_at: rowText,

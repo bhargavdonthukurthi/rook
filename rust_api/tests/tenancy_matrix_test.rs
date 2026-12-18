@@ -1226,6 +1226,23 @@ async fn sharing_a_draft_numbers_it_and_rejects_a_stale_pdf() {
         .call("GET", &format!("{documents}/{id}/pdf"), Some(OWNER_A), None)
         .await;
     assert_eq!(pdf.status, StatusCode::CONFLICT, "{}", pdf.snippet());
+    let unissued_respond = h
+        .call(
+            "POST",
+            &format!("/api/v1/public/portal/{token}/respond"),
+            None,
+            Some(r#"{"decision":"accepted","responder_name":"Customer"}"#),
+        )
+        .await;
+    assert_eq!(
+        unissued_respond.status,
+        StatusCode::NOT_FOUND,
+        "{}",
+        unissued_respond.snippet()
+    );
+    let issue_url = org_url(&format!("/quotes/{id}/issue"), TENANT_A.org_id, &TENANT_A);
+    let issued = h.call("POST", &issue_url, Some(OWNER_A), None).await;
+    assert!(issued.status.is_success(), "{}", issued.snippet());
     let respond = h
         .call(
             "POST",

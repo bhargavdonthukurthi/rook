@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CreditCard,
   Download,
+  MessageSquare,
   Printer,
   ShieldCheck,
   XCircle,
@@ -25,7 +26,11 @@ import {
   tableTextColumn,
   tableTokenColumn,
 } from "../../design-system";
-import type { PortalPaymentRow, QuoteResponseRow } from "../../api/communications";
+import type {
+  PortalPaymentRow,
+  PortalPermissions,
+  QuoteResponseRow,
+} from "../../api/communications";
 import { safeMessage } from "../../api/errors";
 import { PortalBankCard } from "./portal-bank-card";
 import { downloadPortalDocumentPdf } from "./portal-pdf";
@@ -92,6 +97,13 @@ export function PortalDocumentView({
   payments,
   quoteResponses,
   allowPayment,
+  portalPermissions = {
+    can_accept: true,
+    can_decline: true,
+    can_request_changes: true,
+    can_download_pdf: true,
+  },
+  onDownloadServerPdf,
   stripeEnabled,
   expiresAt,
   responderName,
@@ -113,6 +125,8 @@ export function PortalDocumentView({
   payments: PortalPaymentRow[];
   quoteResponses: QuoteResponseRow[];
   allowPayment: boolean;
+  portalPermissions?: PortalPermissions;
+  onDownloadServerPdf?: () => Promise<Blob>;
   stripeEnabled: boolean;
   expiresAt?: string | null;
   responderName: string;
@@ -123,7 +137,7 @@ export function PortalDocumentView({
   setReason: (v: string) => void;
   submitting: boolean;
   payBusy: boolean;
-  onRespond: (decision: "accepted" | "rejected") => Promise<void>;
+  onRespond: (decision: "accepted" | "rejected" | "changes_requested") => Promise<void>;
   onStartPay: () => Promise<void>;
 }) {
   const [pdfPending, setPdfPending] = useState(false);
@@ -163,9 +177,11 @@ export function PortalDocumentView({
     [dueDate, docStatus, docKind, balanceMinor],
   );
 
+  const revisionNumber = numVal(doc, "revision_number") || 1;
   const canRespondQuote =
     docKind === "quote" &&
-    ["draft", "open", "pending_approval"].includes(docStatus);
+    ["draft", "open", "pending_approval", "changes_requested"].includes(docStatus);
+  const latestAcceptedReceipt = quoteResponses.find((r) => r.decision === "accepted");
   const canPayOnline =
     docKind === "invoice" &&
     allowPayment &&
@@ -292,7 +308,10 @@ export function PortalDocumentView({
     [currency],
   );
 
-  const handleFormSubmit = (e: FormEvent, decision: "accepted" | "rejected") => {
+  const handleFormSubmit = (
+    e: FormEvent,
+    decision: "accepted" | "rejected" | "changes_requested",
+  ) => {
     e.preventDefault();
     void onRespond(decision);
   };
@@ -543,11 +562,31 @@ export function PortalDocumentView({
                   key={`${resp.responded_at}-${idx}`}
                   className="flex flex-wrap items-center justify-between gap-2 border border-border p-3 text-sm"
                 >
-                  <div className="flex items-center gap-2">
-                    <Badge tone={resp.decision === "accepted" ? "success" : "danger"}>
-                      {resp.decision}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      tone={
+                        resp.decision === "accepted"
+                          ? "success"
+                          : resp.decision === "changes_requested"
+                            ? "warning"
+                            : "danger"
+                      }
+                    >
+                      {resp.decision === "changes_requested"
+                        ? "Changes requested"
+                        : resp.decision === "accepted"
+                          ? "Approved"
+                          : "Declined"}
+                    </Badge>
+                    <Badge tone="neutral">
+                      Rev {resp.revision_number} · Round {resp.approval_round}
                     </Badge>
                     <span className="font-medium">{resp.responder_name}</span>
+                    {resp.receipt_number && (
+                      <span className="text-xs font-mono text-muted-foreground">
+                        {resp.receipt_number}
+                      </span>
+                    )}
                     {resp.reason && (
                       <span className="text-muted-foreground">— {resp.reason}</span>
                     )}
@@ -563,28 +602,47 @@ export function PortalDocumentView({
       <aside className="portal-action-rail space-y-4">
         <div className="portal-rail-card portal-no-print space-y-2">
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="flex-1"
-              pending={pdfPending}
-              onClick={() => {
-                setPdfError(null);
-                setPdfPending(true);
-                void downloadPortalDocumentPdf({
-                  doc,
-                  organization,
-                  clientTaxId: clientTaxId ?? undefined,
-                  paidMinor: effectivePaidMinor,
-                })
-                  .catch((err) => setPdfError(safeMessage(err)))
-                  .finally(() => setPdfPending(false));
-              }}
-            >
-              <Download aria-hidden="true" />
-              Download PDF
-            </Button>
+            {portalPermissions.can_download_pdf && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="flex-1"
+                pending={pdfPending}
+                onClick={() => {
+                  setPdfError(null);
+                  setPdfPending(true);
+                  const run = async () => {
+                    if (onDownloadServerPdf) {
+                      try {
+                        const blob = await onDownloadServerPdf();
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `${reference}-rev${revisionNumber}.pdf`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        return;
+                      } catch {
+                        // Fall back to client-side deterministic PDF generation if server blob is unavailable
+                      }
+                    }
+                    await downloadPortalDocumentPdf({
+                      doc,
+                      organization,
+                      clientTaxId: clientTaxId ?? undefined,
+                      paidMinor: effectivePaidMinor,
+                    });
+                  };
+                  void run()
+                    .catch((err) => setPdfError(safeMessage(err)))
+                    .finally(() => setPdfPending(false));
+                }}
+              >
+                <Download aria-hidden="true" />
+                Download PDF
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -643,9 +701,12 @@ export function PortalDocumentView({
         {docKind === "quote" && (
           <div className="portal-rail-card space-y-3">
             <div className="space-y-1">
-              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Quoted total
-              </p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Quoted total
+                </p>
+                {revisionNumber > 1 && <Badge tone="info">Revision {revisionNumber}</Badge>}
+              </div>
               <div className="text-2xl font-semibold text-foreground portal-tabular">
                 <MoneyText minor={totalMinor} currency={currency} />
               </div>
@@ -655,6 +716,25 @@ export function PortalDocumentView({
                 </div>
               )}
             </div>
+
+            {docStatus === "approved" && latestAcceptedReceipt && (
+              <div className="border border-border bg-surface-subtle p-3 space-y-1 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                  <CheckCircle2 className="h-4 w-4 text-brand shrink-0" aria-hidden="true" />
+                  <span>Approval Confirmation</span>
+                </div>
+                {latestAcceptedReceipt.receipt_number && (
+                  <p className="font-mono text-muted-foreground">
+                    Receipt: {latestAcceptedReceipt.receipt_number}
+                  </p>
+                )}
+                <p className="text-muted-foreground">
+                  Approved by {latestAcceptedReceipt.responder_name} (Rev{" "}
+                  {latestAcceptedReceipt.revision_number}, Round{" "}
+                  {latestAcceptedReceipt.approval_round})
+                </p>
+              </div>
+            )}
 
             {canRespondQuote && (
               <form className="portal-no-print space-y-3 border-t border-border pt-3">
@@ -678,33 +758,48 @@ export function PortalDocumentView({
                     disabled={submitting}
                   />
                 </FormField>
-                <FormField label="Notes or PO # (optional)">
+                <FormField label="Notes, change request, or PO #">
                   <Textarea
                     rows={2}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    placeholder="PO number, scope notes, or feedback..."
+                    placeholder="PO number, requested revisions, or feedback..."
                     disabled={submitting}
                   />
                 </FormField>
                 <div className="flex flex-col gap-2">
-                  <Button
-                    type="button"
-                    pending={submitting}
-                    onClick={(e) => handleFormSubmit(e, "accepted")}
-                  >
-                    <CheckCircle2 aria-hidden="true" />
-                    Accept quote
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    pending={submitting}
-                    onClick={(e) => handleFormSubmit(e, "rejected")}
-                  >
-                    <XCircle aria-hidden="true" />
-                    Decline quote
-                  </Button>
+                  {portalPermissions.can_accept && (
+                    <Button
+                      type="button"
+                      pending={submitting}
+                      onClick={(e) => handleFormSubmit(e, "accepted")}
+                    >
+                      <CheckCircle2 aria-hidden="true" />
+                      Accept quote
+                    </Button>
+                  )}
+                  {portalPermissions.can_request_changes && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      pending={submitting}
+                      onClick={(e) => handleFormSubmit(e, "changes_requested")}
+                    >
+                      <MessageSquare aria-hidden="true" />
+                      Request changes
+                    </Button>
+                  )}
+                  {portalPermissions.can_decline && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      pending={submitting}
+                      onClick={(e) => handleFormSubmit(e, "rejected")}
+                    >
+                      <XCircle aria-hidden="true" />
+                      Decline quote
+                    </Button>
+                  )}
                 </div>
               </form>
             )}

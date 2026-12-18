@@ -14,10 +14,21 @@ use crate::{
     auth::OrgContext,
     db::{
         documents::{
-            DocumentPayload, convert_quote_to_invoice as db_convert_quote,
+            DocumentPayload, ManualQuoteDecisionPayload, QuoteApprovalPolicy,
+            QuoteCommercialPayload, compare_quote_revisions as db_compare_quote_revisions,
+            convert_quote_to_invoice as db_convert_quote,
+            create_quote_revision as db_create_quote_revision,
             document_transitions as db_document_transitions, ensure_document_reference, find_by_id,
-            find_by_id_with_client, list_by_org_and_kind_filtered, pdf_matches_reference,
-            save_document_with_modules, set_document_status,
+            find_by_id_with_client, get_quote_analytics as db_get_quote_analytics,
+            get_quote_approval_policy as db_get_quote_approval_policy,
+            internal_decide_quote as db_internal_decide_quote,
+            issue_quote_revision_with_role as db_issue_quote_revision,
+            list_by_org_and_kind_filtered, list_quote_revisions as db_list_quote_revisions,
+            pdf_matches_reference, record_manual_quote_decision as db_record_manual_quote_decision,
+            reopen_quote_for_round as db_reopen_quote_for_round, save_document_with_modules,
+            set_document_status, update_quote_approval_policy as db_update_quote_approval_policy,
+            update_quote_commercial as db_update_quote_commercial,
+            withdraw_quote as db_withdraw_quote,
         },
         uow::UnitOfWork,
     },
@@ -344,7 +355,7 @@ pub async fn update_document(
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let doc = save_document_with_modules(
+    let doc = match save_document_with_modules(
         &tx,
         ctx.org_id,
         payload,
@@ -353,7 +364,14 @@ pub async fn update_document(
         ctx.can_manage(),
         Some(&ctx.enabled_modules),
     )
-    .await?;
+    .await
+    {
+        Ok(doc) => doc,
+        Err(err) => {
+            tracing::error!(error = %err, "document save failed");
+            return Err(err);
+        }
+    };
     tx.commit().await?;
 
     Ok(Json(doc))
@@ -762,4 +780,227 @@ pub async fn get_document_pdf(
         .map_err(|e| AppError::Internal(e.to_string()))?;
 
     Ok(response)
+}
+
+#[derive(Deserialize, Default)]
+pub struct QuoteReasonPayload {
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct IssueQuotePayload {
+    #[serde(default)]
+    pub expires_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct CompareRevisionsQuery {
+    pub from: i64,
+    pub to: i64,
+}
+
+pub async fn create_quote_revision(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    body: Option<Json<QuoteReasonPayload>>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let conn = state.conn()?;
+    ctx.require_edit()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let reason = body.and_then(|b| b.0.reason);
+    let rev = db_create_quote_revision(&conn, ctx.org_id, ctx.user_id, quote_id, reason.as_deref())
+        .await?;
+    Ok((StatusCode::CREATED, Json(rev)))
+}
+
+pub async fn issue_quote_revision(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    body: Option<Json<IssueQuotePayload>>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let expires_at = body.and_then(|b| b.0.expires_at);
+    let issued = db_issue_quote_revision(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        &ctx.role,
+        quote_id,
+        expires_at.as_deref(),
+    )
+    .await?;
+    Ok(Json(issued))
+}
+
+pub async fn reopen_quote(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    body: Option<Json<QuoteReasonPayload>>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let reason = body.and_then(|b| b.0.reason);
+    let reopened =
+        db_reopen_quote_for_round(&conn, ctx.org_id, ctx.user_id, quote_id, reason.as_deref())
+            .await?;
+    Ok(Json(reopened))
+}
+
+pub async fn list_quote_revisions(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_read()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let data = db_list_quote_revisions(&conn, ctx.org_id, quote_id).await?;
+    Ok(Json(data))
+}
+
+pub async fn compare_quote_revisions(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    Query(q): Query<CompareRevisionsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_read()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let diff = db_compare_quote_revisions(&conn, ctx.org_id, quote_id, q.from, q.to).await?;
+    Ok(Json(diff))
+}
+
+pub async fn get_quote_analytics(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_read()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let analytics = db_get_quote_analytics(&conn, ctx.org_id).await?;
+    Ok(Json(analytics))
+}
+
+pub async fn get_quote_approval_policy(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<QuoteApprovalPolicy>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_read()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let policy = db_get_quote_approval_policy(&conn, ctx.org_id).await?;
+    Ok(Json(policy))
+}
+
+pub async fn update_quote_approval_policy(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<QuoteApprovalPolicy>,
+) -> Result<Json<QuoteApprovalPolicy>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let updated = db_update_quote_approval_policy(&conn, ctx.org_id, ctx.user_id, payload).await?;
+    Ok(Json(updated))
+}
+
+#[derive(Deserialize, Default)]
+pub struct InternalApprovalNotePayload {
+    pub note: Option<String>,
+}
+
+pub async fn internal_approve_quote(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    body: Option<Json<InternalApprovalNotePayload>>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let note = body.and_then(|b| b.0.note);
+    let doc = db_internal_decide_quote(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        &ctx.role,
+        quote_id,
+        "approved",
+        note.as_deref(),
+    )
+    .await?;
+    Ok(Json(doc))
+}
+
+pub async fn internal_reject_quote(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    body: Option<Json<InternalApprovalNotePayload>>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let note = body.and_then(|b| b.0.note);
+    let doc = db_internal_decide_quote(
+        &conn,
+        ctx.org_id,
+        ctx.user_id,
+        &ctx.role,
+        quote_id,
+        "rejected",
+        note.as_deref(),
+    )
+    .await?;
+    Ok(Json(doc))
+}
+
+pub async fn withdraw_quote(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    body: Option<Json<QuoteReasonPayload>>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let reason = body.and_then(|b| b.0.reason);
+    let doc =
+        db_withdraw_quote(&conn, ctx.org_id, ctx.user_id, quote_id, reason.as_deref()).await?;
+    Ok(Json(doc))
+}
+
+pub async fn record_manual_quote_decision(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    Json(payload): Json<ManualQuoteDecisionPayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_manage()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let doc =
+        db_record_manual_quote_decision(&conn, ctx.org_id, ctx.user_id, quote_id, payload).await?;
+    Ok(Json(doc))
+}
+
+pub async fn update_quote_commercial(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, quote_id)): Path<(i64, i64)>,
+    Json(payload): Json<QuoteCommercialPayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_edit()?;
+    ctx.require_module(&conn, "quotes").await?;
+    let doc = db_update_quote_commercial(&conn, ctx.org_id, ctx.user_id, quote_id, payload).await?;
+    Ok(Json(doc))
 }
