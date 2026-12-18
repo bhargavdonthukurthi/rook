@@ -1,5 +1,9 @@
 name: CI
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/develop' }}
+
 on:
   pull_request:
   push:
@@ -7,6 +11,19 @@ on:
       - develop
   workflow_dispatch:
     inputs:
+      profile:
+        description: 'Verification profile to run'
+        required: false
+        type: choice
+        options:
+          - full
+          - quick
+          - backend
+          - frontend
+          - security
+          - migration
+          - browser
+        default: full
       run_browser_e2e:
         description: 'Run Playwright E2E browser checks'
         required: false
@@ -14,6 +31,11 @@ on:
         default: false
   workflow_call:
     inputs:
+      profile:
+        description: 'Verification profile to run'
+        required: false
+        type: string
+        default: full
       run_browser_e2e:
         description: 'Run Playwright E2E browser checks'
         required: false
@@ -23,6 +45,7 @@ on:
 jobs:
   rust-tests:
     name: Rust Backend tests
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'full' || inputs.profile == 'quick' || inputs.profile == 'backend' || inputs.profile == 'security' || inputs.profile == 'migration'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -30,6 +53,9 @@ jobs:
 
       - name: Free disk space on runner
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+
+      - name: Verify AI agent governance policy sync
+        run: python3 scripts/sync_agent_rules.py --check
 
       - name: Test deployment selection
         run: python3 -m unittest discover -s scripts -p test_deployment_changes.py
@@ -58,6 +84,7 @@ jobs:
   # Make required once green (drop continue-on-error).
   rust-lint:
     name: Rust fmt & clippy (advisory)
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'full' || inputs.profile == 'quick'
     runs-on: ubuntu-latest
     continue-on-error: true # make required once green
     steps:
@@ -84,6 +111,7 @@ jobs:
 
   frontend-tests:
     name: React build, lint and unit tests
+    if: github.event_name != 'workflow_dispatch' || inputs.profile == 'full' || inputs.profile == 'quick' || inputs.profile == 'frontend'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -120,7 +148,7 @@ jobs:
 
   frontend-e2e:
     name: Playwright E2E & Browser Gates
-    if: github.event_name == 'pull_request' || inputs.run_browser_e2e == true
+    if: github.event_name == 'pull_request' || inputs.run_browser_e2e == true || inputs.profile == 'browser'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -158,6 +186,7 @@ jobs:
         if: failure()
         with:
           name: react-browser-evidence
+          retention-days: 7
           path: |
             frontend/playwright-report
             frontend/test-results

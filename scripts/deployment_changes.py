@@ -1,15 +1,48 @@
 #!/usr/bin/env python3
-"""Select deployment targets for an entire push; uncertainty deploys both."""
+"""Select deployment targets for an entire push; uncertainty deploys both.
+
+Changes limited to verification tooling, agent governance, documentation,
+and test orchestration do not trigger application deployments.
+"""
 import os
 import subprocess
 import sys
-
 
 SHARED = {
     "scripts/deployment_changes.py",
     ".github/workflows/deploy.yml",
     ".github/workflows/deploy-staging.yml",
 }
+
+NON_DEPLOYMENT_PREFIXES = (
+    "docs/",
+    ".verification/",
+    ".cursor/",
+    "scripts/verification/",
+)
+
+NON_DEPLOYMENT_EXACT = {
+    "scripts/verify.sh",
+    "scripts/sync_agent_rules.py",
+    "scripts/test_deployment_changes.py",
+    "scripts/check-version-bump.test.mjs",
+    ".github/workflows/ci.yml",
+    ".github/copilot-instructions.md",
+    ".cursorrules",
+    ".clinerules",
+    ".kilorules",
+    ".gitignore",
+}
+
+
+def is_non_deployment_path(path: str) -> bool:
+    if path.endswith(".md"):
+        return True
+    if path in NON_DEPLOYMENT_EXACT:
+        return True
+    if any(path.startswith(prefix) for prefix in NON_DEPLOYMENT_PREFIXES):
+        return True
+    return False
 
 
 def targets_for_paths(paths):
@@ -18,6 +51,8 @@ def targets_for_paths(paths):
     for path in paths:
         if path in SHARED:
             backend = frontend = True
+        elif is_non_deployment_path(path):
+            continue
         elif path.startswith("frontend/") or path == "wrangler.toml":
             frontend = True
         elif path.startswith(("rust_api/", "scripts/")) or path in {
