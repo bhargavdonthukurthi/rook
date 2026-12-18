@@ -121,10 +121,11 @@ Allow dynamic-group solohq-api-par to manage objects in compartment <compartment
      ./target/release/restore_backup v2 /path/to/backup.bin --confirm-empty-target
    ```
 
-4. **Deploy API & Worker (Migrations 86–88):**
+4. **Deploy API & Worker (Migrations 86–89):**
    - Migration 86 rebuilds `quote_responses` to retain revision, approval-round, receipt, and OTP evidence fields. It also deduplicates active document/quotation-family portal links by revoking older duplicates and keeping the newest active link. This is a data-changing table rebuild/deduplication, not a purely additive migration.
    - Migration 87 adds quotation commercial-stage, ownership, follow-up, withdrawal, transition-history, and internal-approval schema.
    - Migration 88 adds the additive `email_templates` table for tenant overrides and centrally controlled template metadata. No existing email data is rewritten.
+   - Migration 89 creates template instances, immutable versions, purpose defaults and delivery snapshot columns. Existing Migration 88 organization overrides are migrated into organization-owned instances without deletion.
    - Before deployment, take and verify an encrypted backup. In staging, confirm that response rows are retained and review portal links that Migration 86 revokes; communicate replacement links to customers if needed. Migrations run at API startup.
    - Set `ENVIRONMENT=production`, `AUTH_COOKIE_SECURE=true`, `TRUSTED_PROXY_CIDRS`, `CORS_ORIGINS`, `FIREBASE_PROJECT_ID`, and all Section 2 keys.
    - Set `PUBLIC_APP_URL` to the canonical customer-facing frontend origin used by portal links. Configure a real outbound email provider and verified sender for OTP delivery; no customer email is sent by this acceptance review.
