@@ -468,6 +468,7 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("POST", "/notification-drafts/{draft_id}/dismiss"),
     ("GET", "/email-settings"),
     ("PUT", "/email-settings"),
+    ("POST", "/email-settings/test"),
     ("GET", "/documents/{document_id}/deliveries"),
     ("POST", "/documents/{document_id}/send"),
     ("POST", "/documents/{document_id}/follow-ups"),

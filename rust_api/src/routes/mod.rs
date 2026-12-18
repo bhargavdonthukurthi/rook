@@ -99,6 +99,10 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/auth/firebase/exchange",
             post(auth::firebase_exchange),
         )
+        .route(
+            "/api/v1/organizations/{org_id}/email-settings/test",
+            post(communications::test_email_settings),
+        )
         .layer(from_fn_with_state(auth_limiter, rate_limit_middleware));
 
     let public_limited = Router::new()

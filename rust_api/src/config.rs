@@ -249,6 +249,43 @@ impl Config {
             .unwrap_or_else(|| "https://api.postmarkapp.com".to_string())
     }
 
+    pub fn parse_email_rate_limit(
+        var_name: &str,
+        default: u32,
+        max_reasonable: u32,
+    ) -> Result<u32, String> {
+        match env::var(var_name) {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Ok(default);
+                }
+                let parsed: i64 = trimmed.parse().map_err(|_| {
+                    format!("{var_name} must be a positive integer between 1 and {max_reasonable}")
+                })?;
+                if parsed <= 0 || parsed > i64::from(max_reasonable) {
+                    return Err(format!(
+                        "{var_name} must be between 1 and {max_reasonable} (got {parsed})"
+                    ));
+                }
+                Ok(parsed as u32)
+            }
+            Err(_) => Ok(default),
+        }
+    }
+
+    pub fn email_org_rate_limit_per_min(&self) -> Result<u32, String> {
+        Self::parse_email_rate_limit("EMAIL_ORG_RATE_LIMIT_PER_MIN", 10, 10_000)
+    }
+
+    pub fn email_test_rate_limit_per_min(&self) -> Result<u32, String> {
+        Self::parse_email_rate_limit("EMAIL_TEST_RATE_LIMIT_PER_MIN", 3, 1_000)
+    }
+
+    pub fn email_platform_rate_limit_per_min(&self) -> Result<u32, String> {
+        Self::parse_email_rate_limit("EMAIL_PLATFORM_RATE_LIMIT_PER_MIN", 30, 10_000)
+    }
+
     pub fn trust_cf_connecting_ip(&self) -> bool {
         !matches!(
             env::var("TRUST_CF_CONNECTING_IP")
@@ -361,6 +398,9 @@ impl Config {
         if self.auth_cookie_samesite() == CookieSameSite::None && !self.auth_cookie_secure() {
             return Err("AUTH_COOKIE_SAMESITE=none requires AUTH_COOKIE_SECURE=true".to_string());
         }
+        self.email_org_rate_limit_per_min()?;
+        self.email_test_rate_limit_per_min()?;
+        self.email_platform_rate_limit_per_min()?;
         if self.is_dev_or_test_env() {
             return Ok(());
         }

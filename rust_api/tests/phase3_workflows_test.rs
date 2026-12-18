@@ -905,3 +905,168 @@ async fn archived_supplier_search_is_paginated_and_tenant_scoped() {
     assert_eq!(search.as_array().unwrap().len(), 1);
     assert_eq!(search[0]["name"], "Needle Co");
 }
+
+#[tokio::test]
+async fn multi_tenant_email_settings_and_test_endpoint_enforce_isolation_and_audit_redaction() {
+    let (state, token) = setup_phase3_db().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name) VALUES (2, 'tenant-two', 'Tenant Two')",
+        (),
+    )
+    .await
+    .unwrap();
+    let app = create_router(state.clone());
+
+    // 0. Test email in platform mode (dev sandbox) succeeds and records last_test_sent_at
+    let platform_test_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/email-settings/test")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "recipient_email": "qa@org1.ae" }).to_string(),
+        ))
+        .unwrap();
+    let (status, platform_test_res) =
+        read_json(app.clone().oneshot(platform_test_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(platform_test_res["ok"], true);
+    assert_eq!(platform_test_res["provider"], "dev_sandbox");
+
+    let get_verified = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/email-settings")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, verified_res) = read_json(app.clone().oneshot(get_verified).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(verified_res["provider_verified"], true);
+
+    // 1. Configure Custom Resend for Org 1 (invalidates prior verification status)
+    let secret_key = "re_org1_super_secret_token_999";
+    let req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/organizations/1/email-settings")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "mode": "resend",
+                "from_name": "Org One Billing",
+                "from_email": "billing@org1.ae",
+                "reply_to": "reply@org1.ae",
+                "resend_api_key": secret_key
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, saved) = read_json(app.clone().oneshot(req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(saved["mode"], "resend");
+    assert_eq!(saved["has_resend_api_key"], true);
+    assert_eq!(saved["provider_verified"], false);
+    assert!(saved["last_test_sent_at"].is_null());
+    assert!(!saved.to_string().contains(secret_key));
+
+    // 2. Reject header injection and SSRF host
+    let bad_header_req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/organizations/1/email-settings")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "mode": "platform",
+                "from_name": "Evil\r\nBcc: leak@attacker.test"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(bad_header_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let ssrf_req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/organizations/1/email-settings")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "mode": "smtp",
+                "from_email": "billing@org1.ae",
+                "smtp_host": "169.254.169.254",
+                "smtp_port": 25
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(ssrf_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 3. Send test email with Custom Resend (invalid/unreachable in test env) -> returns error without falling back to platform, and records last_test_error
+    let test_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/email-settings/test")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({ "recipient_email": "qa@org1.ae" }).to_string(),
+        ))
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(test_req).await.unwrap()).await;
+    assert!(status == StatusCode::SERVICE_UNAVAILABLE || status == StatusCode::BAD_GATEWAY);
+
+    let get_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/email-settings")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, fetched) = read_json(app.clone().oneshot(get_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(fetched["last_test_sent_at"].is_null());
+    assert_eq!(fetched["provider_verified"], false);
+    assert!(fetched["last_test_error"].as_str().is_some());
+
+    // 4. Verify audit log never persisted raw secret
+    let mut rows = conn
+        .query(
+            "SELECT payload_json FROM events WHERE org_id = 1 AND event_type = 'org.email_settings.updated'",
+            (),
+        )
+        .await
+        .unwrap();
+    let mut saw_audit = false;
+    while let Some(row) = rows.next().await.unwrap() {
+        saw_audit = true;
+        let payload: String = row.get(0).unwrap();
+        assert!(!payload.contains(secret_key));
+    }
+    assert!(saw_audit);
+
+    // 5. Verify Org 2 cannot read Org 1 settings (token is only member of Org 1 -> 403/404)
+    let cross_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/2/email-settings")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(cross_req).await.unwrap()).await;
+    assert!(status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND);
+
+    // 6. Reset to platform-managed email clears stored credentials
+    let reset_req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/organizations/1/email-settings")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({ "reset_to_platform": true }).to_string()))
+        .unwrap();
+    let (status, reset_res) = read_json(app.oneshot(reset_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reset_res["mode"], "platform");
+    assert_eq!(reset_res["has_resend_api_key"], false);
+    assert_eq!(reset_res["has_smtp_password"], false);
+}

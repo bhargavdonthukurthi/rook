@@ -861,9 +861,19 @@ async fn email_provider_resolution_resend_postmark_and_generate_env() {
             .contains("No outbound email provider configured")
     );
 
-    // 2. Resend configured -> selects Resend and sends Idempotency-Key
+    // 2. Resend configured without EMAIL_FROM_ADDRESS in production -> 503 actionable error
     unsafe {
         std::env::set_var("RESEND_API_KEY", "re_test_secret_key_1234567890123456");
+        std::env::remove_var("EMAIL_FROM_ADDRESS");
+    }
+    let err_missing_from = send_org_email(&conn, &state.config, &state.storage, base_input())
+        .await
+        .unwrap_err();
+    assert!(err_missing_from.to_string().contains("EMAIL_FROM_ADDRESS"));
+
+    // 3. Resend + EMAIL_FROM_ADDRESS configured -> selects Resend and sends Idempotency-Key
+    unsafe {
+        std::env::set_var("EMAIL_FROM_ADDRESS", "noreply@solohq.test");
     }
     let ok_resend = send_org_email(&conn, &state.config, &state.storage, base_input())
         .await
@@ -890,7 +900,8 @@ async fn email_provider_resolution_resend_postmark_and_generate_env() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(err_422.contains("Resend rejected sender or payload"));
+    assert!(err_422.contains("Resend rejected sender or recipient configuration"));
+    assert!(err_422.contains("ref "));
 
     // 5. Postmark-only fallback when RESEND_API_KEY is empty
     unsafe {

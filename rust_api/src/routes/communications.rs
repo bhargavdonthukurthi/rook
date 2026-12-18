@@ -8,13 +8,17 @@ use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 
 use crate::{
+    audit::{
+        AuditCategory, AuditContext, AuditEvent, AuditOutcome, persist_audit_event,
+        record_audit_persist_failure,
+    },
     auth::OrgContext,
     db::documents::{ensure_document_reference, find_by_id, pdf_matches_reference},
     db::portal::{CreateShareLinkPayload, create_share_link},
     email::{
         self, SaveEmailSettingsPayload, SendEmailInput, add_document_follow_up,
         get_org_email_settings, handle_email_webhook, list_document_deliveries,
-        list_document_follow_ups, save_org_email_settings, send_org_email,
+        list_document_follow_ups, save_org_email_settings, send_org_email, send_test_email,
     },
     error::AppError,
     routes::documents::document_module,
@@ -48,26 +52,82 @@ fn default_channel() -> String {
     "note".to_string()
 }
 
+#[derive(Debug, Deserialize)]
+pub struct TestEmailPayload {
+    pub recipient_email: String,
+}
+
 pub async fn get_email_settings(
     State(state): State<AppState>,
     ctx: OrgContext,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    let res = get_org_email_settings(&conn, ctx.org_id).await?;
+    let res = get_org_email_settings(&conn, &state.config, ctx.org_id).await?;
     Ok(Json(res))
 }
 
 pub async fn update_email_settings(
     State(state): State<AppState>,
     ctx: OrgContext,
+    audit_ctx: AuditContext,
     Json(payload): Json<SaveEmailSettingsPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     let res =
         save_org_email_settings(&conn, &state.config, ctx.org_id, ctx.user_id, payload).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_settings.updated",
+        AuditCategory::Organization,
+        "orgs",
+        Some(ctx.org_id),
+    )
+    .with_metadata(json!({
+        "mode": res["mode"],
+        "has_resend_api_key": res["has_resend_api_key"],
+        "has_smtp_password": res["has_smtp_password"],
+    }));
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
     Ok(Json(res))
+}
+
+pub async fn test_email_settings(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Json(payload): Json<TestEmailPayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = send_test_email(
+        &conn,
+        &state.config,
+        ctx.org_id,
+        ctx.user_id,
+        &payload.recipient_email,
+    )
+    .await;
+    let outcome = if res.is_ok() {
+        AuditOutcome::Success
+    } else {
+        AuditOutcome::Failure
+    };
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_settings.tested",
+        AuditCategory::Organization,
+        "orgs",
+        Some(ctx.org_id),
+    )
+    .with_outcome(outcome);
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res?))
 }
 
 pub async fn get_document_timeline(
@@ -169,6 +229,7 @@ pub async fn send_document_email(
                 entity_id: document_id,
                 allow_payment: payload.allow_payment && kind == "invoice",
                 expires_in_days: Some(30),
+                ..Default::default()
             },
         )
         .await?;
@@ -283,6 +344,7 @@ pub async fn send_client_statement_email(
                 entity_id: client_id,
                 allow_payment: false,
                 expires_in_days: Some(30),
+                ..Default::default()
             },
         )
         .await?;

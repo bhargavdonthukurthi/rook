@@ -53,11 +53,31 @@ pub enum AppError {
 
     #[error("Service unavailable: {0}")]
     ServiceUnavailable(String),
+
+    #[error("Too many requests: {detail}")]
+    TooManyRequests { detail: String, retry_after: u64 },
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        if let AppError::TooManyRequests {
+            detail,
+            retry_after,
+        } = self
+        {
+            let mut resp = (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "detail": detail })),
+            )
+                .into_response();
+            if let Ok(val) = axum::http::HeaderValue::from_str(&retry_after.max(1).to_string()) {
+                resp.headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, val);
+            }
+            return resp;
+        }
         let (status, error_message) = match self {
+            AppError::TooManyRequests { .. } => unreachable!(),
             AppError::NotFound => (
                 StatusCode::NOT_FOUND,
                 // Match exact Python FastAPI error shape
