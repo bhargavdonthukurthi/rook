@@ -154,6 +154,18 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     keywords:
       "email smtp sender identity reply-to outbound mail resend postmark custom server port tls notifications",
   },
+  {
+    id: "email_templates",
+    label: "Email Templates",
+    subtitle: "Customer, portal, account and payroll template library",
+    icon: Mail,
+    scope: "common",
+    group: "business",
+    groupTitle: "Business",
+    allowed: canManage,
+    keywords:
+      "email templates customer portal account security payroll subject preheader message preview variables",
+  },
 
   // Group: Operations
   {

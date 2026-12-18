@@ -471,6 +471,35 @@ pub fn render_email(
     }
 }
 
+pub fn system_template_defaults(
+    template: EmailTemplateId,
+) -> (String, String, String) {
+    let vars = EmailTemplateVariables {
+        contact_name: Some("Customer".to_string()),
+        organization_name: Some("Example Business".to_string()),
+        product_name: Some("SoloHQ".to_string()),
+        document_type: Some("Document".to_string()),
+        document_reference: Some("REF-001".to_string()),
+        revision_number: Some(1),
+        amount: Some("1,000.00".to_string()),
+        currency: Some("AED".to_string()),
+        date: Some("2026-12-18".to_string()),
+        due_date: Some("2027-01-18".to_string()),
+        reason: Some("The proposed schedule needs adjustment.".to_string()),
+        receipt_number: Some("REC-001".to_string()),
+        otp_code: Some("123456".to_string()),
+        expiry_description: Some("10 minutes".to_string()),
+        message: Some("Please review the document.".to_string()),
+        action_url: Some("https://app.example.com".to_string()),
+        action_label: Some("Open document".to_string()),
+    };
+    (
+        text_subject(template, &vars),
+        preheader(template, &vars),
+        default_message(template, &vars),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

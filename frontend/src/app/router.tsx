@@ -625,10 +625,26 @@ export function createAppRoutes(): RouteObject[] {
                           }),
                         },
                         {
+                          path: ":documentId/compose-email",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/email-composer-page")
+                            ).default,
+                          }),
+                        },
+                        {
                           path: ":documentId/edit",
                           lazy: async () => ({
                             Component: (
                               await import("../features/documents/document-form-page")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: ":documentId/compose-email",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/documents/email-composer-page")
                             ).default,
                           }),
                         },

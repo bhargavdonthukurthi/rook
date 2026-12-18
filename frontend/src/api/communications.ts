@@ -8,6 +8,29 @@ export type EmailProviderMode = z.infer<typeof emailProviderModeSchema>;
 export const smtpEncryptionSchema = z.enum(["starttls", "smtps", "none"]);
 export type SmtpEncryption = z.infer<typeof smtpEncryptionSchema>;
 
+export const emailTemplateSchema = z.object({
+  template_key: z.string(),
+  category: z.string(),
+  purpose: z.string(),
+  supported: z.boolean(),
+  centrally_controlled: z.boolean(),
+  has_override: z.boolean(),
+  version: z.number().int(),
+  subject_template: z.string(),
+  preheader_template: z.string(),
+  message_template: z.string(),
+  label: z.string().optional(),
+});
+export type EmailTemplate = z.infer<typeof emailTemplateSchema>;
+
+export const emailTemplatePreviewSchema = z.object({
+  subject: z.string(),
+  preheader: z.string(),
+  text_body: z.string(),
+  html_body: z.string(),
+});
+export type EmailTemplatePreview = z.infer<typeof emailTemplatePreviewSchema>;
+
 export const emailSettingsSchema = z.object({
   mode: emailProviderModeSchema.default("platform"),
   from_name: z.string().default(""),
@@ -27,6 +50,10 @@ export const emailSettingsSchema = z.object({
   config_version: z.number().int().default(0),
   last_test_sent_at: z.string().nullish(),
   last_test_error: z.string().nullish(),
+  purpose_senders: z.record(z.string(), z.object({
+    from_email: z.string().optional(),
+    reply_to: z.string().optional(),
+  }).passthrough()).default({}),
 });
 export type EmailSettings = z.infer<typeof emailSettingsSchema>;
 
@@ -45,6 +72,10 @@ export const saveEmailSettingsSchema = z.object({
   smtp_use_tls: z.boolean().default(true),
   smtp_encryption: smtpEncryptionSchema.optional(),
   reset_to_platform: z.boolean().optional(),
+  purpose_senders: z.record(z.string(), z.object({
+    from_email: z.string().optional(),
+    reply_to: z.string().optional(),
+  })).optional(),
 });
 export type SaveEmailSettingsPayload = z.infer<typeof saveEmailSettingsSchema>;
 
@@ -235,6 +266,64 @@ export const communicationsApi = {
       schema: testEmailResultSchema,
     }),
 
+  listEmailTemplates: (
+    api: ApiClient,
+    context: RequestContext,
+    signal?: AbortSignal,
+  ) =>
+    api.request(`${orgPath(context)}/email-templates`, {
+      context,
+      signal,
+      schema: z.array(emailTemplateSchema),
+    }),
+
+  updateEmailTemplate: (
+    api: ApiClient,
+    context: RequestContext,
+    templateKey: string,
+    body: {
+      subject_template: string;
+      preheader_template: string;
+      message_template: string;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/email-templates/${encodeURIComponent(templateKey)}`, {
+      context,
+      method: "PUT",
+      body,
+      schema: z.record(z.string(), z.unknown()),
+    }),
+
+  restoreEmailTemplate: (
+    api: ApiClient,
+    context: RequestContext,
+    templateKey: string,
+  ) =>
+    api.request(`${orgPath(context)}/email-templates/${encodeURIComponent(templateKey)}`, {
+      context,
+      method: "POST",
+      body: {},
+      schema: z.record(z.string(), z.unknown()),
+    }),
+
+  previewEmailTemplate: (
+    api: ApiClient,
+    context: RequestContext,
+    templateKey: string,
+    body: {
+      variables?: Record<string, unknown>;
+      subject_template?: string;
+      preheader_template?: string;
+      message_template?: string;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/email-templates/${encodeURIComponent(templateKey)}/preview`, {
+      context,
+      method: "POST",
+      body,
+      schema: emailTemplatePreviewSchema,
+    }),
+
   getDocumentTimeline: (
     api: ApiClient,
     context: RequestContext,
@@ -255,6 +344,8 @@ export const communicationsApi = {
       recipient_email: string;
       subject: string;
       message?: string;
+      preheader?: string;
+      template_id?: string;
       include_portal_link?: boolean;
       allow_payment?: boolean;
     },

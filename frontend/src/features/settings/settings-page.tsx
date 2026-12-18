@@ -24,6 +24,7 @@ import { OutletsStaffSection } from "./outlets-staff-section";
 import { PaymentModesSection } from "./payment-modes-section";
 import { AccountingSection } from "./accounting-section";
 import { EmailSettingsCard } from "./email-settings-card";
+import { EmailTemplatesSection } from "./email-templates-section";
 import { ApiKeysSection } from "./api-keys";
 import { SecuritySection } from "./activity-sections";
 import { AccountSecuritySection } from "./account-security-section";
@@ -48,6 +49,7 @@ const sectionAliases: Readonly<Record<string, string>> = {
   data_export: "data",
   preferences: "general",
   email_settings: "email",
+  email_templates: "email_templates",
   counters: "outlets",
   salespersons: "outlets",
   sales_outlets: "outlets",
@@ -351,6 +353,8 @@ export default function SettingsPage() {
               </div>
             ) : section === "email" ? (
               <EmailSettingsCard defaultExpanded />
+            ) : section === "email_templates" ? (
+              <EmailTemplatesSection />
             ) : section === "outlets" ? (
               <OutletsStaffSection />
             ) : section === "payments" ? (

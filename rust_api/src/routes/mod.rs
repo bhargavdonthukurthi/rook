@@ -99,10 +99,6 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/auth/firebase/exchange",
             post(auth::firebase_exchange),
         )
-        .route(
-            "/api/v1/organizations/{org_id}/email-settings/test",
-            post(communications::test_email_settings),
-        )
         .layer(from_fn_with_state(auth_limiter, rate_limit_middleware));
 
     let public_limited = Router::new()
@@ -1436,6 +1432,23 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/email-settings",
             get(communications::get_email_settings).put(communications::update_email_settings),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-settings/test",
+            post(communications::test_email_settings),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-templates",
+            get(communications::list_email_templates_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-templates/{template_key}",
+            put(communications::update_email_template_handler)
+                .post(communications::restore_email_template_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/email-templates/{template_key}/preview",
+            post(communications::preview_email_template_handler),
         )
         .route(
             "/api/v1/organizations/{org_id}/documents/{document_id}/deliveries",

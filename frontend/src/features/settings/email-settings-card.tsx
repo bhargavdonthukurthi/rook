@@ -42,6 +42,7 @@ const DEFAULT_SETTINGS: EmailSettings = {
   config_version: 0,
   last_test_sent_at: null,
   last_test_error: null,
+  purpose_senders: {},
 };
 
 function modeLabel(mode: EmailProviderMode): string {
@@ -114,6 +115,7 @@ export function EmailSettingsCard({
     loaded.config_version,
     loaded.last_test_sent_at,
     loaded.last_test_error,
+    loaded.purpose_senders,
   ]);
 
   return (
@@ -158,6 +160,12 @@ function EmailSettingsForm({
   const [fromName, setFromName] = useState(initial.from_name);
   const [fromEmail, setFromEmail] = useState(initial.from_email);
   const [replyTo, setReplyTo] = useState(initial.reply_to);
+  const [purposeSenders, setPurposeSenders] = useState<Record<
+    string,
+    { from_email?: string; reply_to?: string }
+  >>(
+    initial.purpose_senders ?? {},
+  );
 
   const [resendApiKey, setResendApiKey] = useState("");
   const [clearResendKey, setClearResendKey] = useState(false);
@@ -207,11 +215,13 @@ function EmailSettingsForm({
         ...(clearSmtpPassword ? { clear_smtp_password: true } : {}),
         smtp_use_tls: smtpEncryption !== "none",
         smtp_encryption: smtpEncryption,
+        purpose_senders: purposeSenders,
       });
       setResendApiKey("");
       setClearResendKey(false);
       setSmtpPassword("");
       setClearSmtpPassword(false);
+      setPurposeSenders({});
       setSavedNotice("Email delivery settings saved.");
       await refreshSettings();
     } catch (err) {
@@ -378,6 +388,62 @@ function EmailSettingsForm({
               disabled={busy || testing}
             />
           </FormField>
+          {mode === "platform" && (
+            <div className="md:col-span-2 space-y-4 border-t pt-4">
+              <div>
+                <p className="text-sm font-medium">Purpose-specific sender identities</p>
+                <p className="text-xs text-muted-foreground">
+                  Optional verified platform addresses. Leave blank to use EMAIL_FROM_ADDRESS.
+                </p>
+              </div>
+              {(
+                [
+                  ["quotation", "Quotations"],
+                  ["billing", "Billing"],
+                  ["account_security", "Account security"],
+                  ["payroll", "Payroll"],
+                  ["general", "General communication"],
+                ] as const
+              ).map(([purpose, label]) => (
+                <div key={purpose} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField label={`${label} from address`}>
+                    <Input
+                      type="email"
+                      value={purposeSenders[purpose]?.from_email ?? ""}
+                      onChange={(event) =>
+                        setPurposeSenders((current) => ({
+                          ...current,
+                          [purpose]: {
+                            ...current[purpose],
+                            from_email: event.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="verified-address@configured-domain"
+                      disabled={busy || testing}
+                    />
+                  </FormField>
+                  <FormField label={`${label} Reply-To`}>
+                    <Input
+                      type="email"
+                      value={purposeSenders[purpose]?.reply_to ?? ""}
+                      onChange={(event) =>
+                        setPurposeSenders((current) => ({
+                          ...current,
+                          [purpose]: {
+                            ...current[purpose],
+                            reply_to: event.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="support@configured-domain"
+                      disabled={busy || testing}
+                    />
+                  </FormField>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {mode === "platform" && !initial.platform_configured && (

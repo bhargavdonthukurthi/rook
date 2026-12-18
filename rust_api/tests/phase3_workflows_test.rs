@@ -1070,3 +1070,82 @@ async fn multi_tenant_email_settings_and_test_endpoint_enforce_isolation_and_aud
     assert_eq!(reset_res["has_resend_api_key"], false);
     assert_eq!(reset_res["has_smtp_password"], false);
 }
+
+#[tokio::test]
+async fn email_template_overrides_preview_and_central_security_restriction() {
+    let (state, token) = setup_phase3_db().await;
+    let app = create_router(state);
+
+    let list_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/organizations/1/email-templates")
+        .header("authorization", format!("Bearer {}", token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, list) = read_json(app.clone().oneshot(list_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(list.as_array().unwrap().iter().any(|row| {
+        row["template_key"] == "quotation_issued"
+            && row["supported"] == true
+    }));
+
+    let update_req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/organizations/1/email-templates/quotation_issued")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "subject_template": "Quotation ready",
+                "preheader_template": "Review securely",
+                "message_template": "Dear customer, your quotation is ready."
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, updated) = read_json(app.clone().oneshot(update_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(updated["has_override"], true);
+
+    let preview_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/email-templates/quotation_issued/preview")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "variables": {
+                    "contact_name": "<Customer>",
+                    "document_reference": "Q-001",
+                    "revision_number": 2,
+                    "amount": "1250.00",
+                    "currency": "AED",
+                    "action_url": "javascript:alert(1)"
+                }
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, preview) = read_json(app.clone().oneshot(preview_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["subject"], "Quotation ready");
+    assert!(preview["html_body"].as_str().unwrap().contains("&lt;Customer&gt;"));
+    assert!(!preview["html_body"].as_str().unwrap().contains("javascript:"));
+
+    let central_req = Request::builder()
+        .method("PUT")
+        .uri("/api/v1/organizations/1/email-templates/portal_otp")
+        .header("authorization", format!("Bearer {}", token))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "subject_template": "Unsafe override",
+                "preheader_template": "Unsafe",
+                "message_template": "Unsafe"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let (status, _) = read_json(app.clone().oneshot(central_req).await.unwrap()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}

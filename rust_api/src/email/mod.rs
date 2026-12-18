@@ -121,6 +121,25 @@ pub struct SendEmailInput {
     pub sender_purpose: Option<renderer::EmailPurpose>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct EmailTemplateUpdatePayload {
+    pub subject_template: String,
+    pub preheader_template: String,
+    pub message_template: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EmailTemplatePreviewPayload {
+    #[serde(default)]
+    pub variables: renderer::EmailTemplateVariables,
+    #[serde(default)]
+    pub subject_template: Option<String>,
+    #[serde(default)]
+    pub preheader_template: Option<String>,
+    #[serde(default)]
+    pub message_template: Option<String>,
+}
+
 fn primary_credential_fernets(config: &Config) -> Result<Vec<Fernet>, AppError> {
     let mut keys = Vec::new();
     if let Ok(raw) = std::env::var("PII_ENCRYPTION_KEY").or_else(|_| std::env::var("ROOK_PII_KEYS"))
@@ -1458,6 +1477,311 @@ async fn dispatch_resolved_email(
             Ok(format!("dev-{}", uuid::Uuid::new_v4()))
         }
     }
+}
+
+fn centrally_controlled_template_key(key: &str) -> bool {
+    matches!(
+        key,
+        "portal_otp"
+            | "email_verification"
+            | "password_reset"
+            | "password_changed"
+            | "new_sign_in"
+    )
+}
+
+pub async fn list_email_templates(
+    conn: &Connection,
+    org_id: i64,
+) -> Result<JsonValue, AppError> {
+    let supported = [
+        (renderer::EmailTemplateId::QuotationIssued, "customer", "quotation"),
+        (renderer::EmailTemplateId::RevisedQuotation, "customer", "quotation"),
+        (renderer::EmailTemplateId::InvoiceIssued, "customer", "billing"),
+        (renderer::EmailTemplateId::CreditNote, "customer", "billing"),
+        (renderer::EmailTemplateId::CustomerStatement, "customer", "billing"),
+        (renderer::EmailTemplateId::OverduePayment, "customer", "billing"),
+        (
+            renderer::EmailTemplateId::QuoteApprovalNotification,
+            "portal",
+            "quotation",
+        ),
+        (
+            renderer::EmailTemplateId::QuoteRejectionNotification,
+            "portal",
+            "quotation",
+        ),
+        (
+            renderer::EmailTemplateId::QuoteChangesNotification,
+            "portal",
+            "quotation",
+        ),
+        (renderer::EmailTemplateId::PortalOtp, "portal", "account_security"),
+        (renderer::EmailTemplateId::GenericDocument, "customer", "general"),
+        (
+            renderer::EmailTemplateId::NotificationDraft,
+            "customer",
+            "general",
+        ),
+        (renderer::EmailTemplateId::ProviderTest, "account", "general"),
+    ];
+    let mut templates = Vec::new();
+    for (template, category, purpose) in supported {
+        let key = template.key();
+        let (subject, preheader, message) = renderer::system_template_defaults(template);
+        let mut override_row: Option<(String, String, String, i64)> = None;
+        let mut rows = conn
+            .query(
+                "SELECT subject_template, preheader_template, message_template, version \
+                 FROM email_templates WHERE org_id = ? AND scope_type = 'organization' AND template_key = ? LIMIT 1",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Text(key.to_string())],
+            )
+            .await?;
+        if let Some(row) = rows.next().await? {
+            override_row = Some((
+                row.get::<String>(0)?,
+                row.get::<String>(1)?,
+                row.get::<String>(2)?,
+                row.get::<i64>(3)?,
+            ));
+        }
+        let has_override = override_row.is_some();
+        let (subject, preheader, message, version) = if let Some((s, p, m, v)) = override_row {
+            (s, p, m, v)
+        } else {
+            (subject, preheader, message, 1)
+        };
+        templates.push(json!({
+            "template_key": key,
+            "category": category,
+            "purpose": purpose,
+            "supported": true,
+            "centrally_controlled": centrally_controlled_template_key(key),
+            "has_override": has_override,
+            "version": version,
+            "subject_template": subject,
+            "preheader_template": preheader,
+            "message_template": message,
+        }));
+    }
+
+    for (key, category, purpose, label) in [
+        ("email_verification", "account", "account_security", "Email verification"),
+        ("password_reset", "account", "account_security", "Password reset"),
+        ("password_changed", "account", "account_security", "Password changed"),
+        ("team_invitation", "account", "account_security", "Team invitation"),
+        ("new_sign_in", "account", "account_security", "New sign-in"),
+        ("trial_ending", "account", "account_security", "Trial ending"),
+        ("subscription_paid", "account", "account_security", "Subscription paid"),
+        ("payment_failed", "account", "account_security", "Payment failed"),
+        ("subscription_cancelled", "account", "account_security", "Subscription cancelled"),
+        ("payslip_ready", "payroll", "payroll", "Payslip ready"),
+        ("quotation_follow_up", "portal", "quotation", "Quotation follow-up"),
+        ("quotation_expiry", "portal", "quotation", "Quotation expiry reminder"),
+        ("payment_due_soon", "customer", "billing", "Payment due soon"),
+        ("payment_due_today", "customer", "billing", "Payment due today"),
+        ("payment_receipt", "customer", "billing", "Payment receipt"),
+        ("payment_certificate", "customer", "billing", "Payment certificate"),
+        ("quote_approval_receipt", "portal", "quotation", "Approval receipt"),
+        ("internal_approval_request", "portal", "quotation", "Internal approval request"),
+        ("internal_approval_outcome", "portal", "quotation", "Internal approval outcome"),
+        ("customer_approval_confirmation", "portal", "quotation", "Customer approval confirmation"),
+        ("customer_rejection_confirmation", "portal", "quotation", "Customer rejection confirmation"),
+        ("customer_changes_confirmation", "portal", "quotation", "Changes-requested confirmation"),
+    ] {
+        templates.push(json!({
+            "template_key": key,
+            "category": category,
+            "purpose": purpose,
+            "supported": false,
+            "centrally_controlled": true,
+            "has_override": false,
+            "version": 0,
+            "subject_template": "",
+            "preheader_template": "",
+            "message_template": "",
+            "label": label,
+        }));
+    }
+    Ok(JsonValue::Array(templates))
+}
+
+pub async fn update_email_template(
+    conn: &Connection,
+    org_id: i64,
+    template_key: &str,
+    payload: EmailTemplateUpdatePayload,
+) -> Result<JsonValue, AppError> {
+    let template_key = template_key.trim();
+    if renderer::EmailTemplateId::parse_key(template_key).is_none() {
+        return Err(AppError::UnprocessableEntity(
+            "Unknown email template".to_string(),
+        ));
+    }
+    if centrally_controlled_template_key(template_key) {
+        return Err(AppError::Forbidden);
+    }
+    let subject = reject_header_injection(&payload.subject_template, "Email subject")?;
+    let preheader = reject_header_injection(&payload.preheader_template, "Email preheader")?;
+    let message = reject_header_injection(&payload.message_template, "Email message")?;
+    if subject.is_empty() || preheader.is_empty() || message.is_empty() {
+        return Err(AppError::UnprocessableEntity(
+            "Subject, preheader, and message are required".to_string(),
+        ));
+    }
+    let category = if template_key.contains("invoice")
+        || template_key.contains("credit")
+        || template_key.contains("statement")
+        || template_key.contains("payment")
+    {
+        "customer"
+    } else if template_key.contains("quote") || template_key == "portal_otp" {
+        "portal"
+    } else {
+        "customer"
+    };
+    let purpose = if template_key.contains("invoice")
+        || template_key.contains("credit")
+        || template_key.contains("statement")
+        || template_key.contains("payment")
+    {
+        "billing"
+    } else if template_key.contains("quote") || template_key == "portal_otp" {
+        "quotation"
+    } else {
+        "general"
+    };
+
+    let mut rows = conn
+        .query(
+            "SELECT version FROM email_templates WHERE org_id = ? AND scope_type = 'organization' AND template_key = ? LIMIT 1",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(template_key.to_string())],
+        )
+        .await?;
+    let version = if let Some(row) = rows.next().await? {
+        row.get::<i64>(0)?.saturating_add(1)
+    } else {
+        1
+    };
+    conn.execute(
+        "INSERT INTO email_templates \
+         (org_id, scope_type, template_key, category, purpose, supported, subject_template, preheader_template, message_template, version, updated_at) \
+         VALUES (?, 'organization', ?, ?, ?, 1, ?, ?, ?, ?, datetime('now')) \
+         ON CONFLICT(org_id, template_key) DO UPDATE SET \
+           category=excluded.category, purpose=excluded.purpose, supported=excluded.supported, \
+           subject_template=excluded.subject_template, preheader_template=excluded.preheader_template, \
+           message_template=excluded.message_template, version=excluded.version, updated_at=excluded.updated_at",
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(template_key.to_string()),
+            LibsqlValue::Text(category.to_string()),
+            LibsqlValue::Text(purpose.to_string()),
+            LibsqlValue::Text(subject),
+            LibsqlValue::Text(preheader),
+            LibsqlValue::Text(message),
+            LibsqlValue::Integer(version),
+        ],
+    )
+    .await?;
+    Ok(json!({
+        "template_key": template_key,
+        "category": category,
+        "purpose": purpose,
+        "supported": true,
+        "centrally_controlled": false,
+        "has_override": true,
+        "version": version,
+    }))
+}
+
+pub async fn restore_email_template(
+    conn: &Connection,
+    org_id: i64,
+    template_key: &str,
+) -> Result<JsonValue, AppError> {
+    if centrally_controlled_template_key(template_key) {
+        return Err(AppError::Forbidden);
+    }
+    if renderer::EmailTemplateId::parse_key(template_key).is_none() {
+        return Err(AppError::UnprocessableEntity(
+            "Unknown email template".to_string(),
+        ));
+    }
+    conn.execute(
+        "DELETE FROM email_templates WHERE org_id = ? AND scope_type = 'organization' AND template_key = ?",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Text(template_key.to_string())],
+    )
+    .await?;
+    Ok(json!({"template_key": template_key, "restored": true}))
+}
+
+pub async fn preview_email_template(
+    conn: &Connection,
+    config: &Config,
+    org_id: i64,
+    template_key: &str,
+    payload: EmailTemplatePreviewPayload,
+) -> Result<JsonValue, AppError> {
+    let Some(template) = renderer::EmailTemplateId::parse_key(template_key) else {
+        return Err(AppError::UnprocessableEntity(
+            "Unknown email template".to_string(),
+        ));
+    };
+    let mut subject_override = payload.subject_template;
+    let mut preheader_override = payload.preheader_template;
+    let mut message_override = payload.message_template;
+    let mut rows = conn
+        .query(
+            "SELECT subject_template, preheader_template, message_template FROM email_templates WHERE org_id = ? AND scope_type = 'organization' AND template_key = ? LIMIT 1",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(template_key.to_string())],
+        )
+        .await?;
+    if let Some(row) = rows.next().await?
+        && (subject_override.is_none() && preheader_override.is_none() && message_override.is_none())
+    {
+        subject_override = Some(row.get::<String>(0)?);
+        preheader_override = Some(row.get::<String>(1)?);
+        message_override = Some(row.get::<String>(2)?);
+    }
+    let mut org_rows = conn
+        .query(
+            "SELECT name, email FROM orgs WHERE id = ?",
+            [LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    let (org_name, support_email) =
+        if let Some(row) = org_rows.next().await? {
+            (
+                row.get::<Option<String>>(0)?
+                    .unwrap_or_else(|| "SoloHQ".to_string()),
+                row.get::<Option<String>>(1)?.filter(|v| !v.trim().is_empty()),
+            )
+        } else {
+            ("SoloHQ".to_string(), None)
+        };
+    let rendered = renderer::render_email(
+        template,
+        &payload.variables,
+        &renderer::EmailBrand {
+            organization_name: org_name.clone(),
+            from_name: org_name,
+            support_email,
+            website_url: config.validated_public_app_url().ok(),
+            logo_url: None,
+            brand_color: None,
+        },
+        Some(&renderer::EmailTemplateOverrides {
+            subject: subject_override,
+            preheader: preheader_override,
+            message: message_override,
+        }),
+    );
+    Ok(json!({
+        "subject": rendered.subject,
+        "preheader": rendered.preheader,
+        "text_body": rendered.text_body,
+        "html_body": rendered.html_body,
+    }))
 }
 
 pub async fn send_test_email(

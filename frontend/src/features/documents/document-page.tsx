@@ -68,7 +68,6 @@ import {
 import {
   DocumentActivityTimelinePanel,
   IssueCreditNoteDialog,
-  SendDocumentEmailDialog,
   SharePortalDialog,
 } from "./document-communications";
 import {
@@ -172,7 +171,6 @@ function DocumentDetail({
   const [lifecycle, setLifecycle] = useState<"archive" | "restore" | "delete" | null>(null);
   const [tab, setTab] = useTabParam(DOCUMENT_TABS, "details");
   const [payment, setPayment] = useState(false);
-  const [emailOpen, setEmailOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [manualDecisionOpen, setManualDecisionOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
@@ -663,7 +661,17 @@ function DocumentDetail({
                 )}
                 {canEdit && (
                   <>
-                    <Button variant="secondary" onClick={() => setEmailOpen(true)}>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        const section = kind === "quote"
+                          ? "quotes"
+                          : kind === "credit_note"
+                            ? "credit-notes"
+                            : "invoices";
+                        void navigate(`/org/${context.orgId}/${section}/${id}/compose-email`);
+                      }}
+                    >
                       <Mail aria-hidden="true" />
                       Send email
                     </Button>
@@ -924,15 +932,6 @@ function DocumentDetail({
         row={row}
         target={target}
         onClose={() => setTarget("")}
-      />
-      <SendDocumentEmailDialog
-        open={emailOpen}
-        onOpenChange={setEmailOpen}
-        documentId={id}
-        reference={row.reference}
-        kind={kind}
-        defaultEmail={row.client_email}
-        recipientName={row.recipient}
       />
       <SharePortalDialog
         open={shareOpen}

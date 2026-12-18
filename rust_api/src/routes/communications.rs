@@ -18,9 +18,11 @@ use crate::{
     },
     db::portal::{CreateShareLinkPayload, create_share_link},
     email::{
-        self, SaveEmailSettingsPayload, SendEmailInput, add_document_follow_up,
+        self, EmailTemplatePreviewPayload, EmailTemplateUpdatePayload, SaveEmailSettingsPayload, SendEmailInput, add_document_follow_up,
         get_org_email_settings, handle_email_webhook, list_document_deliveries,
-        list_document_follow_ups, save_org_email_settings, send_org_email, send_test_email,
+        list_document_follow_ups, list_email_templates, preview_email_template,
+        restore_email_template, save_org_email_settings, send_org_email, send_test_email,
+        update_email_template,
         renderer::{
             EmailBrand, EmailTemplateId, EmailTemplateOverrides, EmailTemplateVariables,
             render_email,
@@ -172,6 +174,74 @@ pub async fn test_email_settings(
     Ok(Json(res?))
 }
 
+pub async fn list_email_templates_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    Ok(Json(list_email_templates(&conn, ctx.org_id).await?))
+}
+
+pub async fn update_email_template_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_key)): Path<(i64, String)>,
+    Json(payload): Json<EmailTemplateUpdatePayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = update_email_template(&conn, ctx.org_id, &template_key, payload).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.updated",
+        AuditCategory::Organization,
+        "email_templates",
+        None,
+    )
+    .with_metadata(json!({"template_key": template_key}));
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn restore_email_template_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    audit_ctx: AuditContext,
+    Path((_org_id, template_key)): Path<(i64, String)>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    let res = restore_email_template(&conn, ctx.org_id, &template_key).await?;
+    let ev = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "org.email_template.restored",
+        AuditCategory::Organization,
+        "email_templates",
+        None,
+    )
+    .with_metadata(json!({"template_key": template_key}));
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+    Ok(Json(res))
+}
+
+pub async fn preview_email_template_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, template_key)): Path<(i64, String)>,
+    Json(payload): Json<EmailTemplatePreviewPayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    preview_email_template(&conn, &state.config, ctx.org_id, &template_key, payload).await
+        .map(Json)
+}
+
 pub async fn get_document_timeline(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -288,10 +358,21 @@ pub async fn send_document_email(
         .template_id
         .as_deref()
         .and_then(EmailTemplateId::parse_key)
-        .unwrap_or(match kind {
-            "quote" => EmailTemplateId::QuotationIssued,
-            "credit_note" => EmailTemplateId::CreditNote,
-            _ => EmailTemplateId::InvoiceIssued,
+        .unwrap_or(if kind == "quote" {
+            if doc
+                .get("revision_number")
+                .and_then(JsonValue::as_i64)
+                .unwrap_or(1)
+                > 1
+            {
+                EmailTemplateId::RevisedQuotation
+            } else {
+                EmailTemplateId::QuotationIssued
+            }
+        } else if kind == "credit_note" {
+            EmailTemplateId::CreditNote
+        } else {
+            EmailTemplateId::InvoiceIssued
         });
     let mut org_rows = conn
         .query(
