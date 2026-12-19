@@ -8,6 +8,8 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
+  EmptyState,
+  ErrorState,
   FilterField,
   InlineAlert,
   MoneyText,
@@ -56,7 +58,10 @@ export function PaymentSummary() {
         />
       </section>
     );
-  if (!query.isSuccess) return null;
+  if (query.isError)
+    return <ErrorState description={safeMessage(query.error)} onRetry={() => void query.refetch()} />;
+  if (!query.data.length)
+    return <EmptyState title="No invoice payments" description="Collections appear here after the first invoice payment is recorded." />;
   let groups: ReturnType<typeof paymentSummary>;
   try {
     groups = paymentSummary(query.data, organization.currency);
@@ -122,6 +127,7 @@ export function PaymentsTable({
       tableTokenColumn(
         {
           accessorKey: "invoice_ref",
+          enableHiding: false,
           header: "Invoice",
           cell: ({ row }) => (
             <Link
@@ -221,6 +227,7 @@ export function PaymentsTable({
   return (
     <>
       <DataTable
+        operational={invoiceId === undefined ? { userId: context.userId, orgId: context.orgId, tableId: "payments.invoices" } : undefined}
         label="Payments"
         mode="client"
         variant={listMode ? "default" : "embedded"}

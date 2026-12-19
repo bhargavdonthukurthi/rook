@@ -298,7 +298,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
                 }
               >
                 <FileDown aria-hidden="true" />
-                Download payslip PDF
+                Download PDF
               </Button>
               {download.error && (
                 <p role="alert" className="field-error">
@@ -308,6 +308,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
             </>
           }
           fields={[
+            { label: "Net pay", value: <MoneyText minor={row.net_pay_minor} currency={row.currency} /> },
             {
               label: "Employee",
               value: row.employee_code
@@ -344,17 +345,6 @@ function PayslipDetail({ row }: { row: Payslip }) {
                   minor={row.gross_pay_minor}
                   currency={row.currency}
                 />
-              ),
-            },
-            {
-              label: "Net pay",
-              value: (
-                <strong>
-                  <MoneyText
-                    minor={row.net_pay_minor}
-                    currency={row.currency}
-                  />
-                </strong>
               ),
             },
           ]}

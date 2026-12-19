@@ -12,6 +12,7 @@ import {
   MoneyText,
   Select,
   StatusBadge,
+  statusLabel,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -368,7 +369,7 @@ export function QuoteRevisionsPanel({
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="neutral">{tr.transition_kind.replaceAll("_", " ")}</Badge>
                   <span className="font-medium text-foreground">
-                    {tr.from_status} <ArrowRight className="inline h-3 w-3 mx-0.5" aria-hidden="true" /> {tr.to_status}
+                    {statusLabel("quote", tr.from_status)} <ArrowRight className="inline h-3 w-3 mx-0.5" aria-hidden="true" /> {statusLabel("quote", tr.to_status)}
                   </span>
                   {tr.actor_name && (
                     <span className="text-muted-foreground">by {tr.actor_name}</span>

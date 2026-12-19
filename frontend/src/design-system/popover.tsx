@@ -15,6 +15,8 @@ export type PopoverProps = {
   children: ReactNode;
   className?: string;
   label?: string;
+  /** Limit long, scrollable panels to the available space above/below the trigger. */
+  constrainHeight?: boolean;
 };
 
 /**
@@ -28,6 +30,7 @@ export function Popover({
   children,
   className,
   label,
+  constrainHeight = false,
 }: PopoverProps) {
   const [localOpen, setLocalOpen] = useState(false);
   const isOpen = controlledOpen ?? localOpen;
@@ -99,7 +102,7 @@ export function Popover({
           aria-label={label}
           data-popover-open="true"
           className={cn("popover-surface", className)}
-          style={placement ? { ...placement, maxHeight: undefined } : undefined}
+          style={constrainHeight ? placement : placement ? { ...placement, maxHeight: undefined } : undefined}
         >
           {children}
         </div>

@@ -233,15 +233,6 @@ function ClientDetail({ id }: { id: number }) {
   };
   const showInvoiceStatement = modules.includes("invoices");
   const fields: HighlightField[] = [
-    { label: "Contact", value: client.contact_name },
-    {
-      label: "Email",
-      value: client.email ? (
-        <a href={`mailto:${client.email}`}>{client.email}</a>
-      ) : undefined,
-    },
-    { label: "Phone", value: client.phone },
-    { label: "Industry", value: client.industry },
     ...(showInvoiceStatement
       ? [
           {
@@ -254,6 +245,7 @@ function ClientDetail({ id }: { id: number }) {
           },
         ]
       : []),
+    { label: "Contact", value: client.contact_name },
   ];
   async function viewStatement() {
     if (!model || !client) return;
@@ -302,25 +294,22 @@ function ClientDetail({ id }: { id: number }) {
                 {canEdit && modules.includes("invoices") && (
                   <Link
                     to={`${base}/invoices/new?clientId=${id}`}
-                    className={buttonVariants()}
+                    className={buttonVariants({size: "sm"})}
                   >
                     <Plus aria-hidden="true" />
                     New invoice
                   </Link>
                 )}
                 {canEdit && (
-                  <Button variant="secondary" onClick={() => setEdit(true)}>
-                    Edit client
+                  <Button size="sm" variant={modules.includes("invoices") ? "secondary" : "primary"} onClick={() => setEdit(true)}>
+                    Edit
                   </Button>
                 )}
-                {canManage(role) && client.meta_json.walk_in !== true && <>
-                  <Button variant="secondary" onClick={() => setLifecycle(client.archived_at ? "restore" : "archive")}>{client.archived_at ? "Restore client" : "Archive client"}</Button>
-                  {client.archived_at && <Button variant="destructive" onClick={() => setLifecycle("delete")}>Delete client</Button>}
-                </>}
                 {showInvoiceStatement && (
                   <>
                     <Button
-                      variant="secondary"
+                      size="sm"
+                      variant={!canEdit && model ? "primary" : "secondary"}
                       disabled={!model || action.pending}
                       pending={action.pending}
                       aria-describedby={!model ? reasonId : undefined}
@@ -328,7 +317,7 @@ function ClientDetail({ id }: { id: number }) {
                       onClick={() => void action.run(viewStatement, [], "")}
                     >
                       <FileDown aria-hidden="true" />
-                      View Statement of Account PDF
+                      Statement PDF
                     </Button>
                     {!model && (
                       <span id={reasonId} className="sr-only">
@@ -339,15 +328,19 @@ function ClientDetail({ id }: { id: number }) {
                 )}
                 {((canEdit && modules.includes("sales")) ||
                   modules.includes("customer_accounts") ||
-                  (showInvoiceStatement && canEdit)) && (
+                  (showInvoiceStatement && canEdit) || (canManage(role) && client.meta_json.walk_in !== true)) && (
                   <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="secondary">
-                        More actions
+                      <Button variant="secondary" size="sm">
+                        More
                         <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
+                      {canManage(role) && client.meta_json.walk_in !== true && <>
+                        <DropdownMenuItem onSelect={() => setLifecycle(client.archived_at ? "restore" : "archive")}>{client.archived_at ? "Restore client" : "Archive client"}</DropdownMenuItem>
+                        {client.archived_at && <DropdownMenuItem variant="destructive" onSelect={() => setLifecycle("delete")}>Delete client</DropdownMenuItem>}
+                      </>}
                       {canEdit && modules.includes("sales") && (
                         <DropdownMenuItem asChild>
                           <Link to={`${base}/sales/new?clientId=${id}`}>
@@ -423,7 +416,6 @@ function ClientDetail({ id }: { id: number }) {
           <DetailPanel title="Contact">
             <DetailGrid
               items={[
-                { label: "Primary contact", value: client.contact_name },
                 {
                   label: "Email",
                   value: client.email ? (

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Banknote, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import {
   Button,
@@ -9,21 +9,27 @@ import {
   DateText,
   DetailGrid,
   DetailPanel,
+  EmptyState,
+  ErrorState,
   FilterField,
   InlineAlert,
   ListHeader,
+  LoadingState,
   MoneyText,
   RowActions,
   Select,
   StatCard,
   StatusBadge,
   statusLabel,
+  readTableState,
+  writeTableState,
   tableAmountColumn,
   tableTextColumn,
   tableTokenColumn,
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWriteRecovery } from "../../api/write-recovery";
 import { safeMessage } from "../../api/errors";
@@ -47,12 +53,20 @@ const statusOptionLabel = (value: string) =>
   value === "ALL" ? "All active statuses" : value === "ARCHIVED" ? "Archived" : statusLabel("payroll", value);
 
 export default function PayrollPage() {
+  const [params, setParams] = useSearchParams();
   const { context, role, organization } = useWorkspace(),
     q = usePayrollRuns(),
     creation = useWriteRecovery("payroll:create");
   const [create, setCreate] = useState(false),
-    [rulesOpen, setRulesOpen] = useState(false),
-    [status, setStatus] = useState<string>("ALL");
+    [rulesOpen, setRulesOpen] = useState(false);
+  const status = STATUS_FILTERS.find((value) => value === params.get("status")) ?? "ALL";
+  const setStatus = (value: string) => setParams((current) => {
+    const next = new URLSearchParams(current);
+    if (value === "ALL") next.delete("status");
+    else next.set("status", value);
+    next.delete("table.page");
+    return next;
+  }, { replace: true });
 
   const runs = q.data ?? [];
   const shown = runs.filter((r) => status === "ARCHIVED" ? !!r.archived_at : !r.archived_at && (status === "ALL" || r.status === status));
@@ -82,19 +96,26 @@ export default function PayrollPage() {
     </Button>
   ) : undefined;
 
+  if (params.get("section") === "report")
+    return (
+      <ModuleReportPage title="Payroll report">
+        <p className="text-secondary">Across all pay runs, regardless of list filters. Recorded net pay is grouped by currency.</p>
+        {q.isPending ? (
+          <LoadingState label="Loading payroll report" />
+        ) : q.isError ? (
+          <ErrorState description={safeMessage(q.error)} onRetry={() => void q.refetch()} />
+        ) : runs.length > 0 ? (
+          <PayrollSummary rows={runs} year={year} fallbackCurrency={organization.currency} />
+        ) : (
+          <EmptyState title="No pay runs yet" description="Payroll totals appear after the first pay run." />
+        )}
+      </ModuleReportPage>
+    );
   return (
     <ListPage
+      operational
       title="Payroll & Payslips"
       description="Create pay runs, review calculated pay, approve and disburse it, and open payslips."
-      metrics={
-        runs.length > 0 ? (
-          <PayrollSummary
-            rows={runs}
-            year={year}
-            fallbackCurrency={organization.currency}
-          />
-        ) : undefined
-      }
       filters={
         <ListHeader
           icon={<Banknote />}
@@ -103,6 +124,7 @@ export default function PayrollPage() {
           primaryAction={newRun}
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              <ModuleReportLink />
               <Button
                 variant="secondary"
                 onClick={() => setRulesOpen(true)}
@@ -190,6 +212,9 @@ export default function PayrollPage() {
       )}
 
       <DataTable<PayrollRun>
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "payroll.list" }}
+        state={readTableState(params)}
+        onStateChange={(next) => setParams((current) => writeTableState(current, next), { replace: true })}
         mode="client"
         label="Payroll runs"
         data={shown}
@@ -198,7 +223,11 @@ export default function PayrollPage() {
         error={q.isError ? safeMessage(q.error) : undefined}
         onRetry={() => void q.refetch()}
         isFiltered={status !== "ALL"}
-        onResetFilters={() => setStatus("ALL")}
+        onClearAllFilters={(state) => {
+          const next = writeTableState(params, state);
+          next.delete("status");
+          setParams(next, { replace: true });
+        }}
         emptyTitle="No pay runs yet"
         emptyDescription="Create a pay run to calculate pay for a period and generate payslips."
         emptyAction={newRun}
@@ -216,6 +245,7 @@ export default function PayrollPage() {
         columns={[
           tableTextColumn({
             accessorKey: "title",
+            enableHiding: false,
             header: "Pay run",
             cell: ({ row }) => (
               <div>

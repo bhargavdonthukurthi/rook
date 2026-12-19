@@ -6,6 +6,7 @@ import {
   Button,
   buttonVariants,
   Checkbox,
+  ConfirmDialog,
   DateText,
   DetailPanel,
   Dialog,
@@ -15,6 +16,7 @@ import {
   Select,
   Textarea,
   MoneyText,
+  statusLabel,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -248,6 +250,7 @@ export function SharePortalDialog({
   const [allowedEmail, setAllowedEmail] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("30");
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [revokeId, setRevokeId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -302,6 +305,7 @@ export function SharePortalDialog({
     setError(null);
     try {
       await communicationsApi.revokeShareLink(store.api, context, linkId);
+      setCreatedUrl(null);
       await queryClient.invalidateQueries({
         queryKey: queryKey(context, "share-links", entityType, String(entityId)),
       });
@@ -313,16 +317,25 @@ export function SharePortalDialog({
   }
 
   async function copyUrl(url: string) {
-    await navigator.clipboard?.writeText(url);
-    setCopied(true);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setError("Copy the link manually from the Portal URL field.");
+    }
   }
 
   return (
+    <>
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
-      title={`Customer Portal Link — ${title}`}
-      description="Create or revoke tokenized customer portal share links."
+      onOpenChange={(next) => {
+        if (busy && !next) return;
+        if (!next) { setCreatedUrl(null); setCopied(false); setError(null); }
+        onOpenChange(next);
+      }}
+      title={`Share ${title}`}
+      description="Choose how customers can access this record."
     >
       <div className="space-y-4">
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
@@ -356,7 +369,7 @@ export function SharePortalDialog({
         {entityType === "document" && (
           <div className="space-y-3 border border-border p-3">
             <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Portal Permissions &amp; Security
+              Customer permissions
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <Checkbox
@@ -390,6 +403,9 @@ export function SharePortalDialog({
               label="Require email OTP verification before viewing"
               disabled={busy}
             />
+            <p className="text-xs text-muted-foreground">{requireOtp
+              ? "A customer must verify their email before opening this link."
+              : "Anyone with this link can view the document until it expires or is revoked."}</p>
             {requireOtp && (
               <FormField label="Restrict OTP to email (optional)">
                 <Input
@@ -418,34 +434,38 @@ export function SharePortalDialog({
         )}
         <div className="flex flex-wrap justify-between items-center gap-2">
           <span className="text-xs text-muted-foreground">
-            Only 1 active portal link exists per document; generating a new link replaces any previous one.
+            {entityType === "document" ? "A new link replaces the previous active document link." : "Anyone with the statement link can view it for 30 days, unless it is revoked earlier."}
           </span>
           <Button type="button" pending={busy} onClick={() => void createLink()}>
             <Link2 aria-hidden="true" />
-            Generate Share Link
+            Create link
           </Button>
         </div>
 
+        {linksQuery.isError && <InlineAlert tone="error" action={<Button size="sm" variant="secondary" onClick={() => void linksQuery.refetch()}>Retry</Button>}>Could not load issued links.</InlineAlert>}
         {(linksQuery.data?.length ?? 0) > 0 && (
           <div className="space-y-2 pt-2 border-t border-border">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Issued Portal Links
             </p>
-            {linksQuery.data!.map((link) => (
+            {linksQuery.data!.map((link) => {
+              const expired = !!link.expires_at && Date.parse(link.expires_at) <= Date.now();
+              return (
               <div
                 key={link.id}
-                className="flex items-center justify-between gap-3 border border-border p-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-3 border-b border-border py-2 text-xs"
               >
                 <div className="space-y-0.5">
-                  <div className="flex items-center gap-2">
-                    <Badge tone={link.revoked_at ? "danger" : "success"}>
-                      {link.revoked_at ? "Revoked" : "Active"}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={link.revoked_at || expired ? "neutral" : "success"}>
+                      {link.revoked_at ? "Revoked" : expired ? "Expired" : "Active"}
                     </Badge>
                     {link.allow_payment && <Badge tone="info">Pay enabled</Badge>}
-                    {link.require_otp && <Badge tone="warning">OTP required</Badge>}
+                    <Badge tone="neutral">{link.require_otp ? "OTP required" : "Anyone with link"}</Badge>
                   </div>
                   <p className="text-muted-foreground">
                     Created <DateText value={link.created_at} />
+                    {link.expires_at && <> · Expires <DateText value={link.expires_at} kind="timestamp" /></>}
                     {link.last_viewed_at && (
                       <>
                         {" · "}Viewed <DateText value={link.last_viewed_at} />
@@ -453,12 +473,12 @@ export function SharePortalDialog({
                     )}
                   </p>
                 </div>
-                {manage && !link.revoked_at && (
+                {manage && !link.revoked_at && !expired && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    onClick={() => void revokeLink(link.id)}
+                    onClick={() => setRevokeId(link.id)}
                     disabled={busy}
                   >
                     <Trash2 aria-hidden="true" />
@@ -466,11 +486,16 @@ export function SharePortalDialog({
                   </Button>
                 )}
               </div>
-            ))}
+            );})}
           </div>
         )}
       </div>
     </Dialog>
+    <ConfirmDialog open={revokeId !== null} title="Revoke portal link?" description="Customers will no longer be able to use this link." confirmLabel="Revoke link" onOpenChange={(next) => { if (!next) setRevokeId(null); }} onConfirm={async () => {
+      if (revokeId !== null) await revokeLink(revokeId);
+      setRevokeId(null);
+    }} />
+    </>
   );
 }
 
@@ -688,7 +713,7 @@ export function DocumentActivityTimelinePanel({
               >
                 <div className="flex items-center gap-2">
                   <Badge tone={r.decision === "accepted" ? "success" : "danger"}>
-                    {r.decision}
+                    {statusLabel("quote", r.decision === "accepted" ? "approved" : r.decision)}
                   </Badge>
                   <span className="font-medium">{r.responder_name}</span>
                   {r.reason && <span className="text-muted-foreground">— {r.reason}</span>}

@@ -124,6 +124,7 @@ export default function PublicPortalPage() {
               <FormField label="Email address" required>
                 <Input
                   type="email"
+                  autoComplete="email"
                   value={otpEmail}
                   onChange={(e) => setOtpEmail(e.target.value)}
                   placeholder="buyer@company.com"
@@ -167,6 +168,8 @@ export default function PublicPortalPage() {
                   <FormField label="6-digit verification code" required>
                     <Input
                       inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
                       value={otpCode}
                       onChange={(e) => setOtpCode(e.target.value)}
                       placeholder="123456"

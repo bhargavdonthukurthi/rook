@@ -86,6 +86,7 @@ export default function NotificationsPage() {
   const columns: ColumnDef<NotificationDraft>[] = [
     tableTextColumn({
       accessorKey: "title",
+      enableHiding: false,
       header: "Title",
       cell: ({ row }) => (
         <span className="font-medium">{row.original.title}</span>
@@ -246,6 +247,7 @@ export default function NotificationsPage() {
 
   return (
     <ListPage
+      operational
       title="Notifications"
       description="Client email & SMS drafts, customer receipts & automated outbox."
       filters={
@@ -297,6 +299,7 @@ export default function NotificationsPage() {
         />
       ) : (
         <DataTable
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: "notifications.drafts" }}
           mode="client"
           label="Notification Drafts"
           itemLabel={["draft", "drafts"]}

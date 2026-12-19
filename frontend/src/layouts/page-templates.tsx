@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { isValidElement, type ReactNode } from "react";
 import { UnsavedChangesGuard } from "./unsaved-changes";
 import { cn } from "../design-system/utils";
+import { FilterChips, ListHeader, type ListHeaderProps } from "../design-system/list-header";
 export type PageHeaderProps = {
   title: string;
   description?: string;
@@ -41,18 +42,30 @@ export function ListPage({
   children,
   metrics,
   filters,
+  operational,
   className,
   ...header
 }: PageProps & {
   metrics?: ReactNode;
   filters?: ReactNode;
+  /** Full-width, compact record workspace. Analytical summaries belong in Reports. */
+  operational?: boolean;
   className?: string;
 }) {
+  const toolbar = operational && isValidElement<ListHeaderProps>(filters) && filters.type === ListHeader
+    ? filters.props : undefined;
+  const simpleToolbar = toolbar && !toolbar.views?.length &&
+    [header.title, `All ${header.title}`].some((title) => title.toLowerCase() === toolbar.title.toLowerCase());
   return (
-    <div className={cn("page page-list", className)}>
-      <PageHeader {...header} />
+    <div className={cn("page page-list", operational && "page-operational", className)}>
+      <PageHeader {...header} actions={toolbar && (toolbar.primaryAction || toolbar.actions)
+        ? <>{toolbar.primaryAction}{header.actions}{toolbar.actions}</>
+        : header.actions} />
       {metrics}
-      {filters}
+      {simpleToolbar ? <>
+        {toolbar.resultCount != null && <p className="list-header-count" aria-live="polite">{toolbar.resultCount}</p>}
+        <FilterChips chips={toolbar.chips ?? []} onClearAll={toolbar.onClearChips} />
+      </> : toolbar ? <ListHeader {...toolbar} primaryAction={undefined} actions={undefined} /> : filters}
       <div className="page-content">{children}</div>
     </div>
   );

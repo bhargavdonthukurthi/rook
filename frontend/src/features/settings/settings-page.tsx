@@ -303,6 +303,7 @@ export default function SettingsPage() {
             </div>
             <header className="settings-content-header pb-3 mb-5 border-b border-border">
               <div className="settings-content-heading min-w-0">
+                <p className="text-xs text-muted-foreground">{currentItem?.group === "personal" ? "Personal settings" : organization.name}</p>
                 <h1 className="settings-content-title text-lg sm:text-xl font-semibold tracking-tight text-foreground">
                   {currentItem?.label ?? "Settings"}
                 </h1>

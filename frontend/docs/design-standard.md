@@ -133,7 +133,7 @@ Title ▾ (list view selector)                       [Primary action] [⋯ group
 ┌ sticky header ─────────────────────────────────────────────┐
 │ ☐  Name ↑   Client   Date   Status   Amount(right)   ⋮     │
 ```
-Slots: `metrics?` (≤4 `StatCard`s above), `filters`, `bulkActions`, `children` (table). Rules: filters live in URL state (shared `table-url`); the table search is the **only** search (the employees page's duplicate search box is removed); row click opens the record; kebab via `RowActions`; empty (first use) shows CTA, filtered-empty shows Clear filters; mobile (<600px) switches to card mode.
+V3 operational lists have no aggregate metrics. Move each KPI to a role- and module-appropriate report without changing its source, currency or scope. Keep status counts, pagination and record counts. Put filters in URL state where supported; keep a single search, accessible identity links and row actions. The empty state offers the appropriate first action; filtered-empty offers Clear filters. Below 768px use a compact toolbar and contain horizontal scrolling inside the operational table; do not change document tables or remove explicitly chosen alternate views such as Kanban. See the [route register and owner walkthrough](v3-route-register.md).
 
 ### 4.2 Record page (new `RecordPage`, built on `DetailPage`)
 
@@ -156,7 +156,7 @@ Sectioned cards (`FormSection` → `DetailPanel`), two-column grid ≥840px, req
 
 ### 4.4 Dashboard page (`DashboardPage`)
 
-Header (title, **working period selector** `ButtonGroup`, refresh with "Updated hh:mm"), KPI row (≤4 `StatCard` with delta), chart cards (revenue over time, receivables aging, cash collected; lazy-loaded, each with table-alternative and empty state), recent-items `RelatedList`-style cards, quick actions condensed into the header action menu. Targets (monthly goal) come from org settings, not constants.
+The dashboard prioritizes eligible quick actions, needs-attention items, upcoming work and recent activity. Period controls describe the data they affect. Use a report link for invoicing, collections, trends and project performance instead of duplicating analytics on the landing page. Charts stay lazy-loaded.
 
 ### 4.5 Modal anatomy
 

@@ -16,6 +16,7 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
+  ErrorState,
   ListHeader,
   MoneyText,
   StatusBadge,
@@ -34,6 +35,7 @@ import {
   useOptionalToast,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
@@ -69,7 +71,7 @@ export function PaymentApplicationsListPage() {
 
   const allApps = useMemo(() => query.data ?? [], [query.data]);
 
-  const metrics = useMemo(() => {
+  function reportMetrics() {
     const matchingCurrencyApps = allApps.filter(
       (app) => (normalizeCurrency(app.currency) || currency) === currency,
     );
@@ -98,7 +100,7 @@ export function PaymentApplicationsListPage() {
       pendingCount,
       hasMixedCurrencies,
     };
-  }, [allApps, currency]);
+  }
 
   const tableState = useMemo(() => {
     const read = readTableState(params);
@@ -126,6 +128,8 @@ export function PaymentApplicationsListPage() {
 
   const handleTableStateChange = (nextState: DataTableState) => {
     const nextParams = writeTableState(params, nextState);
+    nextParams.delete("search");
+    nextParams.delete("q");
     if (statusFilter !== "all") {
       nextParams.set("status", statusFilter);
     } else {
@@ -168,6 +172,7 @@ export function PaymentApplicationsListPage() {
       tableTokenColumn(
         {
           id: "application_number",
+          enableHiding: false,
           accessorKey: "application_number",
           header: "App #",
           cell: ({ row }) => (
@@ -280,47 +285,29 @@ export function PaymentApplicationsListPage() {
     </Link>
   ) : undefined;
 
-  return (
-    <Tabs
-      value={statusFilter}
-      onValueChange={handleTabChange}
-      className="payment-apps-contents"
-    >
-      <ListPage
-        title="Subcontractor Payment Applications"
-        description="Automated cumulative progress tracking, retention calculations, and invoice conversions."
-        metrics={
+  if (params.get("section") === "report") {
+    const metrics = reportMetrics();
+    return (
+      <ModuleReportPage title="Payment applications report">
+        <p className="text-secondary">Across all application statuses, in {currency}. Directory filters do not change these totals.</p>
+        {query.isError ? (
+          <ErrorState description={safeMessage(query.error)} onRetry={() => void query.refetch()} />
+        ) : (
           <SummaryStrip label="Payment applications summary">
             <SummaryTile
               label="Total Contracts Value"
               icon={FileSpreadsheet}
               tone="info"
               pending={query.isPending}
-              value={
-                <MoneyText
-                  minor={metrics.totalContractsValue}
-                  currency={currency}
-                  locale="en-US"
-                />
-              }
-              scope={
-                metrics.hasMixedCurrencies
-                  ? `Showing ${currency} claims only`
-                  : "Across all contracts"
-              }
+              value={<MoneyText minor={metrics.totalContractsValue} currency={currency} locale="en-US" />}
+              scope={metrics.hasMixedCurrencies ? `Showing ${currency} claims only` : "Across all contracts"}
             />
             <SummaryTile
               label="Cumulative Work Done"
               icon={TrendingUp}
               tone="success"
               pending={query.isPending}
-              value={
-                <MoneyText
-                  minor={metrics.cumulativeWorkDone}
-                  currency={currency}
-                  locale="en-US"
-                />
-              }
+              value={<MoneyText minor={metrics.cumulativeWorkDone} currency={currency} locale="en-US" />}
               scope="Total work completed to date"
             />
             <SummaryTile
@@ -328,13 +315,7 @@ export function PaymentApplicationsListPage() {
               icon={ShieldCheck}
               tone="warning"
               pending={query.isPending}
-              value={
-                <MoneyText
-                  minor={metrics.retentionWithheld}
-                  currency={currency}
-                  locale="en-US"
-                />
-              }
+              value={<MoneyText minor={metrics.retentionWithheld} currency={currency} locale="en-US" />}
               scope="Cumulative retention deducted"
             />
             <SummaryTile
@@ -342,17 +323,24 @@ export function PaymentApplicationsListPage() {
               icon={Clock}
               tone={metrics.pendingCount > 0 ? "warning" : "neutral"}
               pending={query.isPending}
-              value={
-                <MoneyText
-                  minor={metrics.pendingAmount}
-                  currency={currency}
-                  locale="en-US"
-                />
-              }
+              value={<MoneyText minor={metrics.pendingAmount} currency={currency} locale="en-US" />}
               scope={`${metrics.pendingCount} claim${metrics.pendingCount === 1 ? "" : "s"} pending review`}
             />
           </SummaryStrip>
-        }
+        )}
+      </ModuleReportPage>
+    );
+  }
+  return (
+    <Tabs
+      value={statusFilter}
+      onValueChange={handleTabChange}
+      className="payment-apps-contents"
+    >
+      <ListPage
+        operational
+        title="Subcontractor Payment Applications"
+        description="Automated cumulative progress tracking, retention calculations, and invoice conversions."
         filters={
           <>
             <ListHeader
@@ -360,6 +348,7 @@ export function PaymentApplicationsListPage() {
               objectLabel="Payment applications"
               title="All payment applications"
               primaryAction={newButton}
+              actions={<ModuleReportLink />}
               resultCount={
                 query.isPending || query.isError
                   ? undefined
@@ -405,6 +394,7 @@ export function PaymentApplicationsListPage() {
         }
       >
         <DataTable
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: "payment-applications.list" }}
           label="payment applications"
           itemLabel={["payment application", "payment applications"]}
           mode="client"
@@ -417,7 +407,7 @@ export function PaymentApplicationsListPage() {
           error={query.isError ? safeMessage(query.error) : undefined}
           onRetry={() => void query.refetch()}
           isFiltered={statusFilter !== "all" || Boolean(tableState.globalFilter)}
-          onResetFilters={handleResetFilters}
+          onClearAllFilters={handleResetFilters}
           emptyTitle="No payment applications yet"
           emptyDescription="Create a payment application to track subcontractor progress and cumulative claims."
           emptyAction={newButton}

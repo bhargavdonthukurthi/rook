@@ -48,10 +48,12 @@ export function ReceivedPayments({
   source,
   method,
   onMethodChange,
+  report = false,
 }: {
   source: Exclude<ReceivedSource, "invoices">;
   method: string;
   onMethodChange: (method: string) => void;
+  report?: boolean;
 }) {
   const { context, organization } = useWorkspace();
   const withInvoices = source === "all";
@@ -106,6 +108,7 @@ export function ReceivedPayments({
       tableTokenColumn(
         {
           id: "source",
+          enableHiding: false,
           header: "Source",
           accessorFn: (r) => (r.source === "invoice" ? r.invoiceRef : "Customer account"),
           cell: ({ row }) => {
@@ -198,7 +201,7 @@ export function ReceivedPayments({
   ].find(Boolean);
   return (
     <>
-      <ReceivedSummary totals={totals} pending={pending} hasMore={hasMore} />
+      {report && !allFailed && <ReceivedSummary totals={totals} pending={pending} hasMore={hasMore} />}
       {invoiceFailed && !allFailed && (
         <InlineAlert
           tone="warning"
@@ -227,6 +230,7 @@ export function ReceivedPayments({
         </InlineAlert>
       )}
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "payments.received" }}
         label="Payments received"
         mode="client"
         data={rows}

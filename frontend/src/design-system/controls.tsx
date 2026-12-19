@@ -366,13 +366,15 @@ export function FilterBar({
   children,
   onReset,
   disabled,
+  inert,
 }: {
   children?: ReactNode;
   onReset?: () => void;
   disabled?: boolean;
+  inert?: boolean;
 }) {
   return (
-    <div className="filter-bar">
+    <div className="filter-bar" inert={inert}>
       {children}
       {onReset && (
         <Button variant="ghost" onClick={onReset} disabled={disabled}>

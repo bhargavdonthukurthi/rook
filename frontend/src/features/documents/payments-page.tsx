@@ -11,6 +11,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { ExportButton } from "../exports/public";
@@ -87,6 +88,7 @@ export default function PaymentsPage() {
   if (availableSources.length === 0) {
     return (
       <ListPage
+        operational
         title="Payments"
         description="Money received from service invoices and customer accounts."
       >
@@ -102,6 +104,14 @@ export default function PaymentsPage() {
     hasAccounts && source !== "invoices"
       ? (source as Exclude<ReceivedSource, "invoices">)
       : null;
+  if (search.get("section") === "report")
+    return (
+      <ModuleReportPage title={mergedSource ? "Payments received report" : "Invoice payments report"}>
+        {mergedSource ? (
+          <ReceivedPayments source={mergedSource} method={method} onMethodChange={changeMethod} report />
+        ) : <PaymentSummary />}
+      </ModuleReportPage>
+    );
   return (
     <ListPage
       title="Payments"
@@ -112,7 +122,6 @@ export default function PaymentsPage() {
             ? "Money received from customer accounts, newest first."
             : "View incoming transaction logs, payment methods, and reconcile customer balances."
       }
-      metrics={mergedSource ? undefined : <PaymentSummary />}
       filters={
         <ListHeader
           icon={<Banknote />}
@@ -144,6 +153,7 @@ export default function PaymentsPage() {
           }
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              <ModuleReportLink />
               {!mergedSource && hasInvoicePayments && (
                 <ExportButton
                   spec={{

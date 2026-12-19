@@ -123,6 +123,7 @@ export default function ClientsPage() {
     () => [
       tableTextColumn({
         id: "name",
+        enableHiding: false,
         accessorFn: clientDisplayName,
         header: "Client",
         // A cashier reads the list; a customer's record (documents, projects) is closed to them.
@@ -215,6 +216,7 @@ export default function ClientsPage() {
   ) : undefined;
   return (
     <ListPage
+      operational
       title="Clients"
       description="Manage client profiles, contact information, billing terms, and linked projects."
       filters={
@@ -246,6 +248,7 @@ export default function ClientsPage() {
       }
     >
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "clients.list" }}
         mode="server"
         rowCount={query.data?.total ?? 0}
         label="Clients"
@@ -278,8 +281,12 @@ export default function ClientsPage() {
           </FilterField>
           </>
         }
-        isFiltered={status !== ""}
-        onResetFilters={() => changeStatus("")}
+        isFiltered={status !== "" || showArchived}
+        onClearAllFilters={(next) => {
+          setShowArchived(false);
+          latestStatus.current = "";
+          setParams(withStatus(writeTableState(params, next), ""), { replace: true });
+        }}
         resultCount
         emptyTitle="No clients yet"
         emptyDescription={

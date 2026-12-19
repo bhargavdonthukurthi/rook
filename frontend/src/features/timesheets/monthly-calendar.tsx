@@ -1,4 +1,4 @@
-import { ErrorState, LoadingState, statusLabel } from "../../design-system";
+import { DataTable, DateText, ErrorState, LoadingState, statusLabel, tableAmountColumn, tableTokenColumn } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
 import { isRestDate, sumHours, type Standards, type Timesheet } from "./model";
 import { leaveLabel, leaveOn, type Leave } from "./leave-model";
@@ -23,6 +23,37 @@ function monthDays(month: string, end: string, s: Standards): Day[] {
       rest: isRestDate(date, s),
     };
   });
+}
+
+export function MonthlyDayTotals({ month, monthEnd, standards, rows }: {
+  month: string;
+  monthEnd: string;
+  standards: Standards;
+  rows: readonly MonthlyEmployeeRow[];
+}) {
+  const totals = monthDays(month, monthEnd, standards).map(({ date }) => ({
+    date,
+    hours: sumHours(rows.flatMap((row) =>
+      row.entries.filter((entry) => entry.work_date === date).map((entry) => entry.total_hours),
+    )),
+  }));
+  return (
+    <details>
+      <summary>Daily totals for all employees</summary>
+      <DataTable<(typeof totals)[number]>
+        label="Daily totals for all employees"
+        mode="client"
+        variant="embedded"
+        pageSize={31}
+        data={totals}
+        getRowId={(row) => row.date}
+        columns={[
+          tableTokenColumn({ accessorKey: "date", header: "Date", cell: ({ row }) => <DateText value={row.original.date} /> }),
+          tableAmountColumn({ accessorKey: "hours", header: "Recorded hours", cell: ({ row }) => formatHours(row.original.hours) }),
+        ]}
+      />
+    </details>
+  );
 }
 
 /**
@@ -58,9 +89,6 @@ export function MonthlyCalendar({
   if (loading) return <LoadingState label="Loading month" rows={5} />;
   if (error) return <ErrorState title="Month could not load" description={error} onRetry={onRetry} />;
   const days = monthDays(month, monthEnd, standards);
-  const totals = days.map((d) =>
-    sumHours(rows.flatMap((r) => r.entries.filter((e) => e.work_date === d.date).map((e) => e.total_hours))),
-  );
   return (
     <section className="month-grid-card" aria-label="Month at a glance">
       <ul className="month-legend" aria-label="How to read the month">
@@ -170,18 +198,6 @@ export function MonthlyCalendar({
               </tr>
             ))}
           </tbody>
-          <tfoot>
-            <tr>
-              <th scope="row" className="month-name">All employees</th>
-              {totals.map((value, i) => (
-                <td key={days[i]!.date} className="month-foot-day">
-                  {value > 0 ? formatHours(value).replace(/\s*h$/, "") : ""}
-                </td>
-              ))}
-              <td className="month-total">{formatHours(sumHours(rows.map((r) => r.total)))}</td>
-              <td className="month-total">{formatHours(sumHours(rows.map((r) => r.overtime)))}</td>
-            </tr>
-          </tfoot>
         </table>
       </div>
       <p className="field-hint">

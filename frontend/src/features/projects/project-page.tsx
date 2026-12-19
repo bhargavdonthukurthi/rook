@@ -44,7 +44,7 @@ import { projectsApi, type ProjectDocument } from "../../api/projects";
 import type { Milestone, Expense } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
-import { canManage, canSeeCost } from "../../auth/permissions";
+import { canEditNonRetail, canManage, canSeeCost } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeCurrency } from "../../domain/money";
@@ -145,7 +145,7 @@ export default function ProjectPage() {
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [lifecycle, setLifecycle] = useState<"archive" | "restore" | null>(null);
   const currency = normalizeCurrency(organization.currency);
-  const editable = role !== "viewer" && !project.data?.archived_at;
+  const editable = canEditNonRetail(role) && !project.data?.archived_at;
   const invoicesEnabled = modules.includes("invoices");
   const milestoneColumns = useMemo<ColumnDef<Milestone>[]>(
     () => [
@@ -391,7 +391,7 @@ export default function ProjectPage() {
       minor={savedMinor(p.contract_value_minor, p.contract_value, currency)}
     />
   );
-  const priority = String(p.meta_json.priority ?? "Medium");
+  const priority = typeof p.meta_json.priority === "string" ? p.meta_json.priority : "";
   const poNumber = p.lpo_reference || (p.meta_json.po_number ? String(p.meta_json.po_number) : "");
   const isPendingContract = p.status === "Pending contract";
   const allMilestones = milestones.data ?? [];
@@ -557,7 +557,7 @@ export default function ProjectPage() {
             status={p.archived_at ? <Badge>Archived</Badge> : <StatusBadge domain="project" value={p.status} />}
             actions={
               editable ? (
-                <Button onClick={() => setEdit(true)}>Edit project</Button>
+                <Button size="sm" onClick={() => setEdit(true)}>Edit</Button>
               ) : undefined
             }
             overflow={
@@ -585,8 +585,8 @@ export default function ProjectPage() {
                 label: "Target end date",
                 value: <DateText value={p.end_date} />,
               },
-              { label: "Priority", value: priority },
-              { label: "Client PO", value: poNumber },
+              ...(priority ? [{ label: "Priority", value: priority }] : []),
+              ...(poNumber ? [{ label: "Client PO", value: poNumber }] : []),
             ]}
           />
         }
@@ -709,13 +709,6 @@ export default function ProjectPage() {
                       },
                     ]
                   : []),
-                { label: "Client", value: clientValue },
-                {
-                  label: "Status",
-                  value: <StatusBadge domain="project" value={p.status} />,
-                },
-                { label: "Priority", value: priority },
-                { label: "Client PO / contract reference", value: poNumber },
                 {
                   label: "Site address",
                   value:
@@ -725,15 +718,6 @@ export default function ProjectPage() {
                         {p.meta_json.site_address.trim()}
                       </span>
                     ) : undefined,
-                },
-                { label: "Contract value", value: contractValue },
-                {
-                  label: "Start date",
-                  value: <DateText value={p.start_date} />,
-                },
-                {
-                  label: "Target end date",
-                  value: <DateText value={p.end_date} />,
                 },
               ]}
             />

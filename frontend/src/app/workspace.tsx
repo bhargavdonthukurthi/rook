@@ -182,6 +182,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
     modules.data ?? [],
     location.pathname,
     role,
+    location.search,
   );
   const search = useWorkspaceSearch(
     context,

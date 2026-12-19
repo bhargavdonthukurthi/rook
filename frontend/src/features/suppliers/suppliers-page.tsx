@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2, Truck, Upload, Wallet, AlertTriangle } from "lucide-react";
@@ -18,10 +18,12 @@ import {
   StatusBadge,
   SummaryStrip,
   SummaryTile,
+  readTableState,
   tableAmountColumn,
   tableTextColumn,
   tableTokenColumn,
   useOptionalToast,
+  writeTableState,
 } from "../../design-system";
 import { queryKey } from "../../auth/session";
 import { useAuth } from "../../auth/provider";
@@ -37,6 +39,7 @@ import {
   type Supplier,
 } from "../../api/suppliers";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { ExportButton } from "../exports/public";
 import {
   SpreadsheetImportDialog,
@@ -45,6 +48,11 @@ import {
 import { SupplierDialog } from "./supplier-dialog";
 
 export default function SuppliersPage() {
+  const [params] = useSearchParams();
+  return params.get("section") === "report" ? <SuppliersReport /> : <SupplierRecords />;
+}
+
+function SupplierRecords() {
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
   const toast = useOptionalToast();
@@ -60,16 +68,23 @@ export default function SuppliersPage() {
   const taxLabel = shortTaxIdLabel(orgTaxJurisdiction(organization));
   const [removing, setRemoving] = useState<Supplier | null>(null);
   const [lifecycle, setLifecycle] = useState<{supplier: Supplier; kind: "archive" | "restore"} | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const showArchived = params.get("show") === "archived";
+  function setShowArchived(archived: boolean) {
+    const updated = new URLSearchParams(params);
+    if (archived) updated.set("show", "archived");
+    else updated.delete("show");
+    updated.delete("table.page");
+    setParams(updated, { replace: true });
+  }
 
   const rows = (query.data?.data ?? []).filter((supplier) => Boolean(supplier.archived_at) === showArchived);
-  const totalPayable = query.data?.total_payable_minor ?? 0;
-  const totalOverdue = query.data?.total_overdue_minor ?? 0;
 
   const columns = useMemo<ColumnDef<Supplier>[]>(
     () => [
       tableTextColumn({
         id: "name",
+        enableHiding: false,
         header: "Supplier",
         accessorKey: "name",
         cell: ({ row }) => {
@@ -206,34 +221,10 @@ export default function SuppliersPage() {
 
   return (
     <ListPage
+      operational
       title="Suppliers & Payables"
       description="Track vendors, record purchase bills that restock inventory, and settle supplier balances."
-      metrics={
-        <SummaryStrip label="Accounts payable summary">
-          <SummaryTile
-            scope="suppliers"
-            label="Total payable"
-            icon={Wallet}
-            pending={query.isLoading}
-            value={<MoneyText minor={totalPayable} currency={currency} />}
-          />
-          <SummaryTile
-            scope="suppliers"
-            label="Overdue payable"
-            icon={AlertTriangle}
-            tone={totalOverdue > 0 ? "danger" : "neutral"}
-            pending={query.isLoading}
-            value={<MoneyText minor={totalOverdue} currency={currency} />}
-          />
-          <SummaryTile
-            scope="suppliers"
-            label="Active suppliers"
-            icon={Truck}
-            pending={query.isLoading}
-            value={query.data?.count ?? 0}
-          />
-        </SummaryStrip>
-      }
+      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<Truck />}
@@ -291,8 +282,11 @@ export default function SuppliersPage() {
         />
       ) : (
         <DataTable<Supplier>
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: "suppliers" }}
           mode="client"
           label="Suppliers"
+          state={readTableState(params)}
+          onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
           itemLabel={["supplier", "suppliers"]}
           columns={columns}
           data={rows}
@@ -354,5 +348,28 @@ export default function SuppliersPage() {
         />
       )}
     </ListPage>
+  );
+}
+
+function SuppliersReport() {
+  const { organization } = useWorkspace();
+  const query = useSuppliers();
+  const data = query.data;
+  return (
+    <ModuleReportPage title="Suppliers and payables report">
+      {query.isError ? (
+        <ErrorState description={safeMessage(query.error)} onRetry={() => void query.refetch()} />
+      ) : (
+        <SummaryStrip label="Accounts payable summary">
+          <SummaryTile label="Total payable" scope="suppliers" icon={Wallet} pending={query.isLoading}
+            value={data ? <MoneyText minor={data.total_payable_minor ?? 0} currency={organization.currency} /> : "Unavailable"} />
+          <SummaryTile label="Overdue payable" scope="suppliers" icon={AlertTriangle}
+            tone={(data?.total_overdue_minor ?? 0) > 0 ? "danger" : "neutral"} pending={query.isLoading}
+            value={data ? <MoneyText minor={data.total_overdue_minor ?? 0} currency={organization.currency} /> : "Unavailable"} />
+          <SummaryTile label="Active suppliers" scope="suppliers" icon={Truck} pending={query.isLoading}
+            value={data?.count ?? "Unavailable"} />
+        </SummaryStrip>
+      )}
+    </ModuleReportPage>
   );
 }

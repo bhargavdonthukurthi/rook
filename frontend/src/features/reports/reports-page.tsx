@@ -1,4 +1,4 @@
-import { Navigate, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { ListPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { AgingPanel } from "./aging-panel";
@@ -36,7 +36,8 @@ export default function ReportsPage() {
     return <Navigate to={viewPath(context.orgId, first)} replace />;
   return (
     <ListPage
-      title={role === "cashier" ? "Day close" : "Reports"}
+      title={role === "cashier" ? "Day close" : "Retail reports"}
+      breadcrumbs={role === "cashier" ? undefined : <Link to={`/org/${context.orgId}/reports`}>Reports</Link>}
       description={descriptions[view]}
       metrics={views.length > 1 ? <ReportsTabs active={view} views={views} /> : undefined}
     >

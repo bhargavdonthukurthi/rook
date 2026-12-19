@@ -31,6 +31,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import {
   useResourceAction,
 } from "../../api/resource-hooks";
@@ -54,6 +55,7 @@ export default function ProjectsPage() {
   const { context, role, organization, modules } = useWorkspace();
   const action = useResourceAction();
   const [params, setParams] = useSearchParams();
+  const report = params.get("section") === "report";
   const [editing, setEditing] = useState<Project | "new" | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [lifecycle, setLifecycle] = useState<{ project: Project; kind: "archive" | "restore" } | null>(null);
@@ -154,6 +156,7 @@ export default function ProjectsPage() {
   }, [tableState.globalFilter]);
   const sort = tableState.sorting[0];
   const query = useQuery({
+    enabled: !report,
     queryKey: queryKey(context, "projects", "page", search, status, showArchived, tableState.pagination.pageIndex, tableState.pagination.pageSize, sort?.id, sort?.desc),
     queryFn: ({ signal }) => projectsApi.search(store.api, context, { q: search, status, archived: showArchived, limit: tableState.pagination.pageSize, offset: tableState.pagination.pageIndex * tableState.pagination.pageSize, sort: sort?.id ?? "created_at", desc: sort?.desc ?? true }, signal),
     retry: false,
@@ -162,7 +165,7 @@ export default function ProjectsPage() {
   const clients = useQuery({
     queryKey: queryKey(context, "clients", "project-page", clientIds),
     queryFn: ({ signal }) => clientsApi.search(store.api, context, { ids: clientIds, limit: 100, include_archived: true }, signal),
-    enabled: modules.includes("clients") && !!clientIds,
+    enabled: !report && modules.includes("clients") && !!clientIds,
     retry: false,
   });
   const clientNames = useMemo(
@@ -198,6 +201,7 @@ export default function ProjectsPage() {
     () => [
       tableTextColumn({
         accessorKey: "name",
+        enableHiding: false,
         header: "Project",
         cell: ({ row }) => (
           <Link to={`/org/${context.orgId}/projects/${row.original.id}`}>
@@ -307,6 +311,11 @@ export default function ProjectsPage() {
         displaying amounts.
       </InlineAlert>
     );
+  if (report) return (
+    <ModuleReportPage title="Project financial report">
+      <PortfolioProfitability />
+    </ModuleReportPage>
+  );
   const newProject =
     role !== "viewer" ? (
       <Button onClick={() => setEditing("new")}>
@@ -316,6 +325,7 @@ export default function ProjectsPage() {
     ) : undefined;
   return (
     <ListPage
+      operational
       title="Projects"
       description="Track contracts, sites, milestones and billing for every client project."
       filters={
@@ -325,6 +335,7 @@ export default function ProjectsPage() {
           title="All projects"
           actions={
             <div className="flex flex-wrap items-center gap-2">
+              <ModuleReportLink />
               {canManage(role) && (
                 <Button variant="secondary" size="sm" onClick={openRepairPreview}>
                   Repair converted quotes
@@ -348,6 +359,7 @@ export default function ProjectsPage() {
     >
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "projects.list" }}
         mode="server"
         rowCount={query.data?.total ?? 0}
         label="Projects"
@@ -362,7 +374,7 @@ export default function ProjectsPage() {
         error={query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
         isFiltered={status !== "" || showArchived}
-        onResetFilters={() => { setShowArchived(false); writeUrl(tableState, ""); }}
+        onClearAllFilters={(next) => { setShowArchived(false); writeUrl(next, ""); }}
         emptyTitle={showArchived ? "No archived projects" : "No projects yet"}
         emptyDescription={showArchived ? "Archived projects will appear here." : "Create a project to track its contract, milestones and expenses."}
         emptyAction={showArchived ? undefined : newProject}
@@ -398,7 +410,6 @@ export default function ProjectsPage() {
           </>
         }
       />
-      <PortfolioProfitability />
       {editing && (
         <ProjectDialog
           current={editing === "new" ? undefined : editing}

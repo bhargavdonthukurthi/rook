@@ -12,6 +12,7 @@ import { extraFields } from "./model";
 import { parseBankDetails } from "./bank-details";
 import { maskSecret } from "../employees/public";
 import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   Breadcrumbs,
@@ -22,7 +23,6 @@ import {
   DateText,
   DetailGrid,
   StatusBadge,
-  Badge,
   LoadingState,
   ErrorState,
   DetailPanel,
@@ -47,7 +47,8 @@ import { useAnyDocument, useTransitions } from "./hooks";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
+import { queryKey } from "../../auth/session";
 import { useResourceAction } from "../../api/resource-hooks";
 import { documentsApi } from "../../api/documents";
 import { ApiError, safeMessage } from "../../api/errors";
@@ -80,7 +81,6 @@ import {
   Plus,
   Receipt,
   ReceiptText,
-  RotateCcw,
   Send,
 } from "lucide-react";
 
@@ -165,6 +165,16 @@ function DocumentDetail({
   const { context, organization, role, modules } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
   const { store } = useAuth();
+  const history = useQuery({
+    queryKey: queryKey(context, "quote-revisions", id),
+    queryFn: ({ signal }) => documentsApi.listRevisions(store.api, context, id, signal),
+    enabled: valid && kind === "quote" && query.data?.kind === "quote",
+  });
+  const approvalPolicy = useQuery({
+    queryKey: queryKey(context, "quote-approval-policy"),
+    queryFn: ({ signal }) => documentsApi.getApprovalPolicy(store.api, context, signal),
+    enabled: valid && kind === "quote" && canManage(role) && ["draft", "pending_approval"].includes(query.data?.status ?? ""),
+  });
   const action = useResourceAction();
   const lifecycleError = useRef("");
   const lifecycleAction = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
@@ -240,9 +250,10 @@ function DocumentDetail({
       </DocumentStateShell>
     );
   const currency = effectiveCurrency(row, organization.currency);
+  const identity = row.reference || (row.status === "draft" ? "Draft" : `${noun} #${id}`);
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const customFields = extraFields(row.meta_json);
-  const canEdit = role !== "viewer" && !row.archived_at;
+  const canEdit = canEditNonRetail(role) && !row.archived_at;
   const quoteIssuedOrDecided =
     kind === "quote" &&
     (Boolean(row.issued_at) ||
@@ -263,10 +274,16 @@ function DocumentDetail({
     !row.archived_at &&
     kind === "quote" &&
     ["rejected", "changes_requested", "expired"].includes(row.status);
+  const policy = approvalPolicy.data;
+  const approvalRequired = policy?.enabled && (currency !== organization.currency || (row.total_minor ?? 0) >= policy.threshold_minor);
+  const alreadyApproved = history.data?.internal_approvals.some((entry) => entry.document_id === id && entry.revision_number === row.revision_number && entry.decision === "approved");
+  const canReview = kind === "quote" && canManage(role) && !!policy && !!history.data && (role === "owner" || policy.required_role !== "owner") && !alreadyApproved && !row.archived_at && row.is_latest_revision && row.status === "pending_approval";
   const canIssueQuote =
     canManage(role) &&
     !row.archived_at &&
     kind === "quote" &&
+    row.is_latest_revision &&
+    !!policy && (!approvalRequired || alreadyApproved || role === "owner" || policy.required_role !== "owner") &&
     ["draft", "pending_approval"].includes(row.status);
   const canRecordPayment =
     canEdit &&
@@ -278,7 +295,16 @@ function DocumentDetail({
     canManage(role) && !row.archived_at && transitions.data
       ? transitionActions(kind, row.status, transitions.data.allowed)
       : undefined;
-  const path = documentPath(kind, row.status, transitions.data?.allowed);
+  const lifecyclePath = documentPath(kind, row.status, transitions.data?.allowed);
+  const visited = new Set((history.data?.transitions ?? []).filter((entry) => entry.document_id === id).flatMap((entry) => [entry.from_status, entry.to_status]));
+  const path = lifecyclePath && {
+    ...lifecyclePath,
+    steps: lifecyclePath.steps.filter((step, index, steps) => index >= steps.findIndex((s) => s.id === row.status) || visited.has(step.id)),
+  };
+  const changeFeedback = row.status === "changes_requested" && (
+    history.data?.responses.find((entry) => entry.document_id === id && entry.revision_number === row.revision_number && entry.decision === "changes_requested" && entry.reason)?.reason ||
+    history.data?.transitions.find((entry) => entry.document_id === id && entry.to_status === "changes_requested" && entry.reason)?.reason
+  );
 
   const pdfRow: import("./model").DocumentRow =
     row.kind === "credit_note"
@@ -315,8 +341,9 @@ function DocumentDetail({
   const money = (minor: number | null | undefined, major: number) => (
     <MoneyText currency={currency} minor={savedMinor(minor, major, currency)} />
   );
-  const showProject =
-    capabilities.projects || Boolean(row.project && row.project.trim());
+  const projectLabel = row.project?.trim() || (row.project_id ? `Project #${row.project_id}` : "");
+  const showProject = Boolean(projectLabel);
+  const dueDate = kind === "quote" ? (row.quote_expires_at || row.due_date) : row.due_date;
   const hasRetention =
     kind === "invoice" &&
     ((row.retention_amount_minor ?? 0) > 0 ||
@@ -324,6 +351,8 @@ function DocumentDetail({
       row.retention_status === "released");
   const showRetention = hasRetention;
   const fields: HighlightField[] = [
+    {label: "Total", value: ratesOnly ? "Rates only" : money(row.total_minor, row.total)},
+    ...(kind === "invoice" ? [{ label: "Balance due", value: money(row.balance_due_minor, row.balance_due) }] : []),
     {
       label: "Client",
       value:
@@ -340,12 +369,12 @@ function DocumentDetail({
           {
             label: "Project",
             value:
-              row.project_id && capabilities.projects && row.project ? (
+              row.project_id && capabilities.projects ? (
                 <Link to={`/org/${context.orgId}/projects/${row.project_id}`}>
-                  {row.project}
+                  {projectLabel}
                 </Link>
               ) : (
-                row.project
+                projectLabel
               ),
           },
         ]
@@ -353,31 +382,51 @@ function DocumentDetail({
     { label: "Issue date", value: <DateText value={row.issue_date} /> },
     {
       label: kind === "quote" ? "Valid until" : "Due date",
-      value: row.due_date ? <DateText value={row.due_date} /> : undefined,
+      value: dueDate ? <DateText value={dueDate} /> : undefined,
     },
-    {
-      label: "Total",
-      value: ratesOnly ? "Rates only" : money(row.total_minor, row.total),
-    },
-    ...(kind === "invoice"
-      ? [
-          {
-            label: "Balance due",
-            value: money(row.balance_due_minor, row.balance_due),
-          },
-          ...(showRetention
-            ? [
-                {
-                  label: "Retention",
-                  value: money(row.retention_amount_minor, row.retention_amount),
-                },
-              ]
-            : []),
-        ]
-      : [{ label: "Currency", value: currency }]),
+    ...(showRetention ? [{ label: "Retention", value: money(row.retention_amount_minor, row.retention_amount) }] : []),
   ];
 
   const overflow: RowActionItem[] = [];
+  const workflow: RowActionItem[] = [];
+  const quoteKeys = ["documents", "document", "quote-revisions"];
+  if (canReview) workflow.push({
+    label: "Approve internally", disabled: action.pending,
+    onSelect: () => void action.run(() => documentsApi.internalApprove(store.api, context, id), quoteKeys, "Internal approval recorded."),
+  });
+  if (canIssueQuote) workflow.push({
+    label: "Issue quote", disabled: action.pending, icon: <Send />,
+    onSelect: () => void action.run(() => documentsApi.issueQuote(store.api, context, id), quoteKeys, "Quotation issued."),
+  });
+  if (canCreateRevision) workflow.push({
+    label: "Revise", disabled: action.pending, icon: <GitBranch />,
+    onSelect: () => void action.run(async () => {
+      const rev = await documentsApi.createRevision(store.api, context, id);
+      navigate(`${base}/${rev.id}/edit`);
+    }, quoteKeys, "Revision created."),
+  });
+  if (canRecordPayment) workflow.push({ label: "Record payment", icon: <Plus />, onSelect: () => setPayment(true) });
+  if (moves?.primary && !canIssueQuote) workflow.push({
+    label: moves.primary.label, onSelect: () => setTarget(moves.primary!.target),
+  });
+  if (canIssueQuote && moves?.primary && moves.primary.target !== "open") overflow.push({
+    label: moves.primary.label, onSelect: () => setTarget(moves.primary!.target),
+  });
+  const conversionPrimary = kind === "quote" && row.status === "approved" && canEdit && (capabilities.invoices || (capabilities.projects && !row.project_id));
+  const primary = conversionPrimary ? undefined : workflow.shift();
+  overflow.push(...workflow);
+  if (canReopenQuote) overflow.push({
+    label: "Reopen", disabled: action.pending,
+    onSelect: () => void action.run(() => documentsApi.reopenQuote(store.api, context, id), quoteKeys, "Quotation reopened for approval."),
+  });
+  if (canManage(role) && canEdit && kind === "quote") {
+    if (["open", "pending_approval", "changes_requested"].includes(row.status)) overflow.push({label: "Record decision", onSelect: () => setManualDecisionOpen(true)});
+    if (!["approved", "superseded", "withdrawn"].includes(row.status)) overflow.push({label: "Withdraw", destructive: true, onSelect: () => setWithdrawOpen(true)});
+  }
+  if (canEdit && kind === "invoice" && !["draft", "open", "pending_approval", "void"].includes(row.status)) overflow.push({
+    label: "Issue credit note", icon: <ReceiptText />, onSelect: () => setCreditOpen(true),
+  });
+  const editVisible = canEdit && kind !== "credit_note" && !quoteIssuedOrDecided;
   if (canManage(role)) {
     overflow.push({ label: row.archived_at ? "Restore" : "Archive", onSelect: () => setLifecycle(row.archived_at ? "restore" : "archive") });
     if (row.archived_at && row.status === "draft") overflow.push({ label: "Delete permanently", destructive: true, onSelect: () => setLifecycle("delete") });
@@ -397,20 +446,13 @@ function DocumentDetail({
       onSelect: () => window.setTimeout(() => setTarget(move.target), 0),
     });
 
-  const detailItems: DetailGridItem[] = [
-    ...(row.client_email ? [{ label: "Email", value: row.client_email }] : []),
-    ...(row.client_address
-      ? [
-          {
-            label: "Address",
-            value: (
-              <span className="whitespace-pre-line">{row.client_address}</span>
-            ),
-          },
-        ]
-      : []),
-    // Quotes show the currency in the highlights panel; invoices carry it in the money values.
-    ...(kind === "invoice" ? [{ label: "Currency", value: currency }] : []),
+  const breakdown: DetailGridItem[] = ratesOnly ? [] : [
+    ...(typeof row.subtotal_minor === "number" ? [{ label: "Subtotal", value: <MoneyText currency={currency} minor={row.subtotal_minor} /> }] : []),
+    ...(row.discount_amount_minor ? [{ label: "Discount", value: <MoneyText currency={currency} minor={row.discount_amount_minor} /> }] : []),
+    ...(typeof row.tax_amount_minor === "number" ? [{ label: "Tax", value: <MoneyText currency={currency} minor={row.tax_amount_minor} /> }] : []),
+    ...(row.shipping_charges ? [{ label: "Shipping", value: money(null, row.shipping_charges) }] : []),
+    ...(row.adjustment ? [{ label: "Adjustment", value: money(null, row.adjustment) }] : []),
+    ...(row.round_off ? [{ label: "Round-off", value: money(null, row.round_off) }] : []),
   ];
   const effectiveBankDetails =
     row.bank_details?.trim() ||
@@ -480,10 +522,10 @@ function DocumentDetail({
           },
         ]
       : []),
-    ...(row.project_id && modules.includes("projects") && row.project
+    ...(row.project_id && modules.includes("projects")
       ? [
           {
-            label: `Project: ${row.project}`,
+            label: `Project: ${projectLabel}`,
             to: `/org/${context.orgId}/projects/${row.project_id}`,
           },
         ]
@@ -528,7 +570,7 @@ function DocumentDetail({
   return (
     // Radix Tabs needs one root around the tab list (page header slot) and the panels (body).
     <Tabs
-      value={tab}
+      value={tab === "revisions" && kind !== "quote" ? "details" : tab}
       onValueChange={(next) => setTab(next as DocumentTab)}
       style={{ display: "contents" }}
     >
@@ -538,7 +580,7 @@ function DocumentDetail({
             bare
             items={[
               { label: kindPlural(kind), href: base },
-              { label: row.reference || "Draft" },
+              { label: identity },
             ]}
           />
         }
@@ -546,167 +588,42 @@ function DocumentDetail({
           <HighlightsPanel
             icon={<Receipt />}
             objectLabel={kind === "quote" ? `${noun} · Rev ${row.revision_number}` : noun}
-            title={row.reference || "Draft"}
+            title={identity}
             status={<StatusBadge domain={kind === "credit_note" ? "invoice" : kind} value={row.status} />}
             fields={fields}
             actions={
               <>
-                {canIssueQuote && (
-                  <Button
-                    pending={action.pending}
-                    onClick={() =>
-                      void action.run(
-                        () => documentsApi.issueQuote(store.api, context, id),
-                        ["documents", "document", "quote-revisions"],
-                        "Quotation issued.",
-                      )
-                    }
-                  >
-                    <Send aria-hidden="true" />
-                    Issue quotation
-                  </Button>
-                )}
-                {canCreateRevision && (
-                  <Button
-                    variant="secondary"
-                    pending={action.pending}
-                    onClick={() =>
-                      void action.run(
-                        async () => {
-                          const rev = await documentsApi.createRevision(
-                            store.api,
-                            context,
-                            id,
-                          );
-                          navigate(`${base}/${rev.id}/edit`);
-                        },
-                        ["documents", "document", "quote-revisions"],
-                        "Revision created.",
-                      )
-                    }
-                  >
-                    <GitBranch aria-hidden="true" />
-                    Create revision
-                  </Button>
-                )}
-                {canReopenQuote && (
-                  <Button
-                    variant="secondary"
-                    pending={action.pending}
-                    onClick={() =>
-                      void action.run(
-                        () => documentsApi.reopenQuote(store.api, context, id),
-                        ["documents", "document", "quote-revisions"],
-                        "Quotation reopened for approval.",
-                      )
-                    }
-                  >
-                    <RotateCcw aria-hidden="true" />
-                    Reopen
-                  </Button>
-                )}
-                {canManage(role) &&
-                  !row.archived_at &&
-                  kind === "quote" &&
-                  ["open", "pending_approval", "changes_requested"].includes(row.status) && (
-                    <Button
-                      variant="secondary"
-                      onClick={() => setManualDecisionOpen(true)}
-                    >
-                      Record decision
-                    </Button>
-                  )}
-                {canManage(role) &&
-                  !row.archived_at &&
-                  kind === "quote" &&
-                  row.status === "pending_approval" && (
-                    <Button
-                      variant="secondary"
-                      pending={action.pending}
-                      onClick={() =>
-                        void action.run(
-                          () => documentsApi.internalApprove(store.api, context, id),
-                          ["documents", "document", "quote-revisions"],
-                          "Internal approval recorded.",
-                        )
-                      }
-                    >
-                      Internal approve
-                    </Button>
-                  )}
-                {canManage(role) &&
-                  !row.archived_at &&
-                  kind === "quote" &&
-                  !["approved", "superseded", "withdrawn"].includes(row.status) && (
-                    <Button
-                      variant="ghost"
-                      onClick={() => setWithdrawOpen(true)}
-                    >
-                      Withdraw
-                    </Button>
-                  )}
-                {moves?.primary && !canIssueQuote && (
-                  <Button
-                    variant={canRecordPayment ? "secondary" : "primary"}
-                    onClick={() => setTarget(moves.primary!.target)}
-                  >
-                    {moves.primary.label}
-                  </Button>
-                )}
-                {canRecordPayment && (
-                  <Button onClick={() => setPayment(true)}>
-                    <Plus aria-hidden="true" />
-                    Record payment
-                  </Button>
+                {primary && <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
+                  {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
+                </Button>}
+                {kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
+                {editVisible && (
+                  <Link className={buttonVariants({ variant: primary ? "secondary" : "primary", size: "sm" })} to={`${base}/${id}/edit`}>
+                    <Pencil aria-hidden="true" /> Edit
+                  </Link>
                 )}
                 {canEdit && (
                   <>
-                    <Button
-                      variant="secondary"
-                      onClick={() => {
-                        const section = kind === "quote"
-                          ? "quotes"
-                          : kind === "credit_note"
-                            ? "credit-notes"
-                            : "invoices";
-                        void navigate(`/org/${context.orgId}/${section}/${id}/compose-email`);
-                      }}
-                    >
-                      <Mail aria-hidden="true" />
-                      Send email
-                    </Button>
-                    <Button variant="secondary" onClick={() => setShareOpen(true)}>
+                    <Link className={buttonVariants({variant: primary || conversionPrimary || editVisible ? "secondary" : "primary", size: "sm"})} to={`${base}/${id}/compose-email`}>
+                      <Mail aria-hidden="true" /> Send
+                    </Link>
+                    <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
                       <Link2 aria-hidden="true" />
-                      Portal link
+                      Share
                     </Button>
-                    {kind === "invoice" &&
-                      !["draft", "open", "pending_approval", "void"].includes(row.status) && (
-                        <Button variant="secondary" onClick={() => setCreditOpen(true)}>
-                          <ReceiptText aria-hidden="true" />
-                          Issue credit note
-                        </Button>
-                      )}
                   </>
                 )}
-                {canEdit && kind !== "credit_note" && !quoteIssuedOrDecided && (
-                  <Link
-                    className={buttonVariants({ variant: "secondary" })}
-                    to={`${base}/${id}/edit`}
-                  >
-                    <Pencil aria-hidden="true" />
-                    Edit {kind}
-                  </Link>
-                )}
                 <Button
-                  variant="secondary"
+                  variant={canEdit || primary ? "secondary" : "primary"}
+                  size="sm"
                   pending={action.pending}
                   // An empty message keeps a successful open silent: the dialog is the feedback.
                   onClick={() => void action.run(viewPdf, [], "")}
                 >
                   <FileText aria-hidden="true" />
-                  View PDF
+                  PDF
                 </Button>
-                <RowActions subject={row.reference || "Draft"} items={overflow} />
+                <RowActions subject={identity} items={overflow} />
               </>
             }
           />
@@ -727,7 +644,7 @@ function DocumentDetail({
               <TabsTrigger value="revisions">Revisions</TabsTrigger>
             )}
             <TabsTrigger value="related">Related</TabsTrigger>
-            <TabsTrigger value="follow_ups">Follow-ups</TabsTrigger>
+            <TabsTrigger value="follow_ups">Activity</TabsTrigger>
           </TabsList>
         }
       >
@@ -755,51 +672,6 @@ function DocumentDetail({
             {brandingWarning}
           </InlineAlert>
         )}
-        {ratesOnly && (
-          <InlineAlert
-            tone={
-              ["draft", "open", "pending_approval"].includes(row.status)
-                ? "warning"
-                : "info"
-            }
-          >
-            Schedule of rates (rates-only): final value depends on measured
-            quantities in {currency}. Automatic project creation requires a
-            fixed-budget priced quote — once approved, invoice measured items or
-            create a project manually with an agreed budget.
-          </InlineAlert>
-        )}
-        {Boolean(payAppId) && (
-          <InlineAlert
-            tone="info"
-            action={
-              capabilities.paymentApplications ? (
-                <Link
-                  to={`/org/${context.orgId}/payment-applications/${payAppId}`}
-                  className={buttonVariants({ variant: "secondary", size: "sm" })}
-                >
-                  View Payment Application →
-                </Link>
-              ) : undefined
-            }
-          >
-            {capabilities.paymentApplications ? (
-              <Link
-                to={`/org/${context.orgId}/payment-applications/${payAppId}`}
-                style={{ textDecoration: "none" }}
-              >
-                <Badge tone="info">
-                  Generated from Payment Application #{payAppId}
-                </Badge>
-              </Link>
-            ) : (
-              <Badge tone="info">
-                Generated from Payment Application #{payAppId}
-                {payAppRef ? ` (${payAppRef})` : ""}
-              </Badge>
-            )}
-          </InlineAlert>
-        )}
         {transitions.isError && (
           <InlineAlert tone="error">
             Allowed statuses could not be loaded.{" "}
@@ -813,15 +685,16 @@ function DocumentDetail({
           </InlineAlert>
         )}
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
-        {row.kind !== "credit_note" && (
-          <div className="document-workflow-actions">
-            <DocumentBillingActions row={pdfRow} presentation="detail" />
-          </div>
-        )}
+        {approvalPolicy.isError && <InlineAlert tone="warning" action={<Button size="sm" variant="secondary" onClick={() => void approvalPolicy.refetch()}>Retry</Button>}>Could not load quotation approval requirements.</InlineAlert>}
         <TabsContent value="details" className="page-content document-record">
-          <DetailPanel title="Document details">
-            {detailItems.length > 0 && <DetailGrid items={detailItems} />}
-            {(row.notes || row.payment_terms) && (
+          {changeFeedback && <InlineAlert tone="warning" title="Requested changes">{changeFeedback}</InlineAlert>}
+          {ratesOnly && <p className="text-sm text-secondary">Schedule of rates in {currency}. The final amount depends on measured quantities.</p>}
+          <RelatedList title="Line items" state={tables.length ? "ready" : "empty"} emptyText="This document has no line items.">
+            {tables.map((block, i) => <DocumentTableView key={i} table={block.table} currency={currency} />)}
+          </RelatedList>
+          {breakdown.length > 0 && <DetailPanel title="Financial breakdown"><DetailGrid items={breakdown} /></DetailPanel>}
+          {(row.notes || row.payment_terms) && (
+            <DetailPanel title="Terms & notes">
               <div className="document-narrative">
                 {row.notes && (
                   <div>
@@ -836,8 +709,8 @@ function DocumentDetail({
                   </div>
                 )}
               </div>
-            )}
-          </DetailPanel>
+            </DetailPanel>
+          )}
           {bankItems.length > 0 && (
             <DetailPanel
               title="Bank details"
@@ -876,22 +749,6 @@ function DocumentDetail({
           <DocumentActivityTimelinePanel documentId={id} canEdit={canEdit} />
         </TabsContent>
         <TabsContent value="related" className="page-content">
-          <RelatedList
-            title="Line items"
-            state={tables.length === 0 ? "empty" : "ready"}
-            emptyText="This document has no line items."
-          >
-            {/* Scopes the saved-grid styles (document-detail.css) to the read-only table view. */}
-            <div className="document-record">
-              {tables.map((block, i) => (
-                <DocumentTableView
-                  key={i}
-                  table={block.table}
-                  currency={currency}
-                />
-              ))}
-            </div>
-          </RelatedList>
           {kind === "invoice" &&
             (modules.includes("payments") ? (
               <RelatedList title="Payment history" flush>
@@ -904,8 +761,7 @@ function DocumentDetail({
                 </InlineAlert>
               </RelatedList>
             ))}
-          {linked.length > 0 && (
-            <RelatedList title="Linked records" count={linked.length}>
+            <RelatedList title="Linked records" count={linked.length} state={linked.length ? "ready" : "empty"} emptyText="No linked records available.">
               <ul>
                 {linked.map((item) => (
                   <li key={item.to}>
@@ -914,7 +770,6 @@ function DocumentDetail({
                 ))}
               </ul>
             </RelatedList>
-          )}
         </TabsContent>
         {kind === "quote" && (
           <TabsContent value="revisions">
@@ -938,7 +793,7 @@ function DocumentDetail({
         onOpenChange={setShareOpen}
         entityType="document"
         entityId={id}
-        title={row.reference || "Draft"}
+        title={identity}
         allowPaymentOption={kind === "invoice"}
       />
       {kind === "quote" && (

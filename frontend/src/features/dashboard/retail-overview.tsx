@@ -283,6 +283,7 @@ export function AccountsOverviewSections({
   priceBook,
   clients,
   sales = false,
+  report = false,
 }: {
   base: string;
   currency: string;
@@ -291,6 +292,7 @@ export function AccountsOverviewSections({
   clients: boolean;
   /** The sales module is on: Recent activity links to the full sales list. */
   sales?: boolean;
+  report?: boolean;
 }) {
   const [trendWindow, setWindow] = useTabParam(
     TREND_WINDOWS,
@@ -315,7 +317,7 @@ export function AccountsOverviewSections({
 
   return (
     <div className="retail-overview-stack">
-      {overview && canEdit && (
+      {!report && overview && canEdit && (
         <div className="retail-slot-getting-started">
           <GettingStarted
             base={base}
@@ -325,15 +327,16 @@ export function AccountsOverviewSections({
           />
         </div>
       )}
-      <RetailAttentionBanner
+      {!report && <RetailAttentionBanner
         overview={overview}
         accountsPath={accounts}
         currency={currency}
-      />
-      <div className="retail-slot-metrics">
+      />}
+      {report && <div className="retail-slot-metrics">
         <Tiles overview={overview} currency={currency} pending={pending} />
-      </div>
-      <div className="retail-main-grid">
+      </div>}
+      <div className="page-content">
+        {report ? (
         <DetailPanel
           title="Sales and money in"
           actions={
@@ -371,6 +374,7 @@ export function AccountsOverviewSections({
             )}
           </div>
         </DetailPanel>
+        ) : (
         <RelatedList
           title="Who owes you"
           state={
@@ -394,8 +398,9 @@ export function AccountsOverviewSections({
             getRowId={(debtor) => String(debtor.client_id)}
           />
         </RelatedList>
+        )}
       </div>
-      <div className="retail-slot-recent">
+      {!report && <div className="retail-slot-recent">
         <RelatedList
           title="Recent activity"
           state={
@@ -423,7 +428,7 @@ export function AccountsOverviewSections({
             getRowId={(entry) => String(entry.id)}
           />
         </RelatedList>
-      </div>
+      </div>}
     </div>
   );
 }

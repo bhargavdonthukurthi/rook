@@ -5,6 +5,7 @@ import {
   Button,
   Combobox,
   DataTable,
+  ErrorState,
   FilterField,
   ListHeader,
   Select,
@@ -15,6 +16,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useGoodsList, useGoodsSummary } from "../../api/goods";
 import { useClientSearch } from "../../api/record-search";
 import { safeMessage } from "../../api/errors";
@@ -62,6 +64,11 @@ function applyFilters(params: URLSearchParams, filters: Filters) {
 }
 
 export default function GoodsPage() {
+  const [params] = useSearchParams();
+  return params.get("section") === "report" ? <GoodsReport /> : <GoodsRecords />;
+}
+
+function GoodsRecords() {
   const { context, organization, role, modules } = useWorkspace();
   const statements = modules.includes("customer_accounts");
   const base = `/org/${context.orgId}`;
@@ -77,7 +84,6 @@ export default function GoodsPage() {
   const tableState = readTableState(params);
   const search = useDebouncedValue(tableState.globalFilter.trim());
   const clients = useClientSearch(true, Number(customer) || undefined);
-  const summary = useGoodsSummary();
   const list = useGoodsList({
     status,
     clientId: customer ? Number(customer) : undefined,
@@ -173,32 +179,12 @@ export default function GoodsPage() {
       Take in goods
     </Button>
   ) : undefined;
-  const customersWithGoods = summary.data?.data.length;
-
   return (
     <ListPage
+      operational
       title="Goods held"
       description={`Goods you hold for customers. Each receipt stays on the list until it is released.${counter ? "" : " You can view goods held but not change it."}`}
-      metrics={
-        <SummaryStrip label="Goods held summary">
-          <SummaryTile
-            label="Customers with goods"
-            icon={Users}
-            tone="info"
-            pending={summary.isPending}
-            value={customersWithGoods ?? "Unavailable"}
-            scope="Holding goods right now"
-          />
-          <SummaryTile
-            label="Open holdings"
-            icon={Package}
-            tone="warning"
-            pending={summary.isPending}
-            value={summary.data?.total_open_holdings ?? "Unavailable"}
-            scope="Not yet fully released"
-          />
-        </SummaryStrip>
-      }
+      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<Package />}
@@ -232,6 +218,7 @@ export default function GoodsPage() {
       }
     >
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "goods-ledger" }}
         mode="server"
         label="Goods held"
         itemLabel={["holding", "holdings"]}
@@ -307,5 +294,35 @@ export default function GoodsPage() {
       />
       {dialogs}
     </ListPage>
+  );
+}
+
+function GoodsReport() {
+  const summary = useGoodsSummary();
+  return (
+    <ModuleReportPage title="Goods held report">
+      {summary.isError ? (
+        <ErrorState description={safeMessage(summary.error)} onRetry={() => void summary.refetch()} />
+      ) : (
+        <SummaryStrip label="Goods held summary">
+          <SummaryTile
+            label="Customers with goods"
+            icon={Users}
+            tone="info"
+            pending={summary.isPending}
+            value={summary.data?.data.length ?? "Unavailable"}
+            scope="Holding goods right now"
+          />
+          <SummaryTile
+            label="Open holdings"
+            icon={Package}
+            tone="warning"
+            pending={summary.isPending}
+            value={summary.data?.total_open_holdings ?? "Unavailable"}
+            scope="Not yet fully released"
+          />
+        </SummaryStrip>
+      )}
+    </ModuleReportPage>
   );
 }

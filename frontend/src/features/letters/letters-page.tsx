@@ -337,6 +337,7 @@ function LettersOwner() {
   const view = viewer ? "history" : requested;
   return (
     <ListPage
+      operational={view === "history"}
       title="Letters"
       description="Generate and archive business letters, or retrieve their authenticated PDFs."
       actions={
@@ -445,6 +446,7 @@ function History() {
         </InlineAlert>
       )}
       <DataTable<LetterRow>
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "letters.history" }}
         mode="client"
         label="Letter history"
         data={(q.data ?? []).filter((letter) => Boolean(letter.archived_at) === showArchived)}
@@ -456,7 +458,7 @@ function History() {
         emptyTitle={showArchived ? "No archived letters" : "No saved letters"}
         emptyDescription={showArchived ? "Archived letters will appear here." : "Saved letters appear here with their PDFs."}
         columns={[
-          tableTextColumn({ accessorKey: "candidate_name", header: "Recipient" }),
+          tableTextColumn({ accessorKey: "candidate_name", header: "Recipient", enableHiding: false }),
           tableTextColumn({ accessorKey: "subject", header: "Subject" }),
           tableTokenColumn({
             accessorKey: "letter_type",
