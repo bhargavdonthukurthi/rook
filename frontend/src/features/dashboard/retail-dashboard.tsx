@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Banknote, Plus, ShoppingCart, type LucideIcon } from "lucide-react";
 import { DashboardPage } from "../../layouts";
+import { BackFromReportLink, ModuleReportLink } from "../../layouts/module-report";
 import { buttonVariants, EmptyState, InlineAlert } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { TimezoneNotice } from "../../app/timezone-notice";
@@ -25,6 +26,8 @@ import "./retail.css";
 
 /** The retail sections on their own: used by the retail layout and, above the command center, by mixed orgs. */
 export function RetailSections({ mode }: { mode: "retail" | "mixed" }) {
+  const [params] = useSearchParams();
+  const report = params.get("section") === "report";
   const { context, organization, modules, role } = useWorkspace();
   const base = `/org/${context.orgId}`;
   const currency = normalizeCurrency(organization.currency);
@@ -54,15 +57,23 @@ export function RetailSections({ mode }: { mode: "retail" | "mixed" }) {
           priceBook={modules.includes("price_book")}
           clients={modules.includes("clients")}
           sales={modules.includes("sales")}
+          report={report}
         />
       )}
-      {(inventory || goods) && (
+      {report && (inventory || goods) && (
         <div className="retail-cards-grid">
           {inventory && <StockCard base={base} currency={currency} />}
           {goods && <GoodsCard base={base} />}
         </div>
       )}
-      {invoices && <InvoicesCard base={base} />}
+      {report && invoices && <InvoicesCard base={base} />}
+      {!report && (inventory || goods || invoices) && (
+        <nav className="flex flex-wrap gap-4" aria-label="Operational workspaces">
+          {inventory && <Link to={`${base}/inventory?stock=low`}>Review low stock</Link>}
+          {goods && <Link to={`${base}/goods_ledger`}>Review goods held</Link>}
+          {invoices && <Link to={`${base}/invoices`}>Review invoices</Link>}
+        </nav>
+      )}
       {mode === "retail" && !accounts && !inventory && !goods && !invoices && (
         <EmptyState
           title="Nothing to show yet"
@@ -74,6 +85,8 @@ export function RetailSections({ mode }: { mode: "retail" | "mixed" }) {
 }
 
 function DashboardFrame({ children }: { children: ReactNode }) {
+  const [params] = useSearchParams();
+  const report = params.get("section") === "report";
   const { context, modules, role } = useWorkspace();
   const base = `/org/${context.orgId}`;
   // The till (a cashier too) records sales and payments; only roles that edit records add items.
@@ -109,11 +122,12 @@ function DashboardFrame({ children }: { children: ReactNode }) {
   return (
     <div className="dashboard-view">
       <DashboardPage
-        title="Dashboard"
-        description="Who owes you, what came in and what to do next."
+        title={report ? "Retail performance report" : "Dashboard"}
+        description={report ? "Sales, collections and operational balances." : "Follow up with customers, record transactions and review recent activity."}
         actions={
-          actions.length > 0 ? (
+          report ? <BackFromReportLink>Back to dashboard</BackFromReportLink> : (
             <>
+              <ModuleReportLink />
               {actions.map(({ label, to, icon: Icon }, index) => (
                 <Link
                   key={label}
@@ -127,7 +141,7 @@ function DashboardFrame({ children }: { children: ReactNode }) {
                 </Link>
               ))}
             </>
-          ) : undefined
+          )
         }
       >
         <TimezoneNotice />

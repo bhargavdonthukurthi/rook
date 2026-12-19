@@ -123,33 +123,30 @@ export function navigation(
   enabled: readonly string[],
   pathname: string,
   role?: Role,
+  search = "",
 ): NavigationItem[] {
-  // Reports live under the Sales module (`/sales/reports/...`): the Sales entry is not "current" there, the Reports entry is.
-  const reportsHref = `/org/${orgId}/sales/reports`;
+  const reportsHref = `/org/${orgId}/reports`;
+  const retailReports = `/org/${orgId}/sales/reports`;
+  const showReports = role === undefined || can(role, "viewReports");
   const onReports =
-    pathname === reportsHref || pathname.startsWith(`${reportsHref}/`);
+    showReports && (pathname === reportsHref || pathname.startsWith(`${reportsHref}/`) ||
+      pathname === retailReports || pathname.startsWith(`${retailReports}/`) ||
+      new URLSearchParams(search).get("section") === "report");
   return [
     ...moduleRegistry
       .filter((module) => moduleVisible(module.id, enabled, role))
-      .flatMap((module): NavigationItem[] => {
+      .map((module): NavigationItem => {
         const href = `/org/${orgId}/${module.route ?? module.id}`;
-        const item: NavigationItem = {
+        return {
           label: module.label,
           icon: module.icon,
           href,
           current:
             (pathname === href || pathname.startsWith(`${href}/`)) &&
-            !(module.id === "sales" && onReports),
+            !onReports,
         };
-        // A cashier gets no Reports entry (its day totals are reached from the Sales page); everyone who reads reports does.
-        return module.id === "sales" &&
-          (role === undefined || can(role, "viewReports"))
-          ? [
-              item,
-              { label: "Reports", icon: BarChart3, href: reportsHref, current: onReports },
-            ]
-          : [item];
       }),
+    ...(showReports ? [{ label: "Reports", icon: BarChart3, href: reportsHref, current: onReports }] : []),
     ...(settingsAllowedFor(role)
       ? [
           {

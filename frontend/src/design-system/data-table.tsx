@@ -1,7 +1,7 @@
 /* Below 600px the card layout changes table display types, which drops native table semantics in some
    browsers; explicit table roles restore them (see .data-table-cards in components-data.css). */
 /* eslint-disable jsx-a11y/no-redundant-roles, jsx-a11y/no-interactive-element-to-noninteractive-role */
-import { useState, useEffect, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useState, useEffect, type CSSProperties, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -24,10 +24,20 @@ import { Select } from "./select";
 import { EmptyState, ErrorState, LoadingState } from "./display";
 import { BulkActionBar } from "./bulk-action-bar";
 import { cn } from "./utils";
+import { FilterChips, type FilterChip } from "./list-header";
+import { InlineAlert } from "./inline-alert";
+import { ColumnEditor, ColumnResize, ListingPanel } from "./operational-columns";
+import {
+  listingColumns, reconcileListing, useListingPreferences,
+  type ListingController, type OperationalTableScope,
+} from "./operational-table-preferences";
+export type { OperationalTableScope } from "./operational-table-preferences";
 declare module "@tanstack/react-table" {
   interface ColumnMeta<TData extends RowData, TValue> {
     align?: "left" | "right" | "center";
     mobileLabel?: string;
+    /** Initial visibility in the operational mobile profile only. */
+    mobileHidden?: boolean;
     headerClassName?: string;
     cellClassName?: string;
     sticky?: "left" | "right";
@@ -52,6 +62,17 @@ type SharedProps<T> = {
   onRetry?: () => void;
   emptyAction?: ReactNode;
   filters?: ReactNode;
+  /**
+   * Enables the record workspace for caller-authorized columns only. Supply stable IDs/accessor keys,
+   * `enableHiding: false` for mandatory fields, and `size`/`minSize`/`maxSize` for pixel widths.
+   * This presentation state is independent of controlled sorting, filters, pagination and selection.
+   */
+  operational?: OperationalTableScope;
+  /** Additional operational filters. Their state belongs to the caller, outside the panel. */
+  advancedFilters?: ReactNode;
+  filterChips?: readonly FilterChip[];
+  /** Atomic reset for URL-backed search and domain filters sharing one URL update. */
+  onClearAllFilters?: (next: DataTableState) => void;
   onResetFilters?: () => void;
   showColumnVisibility?: boolean;
   rowSelection?: RowSelectionState;
@@ -104,7 +125,20 @@ const columnTitle = <T,>(column: Column<T, unknown>) =>
   typeof column.columnDef.header === "string"
     ? column.columnDef.header
     : column.id;
-export function DataTable<T>({
+export function DataTable<T>(props: DataTableProps<T>) {
+  if (props.operational) {
+    return <OperationalTable {...props} scope={props.operational}
+      key={JSON.stringify([props.operational.userId, props.operational.orgId, props.operational.tableId, props.operational.profile])} />;
+  }
+  return <TableView {...props} />;
+}
+
+function OperationalTable<T>({ scope, ...props }: DataTableProps<T> & { scope: OperationalTableScope }) {
+  const listing = useListingPreferences(scope);
+  return <TableView {...props} listing={listing} />;
+}
+
+function TableView<T>({
   data,
   columns,
   getRowId,
@@ -114,6 +148,10 @@ export function DataTable<T>({
   onRetry,
   emptyAction,
   filters,
+  listing,
+  advancedFilters,
+  filterChips = [],
+  onClearAllFilters,
   onResetFilters,
   showColumnVisibility = false,
   rowSelection = {},
@@ -134,7 +172,7 @@ export function DataTable<T>({
   defaultColumnVisibility,
   mobileCards = true,
   ...mode
-}: DataTableProps<T>) {
+}: DataTableProps<T> & { listing?: ListingController }) {
   const embedded = variant === "embedded";
   const sticky = stickyHeader ?? !embedded;
   const [localDensity, setLocalDensity] = useState<TableDensity>("compact");
@@ -168,6 +206,12 @@ export function DataTable<T>({
     });
   }
   function clearFilters() {
+    if (onClearAllFilters) {
+      const next = { ...state, globalFilter: "", pagination: { ...state.pagination, pageIndex: 0 } };
+      setLocalState(next);
+      onClearAllFilters(next);
+      return;
+    }
     onResetFilters?.();
     // Skip the second state write when the search box is already empty: URL-backed consumers
     // (react-router setSearchParams is not queued) would otherwise overwrite their own reset.
@@ -180,6 +224,7 @@ export function DataTable<T>({
   const table = useReactTable({
     data,
     columns,
+    ...(listing && { defaultColumn: { size: undefined, minSize: undefined, maxSize: undefined } }),
     getRowId,
     state: { ...state, rowSelection },
     onRowSelectionChange,
@@ -209,6 +254,14 @@ export function DataTable<T>({
         columnVisibility: resolve(update, state.columnVisibility ?? {}),
       }),
   });
+  const available = listing ? listingColumns(table.getAllFlatColumns(), defaultColumnVisibility ?? state.columnVisibility, listing.mobile) : [];
+  const prefs = listing ? reconcileListing(available, listing.value) : null;
+  if (prefs) {
+    table.setOptions((options) => ({
+      ...options,
+      state: { ...options.state, columnVisibility: prefs.columnVisibility, columnOrder: prefs.columnOrder },
+    }));
+  }
   const total =
     mode.mode === "server"
       ? mode.rowCount
@@ -245,19 +298,29 @@ export function DataTable<T>({
   const pageCount = Math.max(1, Math.ceil(total / state.pagination.pageSize));
   const showPager = !embedded || pageCount > 1;
   const showToolbar =
-    !embedded || !!filters || showDensityToggle || onResetFilters !== undefined;
+    !!listing || !embedded || !!filters || showDensityToggle || onResetFilters !== undefined;
   const selectedIds = Object.keys(rowSelection).filter(
     (id) => rowSelection[id],
   );
-  const filtered = !!isFiltered || !!state.globalFilter;
-  const sortColumn = state.sorting[0]
-    ? table.getColumn(state.sorting[0].id)
-    : undefined;
+  const filtered = !!isFiltered || !!state.globalFilter || filterChips.length > 0;
+  const selectionToolbar = !!listing && !loading && !error && selectedIds.length > 0 && !!onRowSelectionChange;
+  const ToolbarContainer = listing ? "div" : Fragment;
+  const bulkBar = (bulkActions || selectionToolbar) && !loading && !error && selectedIds.length > 0 ? (
+    <BulkActionBar count={selectedIds.length} onClear={() => onRowSelectionChange?.({})}>
+      {bulkActions?.(selectedIds)}
+    </BulkActionBar>
+  ) : null;
+  const chips = [...filterChips];
+  if (listing && state.globalFilter) chips.push({
+    id: "__table-search", label: `Search: ${state.globalFilter}`, onRemove: () => filter(""),
+  });
+  const sortSummary = (listing ? state.sorting : state.sorting.slice(0, 1)).flatMap((sort) => {
+    const column = table.getAllFlatColumns().find((candidate) => candidate.id === sort.id);
+    return column ? [`${columnTitle(column)} (${sort.desc ? "descending" : "ascending"})`] : [];
+  }).join(", ");
   const summary = [
     `${total} ${total === 1 ? itemLabel[0] : itemLabel[1]}`,
-    sortColumn
-      ? `Sorted by ${columnTitle(sortColumn)} (${state.sorting[0]?.desc ? "descending" : "ascending"})`
-      : "",
+    sortSummary ? `Sorted by ${sortSummary}` : "",
     state.globalFilter ? `Search: “${state.globalFilter}”` : "",
   ]
     .filter(Boolean)
@@ -278,16 +341,19 @@ export function DataTable<T>({
         embedded && "data-table-embedded",
         sticky && "data-table-sticky",
         activeDensity === "comfortable" && "data-table-comfortable",
-        mobileCards && "data-table-cards",
+        !listing && mobileCards && "data-table-cards",
+        listing && "data-table-operational",
       )}
       // Not a named landmark: the table already has its scroll region ("<label> table") and caption, and a name here
       // repeated the title of the panel or summary tile next to it (a RelatedList "Who owes you", a tile "Items"), which
       // axe reports as landmark-unique.
     >
       {showToolbar && (
+        <ToolbarContainer {...(listing ? { className: "listing-toolbar" } : {})}>
         <FilterBar
+          inert={selectionToolbar || undefined}
           onReset={
-            (embedded && !filters) || (!isFiltered && state.globalFilter === "")
+            (listing && chips.length > 0) || (embedded && !filters) || !filtered
               ? undefined
               : clearFilters
           }
@@ -302,6 +368,20 @@ export function DataTable<T>({
             />
           )}
           {filters}
+          {listing && advancedFilters && (
+            <ListingPanel title="Filters" mobile={listing.mobile}>
+              {(close) => <div className="listing-column-editor">{advancedFilters}
+                <Button variant="secondary" onClick={close}>Done</Button></div>}
+            </ListingPanel>
+          )}
+          {listing && prefs && (
+            <ListingPanel key={listing.boundary} title="Columns" mobile={listing.mobile}>
+              {(close) => <ColumnEditor columns={available} current={prefs} onApply={(value) => {
+                const defaults = reconcileListing(available, null);
+                listing.apply(JSON.stringify(defaults) === JSON.stringify(value) ? null : value);
+              }} close={close} />}
+            </ListingPanel>
+          )}
           {showDensityToggle && (
             <Button
               variant="secondary"
@@ -316,8 +396,17 @@ export function DataTable<T>({
             </Button>
           )}
         </FilterBar>
+        {listing && bulkBar}
+        </ToolbarContainer>
       )}
-      {showColumnVisibility && (
+      {listing?.visitOnly && (
+        <InlineAlert tone="warning">
+          Column preferences can’t be saved on this device. Your choices apply for this visit only.
+        </InlineAlert>
+      )}
+      {listing && !selectionToolbar && chips.length > 0 &&
+        <FilterChips chips={chips} onClearAll={clearFilters} className="listing-filter-chips" />}
+      {showColumnVisibility && !listing && (
         <details className="column-visibility">
           <summary>Columns</summary>
           {table
@@ -335,19 +424,12 @@ export function DataTable<T>({
             ))}
         </details>
       )}
-      {resultCount && !loading && !error && (
+      {(resultCount || (listing && state.sorting.length > 0)) && !loading && !error && (
         <p className="data-table-result-count" aria-live="polite">
           {summary}
         </p>
       )}
-      {bulkActions && !loading && !error && selectedIds.length > 0 && (
-        <BulkActionBar
-          count={selectedIds.length}
-          onClear={() => onRowSelectionChange?.({})}
-        >
-          {bulkActions(selectedIds)}
-        </BulkActionBar>
-      )}
+      {!listing && bulkBar}
       {loading ? (
         <LoadingState
           label={`Loading ${label}`}
@@ -368,22 +450,28 @@ export function DataTable<T>({
             aria-label={`${label} table`}
             tabIndex={0}
           >
-            <table role="table">
+            <table role="table" style={prefs ? {
+              minWidth: table.getVisibleLeafColumns().reduce((sum, c) => sum + (prefs.columnWidths[c.id] ?? 0), 0),
+            } : undefined}>
               <caption className="sr-only">{label}</caption>
+              {prefs && <colgroup>{table.getVisibleLeafColumns().map((c) =>
+                <col key={c.id} style={{ width: prefs.columnWidths[c.id] }} />)}</colgroup>}
               <thead role="rowgroup">
                 {table.getHeaderGroups().map((group) => (
                   <tr key={group.id} role="row">
                     {group.headers.map((header) => {
                       const meta = header.column.columnDef.meta;
+                      const column = available.find((c) => c.id === header.column.id);
                       return (
                         <th
                           key={header.id}
                           scope="col"
+                          colSpan={header.colSpan}
                           role="columnheader"
                           className={cn(
                             `align-${meta?.align ?? "left"}`,
-                            meta?.sticky === "right" && "data-table-sticky-right",
-                            meta?.sticky === "left" && "data-table-sticky-left",
+                            !listing && meta?.sticky === "right" && "data-table-sticky-right",
+                            !listing && meta?.sticky === "left" && "data-table-sticky-left",
                             meta?.headerClassName,
                           )}
                           aria-sort={
@@ -420,6 +508,12 @@ export function DataTable<T>({
                               header.getContext(),
                             )
                           )}
+                          {listing && prefs && column && !listing.mobile && !header.isPlaceholder && (
+                            <ColumnResize column={column} width={prefs.columnWidths[column.id] ?? column.width}
+                              onResize={(width) => listing.apply(reconcileListing(available, {
+                                ...prefs, columnWidths: { ...prefs.columnWidths, [column.id]: width },
+                              }))} />
+                          )}
                         </th>
                       );
                     })}
@@ -437,8 +531,8 @@ export function DataTable<T>({
                           role="cell"
                           className={cn(
                             `align-${meta?.align ?? "left"}`,
-                            meta?.sticky === "right" && "data-table-sticky-right",
-                            meta?.sticky === "left" && "data-table-sticky-left",
+                            !listing && meta?.sticky === "right" && "data-table-sticky-right",
+                            !listing && meta?.sticky === "left" && "data-table-sticky-left",
                             meta?.cellClassName,
                           )}
                           data-label={

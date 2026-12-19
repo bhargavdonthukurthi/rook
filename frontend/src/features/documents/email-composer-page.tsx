@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Button,
@@ -8,6 +8,8 @@ import {
   FormField,
   InlineAlert,
   Input,
+  LoadingState,
+  MoneyText,
   Select,
   Textarea,
 } from "../../design-system";
@@ -16,13 +18,18 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import {
   communicationsApi,
+  type EmailTemplate,
   type EmailTemplateInstance,
   type EmailTemplatePreview,
 } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { useAnyDocument } from "./hooks";
 import { createDocumentPdf } from "./pdf";
-import { toDraft, type DocumentRow } from "./model";
+import { effectiveCurrency, savedMinor, toDraft, type AnyDocumentRow, type DocumentRow } from "./model";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
+import { queryKey } from "../../auth/session";
+import { decimalMoney, exponentForCurrency } from "../../domain/money";
+import { isRatesOnly } from "../../domain/quote-pricing";
 
 function supportsDocumentType(instance: EmailTemplateInstance, documentType: string): boolean {
   const compatibleTypes = Array.isArray(instance.compatible_document_types_json)
@@ -33,29 +40,46 @@ function supportsDocumentType(instance: EmailTemplateInstance, documentType: str
 
 export default function EmailComposerPage() {
   const { documentId } = useParams();
+  const { pathname } = useLocation();
   const id = Number(documentId);
-  const navigate = useNavigate();
   const { store } = useAuth();
-  const { context, organization } = useWorkspace();
+  const { context, role } = useWorkspace();
   const documentQuery = useAnyDocument(Number.isSafeInteger(id) ? id : null);
 
   const templatesQuery = useQuery({
-    queryKey: ["email-composer-templates", context.orgId],
+    queryKey: queryKey(context, "email-composer-templates"),
+    enabled: canManage(role),
     queryFn: ({ signal }) =>
       communicationsApi.listEmailTemplates(store.api, context, signal),
   });
   const instancesQuery = useQuery({
-    queryKey: ["email-composer-template-instances", context.orgId],
+    queryKey: queryKey(context, "email-composer-template-instances"),
+    enabled: canManage(role),
     queryFn: () =>
       communicationsApi.listEmailTemplateInstances(store.api, context),
   });
 
-  const row = documentQuery.data;
-  const kind = row?.kind === "quote"
-    ? "quote"
-    : row?.kind === "credit_note"
-      ? "credit_note"
-      : "invoice";
+  if (!Number.isSafeInteger(id) || id <= 0 || documentQuery.isError || documentQuery.isLoading || !documentQuery.data || templatesQuery.isLoading || instancesQuery.isLoading) {
+    return <FormPage title="Compose email" saveActions={null} onSubmit={(event) => event.preventDefault()}>
+      {documentQuery.isLoading || templatesQuery.isLoading || instancesQuery.isLoading ? <LoadingState label="Opening composer" /> : <InlineAlert tone="error">Could not load this document.</InlineAlert>}
+    </FormPage>;
+  }
+  const expectedKind = pathname.includes("/credit-notes/") ? "credit_note" : pathname.includes("/quotes/") ? "quote" : "invoice";
+  if (documentQuery.data.kind !== expectedKind || documentQuery.data.archived_at || !canEditNonRetail(role)) {
+    return <FormPage title="Email unavailable" saveActions={null} onSubmit={(event) => event.preventDefault()}>
+      <InlineAlert tone="error">This document is not available to send from this workspace.</InlineAlert>
+    </FormPage>;
+  }
+  return <Composer key={JSON.stringify([context.sessionKey, context.generation, context.orgId, id])} row={documentQuery.data} templates={templatesQuery.data ?? []} instances={instancesQuery.data ?? []} templateLoadError={templatesQuery.isError || instancesQuery.isError} />;
+}
+
+function Composer({row, templates, instances, templateLoadError}: {
+  row: AnyDocumentRow; templates: EmailTemplate[]; instances: EmailTemplateInstance[]; templateLoadError: boolean;
+}) {
+  const navigate = useNavigate();
+  const { store } = useAuth();
+  const { context, organization, role } = useWorkspace();
+  const {id, kind} = row;
   const label =
     kind === "quote" ? "Quotation" : kind === "credit_note" ? "Credit note" : "Invoice";
 
@@ -64,24 +88,31 @@ export default function EmailComposerPage() {
     : kind === "credit_note"
       ? "credit_note"
       : "invoice_issued";
-  const fixedTemplates = (templatesQuery.data ?? [])
+  const settings = useQuery({
+    queryKey: queryKey(context, "email-settings"),
+    queryFn: ({signal}) => communicationsApi.getEmailSettings(store.api, context, signal),
+    enabled: canManage(role),
+  }).data;
+  const purposeSender = settings?.mode === "platform" ? settings.purpose_senders[kind === "quote" ? "quotation" : "billing"] : undefined;
+  const sender = purposeSender?.from_email || (settings?.mode === "platform" ? settings.platform_from_email : settings?.from_email);
+  const replyTo = purposeSender?.reply_to || settings?.reply_to;
+  const currency = effectiveCurrency(row, organization.currency);
+  const total = savedMinor(row.total_minor, row.total, currency);
+  const ratesOnly = isRatesOnly(kind, row.meta_json);
+  const fixedTemplates = templates
     .filter((template) => template.supported && !template.centrally_controlled)
     .map((template) => ({
       ...template,
       label: template.label ?? template.template_key.replaceAll("_", " "),
     }));
   const documentType = kind === "invoice" ? "invoice" : kind === "quote" ? "quote" : "credit_note";
-  const compatibleInstances = useMemo(
-    () =>
-      (instancesQuery.data ?? []).filter((instance) =>
+  const compatibleInstances = instances.filter((instance) =>
         instance.status === "active" &&
         !instance.is_system &&
         instance.purpose ===
           (kind === "invoice" ? "billing" : kind === "quote" ? "quotation" : "billing") &&
         supportsDocumentType(instance, documentType),
-      ),
-    [instancesQuery.data, kind, documentType],
-  );
+      );
   const templateOptions = [
     ...fixedTemplates,
     ...compatibleInstances.map((instance) => ({
@@ -92,100 +123,64 @@ export default function EmailComposerPage() {
       message_template: instance.message ?? "",
     })),
   ];
-  const [recipient, setRecipient] = useState("");
-  const [senderIdentity, setSenderIdentity] = useState("");
-  const [replyTo, setReplyTo] = useState("");
-  const [templateKey, setTemplateKey] = useState(defaultTemplate);
-  const [subject, setSubject] = useState("");
-  const [preheader, setPreheader] = useState("");
-  const [message, setMessage] = useState("");
+  function contentFor(key: string) {
+    const option = templateOptions.find((entry) => entry.template_key === key);
+    if (option && (key.startsWith("instance:") || ("has_override" in option && option.has_override))) {
+      return {subject: option.subject_template, preheader: option.preheader_template, message: option.message_template};
+    }
+    // Built-in subject/body examples are rendered with sample data by the settings endpoint.
+    const identity = [label, row.reference].filter(Boolean).join(" ");
+    const purpose = key !== defaultTemplate ? option?.label : undefined;
+    return {
+      subject: `${purpose ? `${purpose}: ` : ""}${identity} from ${organization.name}`,
+      preheader: option?.preheader_template ?? "",
+      message: `Dear ${row.recipient || "Customer"},\n\n${purpose ? `${purpose}: ` : "Please review "}${identity}.`,
+    };
+  }
+  const defaultInstance = compatibleInstances.find((entry) => entry.is_default === 1);
+  const initialKey = defaultInstance ? `instance:${defaultInstance.id}` : defaultTemplate;
+  const [recipient, setRecipient] = useState(row.client_email ?? "");
+  const [templateKey, setTemplateKey] = useState(initialKey);
+  const [subject, setSubject] = useState(() => contentFor(initialKey).subject);
+  const [preheader, setPreheader] = useState(() => contentFor(initialKey).preheader);
+  const [message, setMessage] = useState(() => contentFor(initialKey).message);
   const [includePortal, setIncludePortal] = useState(true);
   const [allowPayment, setAllowPayment] = useState(kind === "invoice");
   const [previewMode, setPreviewMode] = useState<"desktop" | "mobile" | "dark" | "text">("desktop");
   const [preview, setPreview] = useState<EmailTemplatePreview | null>(null);
   const [dirty, setDirty] = useState(false);
-  const [cancelConfirm, setCancelConfirm] = useState(false);
+  const contentRevision = useRef(0);
   const [sendConfirm, setSendConfirm] = useState(false);
-  const selectedTemplateInstance = templateKey.startsWith("instance:")
-    ? instancesQuery.data?.find(
-        (instance) =>
-          instance.id === Number(templateKey.slice("instance:".length)),
-      )
-    : undefined;
+  const [selectedVersion, setSelectedVersion] = useState(defaultInstance?.current_version_id);
   const [error, setError] = useState<string | null>(null);
+  const instanceKey = templateKey.startsWith("instance:");
+  const selectedInstance = instanceKey
+    ? compatibleInstances.find((entry) => templateKey === `instance:${entry.id}`)
+    : undefined;
+  const staleTemplate = instanceKey && (!selectedInstance || selectedInstance.current_version_id !== selectedVersion);
 
-  useEffect(() => {
-    if (!row) return;
-    // Initialize the form once when document data becomes available.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setRecipient(row.client_email ?? "");
-    setReplyTo(typeof organization.email === "string" ? organization.email : "");
-    setSenderIdentity(kind === "quote" ? "Quotation" : kind === "credit_note" ? "Billing" : "Billing");
-    setSubject(`${label} ${row.reference} from ${organization.name}`);
-    setMessage(
-      `Dear ${row.recipient || "Customer"},\n\nPlease review ${label.toLowerCase()}${row.reference ? ` ${row.reference}` : ""}.`,
-    );
-  }, [row, kind, label, organization.email, organization.name]);
-
-  useEffect(() => {
-    if (!templatesQuery.data) return;
-    const selectedTemplate = templatesQuery.data.find(
-      (template) => template.template_key === templateKey,
-    );
-    if (selectedTemplate) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setSubject(selectedTemplate.subject_template);
-      setPreheader(selectedTemplate.preheader_template);
-      setMessage(selectedTemplate.message_template);
-      return;
-    }
-    const instanceId = templateKey.startsWith("instance:")
-      ? Number(templateKey.slice("instance:".length))
-      : null;
-    const selectedInstance = instancesQuery.data?.find(
-      (instance) => instance.id === instanceId,
-    );
-    if (!selectedInstance) return;
-    setSubject(selectedInstance.subject ?? "");
-    setPreheader(selectedInstance.preheader ?? "");
-    setMessage(selectedInstance.message ?? "");
-  }, [templateKey, templatesQuery.data, instancesQuery.data]);
-
-  useEffect(() => {
-    if (!instancesQuery.data) return;
-    const defaultInstance = compatibleInstances
-      .filter((instance) => instance.is_default === 1)
-      .sort((a, b) => a.is_system - b.is_system)[0];
-    if (defaultInstance) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setTemplateKey(`instance:${defaultInstance.id}`);
-    }
-  }, [instancesQuery.data, kind, compatibleInstances]);
-
-  useEffect(() => {
-    if (!dirty) return;
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty]);
+  function chooseTemplate(key: string) {
+    const content = contentFor(key);
+    setTemplateKey(key);
+    setSelectedVersion(compatibleInstances.find((entry) => key === `instance:${entry.id}`)?.current_version_id);
+    setSubject(content.subject);
+    setPreheader(content.preheader);
+    setMessage(content.message);
+    markDirty();
+  }
 
   const previewMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (_revision: number) =>
       communicationsApi.previewEmailTemplate(store.api, context, templateKey, {
         variables: {
           contact_name: row?.recipient ?? "",
           organization_name: organization.name,
           product_name: "SoloHQ",
-          document_type: label,
+          document_type: kind.replaceAll("_", " "),
           document_reference: row?.reference ?? "",
           revision_number: row?.revision_number ?? undefined,
-          amount: typeof row?.total_minor === "number"
-            ? String(row.total_minor)
-            : undefined,
-          currency: row?.currency ?? organization.currency,
+          amount: ratesOnly ? undefined : decimalMoney(total, exponentForCurrency(currency)),
+          currency,
           date: row?.issue_date ?? undefined,
           due_date: row?.due_date ?? undefined,
           message,
@@ -195,7 +190,9 @@ export default function EmailComposerPage() {
         preheader_template: preheader,
         message_template: message,
       }),
-    onSuccess: setPreview,
+    onSuccess: (result, revision) => {
+      if (contentRevision.current === revision) setPreview(result);
+    },
   });
 
   const sendMutation = useMutation({
@@ -224,17 +221,12 @@ export default function EmailComposerPage() {
         message: message.trim(),
         template_id: templateKey,
         expected_template_version:
-          selectedTemplateInstance?.current_version_id ?? undefined,
+          selectedVersion ?? undefined,
         include_portal_link: includePortal,
         allow_payment: kind === "invoice" ? allowPayment : false,
       });
     },
-    onSuccess: () => {
-      setDirty(false);
-      navigate(backPath);
-    },
     onError: (err) => {
-      console.error("[COMPOSER SEND ERROR]", err);
       setError(err instanceof Error ? err.message : String(err));
     },
   });
@@ -245,14 +237,20 @@ export default function EmailComposerPage() {
       ? "credit-notes"
       : "invoices";
   const backPath = `/org/${context.orgId}/${section}/${id}`;
+  useEffect(() => {
+    if (sendMutation.isSuccess && store.isCurrent(context)) void navigate(backPath);
+  }, [sendMutation.isSuccess, store, context, navigate, backPath]);
 
   function markDirty() {
+    contentRevision.current += 1;
     setDirty(true);
+    setPreview(null);
   }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    if (staleTemplate) return;
     if (!recipient.trim() || !subject.trim()) {
       setError("Recipient and subject are required.");
       return;
@@ -260,71 +258,54 @@ export default function EmailComposerPage() {
     setSendConfirm(true);
   }
 
-  if (documentQuery.isPending) {
-    return (
-      <FormPage title="Compose email" onSubmit={(event) => event.preventDefault()} saveActions={null}>
-        Loading document…
-      </FormPage>
-    );
-  }
-
-  if (documentQuery.isError || !row) {
-    return (
-      <FormPage title="Compose email" onSubmit={(event) => event.preventDefault()} saveActions={null}>
-        <InlineAlert tone="error">Could not load this document.</InlineAlert>
-      </FormPage>
-    );
-  }
-
   return (
     <>
       <FormPage
-        title={`Email ${label} ${row.reference}`}
-        description="Compose and preview the customer communication."
+        title={`Email ${label.toLowerCase()}${row.reference ? ` ${row.reference}` : ""}`}
+        unsaved={dirty && !sendMutation.isSuccess}
         wide
         onSubmit={onSubmit}
-        saveActions={null}
-        actions={
+        saveActions={
           <>
-            <Button type="button" variant="secondary" onClick={() => dirty ? setCancelConfirm(true) : navigate(backPath)}>
+            <Button type="button" variant="secondary" disabled={sendMutation.isPending} onClick={() => navigate(backPath)}>
               Cancel
             </Button>
-            <Button type="submit" pending={sendMutation.isPending} onClick={onSubmit}>
+            <Button type="submit" pending={sendMutation.isPending} disabled={staleTemplate}>
               Send email
             </Button>
           </>
         }
       >
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        {staleTemplate && <InlineAlert tone="warning" action={selectedInstance ? <Button type="button" size="sm" variant="secondary" onClick={() => chooseTemplate(templateKey)}>Load current version</Button> : undefined}>
+          The selected template changed or is no longer available. Review its current version or choose another template before sending.
+        </InlineAlert>}
+        {templateLoadError && <InlineAlert tone="warning">Template settings could not be loaded. Review the message before sending.</InlineAlert>}
+        <p className="text-sm">{row.recipient && <>{row.recipient} · </>}{ratesOnly ? "Rates only" : <MoneyText minor={total} currency={currency} />}{!row.reference && " · Reference assigned on send"}</p>
+        {exponentForCurrency(currency) !== exponentForCurrency(organization.currency) && <InlineAlert tone="warning">This document uses a different currency precision than the organization. The delivery service may format the amount differently from this preview.</InlineAlert>}
+        <div className={canManage(role) ? "grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6" : "space-y-4"}>
           <div className="space-y-4">
             <FormField label="Recipient" required>
               <Input
                 type="email"
+                required
                 aria-label="Recipient"
                 value={recipient}
                 onChange={(event) => { setRecipient(event.target.value); markDirty(); }}
               />
             </FormField>
-            <FormField label="Authorized sender identity">
-              <Input
-                value={senderIdentity}
-                readOnly
-              />
-            </FormField>
-            <FormField label="Reply-To">
-              <Input
-                type="email"
-                value={replyTo}
-                readOnly
-              />
-            </FormField>
+            <div className="text-sm text-secondary">
+              <p>From: {sender ? `${settings?.from_name || organization.name} <${sender}>` : "Set by organization email settings"}</p>
+              {replyTo && <p>Reply-to: {replyTo}</p>}
+              {row.storage_key && <p>Attachment: Document PDF</p>}
+            </div>
             <FormField label="Template">
               <Select
                 value={templateKey}
-                onChange={(event) => { setTemplateKey(event.target.value); markDirty(); }}
+                onChange={(event) => chooseTemplate(event.target.value)}
                 aria-label="Email template"
               >
+                {!templateOptions.some((entry) => entry.template_key === defaultTemplate) && <option value={defaultTemplate}>{label} email</option>}
                 {templateOptions.map((template) => (
                   <option key={template.template_key} value={template.template_key}>
                     {template.label}
@@ -334,6 +315,7 @@ export default function EmailComposerPage() {
             </FormField>
             <FormField label="Subject" required>
               <Input
+                required
                 value={subject}
                 onChange={(event) => { setSubject(event.target.value); markDirty(); }}
               />
@@ -365,18 +347,24 @@ export default function EmailComposerPage() {
                 />
               )}
             </div>
-            <Button type="button" variant="secondary" onClick={() => previewMutation.mutate()} pending={previewMutation.isPending}>
+            {canManage(role) && <Button type="button" variant="secondary" onClick={() => previewMutation.mutate(contentRevision.current)} pending={previewMutation.isPending}>
               Generate preview
-            </Button>
+            </Button>}
           </div>
 
-          <div className="space-y-4">
+          {canManage(role) && <div className="space-y-4 min-w-0">
+            {previewMutation.isError && <InlineAlert tone="error">Could not generate the preview. Try again.</InlineAlert>}
+            {preview && <div className="space-y-1">
+              <h2 className="text-sm font-semibold wrap-anywhere">{preview.subject}</h2>
+              {preview.preheader && <p className="text-sm text-secondary wrap-anywhere">{preview.preheader}</p>}
+            </div>}
             <div className="flex flex-wrap gap-2">
               {(["desktop", "mobile", "dark", "text"] as const).map((mode) => (
                 <Button
                   key={mode}
                   type="button"
                   variant={previewMode === mode ? "primary" : "secondary"}
+                  aria-pressed={previewMode === mode}
                   onClick={() => setPreviewMode(mode)}
                 >
                   {mode === "text"
@@ -405,29 +393,21 @@ export default function EmailComposerPage() {
                       )
                     : preview.html_body
                 }
-                className="block w-full border bg-surface min-h-96"
+                className={`block w-full border bg-surface min-h-96 ${previewMode === "mobile" ? "max-w-sm mx-auto" : ""}`}
               />
             ) : (
               <InlineAlert tone="info">Generate a preview before sending.</InlineAlert>
             )}
-          </div>
+          </div>}
         </div>
       </FormPage>
 
-      <ConfirmDialog
-        open={cancelConfirm}
-        title="Discard unsent email?"
-        description="This message has unsaved changes."
-        confirmLabel="Discard"
-        onConfirm={() => { setCancelConfirm(false); navigate(backPath); }}
-        onOpenChange={setCancelConfirm}
-      />
       <ConfirmDialog
         open={sendConfirm}
         title={`Send ${label.toLowerCase()} email?`}
         description={`The email will be sent to ${recipient || "the selected recipient"}.`}
         confirmLabel="Send email"
-        onConfirm={() => { setSendConfirm(false); sendMutation.mutate(); }}
+        onConfirm={() => { setSendConfirm(false); if (!staleTemplate) sendMutation.mutate(); }}
         onOpenChange={setSendConfirm}
       />
     </>

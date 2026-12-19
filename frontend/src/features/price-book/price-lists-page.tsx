@@ -14,6 +14,7 @@ import {
   Button,
   ConfirmDialog,
   DataTable,
+  ErrorState,
   FilterField,
   ListHeader,
   RowActions,
@@ -30,6 +31,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { safeMessage } from "../../api/errors";
 import {
   useArchivePriceList,
@@ -52,11 +54,19 @@ const SEARCH_DELAY_MS = 300;
 const SUMMARY_LIMIT = 200;
 
 export default function PriceListsPage() {
-  const { context, role, modules } = useWorkspace();
-  const navigate = useNavigate();
-  const manager = canManage(role);
+  const [params] = useSearchParams();
+  const { modules } = useWorkspace();
   const showCustomers =
     modules.includes("customer_accounts") && modules.includes("clients");
+  return params.get("section") === "report"
+    ? <PriceListsReport showCustomers={showCustomers} />
+    : <PriceListRecords showCustomers={showCustomers} />;
+}
+
+function PriceListRecords({ showCustomers }: { showCustomers: boolean }) {
+  const { context, role } = useWorkspace();
+  const navigate = useNavigate();
+  const manager = canManage(role);
   const base = `/org/${context.orgId}/price_book`;
   const [params, setParams] = useSearchParams();
   const [dialog, setDialog] = useState<PriceList | "new" | null>(null);
@@ -76,13 +86,6 @@ export default function PriceListsPage() {
     limit: pageSize,
     offset: pageIndex * pageSize,
   });
-  // The strip counts every active list, whatever the table is currently showing.
-  const summary = usePriceLists({ limit: SUMMARY_LIMIT });
-  const activeLists = summary.data?.data ?? [];
-  const customersOnLists = activeLists.reduce(
-    (total, list) => total + list.assigned_customer_count,
-    0,
-  );
 
   const latest = useRef({ includeArchived });
   function withFilters(updated: URLSearchParams, all: boolean) {
@@ -116,6 +119,7 @@ export default function PriceListsPage() {
   const columns: ColumnDef<PriceList>[] = [
     tableTextColumn({
       id: "name",
+      enableHiding: false,
       header: "Price list",
       enableSorting: false,
       cell: ({ row }) => (
@@ -218,33 +222,11 @@ export default function PriceListsPage() {
 
   return (
     <ListPage
+      operational
       title="Price book"
       description="Items, prices and categories you sell."
-      metrics={
-        <>
-          <PriceBookTabs active="lists" />
-          <SummaryStrip label="Price list summary">
-            <SummaryTile
-              label="Price lists"
-              icon={ListOrdered}
-              tone="info"
-              pending={summary.isPending}
-              value={summary.data ? summary.data.total : "Unavailable"}
-              scope="Active lists"
-            />
-            {showCustomers && (
-              <SummaryTile
-                label="Customers on a list"
-                icon={Users}
-                tone="neutral"
-                pending={summary.isPending}
-                value={summary.data ? customersOnLists : "Unavailable"}
-                scope="Customers with their own prices"
-              />
-            )}
-          </SummaryStrip>
-        </>
-      }
+      actions={<ModuleReportLink />}
+      metrics={<PriceBookTabs active="lists" />}
       filters={
         <ListHeader
           icon={<ListOrdered />}
@@ -257,6 +239,7 @@ export default function PriceListsPage() {
       }
     >
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "price-lists" }}
         mode="server"
         label="Price lists"
         itemLabel={["price list", "price lists"]}
@@ -330,5 +313,43 @@ export default function PriceListsPage() {
         />
       )}
     </ListPage>
+  );
+}
+
+function PriceListsReport({ showCustomers }: { showCustomers: boolean }) {
+  const summary = usePriceLists({ limit: SUMMARY_LIMIT });
+  const customersOnLists = summary.data?.data.reduce(
+    (total, list) => total + list.assigned_customer_count,
+    0,
+  );
+  return (
+    <ModuleReportPage title="Price lists report">
+      {summary.isError ? (
+        <ErrorState description={safeMessage(summary.error)} onRetry={() => void summary.refetch()} />
+      ) : (
+        <SummaryStrip label="Price list summary">
+          <SummaryTile
+            label="Price lists"
+            icon={ListOrdered}
+            tone="info"
+            pending={summary.isPending}
+            value={summary.data?.total ?? "Unavailable"}
+            scope="Active lists"
+          />
+          {showCustomers && (
+            <SummaryTile
+              label="Customers on a list"
+              icon={Users}
+              tone="neutral"
+              pending={summary.isPending}
+              value={customersOnLists ?? "Unavailable"}
+              scope={summary.data && summary.data.total > summary.data.data.length
+                ? `Assigned customers across the first ${summary.data.data.length} active lists only`
+                : "Customers with their own prices"}
+            />
+          )}
+        </SummaryStrip>
+      )}
+    </ModuleReportPage>
   );
 }

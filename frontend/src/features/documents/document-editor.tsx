@@ -24,13 +24,14 @@ import {
   InlineAlert,
   Select,
   StatusBadge,
+  statusLabel,
   buttonVariants,
   cn,
 } from "../../design-system";
 import { FormPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { ApiError, safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { useClientSearch } from "../../api/record-search";
@@ -352,7 +353,7 @@ export function DocumentEditor({
   );
   const save = useCallback(
     async (v: DocumentForm, mode: "draft" | "issue" | "changes") => {
-      if (pending || role === "viewer" || !active()) return;
+      if (pending || !canEditNonRetail(role) || !active()) return;
       setPending(true);
       setNotice("");
       setFailure(null);
@@ -447,7 +448,7 @@ export function DocumentEditor({
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        if (role !== "viewer" && !pending && !unfinished && !initialClientPending)
+        if (canEditNonRetail(role) && !pending && !unfinished && !initialClientPending)
           void form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))();
       }
     };
@@ -470,10 +471,10 @@ export function DocumentEditor({
 
   const docTitle = saved
     ? saved.reference ||
-      `${base.kind === "invoice" ? "Invoice" : "Quote"} INV-${saved.id}`
+      `${base.kind === "invoice" ? "Invoice" : "Quote"} #${saved.id}`
     : `New ${base.kind === "invoice" ? "Invoice" : "Quote"}`;
 
-  const viewer = role === "viewer";
+  const viewer = !canEditNonRetail(role);
   const controlsDisabled = pending || viewer || unfinished;
   const fieldsLocked = locked || controlsDisabled;
   const statusHint = dirty
@@ -488,7 +489,7 @@ export function DocumentEditor({
       {!viewer && (
         <Button
           type="submit"
-          variant="secondary"
+          variant={!pre && !finishAction ? "primary" : "secondary"}
           size="sm"
           pending={pending}
           disabled={unfinished || initialClientPending}
@@ -552,7 +553,7 @@ export function DocumentEditor({
                 "icon-button",
               )}
               title="Back to list"
-              aria-label="Back to list"
+              aria-label={`Back to ${base.kind === "quote" ? "quotes" : "invoices"}`}
             >
               <ArrowLeft aria-hidden="true" />
             </Link>
@@ -586,7 +587,7 @@ export function DocumentEditor({
                       ) ?? []),
                     ].map((s) => (
                       <option key={s} value={s}>
-                        {s}
+                        {statusLabel(base.kind, s)}
                       </option>
                     ))}
                   </Select>

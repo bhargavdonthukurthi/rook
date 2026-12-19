@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -10,11 +10,13 @@ import {
   ButtonGroup,
   Combobox,
   DateText,
+  ErrorState,
   FilterField,
   FormDialog,
   FormField,
   Input,
   ListHeader,
+  LoadingState,
   Select,
   InlineAlert,
   RHFTextarea,
@@ -22,6 +24,7 @@ import {
   SummaryTile,
   TabsContent,
   statusLabel,
+  type DataTableState,
 } from "../../design-system";
 import {
   CalendarDays,
@@ -32,6 +35,7 @@ import {
   Timer,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { PeriodNav } from "./period-nav";
 import { formatHours } from "../../domain/number-format";
 import { useWorkspace } from "../../app/workspace-context";
@@ -61,7 +65,7 @@ import {
   type MonthlyEmployeeRow,
 } from "./monthly-model";
 import { MonthlyReviewTable } from "./monthly-review";
-import { MonthlyCalendar } from "./monthly-calendar";
+import { MonthlyCalendar, MonthlyDayTotals } from "./monthly-calendar";
 import { useLeaves } from "./hooks";
 import { MonthlyDetail } from "./monthly-detail";
 import { PreparePayrollDialog } from "../payroll/public";
@@ -102,8 +106,11 @@ export function MonthlyTimesheets({
         }),
       { replace: true },
     );
-  const [project, setProject] = useState("");
-  const [status, setStatus] = useState("");
+  const projectId = Number(params.get("monthProject"));
+  const project = Number.isSafeInteger(projectId) && projectId > 0 ? String(projectId) : "";
+  const status = TIMESHEET_STATUSES.find((value) => value === params.get("monthStatus")) ?? "";
+  const setMonthFilter = (key: string, value: string) =>
+    setParams((current) => patchParams(current, { [key]: value || null }), { replace: true });
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [detail, setDetail] = useState<MonthlyEmployeeRow>();
   const [action, setAction] = useState<{
@@ -114,6 +121,9 @@ export function MonthlyTimesheets({
   const [payroll, setPayroll] = useState(false);
   const [notice, setNotice] = useState("");
   const [searchFiltered, setSearchFiltered] = useState(false);
+  const [tableState, setTableState] = useState<DataTableState>({
+    sorting: [], globalFilter: "", pagination: { pageIndex: 0, pageSize: 20 },
+  });
   const [recoveryError, setRecoveryError] = useState("");
   const scopeEpoch = useRef(0);
   const mounted = useRef(false);
@@ -186,14 +196,16 @@ export function MonthlyTimesheets({
   const selectedNames = rows
     .filter((row) => eligible.includes(row.employeeId))
     .map((row) => row.name);
-  const resetScope = () => {
+  const resetScope = useCallback(() => {
     scopeEpoch.current++;
     setSelectedIds([]);
     setDetail(undefined);
     setAction(undefined);
     setPayroll(false);
     setNotice("");
-  };
+  }, []);
+  // Browser history can also change the filtered month without using a control.
+  useLayoutEffect(() => { resetScope(); }, [month, project, status, resetScope]);
   const startAction = (kind: "APPROVED" | "REJECTED") => {
     if (ready && !statusRecovery.state.required && selectedEntries.length)
       setAction({
@@ -232,161 +244,185 @@ export function MonthlyTimesheets({
       throw error;
     }
   };
-  const total = sumHours(rows.map((row) => row.total));
-  const regular = sumHours(rows.map((row) => row.regular));
-  const overtime = sumHours(rows.map((row) => row.overtime));
-  const submittedCount = rows.reduce(
-    (sum, row) => sum + (row.statusCounts.SUBMITTED ?? 0),
-    0,
+  const header = (
+    <>
+      <ListHeader
+        icon={<Clock />}
+        objectLabel="Timesheets"
+        title="Monthly review"
+        primaryAction={
+          role !== "viewer" ? (
+            <Button
+              onClick={() =>
+                onEditWeek({
+                  week: weekDates(localCalendarDate(new Date()), orgStandards)[0]!,
+                })
+              }
+            >
+              Log week timesheet
+            </Button>
+          ) : undefined
+        }
+        actions={
+          <>
+            <ModuleReportLink />
+            <Button
+              variant="secondary"
+              onClick={() => {
+                void query.refetch();
+                void roster.refetch();
+                if (modules.includes("projects")) void projects.refetch();
+              }}
+            >
+              Refresh timesheets
+            </Button>
+          </>
+        }
+      />
+      {viewSwitch}
+    </>
   );
+  const periodFilters = (
+    <div className="timesheets-toolbar">
+      <PeriodNav
+        unit="month"
+        period={
+          <>
+            <DateText value={range.start} /> – <DateText value={range.end} />
+          </>
+        }
+        onPrevious={() => {
+          setMonth(shiftMonth(month, -1));
+          resetScope();
+        }}
+        onNext={() => {
+          setMonth(shiftMonth(month, 1));
+          resetScope();
+        }}
+        onCurrent={() => {
+          setMonth(today.slice(0, 7));
+          resetScope();
+        }}
+        picker={
+          <FormField label="Month">
+            <Input
+              type="month"
+              value={month}
+              onChange={(event) => {
+                if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) {
+                  setMonth(event.target.value);
+                  resetScope();
+                }
+              }}
+            />
+          </FormField>
+        }
+      />
+      <div className="timesheets-filters">
+        <FilterField label="Project">
+          <Combobox
+            aria-label="Project"
+            value={project || null}
+            onValueChange={(value) => {
+              setMonthFilter("monthProject", value ?? "");
+              resetScope();
+            }}
+            options={projects.data.map((item) => ({ value: String(item.id), label: item.name }))}
+            placeholder="All projects"
+            clearable
+            onQueryChange={projects.setQuery}
+            filterOptions={false}
+            loading={projects.isFetching}
+            emptyText={projects.isError ? "Could not load projects." : "No matching projects."}
+          />
+        </FilterField>
+        <FilterField label="Status">
+          <Select
+            value={status}
+            onChange={(event) => {
+              setMonthFilter("monthStatus", event.target.value);
+              resetScope();
+            }}
+          >
+            <option value="">All statuses</option>
+            {TIMESHEET_STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {statusLabel("timesheet", value)}
+              </option>
+            ))}
+          </Select>
+        </FilterField>
+      </div>
+    </div>
+  );
+  if (params.get("section") === "report") {
+    const total = sumHours(rows.map((row) => row.total));
+    const regular = sumHours(rows.map((row) => row.regular));
+    const overtime = sumHours(rows.map((row) => row.overtime));
+    const submittedCount = rows.reduce((sum, row) => sum + (row.statusCounts.SUBMITTED ?? 0), 0);
+    return (
+      <ModuleReportPage title="Monthly timesheet report">
+        {viewSwitch}
+        <TabsContent value="monthly" className="timesheets-view">
+          {periodFilters}
+          {query.isError || (rosterEnabled && roster.isError) ? (
+            <ErrorState
+              description={safeMessage(query.error ?? roster.error)}
+              onRetry={() => {
+                void query.refetch();
+                if (rosterEnabled) void roster.refetch();
+              }}
+            />
+          ) : query.isPending || (rosterEnabled && roster.isPending) ? (
+            <LoadingState label="Loading monthly timesheet report" />
+          ) : (
+            <>
+              <SummaryStrip label="Filtered monthly totals">
+                <SummaryTile
+                  label="Recorded hours"
+                  icon={Clock}
+                  tone="info"
+                  value={formatHours(total)}
+                  scope="Totals reflect the current project and status filters"
+                />
+                <SummaryTile
+                  label="Regular hours"
+                  icon={CheckCircle2}
+                  tone="success"
+                  value={formatHours(regular)}
+                  scope="Within standard hours"
+                />
+                <SummaryTile
+                  label="Overtime hours"
+                  icon={Timer}
+                  tone={overtime > 0 ? "warning" : "neutral"}
+                  value={formatHours(overtime)}
+                  scope={overtime > 0 ? "Overtime logged" : "No overtime"}
+                />
+                <SummaryTile
+                  label="Submitted entries"
+                  icon={Inbox}
+                  tone={submittedCount > 0 ? "warning" : "neutral"}
+                  value={String(submittedCount)}
+                  scope="Awaiting review"
+                />
+              </SummaryStrip>
+              <MonthlyDayTotals month={month} monthEnd={range.end} standards={orgStandards} rows={rows} />
+            </>
+          )}
+        </TabsContent>
+      </ModuleReportPage>
+    );
+  }
   return (
     <ListPage
+      operational
       title="Workforce timesheets"
       description="Review recorded employee hours for the month."
-      filters={
-        <>
-          <ListHeader
-            icon={<Clock />}
-            objectLabel="Timesheets"
-            title="Monthly review"
-            primaryAction={
-              role !== "viewer" ? (
-                <Button
-                  onClick={() =>
-                    onEditWeek({
-                      week: weekDates(
-                        localCalendarDate(new Date()),
-                        orgStandards,
-                      )[0]!,
-                    })
-                  }
-                >
-                  Log week timesheet
-                </Button>
-              ) : undefined
-            }
-            actions={
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  void query.refetch();
-                  void roster.refetch();
-                  if (modules.includes("projects")) void projects.refetch();
-                }}
-              >
-                Refresh timesheets
-              </Button>
-            }
-          />
-          {viewSwitch}
-        </>
-      }
+      filters={header}
     >
-      <TabsContent
-        value="monthly"
-        className="timesheets-view monthly-owner-review"
-      >
-        <div className="timesheets-toolbar">
-          <PeriodNav
-            unit="month"
-            period={
-              <>
-                <DateText value={range.start} /> –{" "}
-                <DateText value={range.end} />
-              </>
-            }
-            onPrevious={() => {
-              setMonth(shiftMonth(month, -1));
-              resetScope();
-            }}
-            onNext={() => {
-              setMonth(shiftMonth(month, 1));
-              resetScope();
-            }}
-            onCurrent={() => {
-              setMonth(today.slice(0, 7));
-              resetScope();
-            }}
-            picker={
-              <FormField label="Month">
-                <Input
-                  type="month"
-                  value={month}
-                  onChange={(event) => {
-                    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)) {
-                      setMonth(event.target.value);
-                      resetScope();
-                    }
-                  }}
-                />
-              </FormField>
-            }
-          />
-          <div className="timesheets-filters">
-            <FilterField label="Project">
-              <Combobox
-                aria-label="Project"
-                value={project || null}
-                onValueChange={(value) => { setProject(value ?? ""); resetScope(); }}
-                options={projects.data.map((item) => ({ value: String(item.id), label: item.name }))}
-                placeholder="All projects"
-                clearable
-                onQueryChange={projects.setQuery}
-                filterOptions={false}
-                loading={projects.isFetching}
-                emptyText={projects.isError ? "Could not load projects." : "No matching projects."}
-              />
-            </FilterField>
-            <FilterField label="Status">
-              <Select
-                value={status}
-                onChange={(event) => {
-                  setStatus(event.target.value);
-                  resetScope();
-                }}
-              >
-                <option value="">All statuses</option>
-                {TIMESHEET_STATUSES.map((value) => (
-                  <option key={value} value={value}>
-                    {statusLabel("timesheet", value)}
-                  </option>
-                ))}
-              </Select>
-            </FilterField>
-          </div>
-        </div>
-        <div className="monthly-totals">
-        <SummaryStrip label="Filtered monthly totals">
-          <SummaryTile
-            label="Recorded hours"
-            icon={Clock}
-            tone="info"
-            value={formatHours(total)}
-            scope="Totals reflect the current project and status filters"
-          />
-          <SummaryTile
-            label="Regular hours"
-            icon={CheckCircle2}
-            tone="success"
-            value={formatHours(regular)}
-            scope="Within standard hours"
-          />
-          <SummaryTile
-            label="Overtime hours"
-            icon={Timer}
-            tone={overtime > 0 ? "warning" : "neutral"}
-            value={formatHours(overtime)}
-            scope={overtime > 0 ? "Overtime logged" : "No overtime"}
-          />
-          <SummaryTile
-            label="Submitted entries"
-            icon={Inbox}
-            tone={submittedCount > 0 ? "warning" : "neutral"}
-            value={String(submittedCount)}
-            scope="Awaiting review"
-          />
-        </SummaryStrip>
-        </div>
+      <TabsContent value="monthly" className="timesheets-view monthly-owner-review">
+        {periodFilters}
         {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
         {!rosterEnabled && (
           <InlineAlert tone="error">
@@ -450,6 +486,9 @@ export function MonthlyTimesheets({
           />
         ) : (
         <MonthlyReviewTable
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: "timesheets.monthly" }}
+          state={tableState}
+          onStateChange={setTableState}
           rows={rows}
           expectedHours={expectedHours}
           selectedEmployeeIds={selectedIds}

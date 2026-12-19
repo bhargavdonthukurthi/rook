@@ -194,6 +194,7 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
     tableTokenColumn(
       {
         id: "reference",
+        enableHiding: false,
         header: "Bill no",
         enableSorting: false,
         cell: ({ row }) => {
@@ -396,6 +397,7 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div className="sales-table" onClick={openRow}>
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "sales-register" }}
         mode="server"
         label="Sales"
         itemLabel={["sale", "sales"]}

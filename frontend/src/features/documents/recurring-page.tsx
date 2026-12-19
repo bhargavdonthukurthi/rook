@@ -127,6 +127,7 @@ export default function RecurringInvoicesPage() {
         id: "title",
         header: "Schedule",
         accessorKey: "title",
+        enableHiding: false,
         cell: ({ row }) => (
           <div className="flex items-center gap-2">
             <span className="font-medium">{row.original.title}</span>
@@ -328,6 +329,7 @@ export default function RecurringInvoicesPage() {
 
   return (
     <ListPage
+      operational
       title="Recurring Invoices & Retainers"
       description="Automate repeating retainer and maintenance billing schedules. Due active schedules generate draft invoices daily."
       breadcrumbs={
@@ -366,6 +368,7 @@ export default function RecurringInvoicesPage() {
         />
       ) : (
         <DataTable<RecurringSchedule>
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: "invoices.recurring" }}
           mode="client"
           label="Recurring schedules"
           itemLabel={["schedule", "schedules"]}

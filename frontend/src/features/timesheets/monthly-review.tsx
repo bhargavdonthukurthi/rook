@@ -10,11 +10,15 @@ import {
   tableTextColumn,
   tableTokenColumn,
   type DataTableState,
+  type DataTableProps,
 } from "../../design-system";
 import { formatHours } from "../../domain/number-format";
 import { hasCapOverride, hasSignatureWaived } from "./model";
 import type { MonthlyEmployeeRow } from "./monthly-model";
 export type MonthlyReviewTableProps = {
+  operational?: DataTableProps<MonthlyEmployeeRow>["operational"];
+  state?: DataTableState;
+  onStateChange?: (next: DataTableState) => void;
   rows: MonthlyEmployeeRow[];
   expectedHours?: Readonly<Record<number, number>>;
   selectedEmployeeIds: readonly number[];
@@ -28,6 +32,9 @@ export type MonthlyReviewTableProps = {
 };
 /** Recorded hour ledger. Parent owns the period/filter scope and clears selection when it changes. */
 export function MonthlyReviewTable({
+  operational,
+  state: controlledState,
+  onStateChange,
   rows,
   expectedHours,
   selectedEmployeeIds,
@@ -39,11 +46,13 @@ export function MonthlyReviewTable({
   selectionDisabled,
   onFilterChange,
 }: MonthlyReviewTableProps) {
-  const [state, setState] = useState<DataTableState>({
+  const [localState, setLocalState] = useState<DataTableState>({
     sorting: [],
     globalFilter: "",
     pagination: { pageIndex: 0, pageSize: 20 },
   });
+  const state = controlledState ?? localState;
+  const setState = onStateChange ?? setLocalState;
   const rowSelection: RowSelectionState = Object.fromEntries(
     selectedEmployeeIds.map((id) => [String(id), true]),
   );
@@ -58,6 +67,7 @@ export function MonthlyReviewTable({
     selectionColumn(employeeLabel),
     tableTextColumn({
       accessorKey: "name",
+      enableHiding: false,
       header: "Employee",
       meta: { mobileLabel: "Employee" },
       cell: ({ row }) => employeeLabel(row.original),
@@ -140,6 +150,7 @@ export function MonthlyReviewTable({
   return (
     <div className="timesheets-monthly-table">
     <DataTable
+      operational={operational}
       mode="client"
       label="monthly employees"
       maxBodyHeight="60vh"

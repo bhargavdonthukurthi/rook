@@ -1,7 +1,7 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ArrowDownLeft,
@@ -21,6 +21,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { DashboardPage } from "../../layouts";
+import { BackFromReportLink, ModuleReportLink } from "../../layouts/module-report";
 import {
   Badge,
   Button,
@@ -33,6 +34,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  EmptyState,
   ErrorState,
   InlineAlert,
   MoneyText,
@@ -118,6 +120,9 @@ export default function Dashboard() {
 function CommandCenter({ retail }: { retail?: ReactNode }) {
   const { context, organization, modules, role } = useWorkspace();
   const { store } = useAuth();
+  const [params] = useSearchParams();
+  const report = params.get("section") === "report";
+  const title = report ? "Business performance report" : "Command Center";
   const [period, setPeriod] = useTabParam(PERIODS, DEFAULT_PERIOD, "period");
   const [recentFilter, setRecentFilter] = useState<"all" | "invoice" | "quote">(
     "all",
@@ -211,7 +216,8 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
         />
         Refresh
       </Button>
-      {quickActions.length > 0 && (
+      {report ? <BackFromReportLink>Back to dashboard</BackFromReportLink> : <ModuleReportLink />}
+      {!report && quickActions.length > 0 && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button>
@@ -239,9 +245,9 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
     return (
       <div className="dashboard-view">
         <DashboardPage
-          title="Command Center"
+          title={title}
           actions={actions}
-          metrics={(invoicesEnabled
+          metrics={report && (invoicesEnabled
             ? ["Invoiced", "Outstanding", "Retention locked"]
             : []
           )
@@ -251,7 +257,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
             ))}
         >
           {retail}
-          <SkeletonCard lines={4} label="Loading business summary" />
+          <SkeletonCard lines={4} label={report ? "Loading business report" : "Loading workspace activity"} />
         </DashboardPage>
       </div>
     );
@@ -259,7 +265,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   if (query.isError)
     return (
       <div className="dashboard-view">
-        <DashboardPage title="Command Center" actions={actions}>
+        <DashboardPage title={title} actions={actions}>
           {retail}
           <ErrorState
             description={safeMessage(query.error)}
@@ -272,7 +278,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   if (!orgCurrency)
     return (
       <div className="dashboard-view">
-        <DashboardPage title="Command Center">
+        <DashboardPage title={title} actions={actions}>
           <InlineAlert tone="error">
             Review the saved organization currency before displaying amounts.
           </InlineAlert>
@@ -320,7 +326,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
     periodTotals: ReturnType<typeof periodInvoiced> = [],
     monthly: ReturnType<typeof monthlyInvoiced> = [],
     metricError = "";
-  if (invoicesEnabled)
+  if (report && invoicesEnabled)
     try {
       groups = groupedInvoiceMetrics(invoiceSummaries, orgCurrency, now);
       periodTotals = periodInvoiced(
@@ -454,7 +460,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   ];
 
   const kpis =
-    invoicesEnabled || modules.includes("projects") ? (
+    report && (invoicesEnabled || modules.includes("projects")) ? (
       <>
         {invoicesEnabled &&
           data.by_currency.flatMap((g) => {
@@ -536,12 +542,12 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   return (
     <div className="dashboard-view">
       <DashboardPage
-        title="Command Center"
-        description="Your business intelligence, receivables, projects, and cashflow at a glance."
+        title={title}
+        description={report ? "Invoicing, collections and project performance." : "Review what needs attention, upcoming work and recent activity."}
         actions={actions}
-        metrics={kpis}
+        metrics={report ? kpis : undefined}
         urgent={
-          <NeedsAttentionQueue
+          !report && <NeedsAttentionQueue
             data={data}
             maturedCount={matured.length}
             maturedByCurrency={maturedByCurrency}
@@ -552,15 +558,11 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
         }
       >
         {retail}
-        <ModuleSetupPrompts
-          data={data}
-          modules={modules}
-          base={base}
-          userRole={role}
-        />
-        {/* After `retail` so that element keeps its position (and its state) across loading, error and ready. */}
-        <NewModulesNotice />
-        {matured.length > 0 && (
+        {!report && (
+          <ModuleSetupPrompts data={data} modules={modules} base={base} userRole={role} />
+        )}
+        {!report && <NewModulesNotice />}
+        {!report && matured.length > 0 && (
           <section aria-label="Matured retention">
             <InlineAlert
               tone="warning"
@@ -608,22 +610,25 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           </section>
         )}
 
-        {invoicesEnabled && data.by_currency.length === 0 && (
+        {!report && invoicesEnabled && data.by_currency.length === 0 && (
           <InlineAlert tone="info">
             No invoice transactions recorded yet. Create an invoice to begin
             tracking receivables.
           </InlineAlert>
         )}
 
-        <div className="dashboard-work-grid">
+        {report && !retail && !invoicesEnabled && !modules.includes("projects") && (
+          <EmptyState title="No business performance data" description="This report uses enabled invoicing and project modules." />
+        )}
+        <div className={report ? "page-content" : "dashboard-work-grid"}>
           <div className="page-content">
-            <TodayNextSevenDaysPanel data={data} modules={modules} base={base} />
-            <CashCollectionPanel
+            {!report && <TodayNextSevenDaysPanel data={data} modules={modules} base={base} />}
+            {report && <CashCollectionPanel
               data={data}
               orgCurrency={orgCurrency}
               invoicesEnabled={invoicesEnabled}
-            />
-            {(modules.includes("quotes") || invoicesEnabled) && (
+            />}
+            {!report && (modules.includes("quotes") || invoicesEnabled) && (
               <RelatedList
                 title="Recent activity"
                 state={recent.length === 0 ? "empty" : "ready"}
@@ -677,7 +682,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               </RelatedList>
             )}
 
-            {invoicesEnabled && (
+            {report && invoicesEnabled && (
               <RelatedList
                 title="Invoiced by month"
                 state={
@@ -703,7 +708,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               </RelatedList>
             )}
 
-            {modules.includes("projects") && (
+            {report && modules.includes("projects") && (
               <RelatedList
                 title="Project performance"
                 count={data.projects_profitability.length}
@@ -732,13 +737,13 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
             )}
           </div>
 
-          <div className="page-content">
+          {!report && <div className="page-content">
             <WorkspaceActivityFeedPanel
               data={data}
               modules={modules}
               base={base}
             />
-          </div>
+          </div>}
         </div>
       </DashboardPage>
     </div>

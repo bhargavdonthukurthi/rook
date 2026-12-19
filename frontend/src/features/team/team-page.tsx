@@ -104,7 +104,7 @@ export default function TeamPage() {
       ]
     : [];
   const columns: ColumnDef<Member>[] = [
-    tableTextColumn({ accessorKey: "display_name", header: "Name" }),
+    tableTextColumn({ accessorKey: "display_name", header: "Name", enableHiding: false }),
     tableTokenColumn({
       accessorKey: "username",
       header: "Username",
@@ -193,6 +193,7 @@ export default function TeamPage() {
     );
   return (
     <ListPage
+      operational
       title="Team & Accounts"
       description="Organization logins and roles. HR employee records are separate."
       filters={
@@ -221,6 +222,7 @@ export default function TeamPage() {
         </InlineAlert>
       )}
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "team.members" }}
         mode="client"
         label="Team members"
         data={members}

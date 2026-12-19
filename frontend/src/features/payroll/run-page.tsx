@@ -268,36 +268,30 @@ function RunOwner({ id }: { id: number }) {
         }] : []);
   const headerActions = (
     <>
-      <Button
-        variant="secondary"
-        onClick={() => void q.refetch()}
-        disabled={cmd.pending}
-      >
-        Refresh payroll
-      </Button>
       {!blocked && actions.includes("edit") && (
-        <Button variant="secondary" onClick={() => setDialog("edit")}>
-          Edit payroll
+        <Button size="sm" variant="secondary" onClick={() => setDialog("edit")}>
+          Edit
         </Button>
       )}
       {!blocked && actions.includes("calculate") && (
         <Button
+          size="sm"
           variant={canApprove ? "secondary" : "primary"}
           pending={cmd.pending}
           onClick={() => void perform("calculate")}
         >
           <Calculator aria-hidden="true" />
-          Calculate payroll
+          Calculate
         </Button>
       )}
       {!blocked && canApprove && (
-        <Button disabled={cmd.pending} onClick={() => setDialog("approve")}>
+        <Button size="sm" disabled={cmd.pending} onClick={() => setDialog("approve")}>
           <ShieldCheck aria-hidden="true" />
-          Approve payroll
+          Approve
         </Button>
       )}
       {!blocked && actions.includes("pay") && (
-        <Button onClick={() => setDialog("pay")}>
+        <Button size="sm" disabled={cmd.pending} onClick={() => setDialog("pay")}>
           <CreditCard aria-hidden="true" />
           Record payment
         </Button>
@@ -321,11 +315,13 @@ function RunOwner({ id }: { id: number }) {
           status={<StatusBadge domain="payroll" value={run.status} />}
           actions={headerActions}
           overflow={
-            destructiveItems.length > 0 ? (
-              <RowActions subject={run.title} items={destructiveItems} />
-            ) : undefined
+            <RowActions subject={run.title} items={[
+              { label: "Refresh payroll", disabled: cmd.pending, onSelect: () => void q.refetch() },
+              ...destructiveItems,
+            ]} />
           }
           fields={[
+            { label: "Net pay", value: <MoneyText minor={run.total_net_minor} currency={run.currency} /> },
             {
               label: "Pay period",
               value: (
@@ -365,17 +361,6 @@ function RunOwner({ id }: { id: number }) {
                   minor={run.total_reimbursements_minor}
                   currency={run.currency}
                 />
-              ),
-            },
-            {
-              label: "Net pay",
-              value: (
-                <strong>
-                  <MoneyText
-                    minor={run.total_net_minor}
-                    currency={run.currency}
-                  />
-                </strong>
               ),
             },
           ]}
@@ -722,7 +707,6 @@ function RunOwner({ id }: { id: number }) {
           items={[
             { label: "Run number", value: run.run_number, mono: true },
             { label: "Employee scope", value: scope },
-            { label: "Currency", value: run.currency },
             {
               label: "Payment reference",
               value: run.payment_reference,

@@ -1,12 +1,12 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
 import { QuoteKanbanBoard } from "./quote-kanban-board";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ChevronDown, Copy, FileText, Pencil, Plus, Receipt, Upload } from "lucide-react";
+import { ChevronDown, Copy, Pencil, Plus, Upload } from "lucide-react";
 import {
   Button,
+  ButtonGroup,
   ConfirmDialog,
   buttonVariants,
   CurrencyAmount,
@@ -17,13 +17,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   FilterField,
-  MoneyText,
+  EmptyState,
+  ErrorState,
+  FilterChips,
+  LoadingState,
   DateText,
   StatusBadge,
   Select,
-  StatCard,
   InlineAlert,
-  ListHeader,
   RowActions,
   Tabs,
   TabsContent,
@@ -44,7 +45,6 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAnyDocuments } from "./hooks";
 import {
   filterDocuments,
-  financialSummary,
   effectiveCurrency,
   currencyConflict,
   savedMinor,
@@ -53,10 +53,10 @@ import {
 import { safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
-import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
 import { ExportButton } from "../exports/public";
+import { documentReportRoutes } from "../reports/public";
 import { DraftImportDialog } from "./draft-import-dialog";
 
 /** URL parameters that carry the list filters next to the shared `table.*` state. */
@@ -104,7 +104,8 @@ function tabLabel(kind: "quote" | "invoice" | "credit_note", value: string) {
   return statusLabel(kind === "credit_note" ? "invoice" : kind, value);
 }
 
-type Filters = { status: string; client: string; from: string; to: string };
+type Filters = { status: string; client: string; from: string; to: string; archived: string };
+const emptyFilters: Filters = { status: ALL, client: "", from: "", to: "", archived: "" };
 
 /** Display name shown in the Client column; also what the client filter compares. */
 function clientName(row: AnyDocumentRow) {
@@ -120,6 +121,7 @@ function applyFilters(params: URLSearchParams, filters: Filters) {
     [CLIENT_PARAM, filters.client, ""],
     [FROM_PARAM, filters.from, ""],
     [TO_PARAM, filters.to, ""],
+    ["archived", filters.archived, ""],
   ];
   for (const [key, value, empty] of entries) {
     if (value && value !== empty) params.set(key, value);
@@ -146,39 +148,27 @@ export default function DocumentsPage() {
   const { store } = useAuth();
   const lifecycleError = useRef("");
   const action = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
-  const [showArchived, setShowArchived] = useState(false);
   const [lifecycle, setLifecycle] = useState<{doc: AnyDocumentRow; kind: "archive" | "restore" | "delete"} | null>(null);
   const capabilities = useWorkspaceCapabilities();
   const [importOpen, setImportOpen] = useState(false);
   const query = useAnyDocuments(kind);
-  const analyticsQuery = useQuery({
-    queryKey: queryKey(context, "quote-analytics"),
-    queryFn: ({ signal }) => documentsApi.quoteAnalytics(store.api, context, signal),
-    enabled: kind === "quote" && context.orgId !== null,
-  });
   const [params, setParams] = useSearchParams();
   const filters: Filters = {
     status: params.get(STATUS_PARAM) ?? ALL,
     client: params.get(CLIENT_PARAM) ?? "",
     from: params.get(FROM_PARAM) ?? "",
     to: params.get(TO_PARAM) ?? "",
+    archived: params.get("archived") === "1" ? "1" : "",
   };
-  // DataTable's "Clear filters" resets our filters and its own search in one click; both write the
-  // URL from this render's params, so the newest filters are kept here and re-applied to each write.
-  const latest = useRef(filters);
-  const { status, client, from, to } = filters;
-  useEffect(() => {
-    latest.current = { status, client, from, to };
-  }, [status, client, from, to]);
+  const { status, client, from, to, archived } = filters;
+  const showArchived = archived === "1";
   function changeFilters(patch: Partial<Filters>) {
-    latest.current = { ...latest.current, ...patch };
-    const updated = applyFilters(new URLSearchParams(params), latest.current);
+    const updated = applyFilters(new URLSearchParams(params), { ...filters, ...patch });
     // A different filter starts on the first page.
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
   }
-  const clearFilters = () =>
-    changeFilters({ status: ALL, client: "", from: "", to: "" });
+  const clearFilters = () => changeFilters(emptyFilters);
 
   const path = `/org/${context.orgId}/${
     kind === "quote"
@@ -194,9 +184,10 @@ export default function DocumentsPage() {
       tableTokenColumn(
         {
           accessorKey: "reference",
+          enableHiding: false,
           header: "Reference",
           cell: ({ row }) => (
-            <Link to={`${path}/${row.original.id}`}>
+            <Link to={`${path}/${row.original.id}`} aria-label={`View ${row.original.reference || `draft ${noun} ${row.original.id}`}`}>
               {row.original.reference || "Draft"}
               {kind === "quote" && row.original.revision_number > 1
                 ? ` (Rev ${row.original.revision_number})`
@@ -217,16 +208,19 @@ export default function DocumentsPage() {
             tableTextColumn<AnyDocumentRow>({
               accessorKey: "project",
               header: "Project",
+              meta: { mobileHidden: true },
             }),
           ]
         : []),
       tableTokenColumn({
         accessorKey: "issue_date",
+        meta: { mobileHidden: true },
         header: "Issue date",
         cell: ({ row }) => <DateText value={row.original.issue_date} />,
       }),
       tableTokenColumn({
         accessorKey: "due_date",
+        meta: { mobileHidden: true },
         header: kind === "quote" ? "Valid until" : "Due date",
         cell: ({ row }) => <DateText value={row.original.due_date} />,
       }),
@@ -272,9 +266,12 @@ export default function DocumentsPage() {
               ),
           }),
         ),
-      tableTokenColumn(
+      ...(canManage(role) || (canEdit && kind !== "credit_note") ? [tableTokenColumn<AnyDocumentRow>(
         {
           id: "actions",
+          size: 116,
+          minSize: 116,
+          meta: { mobileLabel: "Actions" },
           header: () => <span className="sr-only">Actions</span>,
           enableSorting: false,
           enableHiding: false,
@@ -302,18 +299,13 @@ export default function DocumentsPage() {
             return (
               <RowActions
                 subject={doc.reference || "Draft"}
-                primary={{
-                  label: "View",
-                  icon: <FileText />,
-                  href: `${path}/${doc.id}`,
-                }}
                 items={items}
               />
             );
           },
         },
         "actions",
-      ),
+      )] : []),
     ],
     [path, kind, noun, organization.currency, canEdit, capabilities.projects, role],
   );
@@ -361,21 +353,10 @@ export default function DocumentsPage() {
     if (client) names.add(client);
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [rows, client]);
-  const groups = query.isSuccess
-    ? financialSummary(rows, organization.currency)
-    : [];
-
-  const isFiltered = status !== ALL || !!client || !!from || !!to;
+  const isFiltered = status !== ALL || !!client || !!from || !!to || showArchived;
   const chips: FilterChip[] = [
-    ...(status !== ALL
-      ? [
-          {
-            id: STATUS_PARAM,
-            label: `Status: ${tabLabel(kind, status)}`,
-            onRemove: () => changeFilters({ status: ALL }),
-          },
-        ]
-      : []),
+    ...(status !== ALL ? [{ id: STATUS_PARAM, label: `Status: ${tabLabel(kind, status)}`, onRemove: () => changeFilters({ status: ALL }) }] : []),
+    ...(showArchived ? [{ id: "archived", label: "Archived", onRemove: () => changeFilters({ archived: "" }) }] : []),
     ...(client
       ? [
           {
@@ -469,28 +450,23 @@ export default function DocumentsPage() {
         </Link>
       </div>
     ) : undefined;
-  const metricLabels = {
-    total: "Total quoted",
-    approved: "Approved quotes",
-    pending: "Other quotes",
-    outstanding: "Outstanding",
-    overdue: "Overdue",
-    dueToday: "Due today",
-    due30: "Due within 30 days",
-  } as const;
-  const metricScopes = {
-    total: "All quotes",
-    approved: "Ready to invoice",
-    pending: "Drafts & pending",
-    outstanding: "Open balance",
-    overdue: "Past due date",
-    dueToday: "Maturing today",
-    due30: "Next 30 days",
-  } as const;
-  const metricKeys =
-    kind === "quote"
-      ? (["total", "approved", "pending"] as const)
-      : (["outstanding", "overdue", "dueToday", "due30"] as const);
+  const isKanban = kind === "quote" && params.get("view") === "kanban";
+  const viewSwitcher = kind === "quote" && (
+    <ButtonGroup label="Quote display">
+      {(["list", "kanban"] as const).map((view) => {
+        const selected = (view === "kanban") === isKanban;
+        return (
+          <Button key={view} size="sm" variant={selected ? "secondary" : "ghost"} aria-pressed={selected} onClick={() => {
+            const next = new URLSearchParams(params);
+            next.set("view", view);
+            setParams(next, { replace: true });
+          }}>
+            {view === "list" ? "List view" : "Kanban pipeline"}
+          </Button>
+        );
+      })}
+    </ButtonGroup>
+  );
 
   return (
     // Radix Tabs needs one root around the tab list (filters slot) and the panel (table).
@@ -500,6 +476,7 @@ export default function DocumentsPage() {
       style={{ display: "contents" }}
     >
       <ListPage
+        operational
         title={
           kind === "quote"
             ? "Quotes"
@@ -507,28 +484,10 @@ export default function DocumentsPage() {
               ? "Credit notes"
               : "Invoices"
         }
-        description={
-          kind === "quote"
-            ? "Create, track, and convert client proposals and cost estimates."
-            : kind === "credit_note"
-              ? "Issued credit notes reducing approved invoice balances and VAT liabilities."
-              : capabilities.progressiveInvoices
-                ? "Manage billing, track outstanding receivables, and record retention."
-                : "Manage billing and track outstanding receivables."
-        }
-        filters={
+        actions={
           <>
-            <ListHeader
-              icon={kind === "quote" ? <FileText /> : <Receipt />}
-              objectLabel={
-                kind === "quote"
-                  ? "Quotes"
-                  : kind === "credit_note"
-                    ? "Credit notes"
-                    : "Invoices"
-              }
-              title={`All ${noun}s`}
-              actions={
+            <Link to={`/org/${context.orgId}/${documentReportRoutes[kind]}`}>View reports</Link>
+            {
                 kind === "invoice" ? (
                   <ExportButton
                     unavailableReason={exportUnavailableReason}
@@ -582,10 +541,11 @@ export default function DocumentsPage() {
                   />
                 )
               }
-              primaryAction={newDocument}
-              chips={chips}
-              onClearChips={clearFilters}
-            />
+            {newDocument}
+          </>
+        }
+        filters={
+          <>
             <TabsList
               label={`${
                 kind === "quote"
@@ -611,96 +571,6 @@ export default function DocumentsPage() {
             </TabsList>
           </>
         }
-        metrics={
-          query.isPending ? (
-            <section aria-label="Summary" className="metric-grid">
-              {metricKeys.map((key) => (
-                <StatCard
-                  key={key}
-                  label={metricLabels[key]}
-                  scope="Per currency"
-                  pending
-                />
-              ))}
-              {kind === "invoice" && (
-                <StatCard
-                  label="Average days to pay"
-                  scope="Paid invoices, per currency"
-                  pending
-                />
-              )}
-            </section>
-          ) : (
-            <>
-              {groups.map((g) => (
-                <section
-                  key={g.currency}
-                  aria-label={`${g.currency} summary`}
-                  className="metric-grid"
-                >
-                  {metricKeys.map((key) => (
-                    <StatCard
-                      key={key}
-                      label={metricLabels[key]}
-                      scope={metricScopes[key]}
-                      value={
-                        <MoneyText
-                          currency={g.currency}
-                          minor={g[key as "total"]}
-                        />
-                      }
-                    />
-                  ))}
-                  {kind === "invoice" && (
-                    <StatCard
-                      label="Average days to pay"
-                      scope="Paid invoices"
-                      value={
-                        g.paidCount
-                          ? `${Math.round(g.paidDays / g.paidCount)} days`
-                          : "No paid history"
-                      }
-                    />
-                  )}
-                </section>
-              ))}
-              {kind === "quote" && analyticsQuery.data && (
-                <section aria-label="Quotation negotiation analytics" className="metric-grid">
-                  <StatCard
-                    label="Win rate"
-                    scope="Approved vs declined"
-                    value={`${analyticsQuery.data.win_rate_percent}%`}
-                  />
-                  <StatCard
-                    label="Converted to invoice"
-                    scope="Approved quotes"
-                    value={String(analyticsQuery.data.converted_count)}
-                  />
-                  <StatCard
-                    label="Avg revisions"
-                    scope="Per quotation"
-                    value={String(analyticsQuery.data.avg_revisions)}
-                  />
-                  <StatCard
-                    label="Avg approval rounds"
-                    scope="Customer decisions"
-                    value={String(analyticsQuery.data.avg_approval_rounds)}
-                  />
-                  <StatCard
-                    label="Under negotiation"
-                    scope="Active pipeline"
-                    value={String(analyticsQuery.data.under_negotiation_count)}
-                  />
-                  <StatCard
-                    label="Overdue follow-ups"
-                    scope="Action needed"
-                    value={String(analyticsQuery.data.overdue_follow_ups_count)}
-                  />
-                </section>
-              )}
-            </>
-          )
-        }
       >
         {rows.some(currencyConflict) && (
           <InlineAlert tone="warning">
@@ -708,61 +578,30 @@ export default function DocumentsPage() {
             currency; no conversion has been made.
           </InlineAlert>
         )}
-        {kind === "quote" && (
-          <div className="flex items-center justify-end gap-2">
-            <Button
-              size="sm"
-              variant={!params.get("view") || params.get("view") === "list" ? "secondary" : "ghost"}
-              onClick={() => {
-                const next = new URLSearchParams(params);
-                next.set("view", "list");
-                setParams(next, { replace: true });
-              }}
-            >
-              List view
-            </Button>
-            <Button
-              size="sm"
-              variant={params.get("view") === "kanban" ? "secondary" : "ghost"}
-              onClick={() => {
-                const next = new URLSearchParams(params);
-                next.set("view", "kanban");
-                setParams(next, { replace: true });
-              }}
-            >
-              Kanban pipeline
-            </Button>
-          </div>
-        )}
-        {kind === "quote" && params.get("view") === "kanban" && context.orgId !== null ? (
-          <QuoteKanbanBoard
-            rows={rows}
-            orgId={context.orgId}
-            canManage={canManage(role)}
-            canEdit={canEdit}
-          />
-        ) : (
         <TabsContent value={status}>
+          {isKanban && context.orgId !== null ? (
+            <>
+              {viewSwitcher}
+              <FilterChips chips={chips} onClearAll={clearFilters} />
+              {query.isPending ? <LoadingState label="Loading quotes" /> :
+                query.isError ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
+                !data.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered} onClear={clearFilters} title={isFiltered ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered ? undefined : newDocument} /> :
+                <QuoteKanbanBoard rows={data} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
+            </>
+          ) : (
           <DataTable
-            label={kind === "quote" ? "Quotes" : "Invoices"}
+            label={kind === "quote" ? "Quotes" : kind === "credit_note" ? "Credit notes" : "Invoices"}
+            operational={{ userId: context.userId, orgId: context.orgId, tableId: `documents.${kind}` }}
             itemLabel={[noun, `${noun}s`]}
             mode="client"
             state={readTableState(params)}
-            onStateChange={(state) =>
-              setParams(
-                applyFilters(
-                  writeTableState(params, state),
-                  latest.current,
-                ),
-                { replace: true },
-              )
-            }
+            onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
+            onClearAllFilters={(state) => setParams(applyFilters(writeTableState(params, state), emptyFilters), { replace: true })}
             data={data}
             columns={columns}
             getRowId={(r) => String(r.id)}
             filters={
               <>
-                <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active {noun}s</option><option value="archived">Archived {noun}s</option></Select></FilterField>
                 <FilterField label="Client">
                   <Select
                     value={client}
@@ -778,6 +617,13 @@ export default function DocumentsPage() {
                     ))}
                   </Select>
                 </FilterField>
+                {viewSwitcher}
+              </>
+            }
+            filterChips={chips}
+            advancedFilters={
+              <>
+                <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => changeFilters({ archived: event.target.value === "archived" ? "1" : "" })}><option value="active">Active {noun}s</option><option value="archived">Archived {noun}s</option></Select></FilterField>
                 <FilterField label="Issued from">
                   <DateField
                     value={from}
@@ -795,11 +641,10 @@ export default function DocumentsPage() {
               </>
             }
             isFiltered={isFiltered}
-            onResetFilters={clearFilters}
             resultCount
             emptyTitle={`No ${noun}s yet`}
             emptyDescription={
-              canEdit
+              kind === "credit_note" ? "Credit notes will appear here when issued against invoices." : canEdit
                 ? kind === "quote"
                   ? "Create a quote to send a proposal or estimate to a client."
                   : "Create an invoice to bill a client and track what is outstanding."
@@ -810,8 +655,8 @@ export default function DocumentsPage() {
             error={query.isError ? safeMessage(query.error) : undefined}
             onRetry={() => void query.refetch()}
           />
+          )}
         </TabsContent>
-        )}
       </ListPage>
       {importOpen && kind !== "credit_note" && (
         <DraftImportDialog

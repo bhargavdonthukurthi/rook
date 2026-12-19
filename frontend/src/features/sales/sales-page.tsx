@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Plus, Receipt } from "lucide-react";
 import { buttonVariants, ListHeader } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { safeMessage } from "../../api/errors";
 import { useSalesSummary } from "../../api/sales";
 import { useWorkspace } from "../../app/workspace-context";
@@ -28,16 +29,10 @@ import "./sales.css";
 const NEW_PARAM = "new";
 const NEW_SALE = "sale";
 
-/**
- * Sales: the register of every sale with its KPIs and insights. The date range (URL: `range`, `from`, `to`) drives the
- * figures and panels; the register below lists all sales and has its own filters. New sales open `/org/:orgId/sales/new`.
- */
 export default function SalesPage() {
-  const { context, organization, role } = useWorkspace();
+  const { context, role } = useWorkspace();
   // The till records sales, a cashier included.
   const canEdit = canUseCounter(role);
-  const currency = organization.currency;
-  const taxEnabled = useSalesTax() !== null;
   const base = `/org/${context.orgId}`;
   const [params, setParams] = useSearchParams();
 
@@ -49,39 +44,12 @@ export default function SalesPage() {
     setParams(next, { replace: true });
   }, [wantsNew, canEdit, params, setParams]);
 
-  const selection = readRange(params);
-  const reversed = rangeIsReversed(selection);
-  // The shop's calendar day (the organization timezone), not the browser's.
-  const today = shopToday(organization);
-  const summary = useSalesSummary(rangeParams(selection, today), !reversed);
-
   if (wantsNew && canEdit) {
     return <Navigate replace to={saleNewPath(context.orgId!)} />;
   }
-
-  function setRange(key: RangeKey) {
-    const next = new URLSearchParams(params);
-    if (key === DEFAULT_RANGE) next.delete(RANGE_PARAM);
-    else next.set(RANGE_PARAM, key);
-    // Dates belong to the custom range only.
-    next.delete(FROM_PARAM);
-    next.delete(TO_PARAM);
-    setParams(next, { replace: true });
-  }
-  function setCustom(change: { from?: string; to?: string }) {
-    const next = new URLSearchParams(params);
-    next.set(RANGE_PARAM, "custom");
-    const from = change.from ?? selection.from;
-    const to = change.to ?? selection.to;
-    if (from) next.set(FROM_PARAM, from);
-    else next.delete(FROM_PARAM);
-    if (to) next.set(TO_PARAM, to);
-    else next.delete(TO_PARAM);
-    setParams(next, { replace: true });
-  }
+  if (params.get("section") === "report") return <SalesReport />;
 
   const newSaleHref = saleNewPath(context.orgId!);
-  const failed = summary.isError ? safeMessage(summary.error) : undefined;
   const newSale = canEdit ? (
     <Link to={newSaleHref} className={buttonVariants()}>
       <Plus aria-hidden="true" />
@@ -102,8 +70,10 @@ export default function SalesPage() {
 
   return (
     <ListPage
+      operational
       title="Sales"
       description="Every sale in one place, with what was paid and what is still owed."
+      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<Receipt />}
@@ -114,33 +84,60 @@ export default function SalesPage() {
         />
       }
     >
+      <SalesRegister newSaleHref={canEdit ? newSaleHref : undefined} />
+    </ListPage>
+  );
+}
+
+function SalesReport() {
+  const { context, organization } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const selection = readRange(params);
+  const reversed = rangeIsReversed(selection);
+  const summary = useSalesSummary(rangeParams(selection, shopToday(organization)), !reversed);
+  const taxEnabled = useSalesTax() !== null;
+  const failed = summary.isError ? safeMessage(summary.error) : undefined;
+  function setRange(key: RangeKey) {
+    const next = new URLSearchParams(params);
+    if (key === DEFAULT_RANGE) next.delete(RANGE_PARAM);
+    else next.set(RANGE_PARAM, key);
+    next.delete(FROM_PARAM);
+    next.delete(TO_PARAM);
+    setParams(next, { replace: true });
+  }
+  function setCustom(change: { from?: string; to?: string }) {
+    const next = new URLSearchParams(params);
+    next.set(RANGE_PARAM, "custom");
+    const from = change.from ?? selection.from;
+    const to = change.to ?? selection.to;
+    if (from) next.set(FROM_PARAM, from);
+    else next.delete(FROM_PARAM);
+    if (to) next.set(TO_PARAM, to);
+    else next.delete(TO_PARAM);
+    setParams(next, { replace: true });
+  }
+  const reportProps = {
+    summary: summary.data,
+    currency: organization.currency,
+    range: selection.key,
+    pending: summary.isPending,
+    failed,
+    onRetry: () => void summary.refetch(),
+    taxEnabled,
+  };
+  return (
+    <ModuleReportPage title="Sales report">
       <SalesRangeBar
         selection={selection}
         onPreset={setRange}
         onCustom={setCustom}
       />
-      <SalesKpis
-        summary={reversed ? undefined : summary.data}
-        currency={currency}
-        range={selection.key}
-        pending={!reversed && summary.isPending}
-        failed={failed}
-        onRetry={() => void summary.refetch()}
-        taxEnabled={taxEnabled}
-      />
-      <SalesInsights
-        summary={reversed ? undefined : summary.data}
-        currency={currency}
-        base={base}
-        range={selection.key}
-        pending={!reversed && summary.isPending}
-        failed={failed}
-        onRetry={() => void summary.refetch()}
-        taxEnabled={taxEnabled}
-      />
-      <SalesRegister
-        newSaleHref={canEdit ? newSaleHref : undefined}
-      />
-    </ListPage>
+      {!reversed && (
+        <>
+          <SalesKpis {...reportProps} />
+          <SalesInsights {...reportProps} base={`/org/${context.orgId}`} />
+        </>
+      )}
+    </ModuleReportPage>
   );
 }

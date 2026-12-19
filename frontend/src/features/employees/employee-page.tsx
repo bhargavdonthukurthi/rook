@@ -34,7 +34,7 @@ import {
 import { cn } from "../../design-system/utils";
 import { RecordPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
-import { canManage } from "../../auth/permissions";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { safeMessage } from "../../api/errors";
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import {
@@ -477,7 +477,7 @@ function RecordError({
 }
 
 function Profile({ id }: { id: number }) {
-  const { role, context, organization } = useWorkspace();
+  const { role, context, organization, modules } = useWorkspace();
   const query = useEmployee(id);
   const actions = useEmployeeActions();
   const [requested, setTab] = useTabParam<ProfileTab>(TAB_VALUES, "overview");
@@ -509,7 +509,7 @@ function Profile({ id }: { id: number }) {
         </Badge>
       ),
     },
-    { label: "Role", value: row.role || "Team Member" },
+    { label: "Role", value: row.role },
     { label: "Department", value: row.department },
     { label: "Location", value: row.work_location },
     {
@@ -557,7 +557,7 @@ function Profile({ id }: { id: number }) {
             fields={fields}
             actions={
               <>
-                <Link
+                {modules.includes("timesheets") && <Link
                   to={`${base}/timesheets?employee_id=${id}`}
                   className={cn(
                     buttonVariants({ variant: "secondary", size: "sm" }),
@@ -565,15 +565,15 @@ function Profile({ id }: { id: number }) {
                 >
                   <Clock aria-hidden="true" />
                   Timesheets
-                </Link>
-                {role !== "viewer" && (
+                </Link>}
+                {canEditNonRetail(role) && (
                   <Button
-                    variant="secondary"
+                    variant="primary"
                     size="sm"
                     onClick={() => actions.openEdit(row)}
                   >
                     <Pencil aria-hidden="true" />
-                    Edit employee
+                    Edit
                   </Button>
                 )}
               </>
@@ -584,7 +584,7 @@ function Profile({ id }: { id: number }) {
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="sm">
                       <MoreHorizontal aria-hidden="true" />
-                      Actions
+                      More
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">

@@ -20,6 +20,7 @@ import {
   ConfirmDialog,
   CurrencyAmount,
   DataTable,
+  ErrorState,
   FilterField,
   ListHeader,
   RowActions,
@@ -37,6 +38,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { ApiError, safeMessage } from "../../api/errors";
 import {
   itemsApi,
@@ -83,6 +85,11 @@ function Unset() {
 }
 
 export default function ItemsPage() {
+  const [params] = useSearchParams();
+  return params.get("section") === "report" ? <ItemsReport /> : <ItemRecords />;
+}
+
+function ItemRecords() {
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
   const currency = organization.currency;
@@ -135,10 +142,6 @@ export default function ItemsPage() {
     return values;
   }, [categories.data, category]);
   const rows = useMemo(() => query.data?.data ?? [], [query.data]);
-  // The summary strip counts the whole price book, whatever the table is filtered to.
-  const totals = useItems({ limit: 1, offset: 0 });
-  const stockSummary = useStockSummary(showStock);
-  const priceLists = usePriceLists({ limit: 1 });
   // Units seen on any page so far: the unit list offered in the item form must not shrink when paging.
   const [seenUnits, setSeenUnits] = useState<string[]>([]);
   const newUnits = rows
@@ -241,6 +244,7 @@ export default function ItemsPage() {
     const list: ColumnDef<Item>[] = [
       tableTextColumn({
         id: "name",
+        enableHiding: false,
         header: "Item",
         enableSorting: false,
         cell: ({ row }) => {
@@ -460,53 +464,11 @@ export default function ItemsPage() {
 
   return (
     <ListPage
+      operational
       title="Price book"
       description="Items, prices and categories you sell."
-      metrics={
-        <>
-          <PriceBookTabs active="items" />
-          <SummaryStrip label="Price book summary">
-            <SummaryTile
-              label="Items"
-              icon={Tags}
-              tone="info"
-              pending={totals.isPending}
-              value={totals.data ? formatNumber(totals.data.total) : "Unavailable"}
-              scope="Active items"
-            />
-            {showStock && (
-              <SummaryTile
-                label="Low stock"
-                icon={TriangleAlert}
-                tone={
-                  stockSummary.data && stockSummary.data.low_stock_count > 0
-                    ? "warning"
-                    : "neutral"
-                }
-                pending={stockSummary.isPending}
-                value={
-                  stockSummary.data
-                    ? formatNumber(stockSummary.data.low_stock_count)
-                    : "Unavailable"
-                }
-                scope="At or below the reorder level"
-              />
-            )}
-            <SummaryTile
-              label="Price lists"
-              icon={ListOrdered}
-              tone="neutral"
-              pending={priceLists.isPending}
-              value={
-                priceLists.data
-                  ? formatNumber(priceLists.data.total)
-                  : "Unavailable"
-              }
-              scope="Active lists with their own prices"
-            />
-          </SummaryStrip>
-        </>
-      }
+      actions={<ModuleReportLink />}
+      metrics={<PriceBookTabs active="items" />}
       filters={
         <ListHeader
           icon={<Tags />}
@@ -543,6 +505,7 @@ export default function ItemsPage() {
       }
     >
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "price-book-items" }}
         mode="server"
         label="Items"
         itemLabel={["item", "items"]}
@@ -679,5 +642,54 @@ export default function ItemsPage() {
         />
       )}
     </ListPage>
+  );
+}
+
+function ItemsReport() {
+  const { modules } = useWorkspace();
+  const showStock = modules.includes("inventory");
+  const totals = useItems({ limit: 1, offset: 0 });
+  const stockSummary = useStockSummary(showStock);
+  const priceLists = usePriceLists({ limit: 1 });
+  const failed = [totals, ...(showStock ? [stockSummary] : []), priceLists].filter(query => query.isError);
+  const firstFailure = failed[0];
+  return (
+    <ModuleReportPage title="Price book items report">
+      {firstFailure && (
+        <ErrorState
+          title="Some totals are unavailable"
+          description={safeMessage(firstFailure.error)}
+          onRetry={() => failed.forEach(query => void query.refetch())}
+        />
+      )}
+      <SummaryStrip label="Price book summary">
+        <SummaryTile
+          label="Items"
+          icon={Tags}
+          tone="info"
+          pending={totals.isPending}
+          value={totals.data ? formatNumber(totals.data.total) : "Unavailable"}
+          scope="Active items"
+        />
+        {showStock && (
+          <SummaryTile
+            label="Low stock"
+            icon={TriangleAlert}
+            tone={stockSummary.data && stockSummary.data.low_stock_count > 0 ? "warning" : "neutral"}
+            pending={stockSummary.isPending}
+            value={stockSummary.data ? formatNumber(stockSummary.data.low_stock_count) : "Unavailable"}
+            scope="At or below the reorder level"
+          />
+        )}
+        <SummaryTile
+          label="Price lists"
+          icon={ListOrdered}
+          tone="neutral"
+          pending={priceLists.isPending}
+          value={priceLists.data ? formatNumber(priceLists.data.total) : "Unavailable"}
+          scope="Active lists with their own prices"
+        />
+      </SummaryStrip>
+    </ModuleReportPage>
   );
 }

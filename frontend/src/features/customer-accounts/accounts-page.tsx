@@ -17,6 +17,7 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
+  ErrorState,
   FilterField,
   ListHeader,
   MoneyText,
@@ -34,6 +35,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useAccountsList, type AccountRow } from "../../api/accounts";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
@@ -85,6 +87,34 @@ type Dialog =
   | { kind: "import" };
 
 export default function AccountsPage() {
+  const [params] = useSearchParams();
+  return params.get("section") === "report" ? <AccountsReport /> : <AccountRecords />;
+}
+
+function useAccountListing(params: URLSearchParams) {
+  const table = readTableState(params);
+  const raw = params.get(SHOW_PARAM);
+  const show: Show =
+    raw === "owing" || raw === "overdue" || raw === "over_limit" ? raw : "";
+  const search = useDebounced(table.globalFilter, SEARCH_DELAY_MS);
+  const { pageSize, pageIndex } = table.pagination;
+  const sort = table.sorting[0];
+  const sorting =
+    sort && (accountSortIds as readonly string[]).includes(sort.id)
+      ? sort
+      : undefined;
+  const query = useAccountsList({
+    q: search || undefined,
+    only_owing: show === "owing" ? true : undefined,
+    overdue: show === "overdue" ? true : undefined,
+    over_limit: show === "over_limit" ? true : undefined,
+    limit: sorting ? SORT_LOAD : pageSize,
+    offset: sorting ? 0 : pageIndex * pageSize,
+  });
+  return { table, show, search, pageSize, pageIndex, sorting, query };
+}
+
+function AccountRecords() {
   const { context, organization, role } = useWorkspace();
   const currency = organization.currency;
   const canEdit = canUseCounter(role);
@@ -111,25 +141,7 @@ export default function AccountsPage() {
     setParams(updated, { replace: true });
   }, [wanted, canEdit, params, setParams]);
 
-  const table = readTableState(params);
-  const raw = params.get(SHOW_PARAM);
-  const show: Show =
-    raw === "owing" || raw === "overdue" || raw === "over_limit" ? raw : "";
-  const search = useDebounced(table.globalFilter, SEARCH_DELAY_MS);
-  const { pageSize, pageIndex } = table.pagination;
-  const sort = table.sorting[0];
-  const sorting =
-    sort && (accountSortIds as readonly string[]).includes(sort.id)
-      ? sort
-      : undefined;
-  const query = useAccountsList({
-    q: search || undefined,
-    only_owing: show === "owing" ? true : undefined,
-    overdue: show === "overdue" ? true : undefined,
-    over_limit: show === "over_limit" ? true : undefined,
-    limit: sorting ? SORT_LOAD : pageSize,
-    offset: sorting ? 0 : pageIndex * pageSize,
-  });
+  const { table, show, search, pageSize, pageIndex, sorting, query } = useAccountListing(params);
   const loaded = useMemo(() => query.data?.data ?? [], [query.data]);
   // Sorted here (the server orders by balance only): the loaded customers are sorted, then paged.
   const rows = useMemo(
@@ -180,6 +192,7 @@ export default function AccountsPage() {
     () => [
       tableTextColumn({
         id: "name",
+        enableHiding: false,
         header: "Customer",
         accessorFn: (row) => row.name,
         enableSorting: true,
@@ -340,46 +353,10 @@ export default function AccountsPage() {
 
   return (
     <ListPage
+      operational
       title="Customer accounts"
       description="What each customer owes, what is overdue, and their statements."
-      metrics={
-        <SummaryStrip label="Account totals">
-          <SummaryTile
-            label="Total owed"
-            icon={HandCoins}
-            tone="info"
-            pending={query.isPending}
-            value={
-              <MoneyText
-                minor={summary?.total_owed_minor ?? 0}
-                currency={currency}
-              />
-            }
-            scope="Across all customers"
-          />
-          <SummaryTile
-            label="Customers owing"
-            icon={UsersRound}
-            tone="neutral"
-            pending={query.isPending}
-            value={summary?.customers_owing ?? 0}
-            scope="With a balance to pay"
-          />
-          <SummaryTile
-            label="Overdue"
-            icon={Clock}
-            tone={(summary?.overdue_minor ?? 0) > 0 ? "danger" : "neutral"}
-            pending={query.isPending}
-            value={
-              <MoneyText
-                minor={summary?.overdue_minor ?? 0}
-                currency={currency}
-              />
-            }
-            scope="Past the due date"
-          />
-        </SummaryStrip>
-      }
+      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<HandCoins />}
@@ -417,6 +394,7 @@ export default function AccountsPage() {
         </p>
       )}
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "customer-accounts" }}
         mode="server"
         label="Customer accounts"
         itemLabel={["customer", "customers"]}
@@ -490,5 +468,33 @@ export default function AccountsPage() {
       )}
       {receipts.view}
     </ListPage>
+  );
+}
+
+function AccountsReport() {
+  const { organization } = useWorkspace();
+  const [params] = useSearchParams();
+  const { query } = useAccountListing(params);
+  const summary = query.data?.summary;
+  return (
+    <ModuleReportPage title="Customer accounts report">
+      {query.isError ? (
+        <ErrorState description={safeMessage(query.error)} onRetry={() => void query.refetch()} />
+      ) : (
+        <SummaryStrip label="Account totals">
+          <SummaryTile label="Total owed" icon={HandCoins} tone="info"
+            pending={query.isPending}
+            value={summary ? <MoneyText minor={summary.total_owed_minor} currency={organization.currency} /> : "Unavailable"}
+            scope="Across all customers" />
+          <SummaryTile label="Customers owing" icon={UsersRound} tone="neutral"
+            pending={query.isPending} value={summary?.customers_owing ?? "Unavailable"}
+            scope="With a balance to pay" />
+          <SummaryTile label="Overdue" icon={Clock} tone={(summary?.overdue_minor ?? 0) > 0 ? "danger" : "neutral"}
+            pending={query.isPending}
+            value={summary ? <MoneyText minor={summary.overdue_minor} currency={organization.currency} /> : "Unavailable"}
+            scope="Past the due date" />
+        </SummaryStrip>
+      )}
+    </ModuleReportPage>
   );
 }

@@ -17,6 +17,7 @@ import {
 import { DashboardPage, NotFoundPage, RouteCrashPage } from "../layouts";
 import { useAuth } from "../auth/provider";
 import { moduleVisible } from "./module-registry";
+import { documentReportRoutes } from "../features/reports/public";
 import { canRecoverChunkError, tryRecoverChunkError } from "./route-error";
 import { useWorkspace } from "./workspace-context";
 import { reportFrontendException } from "../observability/telemetry";
@@ -241,6 +242,16 @@ export function createAppRoutes(): RouteObject[] {
                   errorElement: <WorkspaceRouteError />,
                   children: [
                     { index: true, element: <WorkspaceLanding /> },
+                    {
+                      path: "reports",
+                      element: <BackOfficeBoundary />,
+                      children: [{
+                        index: true,
+                        lazy: async () => ({
+                          Component: (await import("../features/reports/report-directory")).default,
+                        }),
+                      }],
+                    },
                     {
                       path: "dashboard",
                       element: <ModuleBoundary module="dashboard" />,
@@ -640,20 +651,32 @@ export function createAppRoutes(): RouteObject[] {
                             ).default,
                           }),
                         },
-                        {
-                          path: ":documentId/compose-email",
-                          lazy: async () => ({
-                            Component: (
-                              await import("../features/documents/email-composer-page")
-                            ).default,
-                          }),
-                        },
                       ],
+                    })),
+                    ...([
+                      [documentReportRoutes.quote, "quotes", "CommercialReport"],
+                      [documentReportRoutes.invoice, "invoices", "InvoiceReport"],
+                      [documentReportRoutes.credit_note, "invoices", "CreditNoteReport"],
+                    ] as const).map(([path, module, report]) => ({
+                      path,
+                      element: <ModuleBoundary module={module} />,
+                      children: [{
+                        index: true,
+                        lazy: async () => ({
+                          Component: (await import("../features/reports/document-report-page"))[report],
+                        }),
+                      }],
                     })),
                     {
                       path: "credit-notes",
                       element: <ModuleBoundary module="invoices" />,
                       children: [
+                        {
+                          path: ":documentId/compose-email",
+                          lazy: async () => ({
+                            Component: (await import("../features/documents/email-composer-page")).default,
+                          }),
+                        },
                         {
                           index: true,
                           lazy: async () => ({

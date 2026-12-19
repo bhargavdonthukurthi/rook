@@ -14,7 +14,7 @@ import { ArrowRight, FolderPlus, Plus, Trash2 } from "lucide-react";
 import { useAuth } from "../../auth/provider";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { canManage } from "../../auth/permissions";
+import { canEditNonRetail, canManage, canReadBackOffice } from "../../auth/permissions";
 import { billingApi, type TradeRateInput } from "../../api/billing";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
@@ -36,14 +36,14 @@ export function DocumentBillingActions({
   const { role, context, organization } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
   const [now] = useState(() => Date.now());
+  const writable = !row.archived_at && canEditNonRetail(role);
   if (row.kind === "invoice") {
-    return role !== "viewer" &&
-      capabilities.progressiveInvoices &&
+    return writable && capabilities.progressiveInvoices &&
       retentionEligible(row, now) ? (
       <Link
         className={
           presentation === "detail"
-            ? buttonVariants({ variant: "secondary" })
+            ? buttonVariants({ variant: "secondary", size: "sm" })
             : undefined
         }
         to={`/org/${context.orgId}/invoices/linked/retention/${row.id}`}
@@ -57,8 +57,9 @@ export function DocumentBillingActions({
     <QuoteActions
       key={JSON.stringify([context, row.id])}
       row={row}
-      invoiceEnabled={capabilities.invoices && role !== "viewer"}
-      projectEnabled={capabilities.projects && role !== "viewer"}
+      invoiceEnabled={writable && capabilities.invoices}
+      projectEnabled={writable && capabilities.projects}
+      canOpenProject={canReadBackOffice(role) && capabilities.projects}
       orgCurrency={organization.currency}
       presentation={presentation}
     />
@@ -68,12 +69,14 @@ function QuoteActions({
   row,
   invoiceEnabled,
   projectEnabled,
+  canOpenProject,
   orgCurrency,
   presentation,
 }: {
   row: DocumentRow;
   invoiceEnabled: boolean;
   projectEnabled: boolean;
+  canOpenProject: boolean;
   orgCurrency: string;
   presentation?: "detail";
 }) {
@@ -155,19 +158,9 @@ function QuoteActions({
   }
   return (
     <>
-      {!approved && (invoiceEnabled || projectEnabled) && (
-        <InlineAlert tone="info">
-          Approve this quote before creating an invoice or project.
-        </InlineAlert>
-      )}
-      {ratesOnly && (
-        <InlineAlert tone="info">
-          Rates-only quote: choose a billing model (Hourly, Daily, or Monthly) and trade rate card when converting to a project, or review measured quantities to create an invoice.
-        </InlineAlert>
-      )}
-      {invoiceEnabled && (
+      {approved && invoiceEnabled && (
         <Button
-          disabled={!approved}
+          size={presentation === "detail" ? "sm" : undefined}
           onClick={() => {
             if (!approved) return;
             setOpen(true);
@@ -178,20 +171,21 @@ function QuoteActions({
           Convert to invoice
         </Button>
       )}
-      {projectEnabled && row.project_id ? (
+      {canOpenProject && row.project_id ? (
         <Link
           className={buttonVariants({
             variant: presentation === "detail" ? "secondary" : "ghost",
+            size: presentation === "detail" ? "sm" : undefined,
           })}
           to={`/org/${context.orgId}/projects/${row.project_id}`}
         >
           <FolderPlus aria-hidden="true" />
           Open converted project
         </Link>
-      ) : projectEnabled ? (
+      ) : approved && projectEnabled ? (
         <Button
-          variant={presentation === "detail" ? "secondary" : undefined}
-          disabled={!approved}
+          variant={invoiceEnabled ? "secondary" : "primary"}
+          size={presentation === "detail" ? "sm" : undefined}
           onClick={() => {
             if (approved) {
               setError("");

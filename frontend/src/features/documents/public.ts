@@ -2,13 +2,15 @@ export { AllocatePaymentDialog } from "./allocate-payment-dialog";
 export { SharePortalDialog } from "./document-communications";
 export { DocumentEditor } from "./document-editor";
 export { useBrandedStyledSpec, useDocumentStyle } from "./document-style";
-export { useDocument, useDocuments, useInvalidateDocuments } from "./hooks";
+export { useAnyDocuments, useDocument, useDocuments, useInvalidateDocuments } from "./hooks";
 export {
   addDays,
   calendarToday,
   documentPayload,
   documentRowSchema,
   effectiveCurrency,
+  financialSummary,
+  currencyConflict,
   newDocument,
   savedMinor,
   toDraft,

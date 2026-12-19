@@ -30,6 +30,7 @@ import { orgTaxJurisdiction } from "../../domain/sales-tax";
 export type SettingsScope = "common" | "module";
 
 export type SettingsGroupKey =
+  | "personal"
   | "business"
   | "operations"
   | "workspace";
@@ -260,8 +261,8 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     subtitle: "Active login sessions, devices & personal security activity",
     icon: ShieldCheck,
     scope: "common",
-    group: "workspace",
-    groupTitle: "Workspace",
+    group: "personal",
+    groupTitle: "Personal",
     keywords:
       "sessions devices login security activity revoke logout personal account",
   },

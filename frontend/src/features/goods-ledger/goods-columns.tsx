@@ -49,6 +49,7 @@ export function goodsColumns({
     tableTokenColumn(
       {
         id: "ticket_ref",
+        enableHiding: false,
         header: "Ticket",
         enableSorting: false,
         cell: ({ row }) => row.original.ticket_ref || <Unset />,

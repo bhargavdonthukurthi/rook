@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   Banknote,
@@ -17,6 +17,7 @@ import {
   buttonVariants,
   CurrencyAmount,
   DataTable,
+  ErrorState,
   FilterField,
   ListHeader,
   MoneyText,
@@ -33,6 +34,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useItemCategories, useItems } from "../../api/items";
 import { useStockSummary, type StockItem } from "../../api/stock";
 import { safeMessage } from "../../api/errors";
@@ -64,6 +66,11 @@ function Unset() {
 }
 
 export default function StockPage() {
+  const [params] = useSearchParams();
+  return params.get("section") === "report" ? <StockReport /> : <StockRecords />;
+}
+
+function StockRecords() {
   const { context, role, organization, modules } = useWorkspace();
   const filters = useUrlFilters(FILTER_KEYS);
   const { params, values } = filters;
@@ -90,7 +97,7 @@ export default function StockPage() {
     limit: pageSize,
     offset: pageIndex * pageSize,
   });
-  const summary = useStockSummary();
+  const summary = useStockSummary(modules.includes("suppliers"));
   // Only the count is needed here; the untracked view runs its own paged query above.
   const untracked = useItems({ trackStock: false, limit: 1, offset: 0 });
   const untrackedCount = untracked.data?.total;
@@ -103,6 +110,7 @@ export default function StockPage() {
     const all: ColumnDef<StockItem>[] = [
       tableTextColumn({
         id: "name",
+        enableHiding: false,
         header: "Item",
         enableSorting: false,
         cell: ({ row }) => (
@@ -239,10 +247,6 @@ export default function StockPage() {
       : shown;
   }, [base, canEdit, canRecord, seeCost, organization.currency, untrackedView]);
 
-  /** A summary tile toggles its stock level; picking one also leaves the "not tracked yet" view (it has no levels). */
-  function toggleStock(level: StockFilter) {
-    filters.change({ stock: stock === level ? "" : level, view: "" });
-  }
   const chips: FilterChip[] = [
     ...(untrackedView
       ? [
@@ -279,8 +283,6 @@ export default function StockPage() {
   }, [categories.data, category]);
 
   const summaryData = summary.data;
-  // Hidden when the server withholds it (null for a cashier or viewer), never shown as zero.
-  const showValue = seeCost && summaryData?.stock_value_minor !== null;
   const priceBook = (
     <Link
       to={`${base}/price_book`}
@@ -292,10 +294,12 @@ export default function StockPage() {
 
   return (
     <ListPage
+      operational
       title="Inventory"
       description={`Stock on hand for the items you track, with reorder alerts and a movement history per item.${canRecord ? "" : " You can view stock but not change it."}`}
       actions={
         <>
+          <ModuleReportLink />
           {!untrackedView && (
             <ExportButton
               spec={{
@@ -316,67 +320,6 @@ export default function StockPage() {
             </Button>
           ) : undefined}
         </>
-      }
-      metrics={
-        <SummaryStrip label="Stock summary">
-          <SummaryTile
-            label="Tracked items"
-            icon={Boxes}
-            tone="info"
-            pending={summary.isPending}
-            value={summaryData ? summaryData.tracked_items : "Unavailable"}
-            scope="Items with stock tracking on"
-          />
-          <SummaryTile
-            label="Low stock"
-            icon={TriangleAlert}
-            tone={
-              summaryData && summaryData.low_stock_count > 0
-                ? "warning"
-                : "neutral"
-            }
-            pending={summary.isPending}
-            value={summaryData ? summaryData.low_stock_count : "Unavailable"}
-            scope="At or below the reorder level"
-            pressed={stock === "low"}
-            onSelect={() => toggleStock("low")}
-            selectLabel="Show only low stock items"
-          />
-          <SummaryTile
-            label="Negative stock"
-            icon={PackageMinus}
-            tone={
-              summaryData && summaryData.negative_count > 0
-                ? "danger"
-                : "neutral"
-            }
-            pending={summary.isPending}
-            value={summaryData ? summaryData.negative_count : "Unavailable"}
-            scope="Sold or removed more than recorded"
-            pressed={stock === "negative"}
-            onSelect={() => toggleStock("negative")}
-            selectLabel="Show only negative stock items"
-          />
-          {showValue && (
-            <SummaryTile
-              label="Stock value"
-              icon={Banknote}
-              tone="success"
-              pending={summary.isPending}
-              value={
-                summaryData?.stock_value_minor != null ? (
-                  <MoneyText
-                    minor={summaryData.stock_value_minor}
-                    currency={organization.currency}
-                  />
-                ) : (
-                  "Unavailable"
-                )
-              }
-              scope="On hand at cost price"
-            />
-          )}
-        </SummaryStrip>
       }
       filters={
         <ListHeader
@@ -418,6 +361,7 @@ export default function StockPage() {
       }
     >
       <DataTable
+        operational={{ userId: context.userId, orgId: context.orgId, tableId: "inventory" }}
         mode="server"
         label="Stock"
         itemLabel={["item", "items"]}
@@ -498,5 +442,53 @@ export default function StockPage() {
         <AdjustStockDialog item={dialog.item} close={() => setDialog(null)} />
       )}
     </ListPage>
+  );
+}
+
+function StockReport() {
+  const { organization, role } = useWorkspace();
+  const summary = useStockSummary();
+  const [params, setParams] = useSearchParams();
+  const stock = params.get("view") === UNTRACKED_VIEW ? null : params.get("stock");
+  function toggleStock(level: StockFilter) {
+    const updated = new URLSearchParams(params);
+    updated.delete("section");
+    updated.delete("view");
+    updated.delete("table.page");
+    if (stock === level) updated.delete("stock");
+    else updated.set("stock", level);
+    setParams(updated);
+  }
+  const data = summary.data;
+  return (
+    <ModuleReportPage title="Inventory report">
+      {summary.isError ? (
+        <ErrorState description={safeMessage(summary.error)} onRetry={() => void summary.refetch()} />
+      ) : (
+        <SummaryStrip label="Stock summary">
+          <SummaryTile label="Tracked items" icon={Boxes} tone="info"
+            pending={summary.isPending} value={data?.tracked_items ?? "Unavailable"}
+            scope="Items with stock tracking on" />
+          <SummaryTile label="Low stock" icon={TriangleAlert}
+            tone={data && data.low_stock_count > 0 ? "warning" : "neutral"}
+            pending={summary.isPending} value={data?.low_stock_count ?? "Unavailable"}
+            scope="At or below the reorder level" pressed={stock === "low"}
+            onSelect={() => toggleStock("low")} selectLabel="Show only low stock items" />
+          <SummaryTile label="Negative stock" icon={PackageMinus}
+            tone={data && data.negative_count > 0 ? "danger" : "neutral"}
+            pending={summary.isPending} value={data?.negative_count ?? "Unavailable"}
+            scope="Sold or removed more than recorded" pressed={stock === "negative"}
+            onSelect={() => toggleStock("negative")} selectLabel="Show only negative stock items" />
+          {canSeeCost(role) && data?.stock_value_minor !== null && (
+            <SummaryTile label="Stock value" icon={Banknote} tone="success"
+              pending={summary.isPending}
+              value={data?.stock_value_minor != null
+                ? <MoneyText minor={data.stock_value_minor} currency={organization.currency} />
+                : "Unavailable"}
+              scope="On hand at cost price" />
+          )}
+        </SummaryStrip>
+      )}
+    </ModuleReportPage>
   );
 }

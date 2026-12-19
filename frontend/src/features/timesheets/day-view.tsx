@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Badge,
   Button,
   ButtonGroup,
   DataTable,
   StatusBadge,
+  readTableState,
+  writeTableState,
   tableAmountColumn,
   tableTextColumn,
   tableTokenColumn,
 } from "../../design-system";
 import { Pencil } from "lucide-react";
+import { useWorkspace } from "../../app/workspace-context";
 import { leaveLabel, leaveOn, type Leave } from "./leave-model";
 import { formatHours } from "../../domain/number-format";
 import {
@@ -42,6 +45,7 @@ type DayRow = DayWorker & {
 };
 
 type Props = {
+  summaryOnly?: boolean;
   dates: readonly string[];
   dayIndex: number;
   onDayIndex: (index: number) => void;
@@ -58,6 +62,7 @@ type Props = {
 
 /** One day for the whole team: who logged what, and who still has to. */
 export function DayView({
+  summaryOnly,
   dates,
   dayIndex,
   onDayIndex,
@@ -71,9 +76,16 @@ export function DayView({
   error,
   onRetry,
 }: Props) {
-  const [dayFilter, setDayFilter] = useState<
-    "all" | "missing" | "logged" | "leave" | "submitted"
-  >("all");
+  const { context } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const rawFilter = params.get("dayFilter");
+  const dayFilter = rawFilter && ["missing", "logged", "leave", "submitted"].includes(rawFilter) ? rawFilter : "all";
+  const setDayFilter = (value: string) => setParams((current) => {
+    const next = new URLSearchParams(current);
+    if (value === "all") next.delete("dayFilter");
+    else next.set("dayFilter", value);
+    return next;
+  }, { replace: true });
   const date = dates[dayIndex]!;
   const rest = isRestDay(dayIndex, standards);
   const weekDayNames = dayNamesFor(standards);
@@ -112,7 +124,6 @@ export function DayView({
   const submitted = rows.filter((r) =>
     r.day.some((e) => e.status === "SUBMITTED"),
   );
-  const overtime = sumHours(rows.map((r) => r.overtime));
   const filteredRows =
     dayFilter === "all"
       ? rows
@@ -124,23 +135,44 @@ export function DayView({
             ? onLeave
             : submitted;
 
+  const dayPicker = (
+    <ButtonGroup label="Day of the week">
+      {dates.map((d, i) => (
+        <Button
+          key={d}
+          variant="secondary"
+          size="sm"
+          aria-pressed={i === dayIndex}
+          aria-label={formatDayHeading(d, i, standards)}
+          onClick={() => onDayIndex(i)}
+        >
+          {weekDayNames[i]} {Number(d.slice(8, 10))}
+        </Button>
+      ))}
+    </ButtonGroup>
+  );
+  if (summaryOnly) {
+    const overtime = sumHours(rows.map((r) => r.overtime));
+    return (
+      <section aria-label="Daily roster summary" className="timesheets-day-view">
+        <h2>Daily roster summary</h2>
+        {dayPicker}
+        <p className="timesheets-day-summary" role="status">
+          {formatDayHeading(date, dayIndex, standards)}: {logged.length}{" "}
+          {logged.length === 1 ? "worker" : "workers"} logged{" "}
+          {formatHours(sumHours(rows.map((r) => r.hours)))}
+          {overtime > 0 && <>, including {formatHours(overtime)} of overtime</>}
+          {onLeave.length > 0 && <>. {onLeave.length} on leave</>}
+          {missing.length > 0 && <>. {missing.length} still to log.</>}
+          {rest && logged.length === 0 && <> A rest day.</>}
+        </p>
+      </section>
+    );
+  }
   return (
     <div className="timesheets-day-view">
       <div className="timesheets-day-bar">
-        <ButtonGroup label="Day of the week">
-          {dates.map((d, i) => (
-            <Button
-              key={d}
-              variant="secondary"
-              size="sm"
-              aria-pressed={i === dayIndex}
-              aria-label={formatDayHeading(d, i, standards)}
-              onClick={() => onDayIndex(i)}
-            >
-              {weekDayNames[i]} {Number(d.slice(8, 10))}
-            </Button>
-          ))}
-        </ButtonGroup>
+        {dayPicker}
         <ButtonGroup label="Filter day roster">
           {(
             [
@@ -162,17 +194,11 @@ export function DayView({
             </Button>
           ))}
         </ButtonGroup>
-        <p className="timesheets-day-summary" role="status">
-          {formatDayHeading(date, dayIndex, standards)}: {logged.length}{" "}
-          {logged.length === 1 ? "worker" : "workers"} logged{" "}
-          {formatHours(sumHours(rows.map((r) => r.hours)))}
-          {overtime > 0 && <>, including {formatHours(overtime)} of overtime</>}
-          {onLeave.length > 0 && <>. {onLeave.length} on leave</>}
-          {missing.length > 0 && <>. {missing.length} still to log.</>}
-          {rest && logged.length === 0 && <> A rest day.</>}
-        </p>
       </div>
       <DataTable<DayRow>
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: "timesheets.day" }}
+          state={readTableState(params, "dayTable")}
+          onStateChange={(next) => setParams((current) => writeTableState(current, next, "dayTable"), { replace: true })}
           mode="client"
           label="Daily timesheets"
           data={filteredRows}
@@ -185,6 +211,7 @@ export function DayView({
           columns={[
             tableTextColumn({
               accessorKey: "employee_name",
+              enableHiding: false,
               header: "Worker",
             }),
             tableTextColumn({

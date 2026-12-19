@@ -29,6 +29,7 @@ import {
   DataTable,
   DateText,
   EmptyState,
+  ErrorState,
   FilterBar,
   FilterField,
   ListHeader,
@@ -49,6 +50,7 @@ import {
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import { ListPage } from "../../layouts";
+import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspace } from "../../app/workspace-context";
 import { moduleVisible } from "../../app/module-registry";
 import { canEditNonRetail } from "../../auth/permissions";
@@ -134,6 +136,8 @@ function SalaryCell({ row, fallback }: { row: Employee; fallback: string }) {
 
 export default function EmployeesPage() {
   const { context, organization, role, modules } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const report = params.get("section") === "report";
   const { store } = useAuth();
   const currentMonth = localCalendarDate(
     new Date(),
@@ -147,18 +151,17 @@ export default function EmployeesPage() {
       start_date: `${currentMonth}-01`,
       end_date: `${currentMonth}-${lastDay}`,
     },
-    canManage(role) && moduleVisible("timesheets", modules, role),
+    !report && canManage(role) && moduleVisible("timesheets", modules, role),
   );
   const claims = useQuery({
     queryKey: queryKey(context, "employee-finance", "all-reimbursements"),
     queryFn: ({ signal }) =>
       financeApi.list(store.api, context, "reimbursements", undefined, signal),
-    enabled: canManage(role),
+    enabled: !report && canManage(role),
     retry: false,
   });
   const query = useEmployees();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState<"quick" | "full" | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const actions = useEmployeeActions();
@@ -222,22 +225,6 @@ export default function EmployeesPage() {
   const pendingClaims = (claims.data ?? []).filter(
     (claim) => claim.status === "SUBMITTED" || claim.status === "APPROVED",
   );
-  const obligation = workforceObligation(all, organization.currency);
-
-  const activeCount = all.filter((r) => r.status === "Active").length;
-  const onLeaveCount = all.filter((r) => r.status === "On leave").length;
-  const noticeCount = all.filter((r) => r.status === "Notice Period").length;
-
-  const directStaff = all.filter((r) => r.worker_type === "employee");
-  const activeDirectCount = directStaff.filter(
-    (r) => r.status === "Active",
-  ).length;
-
-  const contractorStaff = all.filter((r) => r.worker_type !== "employee");
-  const activeContractorCount = contractorStaff.filter(
-    (r) => r.status === "Active",
-  ).length;
-
   const departments = [
     ...new Set(all.map((r) => r.department).filter(Boolean)),
   ].sort();
@@ -332,6 +319,7 @@ export default function EmployeesPage() {
   const columns: ColumnDef<Employee>[] = [
     tableTextColumn({
       id: "name",
+      enableHiding: false,
       accessorFn: employeeDisplayName,
       header: "Worker",
       meta: { mobileLabel: "Worker" },
@@ -454,13 +442,21 @@ export default function EmployeesPage() {
     </Button>
   ) : undefined;
   const showTable = view === "table" || query.isPending || query.isError;
-  return (
-    <ListPage
-      className="employee-directory"
-      title="Employees"
-      description="Manage workforce records, roles, compensation, and compliance records."
-      metrics={
-        <div className="employee-directory-summary">
+  if (report) {
+    const obligation = workforceObligation(all, organization.currency);
+    const activeCount = all.filter((r) => r.status === "Active").length;
+    const onLeaveCount = all.filter((r) => r.status === "On leave").length;
+    const noticeCount = all.filter((r) => r.status === "Notice Period").length;
+    const directStaff = all.filter((r) => r.worker_type === "employee");
+    const activeDirectCount = directStaff.filter((r) => r.status === "Active").length;
+    const contractorStaff = all.filter((r) => r.worker_type !== "employee");
+    const activeContractorCount = contractorStaff.filter((r) => r.status === "Active").length;
+    return (
+      <ModuleReportPage title="Workforce report">
+        <p className="text-secondary">All workers in the directory, regardless of list filters. Fixed pay is grouped by currency.</p>
+        {query.isError ? (
+          <ErrorState description={safeMessage(query.error)} onRetry={() => void query.refetch()} />
+        ) : (
           <SummaryStrip>
             <SummaryTile
               label="Total workforce"
@@ -499,16 +495,22 @@ export default function EmployeesPage() {
                     </div>
                   ))
                 ) : (
-                    <span className="summary-tile-empty">
-                      No visible fixed pay
-                    </span>
+                  <span className="summary-tile-empty">No visible fixed pay</span>
                 )
               }
               scope={`${obligation.variable} variable/hourly · ${obligation.hidden} hidden PII`}
             />
           </SummaryStrip>
-        </div>
-      }
+        )}
+      </ModuleReportPage>
+    );
+  }
+  return (
+    <ListPage
+      operational
+      className="employee-directory"
+      title="Employees"
+      description="Manage workforce records, roles, compensation, and compliance records."
       filters={
         <ListHeader
           icon={<Users />}
@@ -517,6 +519,7 @@ export default function EmployeesPage() {
           primaryAction={addButton}
           actions={
             <>
+              <ModuleReportLink />
               {canEditNonRetail(role) && (
                 <Button
                   type="button"
@@ -624,6 +627,7 @@ export default function EmployeesPage() {
       )}
       {showTable && (
         <DataTable
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: "employees.list" }}
           mode="client"
           label="Employees"
           data={baseRows}
