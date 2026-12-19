@@ -66,3 +66,13 @@ On other modules, follow **View reports** from the filtered list and return via 
 At **1280×800** and **1440×900** inspect first visible records (target five full rows at 1280×800 where data/shell allow). At **390×844**, and at the 768px transition, inspect contained table scrolling, keyboard-accessible column controls and touch actions. Also check 375px, both themes, long references, wide amounts, loading, first-use empty, filtered-empty and retry states. Toggle, reorder, resize, refresh, reset, change org/user/profile and recheck required columns. Compare historical multi-table PDFs, totals, revisions and snapshot content using authorized local records.
 
 Record each finding as `route | role + viewport | action | expected | observed | owner decision`. Reopen affected entries after corrections. No visual acceptance, verification, release, or deployment is implied by a source change. No tests added or updated; automated verification remains **PENDING**. If separately authorized later, the developer entry point is `scripts/verify.sh frontend`. Existing [document-list expectations](../src/features/documents/documents-list.test.tsx) still describe inline View buttons and summary cards on the listing. Those assertions no longer describe V3; this is a source observation, not a test result.
+
+### Phase 9 release decision: HOLD
+
+Implementation candidate: `16f82a93` on `feat/solohq-v3-redesign`. The candidate changes the React client and its documentation, not the Rust backend, migrations or document rendering engine.
+
+| Gate | Evidence at handoff | Required to clear |
+|---|---|---|
+| Phase 8 visual acceptance | Owner accepted candidate `16f82a93` on 2026-12-19. Individual route and viewport observations were not supplied. | Cleared for this candidate. |
+| Automated verification | No local latest-run report available; no suite executed for this handoff | Developer runs `scripts/verify.sh frontend` on the candidate and inspects `scripts/verify.sh report`. Use `scripts/verify.sh full` for the mandatory pre-PR gate. Record the verified commit and results; do not waive failures. |
+| Release | Not approved or deployed | Reassess after both gates clear; deployment requires a separate release decision. |
