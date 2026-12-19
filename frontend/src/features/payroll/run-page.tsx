@@ -312,7 +312,11 @@ function RunOwner({ id }: { id: number }) {
           icon={<Banknote />}
           objectLabel={`Pay run ${run.run_number}`}
           title={run.title}
-          status={<StatusBadge domain="payroll" value={run.status} />}
+          status={
+            !isCancelled && PATH_STEPS.some((step) => step.id === run.status)
+              ? undefined
+              : <StatusBadge domain="payroll" value={run.status} />
+          }
           actions={headerActions}
           overflow={
             <RowActions subject={run.title} items={[

@@ -80,11 +80,9 @@
 }
 .tabs-list {
   display: flex;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-4) 0;
   min-width: 0;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
   border-bottom: 1px solid var(--border);
 }
 .tabs-trigger {
@@ -93,7 +91,7 @@
   align-items: center;
   gap: var(--space-8);
   min-height: var(--control-lg);
-  padding: 0 var(--space-12);
+  padding: 0 var(--space-8);
   border: 0;
   border-radius: var(--radius-control) var(--radius-control) 0 0;
   background: transparent;
@@ -234,5 +232,13 @@
   }
   .button-group > .button {
     min-width: var(--touch-target);
+  }
+}
+@media (max-width: 767px) {
+  .tabs-list {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
   }
 }

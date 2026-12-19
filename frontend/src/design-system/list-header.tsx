@@ -63,6 +63,8 @@ export type ListHeaderProps = {
   views?: readonly ListView[];
   activeView?: string;
   onViewChange?: (viewId: string) => void;
+  /** Hide the repeated title when the parent ListPage owns the page heading. */
+  showHeading?: boolean;
   /** The single primary action (a Button). */
   primaryAction?: ReactNode;
   /** Secondary actions (ButtonGroup, menu, export). */
@@ -86,6 +88,7 @@ export function ListHeader({
   views,
   activeView,
   onViewChange,
+  showHeading = true,
   primaryAction,
   actions,
   resultCount,
@@ -94,37 +97,47 @@ export function ListHeader({
   className,
 }: ListHeaderProps) {
   const Heading = `h${headingLevel}` as const;
+  const viewControl = views && views.length > 0 ? (
+    <label className="list-header-views">
+      <span className="sr-only">{`${objectLabel} list view`}</span>
+      <Select
+        value={activeView}
+        onChange={(event) => onViewChange?.(event.target.value)}
+      >
+        {views.map((view) => (
+          <option key={view.id} value={view.id}>
+            {view.label}
+          </option>
+        ))}
+      </Select>
+    </label>
+  ) : null;
+  if (!showHeading && !viewControl && chips.length === 0 && !primaryAction && !actions &&
+    (resultCount === undefined || resultCount === null)) return null;
   return (
     <div className={cn("list-header", className)}>
       <div className="list-header-top">
-        <div className="list-header-title-block">
-          <p className="list-header-object">
-            {icon && (
-              <span className="list-header-icon" aria-hidden="true">
-                {icon}
-              </span>
+        {(showHeading || viewControl) && (
+          <div className="list-header-title-block">
+            {showHeading && (
+              <>
+                <p className="list-header-object">
+                  {icon && (
+                    <span className="list-header-icon" aria-hidden="true">
+                      {icon}
+                    </span>
+                  )}
+                  {objectLabel}
+                </p>
+                <div className="list-header-title-row">
+                  <Heading className="list-header-title">{title}</Heading>
+                  {viewControl}
+                </div>
+              </>
             )}
-            {objectLabel}
-          </p>
-          <div className="list-header-title-row">
-            <Heading className="list-header-title">{title}</Heading>
-            {views && views.length > 0 && (
-              <label className="list-header-views">
-                <span className="sr-only">{`${objectLabel} list view`}</span>
-                <Select
-                  value={activeView}
-                  onChange={(event) => onViewChange?.(event.target.value)}
-                >
-                  {views.map((view) => (
-                    <option key={view.id} value={view.id}>
-                      {view.label}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
+            {!showHeading && viewControl}
           </div>
-        </div>
+        )}
         {(primaryAction || actions) && (
           <div className="list-header-actions">
             {primaryAction}

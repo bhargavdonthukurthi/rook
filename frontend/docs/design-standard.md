@@ -135,6 +135,8 @@ Title ▾ (list view selector)                       [Primary action] [⋯ group
 ```
 V3 operational lists have no aggregate metrics. Move each KPI to a role- and module-appropriate report without changing its source, currency or scope. Keep status counts, pagination and record counts. Put filters in URL state where supported; keep a single search, accessible identity links and row actions. The empty state offers the appropriate first action; filtered-empty offers Clear filters. Below 768px use a compact toolbar and contain horizontal scrolling inside the operational table; do not change document tables or remove explicitly chosen alternate views such as Kanban. See the [route register and owner walkthrough](v3-route-register.md).
 
+Operational `ListPage` owns the single page heading; an operational `ListHeader` supplies only active view/filter controls and chips, not a repeated title or subtitle. Shared operational tables use compact content-aware starting widths (references, dates, status, descriptive text, amounts and actions have separate defaults), 40px desktop rows, and contained overflow. Keep currency codes and full formatted values on one line; leave any necessary horizontal overflow inside the table region. Record counts stay in the pager, not a standalone full-width strip. Desktop status and record tabs wrap; narrow screens use reachable horizontal scrolling. Missing optional cell values use a muted dash. Keep touch controls at least 48px.
+
 ### 4.2 Record page (new `RecordPage`, built on `DetailPage`)
 
 ```
@@ -149,6 +151,8 @@ Details: collapsible sections, two-column DetailGrid          | aside (optional 
 Related: RelatedList cards (Line items, Payments, Linked docs)
 ```
 Slots: `highlights`, `path?`, `tabs`, `aside?`. Rules: primary action is state-driven from server transitions; the status control moves from the page bottom to header actions/Path; feedback via toast; a not-found record shows `ErrorState` with a breadcrumb back; no `PageHeader title=""` hack (the title lives in the highlights panel or `RecordHeader`).
+
+The shared record header is flat and compact; mark only genuinely primary business values (such as a document total) for emphasis. Lifecycle steps are presentational progress, not action buttons. Keep workflow transitions and contextual priority in feature logic; availability alone does not determine the primary action.
 
 ### 4.3 Form page (`FormPage`) and `FormDialog`
 

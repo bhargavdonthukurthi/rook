@@ -49,7 +49,7 @@ export function RecordHeader({
   );
 }
 
-export type HighlightField = { label: string; value: ReactNode };
+export type HighlightField = { label: string; value: ReactNode; emphasis?: boolean };
 export type HighlightsPanelProps = RecordHeaderProps & {
   /** Key fields. Only the first 7 are rendered. */
   fields?: HighlightField[];
@@ -87,6 +87,7 @@ export function HighlightsPanel({
                 "highlights-field",
                 index >= NARROW_HIGHLIGHT_FIELDS && "highlights-field-extra",
               )}
+              data-emphasis={field.emphasis || undefined}
             >
               <dt>{field.label}</dt>
               <dd>

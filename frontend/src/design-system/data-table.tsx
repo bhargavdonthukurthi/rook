@@ -395,6 +395,11 @@ function TableView<T>({
               Comfortable rows
             </Button>
           )}
+          {resultCount && !listing && !loading && !error && (
+            <p className="data-table-result-count" aria-live="polite">
+              {summary}
+            </p>
+          )}
         </FilterBar>
         {listing && bulkBar}
         </ToolbarContainer>
@@ -424,7 +429,7 @@ function TableView<T>({
             ))}
         </details>
       )}
-      {(resultCount || (listing && state.sorting.length > 0)) && !loading && !error && (
+      {!listing && resultCount && !loading && !error && (
         <p className="data-table-result-count" aria-live="polite">
           {summary}
         </p>
@@ -525,6 +530,10 @@ function TableView<T>({
                   <tr key={row.id} role="row">
                     {row.getVisibleCells().map((cell) => {
                       const meta = cell.column.columnDef.meta;
+                      const value = flexRender(
+                        cell.column.columnDef.cell,
+                        cell.getContext(),
+                      );
                       return (
                         <td
                           key={cell.id}
@@ -542,10 +551,12 @@ function TableView<T>({
                               : undefined)
                           }
                         >
-                          {flexRender(
-                            cell.column.columnDef.cell,
-                            cell.getContext(),
-                          )}
+                          {value === null || value === undefined || value === "" ? (
+                            <span className="data-table-empty-value">
+                              <span aria-hidden="true">—</span>
+                              <span className="sr-only">Not set</span>
+                            </span>
+                          ) : value}
                         </td>
                       );
                     })}

@@ -11,11 +11,7 @@ export type CurrencyAmountProps = {
   className?: string;
 };
 
-/**
- * Right-aligned multi-line currency cell display: normal figures sit on one line (`AED 1,36,920.00`),
- * long figures break cleanly between the ISO currency code and full digits inside `max-w-[148px]`,
- * and extreme outliers wrap cleanly via `[overflow-wrap:anywhere]` without ellipsis truncation.
- */
+/** Keep the ISO currency code and full, locale-formatted amount together in a right-aligned table cell. */
 export function CurrencyAmount({
   minor,
   currency,
@@ -29,15 +25,16 @@ export function CurrencyAmount({
   return (
     <div
       className={cn(
-        "ml-auto max-w-[148px] text-right leading-tight tabular-nums",
+        "currency-amount ml-auto max-w-[148px] text-right leading-tight tabular-nums",
         bold && "font-semibold",
         className,
       )}
+      dir="ltr"
     >
-      <span className="mr-1 inline-block text-xs text-muted-foreground">
+      <span className="currency-amount-code mr-1 inline-block text-xs text-muted-foreground">
         {code}
       </span>{" "}
-      <span className="inline-block max-w-full [overflow-wrap:anywhere]">
+      <span className="currency-amount-value inline-block max-w-full [overflow-wrap:anywhere]">
         {formattedDigits}
       </span>
     </div>

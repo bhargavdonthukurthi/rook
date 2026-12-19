@@ -2,7 +2,7 @@
 
 /* ---- RecordPage / FormPage layout hooks ---- */
 .page.page-record {
-  gap: var(--space-16);
+  gap: var(--space-12);
 }
 .page-record .page-content {
   gap: var(--space-16);
@@ -17,19 +17,16 @@
 /* ---- RecordHeader / HighlightsPanel ---- */
 .highlights-panel {
   display: grid;
-  gap: var(--space-16);
+  gap: var(--space-12);
   min-width: 0;
-  padding: var(--space-16);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
+  padding: 0;
 }
 .record-header {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-16);
+  gap: var(--space-12);
   min-width: 0;
 }
 .record-header-main {
@@ -74,9 +71,9 @@
 .highlights-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
-  gap: var(--space-16);
+  gap: var(--space-12) var(--space-16);
   margin: 0;
-  padding-top: var(--space-16);
+  padding-top: var(--space-12);
   border-top: 1px solid var(--border);
 }
 .highlights-field {
@@ -94,6 +91,12 @@
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
+.highlights-field[data-emphasis="true"] dd {
+  font-size: var(--font-metric);
+  line-height: var(--line-metric);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .highlights-toggle {
   justify-self: start;
 }
@@ -104,9 +107,6 @@
   }
 }
 @media (max-width: 599px) {
-  .highlights-panel {
-    padding: var(--space-12);
-  }
   .highlights-fields {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-12);
@@ -137,7 +137,6 @@
   width: max-content;
   min-width: 100%;
   gap: var(--space-4);
-  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -148,31 +147,29 @@
   flex: 1 0 auto;
   align-items: center;
   justify-content: center;
-  gap: var(--space-8);
-  min-height: var(--control-lg);
-  padding: 0 var(--space-16);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  background: var(--surface);
+  gap: var(--space-4);
+  min-height: var(--control-md);
+  padding: 0 var(--space-8);
+  border: 0;
+  border-bottom: 2px solid var(--border);
+  background: transparent;
   color: var(--text-secondary);
   font-size: var(--font-small);
   font-weight: 500;
   white-space: nowrap;
 }
 .path-step[data-state="completed"] {
-  background: var(--success-bg);
-  border-color: var(--success-border);
+  border-bottom-color: var(--success-border);
   color: var(--success-fg);
 }
 .path-step[data-state="current"] {
-  background: var(--brand);
-  border-color: var(--brand);
-  color: var(--on-brand);
+  border-bottom-color: var(--brand);
+  color: var(--text-primary);
   font-weight: 600;
 }
 /* Unavailable is shown by a dashed border (and sr-only text), not colour alone. */
 .path-step[data-disabled] {
-  border-style: dashed;
+  border-bottom-style: dashed;
 }
 .path-advance {
   flex: 0 0 auto;

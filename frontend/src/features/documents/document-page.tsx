@@ -51,6 +51,7 @@ import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { useResourceAction } from "../../api/resource-hooks";
 import { documentsApi } from "../../api/documents";
+import { communicationsApi } from "../../api/communications";
 import { ApiError, safeMessage } from "../../api/errors";
 import {
   effectiveCurrency,
@@ -169,6 +170,12 @@ function DocumentDetail({
     queryKey: queryKey(context, "quote-revisions", id),
     queryFn: ({ signal }) => documentsApi.listRevisions(store.api, context, id, signal),
     enabled: valid && kind === "quote" && query.data?.kind === "quote",
+  });
+  const deliveryTimeline = useQuery({
+    queryKey: queryKey(context, "doc-timeline", String(id)),
+    queryFn: ({ signal }) =>
+      communicationsApi.getDocumentTimeline(store.api, context, id, signal),
+    enabled: valid && kind === "quote" && query.data?.status === "open",
   });
   const approvalPolicy = useQuery({
     queryKey: queryKey(context, "quote-approval-policy"),
@@ -351,7 +358,7 @@ function DocumentDetail({
       row.retention_status === "released");
   const showRetention = hasRetention;
   const fields: HighlightField[] = [
-    {label: "Total", value: ratesOnly ? "Rates only" : money(row.total_minor, row.total)},
+    {label: "Total", value: ratesOnly ? "Rates only" : money(row.total_minor, row.total), emphasis: true},
     ...(kind === "invoice" ? [{ label: "Balance due", value: money(row.balance_due_minor, row.balance_due) }] : []),
     {
       label: "Client",
@@ -413,7 +420,33 @@ function DocumentDetail({
     label: moves.primary.label, onSelect: () => setTarget(moves.primary!.target),
   });
   const conversionPrimary = kind === "quote" && row.status === "approved" && canEdit && (capabilities.invoices || (capabilities.projects && !row.project_id));
-  const primary = conversionPrimary ? undefined : workflow.shift();
+  const successfulDelivery = deliveryTimeline.data?.deliveries.some((delivery) =>
+    ["sent", "delivered", "opened"].includes(delivery.status.toLowerCase()),
+  );
+  const contextualSend = kind === "quote" && canEdit && row.is_latest_revision &&
+    row.status === "open" && successfulDelivery !== undefined;
+  let primary: RowActionItem | undefined;
+  if (!conversionPrimary) {
+    if (kind === "quote") {
+      if (canReview) primary = workflow.find((item) => item.label === "Approve internally");
+      else if (canIssueQuote) primary = workflow.find((item) => item.label === "Issue quote");
+      else if (contextualSend) {
+        primary = {
+          label: successfulDelivery ? "Send follow-up" : "Send quotation",
+          icon: <Mail />,
+          href: `${base}/${id}/compose-email`,
+        };
+      } else if (["changes_requested", "rejected", "expired"].includes(row.status) && canCreateRevision) {
+        primary = workflow.find((item) => item.label === "Revise");
+      }
+      if (primary?.onSelect || primary?.href) {
+        const index = workflow.indexOf(primary);
+        if (index >= 0) workflow.splice(index, 1);
+      }
+    } else {
+      primary = workflow.shift();
+    }
+  }
   overflow.push(...workflow);
   if (canReopenQuote) overflow.push({
     label: "Reopen", disabled: action.pending,
@@ -586,23 +619,36 @@ function DocumentDetail({
         }
         highlights={
           <HighlightsPanel
-            icon={<Receipt />}
+            icon={kind === "quote" ? <FileText /> : kind === "credit_note" ? <ReceiptText /> : <Receipt />}
             objectLabel={kind === "quote" ? `${noun} · Rev ${row.revision_number}` : noun}
             title={identity}
-            status={<StatusBadge domain={kind === "credit_note" ? "invoice" : kind} value={row.status} />}
+            status={
+              path?.steps.some((step) => step.id === row.status)
+                ? undefined
+                : <StatusBadge domain={kind === "credit_note" ? "invoice" : kind} value={row.status} />
+            }
             fields={fields}
             actions={
               <>
-                {primary && <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
-                  {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
-                </Button>}
+                {primary && (primary.href ? (
+                  <Link
+                    className={buttonVariants({ size: "sm" })}
+                    to={primary.href}
+                  >
+                    {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
+                  </Link>
+                ) : (
+                  <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
+                    {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
+                  </Button>
+                ))}
                 {kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
                 {editVisible && (
                   <Link className={buttonVariants({ variant: primary ? "secondary" : "primary", size: "sm" })} to={`${base}/${id}/edit`}>
                     <Pencil aria-hidden="true" /> Edit
                   </Link>
                 )}
-                {canEdit && (
+                {canEdit && !(contextualSend && primary?.href === `${base}/${id}/compose-email`) && (
                   <>
                     <Link className={buttonVariants({variant: primary || conversionPrimary || editVisible ? "secondary" : "primary", size: "sm"})} to={`${base}/${id}/compose-email`}>
                       <Mail aria-hidden="true" /> Send
@@ -682,6 +728,22 @@ function DocumentDetail({
             >
               Try again
             </Button>
+          </InlineAlert>
+        )}
+        {kind === "quote" && tab === "details" && deliveryTimeline.isError && (
+          <InlineAlert
+            tone="warning"
+            action={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void deliveryTimeline.refetch()}
+              >
+                Retry
+              </Button>
+            }
+          >
+            Delivery history could not be loaded. The existing Send action remains available.
           </InlineAlert>
         )}
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}

@@ -249,7 +249,12 @@ export default function DocumentsPage() {
                   ),
             header: key === "total" ? "Total" : "Outstanding",
             cell: ({ row }) =>
-              isRatesOnly(row.original.kind, row.original.meta_json) ? (
+              key === "balance_due" && row.original.status === "draft" ? (
+                <span className="data-table-empty-value">
+                  <span aria-hidden="true">—</span>
+                  <span className="sr-only">Not issued</span>
+                </span>
+              ) : isRatesOnly(row.original.kind, row.original.meta_json) ? (
                 "Rates only"
               ) : (
                 <CurrencyAmount
@@ -486,7 +491,12 @@ export default function DocumentsPage() {
         }
         actions={
           <>
-            <Link to={`/org/${context.orgId}/${documentReportRoutes[kind]}`}>View reports</Link>
+            <Link
+              to={`/org/${context.orgId}/${documentReportRoutes[kind]}`}
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
+            >
+              View reports
+            </Link>
             {
                 kind === "invoice" ? (
                   <ExportButton

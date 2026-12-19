@@ -347,7 +347,11 @@ export function PaymentApplicationDetailPage() {
             icon={<ClipboardList />}
             objectLabel="Payment Application"
             title={`PAYMENT APPLICATION #${app.application_number}`}
-            status={<StatusBadge domain="payment_application" value={app.status} />}
+            status={
+              !isVoid && LIFECYCLE_STEPS.some((step) => step.id === app.status)
+                ? undefined
+                : <StatusBadge domain="payment_application" value={app.status} />
+            }
             fields={highlightFields}
             actions={
               <>
@@ -363,7 +367,7 @@ export function PaymentApplicationDetailPage() {
 
                 {canEdit && app.status === "draft" && (
                   <Button
-                    variant="secondary"
+                    variant={hasBillableAmount ? "primary" : "secondary"}
                     disabled={!hasBillableAmount}
                     pending={certifying}
                     onClick={() => void handleStatusChange("submitted", "Submitted")}
@@ -373,33 +377,36 @@ export function PaymentApplicationDetailPage() {
                   </Button>
                 )}
 
-                {canEdit && (
-                  <Button
-                    variant="secondary"
-                    disabled={isVoid || isCertified || isInvoiced || !hasBillableAmount}
-                    pending={certifying}
-                    onClick={() => void handleStatusChange("certified", "Certified")}
-                  >
-                    <CheckCircle2 aria-hidden="true" />
-                    Mark Certified
-                  </Button>
-                )}
+                {canEdit &&
+                  app.status === "submitted" &&
+                  !isVoid &&
+                  !isCertified &&
+                  !isInvoiced && (
+                    <Button
+                      variant={hasBillableAmount ? "primary" : "secondary"}
+                      disabled={!hasBillableAmount}
+                      pending={certifying}
+                      onClick={() => void handleStatusChange("certified", "Certified")}
+                    >
+                      <CheckCircle2 aria-hidden="true" />
+                      Mark Certified
+                    </Button>
+                  )}
 
-                {canEdit && (
-                  <Button
-                    variant="primary"
-                    disabled={
-                      isVoid ||
-                      isInvoiced ||
-                      Boolean(linkedInvoiceId) ||
-                      !hasBillableAmount
-                    }
-                    onClick={() => setConvertOpen(true)}
-                  >
-                    <FileText aria-hidden="true" />
-                    Generate Tax Invoice
-                  </Button>
-                )}
+                {canEdit &&
+                  isCertified &&
+                  !isVoid &&
+                  !isInvoiced &&
+                  !linkedInvoiceId && (
+                    <Button
+                      variant={hasBillableAmount ? "primary" : "secondary"}
+                      disabled={!hasBillableAmount}
+                      onClick={() => setConvertOpen(true)}
+                    >
+                      <FileText aria-hidden="true" />
+                      Generate Tax Invoice
+                    </Button>
+                  )}
 
                 <Button variant="secondary" onClick={handlePreview}>
                   <Eye aria-hidden="true" />

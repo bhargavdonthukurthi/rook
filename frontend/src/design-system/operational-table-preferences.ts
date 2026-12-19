@@ -115,13 +115,24 @@ export function listingColumns<T>(
     const selection = id === "selection";
     const actions = id === "actions" || def.meta?.cellClassName?.includes("data-table-actions-cell");
     const required = column === primary || !column.getCanHide() || selection || !!actions;
-    const floor = selection ? 56 : actions ? 144 : def.meta?.align === "right" ? 128 : 96;
+    const label = typeof def.header === "string" ? def.header : def.meta?.mobileLabel ?? id;
+    const descriptor = `${id} ${label}`.toLowerCase();
+    const amount = def.meta?.align === "right";
+    const date = /\b(date|due|issue|start|end|created|updated|submitted|paid)\b/.test(descriptor);
+    const status = /\b(status|state|type|role|category|unit|currency)\b/.test(descriptor);
+    const reference = /\b(reference|ref|number|code|identifier|id)\b/.test(descriptor);
+    const text = def.meta?.cellClassName?.includes("data-table-col-text") ?? false;
+    const floor = selection ? 48 : actions ? 116 : amount ? 152 : date ? 96 :
+      status ? 96 : reference ? 104 : text ? 136 : 88;
+    const baseWidth = selection ? 48 : actions ? 116 : amount ? 160 : date ? 104 :
+      status ? 104 : reference ? 120 : text ? 180 : 112;
+    const defaultMax = selection ? 64 : actions ? 176 : amount ? 240 : date ? 144 :
+      status ? 152 : reference ? 200 : text ? 300 : 160;
     const min = clamp(def.minSize ?? floor, floor, 640);
-    const max = clamp(def.maxSize ?? 640, min, 960);
-    const baseWidth = selection ? 64 : actions ? 176 : def.meta?.align === "right" ? 160 : 176;
+    const max = clamp(def.maxSize ?? defaultMax, min, 960);
     return {
       id, required, min, max,
-      label: typeof def.header === "string" ? def.header : def.meta?.mobileLabel ?? (selection ? "Selection" : id),
+      label: selection ? "Selection" : label,
       visible: required || ((visibility?.[id] ?? true) && !(mobile && def.meta?.mobileHidden)),
       width: clamp(def.size ?? baseWidth, min, max),
     };

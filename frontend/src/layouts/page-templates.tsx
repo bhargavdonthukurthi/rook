@@ -58,14 +58,24 @@ export function ListPage({
     [header.title, `All ${header.title}`].some((title) => title.toLowerCase() === toolbar.title.toLowerCase());
   return (
     <div className={cn("page page-list", operational && "page-operational", className)}>
-      <PageHeader {...header} actions={toolbar && (toolbar.primaryAction || toolbar.actions)
-        ? <>{toolbar.primaryAction}{header.actions}{toolbar.actions}</>
-        : header.actions} />
+      <PageHeader
+        {...header}
+        description={operational ? undefined : header.description}
+        actions={toolbar && (toolbar.primaryAction || toolbar.actions)
+          ? <>{toolbar.primaryAction}{header.actions}{toolbar.actions}</>
+          : header.actions}
+      />
       {metrics}
       {simpleToolbar ? <>
-        {toolbar.resultCount != null && <p className="list-header-count" aria-live="polite">{toolbar.resultCount}</p>}
+        {!operational && toolbar.resultCount != null && <p className="list-header-count" aria-live="polite">{toolbar.resultCount}</p>}
         <FilterChips chips={toolbar.chips ?? []} onClearAll={toolbar.onClearChips} />
-      </> : toolbar ? <ListHeader {...toolbar} primaryAction={undefined} actions={undefined} /> : filters}
+      </> : toolbar ? <ListHeader
+        {...toolbar}
+        showHeading={!operational}
+        primaryAction={undefined}
+        actions={undefined}
+        resultCount={operational ? undefined : toolbar.resultCount}
+      /> : filters}
       <div className="page-content">{children}</div>
     </div>
   );
