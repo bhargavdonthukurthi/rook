@@ -1,0 +1,595 @@
+# SoloHQ V3 — Application-Wide Shared UI Framework Correction
+
+## 1. Context
+
+The V3 redesign has been implemented, but product owner visual acceptance has failed.
+
+Manual inspection of the local application shows that several structural improvements have been delivered, including KPI removal, customizable columns, consolidated listing headers and simplified record actions.
+
+However, the application still looks largely like the previous design. Several visual, responsive and interaction requirements remain unresolved.
+
+Do not discard the existing implementation. Preserve the improvements and correct the underlying shared framework.
+
+## 2. Fundamental objective
+
+**Learn SoloHQ once. Use every module.**
+
+We are not independently redesigning Quotes, Invoices, Employees, Projects or other modules.
+
+We are refining one common UI framework that provides consistent visual presentation, information density, responsive behavior and interaction patterns across the entire application.
+
+Business modules should supply business data, field definitions, permissions, workflow states and eligible actions.
+
+Shared components should control layout, typography, spacing, sizing, formatting and interaction presentation.
+
+A correction to a shared table, header, toolbar or page template should benefit every applicable consumer.
+
+Do not introduce a second design system, duplicate shared components or unnecessary architectural abstractions.
+
+The complete V3 specification remains authoritative.
+
+## 3. Inspect before implementing
+
+Trace the existing source implementation of:
+
+- Design tokens and themes.
+- Shared buttons, inputs, badges and tabs.
+- ListPage and RecordPage templates.
+- Listing headers and action toolbars.
+- DataTable and column sizing.
+- Column customization and preference persistence.
+- Search and filter controls.
+- List/Kanban view controls.
+- Currency and number formatting.
+- Record headers and metadata grids.
+- Contextual action selection.
+- Lifecycle progress indicators.
+- Related records and activity components.
+- Responsive layout behavior.
+- Semantic icon mappings.
+
+Identify actual consumers, local overrides and duplicated implementations.
+
+Determine why the existing framework did not produce the intended V3 visual result.
+
+Do not merely add more CSS overrides to individual screens.
+
+## 4. Shared visual foundation
+
+Refine the existing design system to achieve high information density without sacrificing readability or accessibility.
+
+Use the following desktop targets at normal browser scaling:
+
+| Component | Target |
+|---|---|
+| Page padding | 16–24px |
+| Page title | 20–24px |
+| Table row height | 40–44px for ordinary single-line rows |
+| Table header height | 36–40px |
+| Toolbar controls | 32–36px |
+| Section spacing | 16–24px |
+| Related control spacing | 8–12px |
+| Mobile page padding | 12–16px |
+| Mobile touch targets | At least 44px |
+
+Map these targets to existing design tokens wherever possible.
+
+Do not force fixed heights that clip content, prevent accessibility scaling or truncate essential information.
+
+Reduce unnecessary borders, nested cards, excessive padding and empty space.
+
+Maintain the existing SoloHQ brand identity, colors, typography system and light/dark themes.
+
+The objective is meaningful visual refinement, not merely changing a few spacing variables.
+
+## 5. Shared listing workspace
+
+Every applicable operational listing must follow a common hierarchy:
+
+1. Page heading and actions.
+2. Flat status navigation.
+3. Compact search, filters, view switcher and column controls.
+4. Active filters, when present.
+5. Records table.
+6. Record count and pagination.
+
+### Correct the observed listing defects
+
+The current Quotes and Invoices screenshots reveal the following problems:
+
+- Excessive vertical spacing.
+- Oversized table rows.
+- Oversized table headers.
+- Excessive toolbar padding.
+- Redundant standalone record-count row.
+- Status tabs clipped beyond the right edge.
+- Excessive spacing between status tabs.
+- Oversized search field.
+- Inconsistent filter control presentation.
+- Disconnected List/Kanban controls.
+- Header actions consuming excessive width.
+- Visually disconnected View reports link.
+- Empty optional cells appearing blank.
+- Inefficient default column widths.
+- Financial columns extending beyond the visible desktop workspace.
+- Currency codes wrapping onto separate lines.
+- Inconsistent financial number formatting.
+- Potentially inconsistent status terminology.
+- Unclear access to existing row actions.
+- Competing scroll containers.
+
+Correct these issues through shared components and templates.
+
+### Listing header
+
+Use one compact page heading.
+
+Maintain one clearly identifiable primary creation action.
+
+Group secondary actions logically.
+
+Preserve existing import, export, management and other authorized actions.
+
+Do not display redundant headings, descriptive cards or unnecessary subtitles.
+
+Integrate Reports navigation into the secondary action hierarchy where an authorized reporting destination exists.
+
+### Status navigation
+
+Use one shared status navigation component.
+
+On desktop, allow status tabs to wrap into two rows when necessary.
+
+Do not silently clip tabs or leave partially visible labels.
+
+On mobile, use accessible overflow behavior that allows every status to be reached.
+
+Preserve status counts and existing filtering behavior.
+
+### Listing toolbar
+
+Standardize search, filters, column customization and view controls.
+
+Search must have responsive sizing rather than consuming an unnecessarily large portion of the toolbar.
+
+Use consistent control heights, icon sizing and spacing.
+
+Where List/Kanban views already exist, present them using a consistent segmented view switcher.
+
+Keep advanced filters inside the existing Filters interface.
+
+Display removable active-filter chips outside the filter interface.
+
+Integrate record counts into the toolbar or pagination instead of using a dedicated full-width row.
+
+When records are selected, use the existing toolbar area for authorized bulk actions without unnecessary layout movement.
+
+## 6. Shared table framework
+
+The table is the primary workspace on operational listing pages.
+
+It must receive most of the available screen space.
+
+At a normal 1280 × 800 desktop viewport, target at least five complete ordinary records visible without scrolling when sufficient data exists.
+
+### Column sizing
+
+Do not allocate equal widths to every column regardless of content.
+
+Implement content-aware default sizing using the existing table architecture.
+
+Column definitions should support appropriate minimum, preferred and maximum widths where supported.
+
+Allocate space according to the type of information:
+
+- References and identifiers.
+- Short dates.
+- Status labels.
+- Customer and project names.
+- Financial values.
+- Selection and action controls.
+
+Essential financial columns should remain visible at normal desktop widths using the default configuration.
+
+The current Quotes listing places the Total column almost entirely outside the visible workspace. This is unacceptable for the default desktop layout.
+
+Users must not need to manually resize columns to obtain a usable initial table.
+
+Retain contained horizontal scrolling when genuinely required by long values or additional user-selected columns.
+
+Do not allow table overflow to create uncontrolled page-level horizontal scrolling.
+
+### Financial presentation
+
+Currency codes and monetary amounts must remain together.
+
+Financial values must be:
+
+- Right-aligned.
+- Readable.
+- Consistently formatted.
+- Displayed with tabular numerals where appropriate.
+- Protected against clipping and unintended wrapping.
+
+The current invoice listing displays currency codes above monetary amounts in some cells.
+
+Correct the shared formatting and sizing behavior.
+
+Respect organization-configured locale and number formatting.
+
+Do not assume that AED necessarily requires one particular locale, or use browser locale as the sole authority.
+
+Do not modify underlying financial values, calculations, precision or currency semantics.
+
+### Missing and long values
+
+Use a consistent muted dash for missing optional values where appropriate.
+
+Handle long names and references through appropriate width allocation, wrapping or accessible truncation.
+
+Do not truncate essential financial amounts.
+
+### Column customization
+
+Preserve and refine the existing shared column customization implementation:
+
+- Show and hide optional columns.
+- Reorder columns.
+- Resize columns on desktop.
+- Reset defaults.
+- Preserve mandatory identity and action columns.
+- Persist preferences.
+- Maintain separate responsive profiles where supported.
+- Handle obsolete and newly introduced column definitions.
+- Respect field-level authorization.
+
+Use existing server-backed preferences if suitable.
+
+Otherwise, retain the versioned, user/org/table/profile-scoped local preference contract defined in V3.
+
+Column customization must not affect document contents, generated PDFs or authorization.
+
+## 7. Shared record detail framework
+
+All applicable record detail pages must follow a recognizable common pattern:
+
+- Record identity.
+- Current status.
+- Essential metadata.
+- Contextual primary action.
+- Secondary actions.
+- Lifecycle progress where applicable.
+- Flat navigation.
+- Vertically organized content.
+
+### Correct the observed record defects
+
+The current Quote detail screenshot reveals:
+
+- Excessively large record header.
+- Weak visual prominence of the quotation total.
+- Excessive metadata spacing.
+- Excessive spacing between header, lifecycle and tabs.
+- Lifecycle stages resembling clickable buttons.
+- Redundant status presentation.
+- Invoice-like icon used for a quotation.
+- Heavy surrounding borders and section containers.
+- Repeated breadcrumb context.
+- Incorrect contextual primary action.
+
+Correct the shared RecordPage, record header, metadata layout, action toolbar and lifecycle presentation.
+
+Do not create separate visual implementations for every record type.
+
+### Record header
+
+Use a compact shared header with clear information hierarchy.
+
+Prioritize the record reference or name, current status and important business values.
+
+For financial documents, totals must remain clearly visible.
+
+Do not repeat information already displayed in the header unnecessarily.
+
+Avoid displaying empty optional metadata.
+
+Use appropriate record-specific icons from the existing icon library.
+
+### Record navigation
+
+Retain flat navigation such as Details, Related, Activity and Revisions where applicable.
+
+Do not introduce nested tabs for ordinary detail sections.
+
+Display Details content vertically in logical sections.
+
+Avoid unnecessary permanent side panels.
+
+### Lifecycle presentation
+
+Lifecycle progress must look like progress, not a row of competing primary action buttons.
+
+Use a consistent shared lifecycle component that distinguishes:
+
+- Completed stages.
+- Current stage.
+- Upcoming stages.
+- Exceptional states where supported.
+
+Preserve actual workflow semantics.
+
+Do not invent linear transitions for workflows that branch or have optional approval stages.
+
+Do not remove existing lifecycle functionality.
+
+## 8. Contextual primary actions
+
+This is a critical correction.
+
+The current Open quotation displays Revise as its primary action.
+
+An action being available does not make it the appropriate primary action.
+
+Separate the following concerns:
+
+1. Whether the action exists.
+2. Whether the user has permission.
+3. Whether the current record is eligible.
+4. Whether the action is contextually appropriate as the primary action.
+5. How the action is presented.
+
+The shared framework should define action hierarchy and presentation.
+
+Module-specific logic should determine eligible actions and their contextual priority.
+
+### Quotation examples
+
+| State | Preferred contextual action |
+|---|---|
+| Draft | Send or submit for approval |
+| Pending internal approval | Review, if authorized |
+| Open and not yet sent | Send quotation, if eligible |
+| Open and awaiting customer | Appropriate existing follow-up action |
+| Changes requested | Revise |
+| Approved | Convert to invoice, if eligible |
+| Declined | Revise or reopen, if appropriate |
+| Withdrawn | No primary action unless appropriate |
+| Superseded | View current revision, where supported |
+
+These are interaction guidelines, not authorization to create new actions or modify workflows.
+
+For the observed Open quotation, inspect delivery history and workflow eligibility before selecting the primary action.
+
+Keep Revise available as a secondary or overflow action when legitimately supported.
+
+Do not promote Revise merely because it is available.
+
+Apply the same contextual action principle to invoices, employees, projects, timesheets, payroll and other applicable records.
+
+Preserve all existing authorized business actions.
+
+Remove irrelevant disabled controls and persistent conversion banners from ordinary record layouts.
+
+Provide necessary explanations contextually without creating permanent visual clutter.
+
+## 9. Semantic inconsistencies requiring investigation
+
+Investigate these observations from the current screenshots:
+
+- Invoices display Unpaid count 6 and Overdue count 16.
+- Quotation status navigation uses Pending while the corresponding record displays Open.
+- Draft invoices display outstanding amounts.
+- Quotation detail uses an invoice-like icon.
+- Row action accessibility is unclear after removing repetitive View buttons.
+
+Determine whether each observation represents:
+
+- Intentional existing business semantics.
+- Incorrect presentation.
+- Inconsistent terminology.
+- A genuine existing functional defect.
+
+Do not change business calculations or workflow rules simply to make displayed values appear consistent.
+
+Correct presentation problems within the authorized UI scope.
+
+Report genuine backend or business-rule blockers separately.
+
+## 10. Reports and KPI preservation
+
+All operational listing pages must remain free of KPI cards, analytical summaries and metric strips.
+
+Preserve the KPI relocation work already implemented.
+
+Ensure every removed KPI has an authorized Reports destination with its original calculation, currency, filter scope and permission semantics preserved.
+
+Status navigation counts, filtered record counts and pagination totals remain permitted.
+
+Do not introduce new analytical previews into listing pages.
+
+Do not create new reporting engines, database migrations or speculative metrics.
+
+## 11. Application-wide propagation
+
+Apply the shared framework corrections across every applicable existing module.
+
+Include all discovered routes for:
+
+- Quotations.
+- Invoices.
+- Credit notes.
+- Payments received.
+- Payment applications.
+- Clients.
+- Projects.
+- Employees.
+- Timesheets.
+- Payroll.
+- Letters.
+- Inventory.
+- Suppliers.
+- Goods ledger.
+- Other existing operational modules.
+
+Inspect the actual route inventory rather than assuming this list is exhaustive.
+
+Identify pages that bypass shared templates or components.
+
+Migrate them to the existing common framework where appropriate and safe.
+
+Remove unnecessary page-specific overrides.
+
+Do not force unrelated page types into identical layouts.
+
+Listings, record details, forms, editors, Reports and dashboards have different purposes but must share the same visual language.
+
+## 12. Mobile and theme consistency
+
+Desktop improvements must not break mobile usability.
+
+Apply the existing responsive framework consistently.
+
+Ensure:
+
+- Accessible touch targets.
+- Predictable navigation.
+- Compact responsive record headers.
+- Essential values remain visible.
+- Reachable status navigation.
+- Accessible filter and column controls.
+- Contained table scrolling.
+- No uncontrolled horizontal page overflow.
+- Consistent light and dark theme presentation.
+
+Do not maintain separate business logic for desktop and mobile.
+
+## 13. Protect existing functionality
+
+This is strictly a UI/UX refinement task.
+
+Do not introduce new business features.
+
+Preserve:
+
+- Existing business workflows.
+- Authorization and tenant isolation.
+- Existing APIs and data contracts.
+- Financial calculations and precision.
+- DocumentTableView.
+- Complex multi-table document rendering.
+- Custom document columns.
+- Section subtotals.
+- Retention and milestone calculations.
+- Document editing behavior.
+- Historical issued snapshots.
+- PDF generation.
+- Email delivery and template behavior.
+- Portal access controls and OTP security.
+
+Document renderer internals are outside the authorized redesign scope.
+
+Improve surrounding UI components without modifying the document engine.
+
+## 14. Strict execution restrictions
+
+The product owner will manually inspect the application.
+
+Do not:
+
+- Create tests.
+- Modify tests.
+- Execute tests.
+- Run builds.
+- Run linting.
+- Run formatting commands.
+- Run TypeScript checks.
+- Run browser automation.
+- Generate automated screenshots.
+- Execute verification scripts.
+- Trigger CI.
+- Install new dependencies.
+- Start or restart development servers.
+- Introduce backend APIs.
+- Introduce database migrations.
+- Commit, push, merge or deploy.
+
+Source inspection, implementation and Git diff inspection are permitted.
+
+Continue independently across the authorized UI scope unless a genuine blocker requires a product decision.
+
+Do not stop for intermediate approval gates.
+
+Formal verification remains unauthorized.
+
+## 15. Required completion evidence
+
+Provide a consolidated report containing:
+
+### Shared component changes
+
+For each corrected component:
+
+- Original problem.
+- Root cause.
+- Actual source file changed.
+- Implementation change.
+- Applicable consuming modules.
+- Remaining limitations.
+
+### Issue resolution matrix
+
+Account for every issue identified in this prompt.
+
+Classify each as:
+
+- Implemented.
+- Already satisfied.
+- Blocked.
+- Not applicable, with explanation.
+
+Do not classify an issue as visually accepted.
+
+### Application coverage
+
+Provide a route-level matrix showing:
+
+- Module.
+- Route.
+- Shared page template.
+- Shared components consumed.
+- Remaining local overrides.
+- Implementation status.
+
+### Manual review instructions
+
+Provide a concise list of local routes and interactions the product owner should inspect.
+
+Include desktop, mobile, light and dark themes.
+
+Clearly distinguish source-level implementation from actual visual verification.
+
+## 16. Definition of success
+
+The redesign is successful only when the application demonstrates a coherent common UI framework.
+
+A user familiar with Quotes should immediately understand Invoices, Employees, Projects, Timesheets and other modules.
+
+Shared components must look and behave consistently.
+
+Listings must prioritize records.
+
+Tables must be compact and customizable.
+
+Record details must present relevant information and contextually appropriate actions.
+
+Mobile must remain comfortable to use.
+
+Existing functionality must remain intact.
+
+Do not deliver another superficial CSS adjustment followed by an extensive completion report.
+
+Do not claim visual acceptance, formal verification or production readiness.
+
+After completing the authorized changes, stop and await product owner manual review.
+
+**The objective is not to make three screenshots look better. The objective is to improve the entire SoloHQ application through its existing common UI framework.**
