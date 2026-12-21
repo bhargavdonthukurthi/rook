@@ -14,7 +14,7 @@ import {
   Select,
   Textarea,
 } from "../../design-system";
-import { FormPage } from "../../layouts";
+import { FormPage, useBreadcrumbLabel } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import {
@@ -49,6 +49,8 @@ export default function EmailComposerPage() {
   const { store } = useAuth();
   const { context, role } = useWorkspace();
   const documentQuery = useAnyDocument(Number.isSafeInteger(id) ? id : null);
+  const expectedKind = pathname.includes("/credit-notes/") ? "credit_note" : pathname.includes("/quotes/") ? "quote" : "invoice";
+  useBreadcrumbLabel(documentQuery.data?.kind === expectedKind ? documentQuery.data.reference : null);
 
   const templatesQuery = useQuery({
     queryKey: queryKey(context, "email-composer-templates"),
@@ -82,7 +84,6 @@ export default function EmailComposerPage() {
       </FormPage>
     );
   }
-  const expectedKind = pathname.includes("/credit-notes/") ? "credit_note" : pathname.includes("/quotes/") ? "quote" : "invoice";
   if (
     documentQuery.data.kind !== expectedKind ||
     documentQuery.data.archived_at ||
@@ -354,6 +355,9 @@ function Composer({
 
   const showRevision = kind === "quote" && (row.revision_number > 1 || !row.is_latest_revision);
   const pdfName = row.reference ? `${row.reference}.pdf` : `${label}.pdf`;
+  const missingSendDetails = !recipient.trim()
+    ? "Enter a recipient email address to send."
+    : !subject.trim() ? "Add a subject to send." : undefined;
 
   return (
     <>
@@ -370,12 +374,13 @@ function Composer({
         onSubmit={onSubmit}
         saveActions={
           <div className="flex w-full flex-wrap items-center gap-2">
-            <Button type="submit" pending={sendMutation.isPending} disabled={!canSend}>
+            <Button type="submit" pending={sendMutation.isPending} disabled={!canSend || Boolean(missingSendDetails)} aria-describedby={missingSendDetails ? "email-send-hint" : undefined}>
               Send
             </Button>
             <Button type="button" variant="secondary" disabled={sendMutation.isPending} onClick={() => navigate(backPath)}>
               Cancel
             </Button>
+            {missingSendDetails && <p id="email-send-hint" className="text-xs text-secondary">{missingSendDetails}</p>}
           </div>
         }
       >
@@ -456,7 +461,7 @@ function Composer({
             />
             <div className="email-compose-row">
               <label className="email-compose-label" htmlFor="email-subject-input">
-                Subject
+                Subject <span aria-hidden="true">*</span>
               </label>
               <div className="email-compose-control">
                 <Input
@@ -505,12 +510,12 @@ function Composer({
           )}
 
           <div className="email-compose-message">
-            <label className="sr-only" htmlFor="email-message-input">
+            <label className="email-compose-label" htmlFor="email-message-input">
               Message
             </label>
             <Textarea
               id="email-message-input"
-              rows={9}
+              rows={6}
               placeholder="Write your message…"
               value={message}
               onChange={(event) => {
@@ -533,7 +538,7 @@ function Composer({
               />
               <span className="email-attachment-name">{pdfName}</span>
             </div>
-            <div className="email-compose-attachment-row">
+            <div className="email-compose-link-option">
               <Checkbox
                 checked={includePortal}
                 onCheckedChange={(value) => {
@@ -543,9 +548,12 @@ function Composer({
                 label="Include portal link"
               />
               {includePortal && (
-                <span className="text-xs text-secondary">
-                  Current sharing settings apply. New links are public; use Share for private access.
-                </span>
+                <div className="email-compose-option-hint text-xs text-secondary">
+                  <span>Uses existing sharing settings. New links are public.</span>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => navigate(backPath, { state: { openShare: true } })}>
+                    Sharing settings
+                  </Button>
+                </div>
               )}
             </div>
           </section>

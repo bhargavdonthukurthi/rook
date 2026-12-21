@@ -91,17 +91,17 @@
   background: var(--surface-subtle);
 }
 .email-compose-template-control {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 18rem);
   align-items: center;
   gap: var(--space-8);
   min-width: 0;
+  flex: 1 1 auto;
 }
-.email-compose-template-control select {
-  width: auto;
-  min-width: 12rem;
-  max-width: 100%;
-  min-height: var(--control-sm);
+.email-compose-template-control .combobox,
+.email-compose-template-control .combobox-input {
+  width: 100%;
+  min-width: 0;
 }
 .email-compose-message {
   display: grid;
@@ -109,7 +109,7 @@
   padding: var(--space-12) var(--space-16);
 }
 .email-compose-message textarea {
-  min-height: 14rem;
+  min-height: 10rem;
   resize: vertical;
 }
 .email-compose-attachments {
@@ -126,6 +126,21 @@
 }
 .email-compose-attachment-row .checkbox-field {
   margin: 0;
+}
+.email-compose-link-option {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.email-compose-link-option .checkbox-field {
+  margin: 0;
+}
+.email-compose-option-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+  padding-inline-start: calc(var(--space-16) + var(--space-8));
 }
 .email-compose-options {
   padding: var(--space-4) var(--space-16) var(--space-8);
@@ -156,9 +171,8 @@
   .email-compose-copy-toggles .button {
     min-height: var(--touch-target);
   }
-  .email-compose-template-control select {
-    width: 100%;
-    min-height: var(--touch-target);
+  .email-compose-template-control {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .email-compose-fields { min-width: 0; display: grid; gap: var(--space-12); }

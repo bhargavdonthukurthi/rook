@@ -39,7 +39,7 @@ export function EmailCopyFields({
       <div className="email-recipients-compact">
         <div className="email-compose-row">
           <label className="email-compose-label" htmlFor="email-to-input">
-            To
+            To <span aria-hidden="true">*</span>
           </label>
           <div className="email-compose-control">
             <div className="email-compose-to-line">
@@ -47,6 +47,7 @@ export function EmailCopyFields({
                 id="email-to-input"
                 type="email"
                 autoComplete="email"
+                placeholder="name@example.com"
                 required
                 aria-invalid={Boolean(toError)}
                 value={to}

@@ -179,7 +179,8 @@ function DocumentDetail({
     queryKey: queryKey(context, "doc-timeline", String(id)),
     queryFn: ({ signal }) =>
       communicationsApi.getDocumentTimeline(store.api, context, id, signal),
-    enabled: valid && kind === "quote" && query.data?.status === "open",
+    enabled: valid && ((kind === "quote" && query.data?.status === "open") ||
+      (kind === "invoice" && canEditNonRetail(role) && !["draft", "open", "pending_approval", "void"].includes(query.data?.status ?? "draft"))),
   });
   const approvalPolicy = useQuery({
     queryKey: queryKey(context, "quote-approval-policy"),
@@ -281,6 +282,8 @@ function DocumentDetail({
     canEdit &&
     (kind !== "quote" ||
       (row.is_latest_revision && !["withdrawn", "superseded"].includes(row.status)));
+  const canEmailInvoice = kind === "invoice" && canEmailRevision &&
+    !["draft", "open", "pending_approval", "void"].includes(row.status);
   const isEarlierQuoteRevision = kind === "quote" && !row.is_latest_revision;
   const quoteIssuedOrDecided =
     kind === "quote" &&
@@ -472,8 +475,18 @@ function DocumentDetail({
         if (index >= 0) workflow.splice(index, 1);
       }
     } else {
-      primary = workflow.shift();
+      const invoiceNeedsSending = canEmailInvoice && ["approved", "overdue"].includes(row.status) &&
+        deliveryTimeline.isSuccess &&
+        !deliveryTimeline.data.deliveries.some((delivery) => ["sent", "delivered", "opened"].includes(delivery.status.toLowerCase())) &&
+        !deliveryTimeline.data.follow_ups.some((followUp) => ["call", "whatsapp", "email"].includes(followUp.channel.toLowerCase()));
+      primary = invoiceNeedsSending
+        ? { label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` }
+        : workflow.shift();
     }
+  }
+  if (kind === "invoice" && canRecordPayment && primary?.label !== "Record payment") {
+    const paymentAction = workflow.findIndex((item) => item.label === "Record payment");
+    if (paymentAction >= 0) workflow.splice(paymentAction, 1);
   }
   overflow.push(...workflow);
   if (canReopenQuote) overflow.push({
@@ -510,7 +523,7 @@ function DocumentDetail({
   // Keep one contextual primary, promoted View PDF + Portal link, and the rest in overflow.
   const headerOverflow: RowActionItem[] = [
     ...overflow,
-    ...(canEmailRevision && primary?.href !== `${base}/${id}/compose-email`
+    ...(kind !== "invoice" && canEmailRevision && primary?.href !== `${base}/${id}/compose-email`
       ? [{ label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` }]
       : []),
   ];
@@ -686,6 +699,16 @@ function DocumentDetail({
                   </Button>
                 )) : conversionPrimary ? <DocumentBillingActions row={pdfRow} presentation="detail" /> : undefined}
                 secondary={<>
+                  {canEmailInvoice && primary?.href !== `${base}/${id}/compose-email` && (
+                    <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/compose-email`}>
+                      <Mail aria-hidden="true" /> Send
+                    </Link>
+                  )}
+                  {kind === "invoice" && canRecordPayment && primary?.label !== "Record payment" && (
+                    <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setPayment(true)}>
+                      <Plus aria-hidden="true" /> Record payment
+                    </Button>
+                  )}
                   {canViewPdf && (
                     <Button
                       variant="secondary"
