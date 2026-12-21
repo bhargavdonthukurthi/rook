@@ -171,7 +171,8 @@ function computeColumnWidths(
   if (ids.length === 0) return {} as Record<string, number>;
   const specs = ids.map((id) => {
     const spec = WIDTH_SPECS[kinds[id] ?? "default"] ?? WIDTH_SPECS.default;
-    const floor = Number.isFinite(floors[id]) ? Math.ceil(floors[id]) : 0;
+    const floorValue = floors[id];
+    const floor = Number.isFinite(floorValue) ? Math.ceil(floorValue) : 0;
     const need = Math.max(spec.min, floor);
     return { id, ...spec, max: Math.max(spec.max, need), need };
   });
