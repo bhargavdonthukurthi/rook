@@ -28,39 +28,167 @@ import {
 } from "../features/organizations/module-rules";
 import { moduleLabels } from "../features/organizations/presets";
 import type { NavigationItem } from "../layouts/app-shell";
+import type { SearchContextMeta } from "../layouts/command-palette";
 export interface ModuleRegistryItem {
   id: string;
   label: string;
   icon: typeof LayoutDashboard;
   /** Route segment when URL differs from canonical module ID (e.g. `payment-applications`). */
   route?: string;
+  /** Contextual search placeholder/label (omitted for modules without contextual search). */
+  searchLabel?: string;
+  /** True only when `workspace-search.ts` collects cached entries for this exact module ID. */
+  supportsPaletteScope?: boolean;
 }
 export const moduleRegistry: readonly ModuleRegistryItem[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { id: "projects", label: "Projects", icon: FolderKanban },
-  { id: "clients", label: "Clients", icon: Building2 },
-  { id: "quotes", label: "Quotes", icon: FileSpreadsheet },
-  { id: "invoices", label: "Invoices", icon: Receipt },
-  { id: "payments", label: "Payments Received", icon: Wallet },
-  { id: "price_book", label: "Price book", icon: Tags },
-  { id: "customer_accounts", label: "Customer accounts", icon: HandCoins },
-  { id: "sales", label: "Sales", icon: ShoppingCart },
-  { id: "inventory", label: "Inventory", icon: Boxes },
-  { id: "goods_ledger", label: "Goods held", icon: PackageOpen },
-  { id: "suppliers", label: "Suppliers", icon: Truck },
-  { id: "employees", label: "Employees", icon: Contact },
-  { id: "timesheets", label: "Timesheets", icon: Clock },
-  { id: "payroll", label: "Payroll", icon: Banknote },
-  { id: "letters", label: "Business Documents", icon: FileText },
+  {
+    id: "projects",
+    label: "Projects",
+    icon: FolderKanban,
+    searchLabel: "Search projects",
+    supportsPaletteScope: true,
+  },
+  {
+    id: "clients",
+    label: "Clients",
+    icon: Building2,
+    searchLabel: "Search clients",
+    supportsPaletteScope: true,
+  },
+  {
+    id: "quotes",
+    label: "Quotes",
+    icon: FileSpreadsheet,
+    searchLabel: "Search quotations",
+    supportsPaletteScope: true,
+  },
+  {
+    id: "invoices",
+    label: "Invoices",
+    icon: Receipt,
+    searchLabel: "Search invoices",
+    supportsPaletteScope: true,
+  },
+  {
+    id: "payments",
+    label: "Payments Received",
+    icon: Wallet,
+    searchLabel: "Search payments",
+  },
+  {
+    id: "price_book",
+    label: "Price book",
+    icon: Tags,
+    searchLabel: "Search items",
+    supportsPaletteScope: true,
+  },
+  {
+    id: "customer_accounts",
+    label: "Customer accounts",
+    icon: HandCoins,
+    searchLabel: "Search customer accounts",
+  },
+  {
+    id: "sales",
+    label: "Sales",
+    icon: ShoppingCart,
+    searchLabel: "Search sales",
+    supportsPaletteScope: true,
+  },
+  {
+    id: "inventory",
+    label: "Inventory",
+    icon: Boxes,
+    searchLabel: "Search inventory",
+  },
+  {
+    id: "goods_ledger",
+    label: "Goods held",
+    icon: PackageOpen,
+    searchLabel: "Search goods held",
+  },
+  {
+    id: "suppliers",
+    label: "Suppliers",
+    icon: Truck,
+    searchLabel: "Search suppliers",
+  },
+  {
+    id: "employees",
+    label: "Employees",
+    icon: Contact,
+    searchLabel: "Search employees",
+    supportsPaletteScope: true,
+  },
+  {
+    id: "timesheets",
+    label: "Timesheets",
+    icon: Clock,
+    searchLabel: "Search timesheets",
+  },
+  {
+    id: "payroll",
+    label: "Payroll",
+    icon: Banknote,
+    searchLabel: "Search payroll",
+  },
+  {
+    id: "letters",
+    label: "Business Documents",
+    icon: FileText,
+    searchLabel: "Search letters",
+  },
   {
     id: "payment_applications",
     label: "Payment Applications",
     icon: FileSpreadsheet,
     route: "payment-applications",
+    searchLabel: "Search payment applications",
   },
   { id: "doc_stamper", label: "Doc Stamper", icon: Stamp },
-  { id: "team", label: "Team & Accounts", icon: Users },
+  {
+    id: "team",
+    label: "Team & Accounts",
+    icon: Users,
+    searchLabel: "Search team",
+  },
 ];
+
+/**
+ * Resolves contextual search metadata for a pathname directly from `moduleRegistry`.
+ * Credit notes are kept explicitly distinct from invoices (document type `credit_notes`).
+ */
+export function resolveRouteSearchContext(
+  pathname: string,
+): SearchContextMeta | null {
+  const match = pathname.match(/^\/org\/\d+\/([^/?#]+)/);
+  const segment = match?.[1];
+  if (!segment) return null;
+  if (segment === "credit-notes") {
+    return {
+      moduleId: "credit_notes",
+      label: "Search credit notes",
+      supportsPaletteScope: false,
+    };
+  }
+  if (segment === "notifications") {
+    return {
+      moduleId: "notifications",
+      label: "Search notifications",
+      supportsPaletteScope: false,
+    };
+  }
+  const entry = moduleRegistry.find(
+    (item) => (item.route ?? item.id) === segment,
+  );
+  if (!entry?.searchLabel) return null;
+  return {
+    moduleId: entry.id,
+    label: entry.searchLabel,
+    supportsPaletteScope: Boolean(entry.supportsPaletteScope),
+  };
+}
 /**
  * What a cashier may open (docs/retail-api-contract.md, "Roles and the cashier"): the retail modules. The server answers
  * 403 to a cashier on everything else, so the screens are not offered. Payments received (`GET /payments`) is not

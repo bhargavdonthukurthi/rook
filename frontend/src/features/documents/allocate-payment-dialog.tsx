@@ -165,7 +165,7 @@ export function AllocatePaymentDialog({
               options={clientsQuery.data.map((client) => ({ value: String(client.id), label: client.name }))}
               onQueryChange={clientsQuery.setQuery}
               filterOptions={false}
-              loading={clientsQuery.isFetching}
+              loading={clientsQuery.isPending || clientsQuery.isFetching}
               emptyText={clientsQuery.isError ? "Clients could not be loaded." : "No matching clients"}
               placeholder="Search clients"
               disabled={busy || Boolean(defaultClientId)}

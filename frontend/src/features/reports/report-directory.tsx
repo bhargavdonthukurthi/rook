@@ -1,8 +1,9 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useWorkspace } from "../../app/workspace-context";
 import { moduleVisible } from "../../app/module-registry";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
-import { EmptyState } from "../../design-system";
+import { EmptyState, SearchBar, Button } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { documentReportRoutes } from "./public";
 
@@ -25,7 +26,8 @@ const sections: ReadonlyArray<readonly [string, readonly Destination[]]> = [
   ]],
   ["Workforce", [
     ["employees", "Workforce", "employees?section=report"],
-    ["timesheets", "Timesheets", "timesheets?section=report"],
+    ["timesheets", "Weekly hours and overtime", "timesheets?section=report&view=weekly"],
+    ["timesheets", "Monthly workforce totals", "timesheets?section=report&view=monthly"],
     ["payroll", "Payroll", "payroll?section=report"],
   ]],
   ["Retail and inventory", [
@@ -41,6 +43,8 @@ const sections: ReadonlyArray<readonly [string, readonly Destination[]]> = [
 export default function ReportDirectory() {
   const { context, modules, role } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
+  const [search, setSearch] = useState("");
+  const needle = search.trim().toLocaleLowerCase();
   const available = sections.map(([title, entries]) => ({
     title,
     entries: entries.filter(([module]) =>
@@ -48,18 +52,23 @@ export default function ReportDirectory() {
       (module !== "payments" || capabilities.invoicePayments || capabilities.counterAccounts),
     ),
   })).filter(({ entries }) => entries.length > 0);
+  const filtered = available.map((section) => ({
+    ...section,
+    entries: section.entries.filter(([, label]) => !needle || `${section.title} ${label}`.toLocaleLowerCase().includes(needle)),
+  })).filter((section) => section.entries.length > 0);
   return (
     <ListPage title="Reports" description="Choose a report from your enabled modules.">
-      {available.length ? available.map(({ title, entries }) => (
+      <SearchBar label="Find a report" value={search} onValueChange={setSearch} />
+      {filtered.length ? filtered.map(({ title, entries }) => (
         <section key={title} aria-label={title} className="space-y-2 border-b pb-4">
           <h2>{title}</h2>
-          <ul className="space-y-2">
+          <ul className="divide-y">
             {entries.map(([, label, path]) => (
-              <li key={path}><Link to={`/org/${context.orgId}/${path}`}>{label}</Link></li>
+              <li key={path}><Link className="flex items-center justify-between gap-3 min-h-12 py-3" to={`/org/${context.orgId}/${path}`}><span>{label}</span><span aria-hidden="true">→</span></Link></li>
             ))}
           </ul>
         </section>
-      )) : <EmptyState title="No reports available" description="No reporting modules are enabled for this workspace." />}
+      )) : available.length ? <EmptyState filtered title="No matching reports" description="Try another report name or business area." action={<Button variant="secondary" onClick={() => setSearch("")}>Clear search</Button>} /> : <EmptyState title="No reports available" description="No reporting modules are enabled for this workspace." />}
     </ListPage>
   );
 }

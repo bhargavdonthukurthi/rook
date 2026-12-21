@@ -45,6 +45,7 @@ import {
   tableAmountColumn,
   tableTextColumn,
   tableTokenColumn,
+  useRegisterListingSearch,
   writeTableState,
   type DataTableState,
 } from "../../design-system";
@@ -417,16 +418,11 @@ export default function EmployeesPage() {
         cell: ({ row }) => (
           <RowActions
             subject={employeeDisplayName(row.original)}
-            primary={{
-              label: "View profile",
-              icon: <Eye />,
-              onSelect: () => navigate(workerPath(row.original)),
-            }}
             items={actions.rowItems(row.original)}
           />
         ),
       },
-      "actions",
+      "actions-inline",
     ),
   ];
 
@@ -442,6 +438,14 @@ export default function EmployeesPage() {
     </Button>
   ) : undefined;
   const showTable = view === "table" || query.isPending || query.isError;
+  const headerCardSearchConnected = useRegisterListingSearch(
+    {
+      label: "Search employees",
+      value: search,
+      onChange: setSearch,
+    },
+    !showTable,
+  );
   if (report) {
     const obligation = workforceObligation(all, organization.currency);
     const activeCount = all.filter((r) => r.status === "Active").length;
@@ -547,7 +551,7 @@ export default function EmployeesPage() {
         />
       }
     >
-      {canManage(role) && (
+      {canManage(role) && (claims.isError || pendingClaims.length > 0) && (
         <details
           aria-label="Employee items needing attention"
           className="employee-attention"
@@ -635,7 +639,7 @@ export default function EmployeesPage() {
           getRowId={(r) => String(r.id)}
           state={tableState}
           onStateChange={changeTable}
-          defaultColumnVisibility={{ code: false }}
+          defaultColumnVisibility={{ code: false, contact: false, department: false }}
           loading={query.isPending}
           error={query.isError ? safeMessage(query.error) : undefined}
           onRetry={() => void query.refetch()}
@@ -658,11 +662,13 @@ export default function EmployeesPage() {
       {!showTable && (
         <div className="space-y-4">
           <FilterBar onReset={filtered || search ? clearAll : undefined}>
-            <SearchBar
-              label="Search employees"
-              value={search}
-              onValueChange={setSearch}
-            />
+            {!headerCardSearchConnected && (
+              <SearchBar
+                label="Search employees"
+                value={search}
+                onValueChange={setSearch}
+              />
+            )}
             {filterControls}
             {viewToggle}
             <span className="toolbar-count" aria-live="polite">

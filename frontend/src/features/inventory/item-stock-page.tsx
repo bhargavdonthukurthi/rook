@@ -215,7 +215,7 @@ function ItemStock({ id }: { id: number }) {
       value: tracked ? formatQuantity(onHand, unit) : "Not tracked",
     },
     {
-      label: "Reorder level",
+      label: "Reorder level", omitWhenEmpty: true,
       value:
         stockItem.reorder_level_milli == null
           ? undefined
@@ -223,7 +223,7 @@ function ItemStock({ id }: { id: number }) {
     },
     { label: "Unit", value: stockItem.unit },
     {
-      label: "Price",
+      label: "Price", kind: "financial",
       value: (
         <MoneyText
           minor={stockItem.price_minor}
@@ -231,7 +231,7 @@ function ItemStock({ id }: { id: number }) {
         />
       ),
     },
-    { label: "SKU", value: stockItem.sku },
+    { label: "SKU", omitWhenEmpty: true, value: stockItem.sku },
   ];
 
   return (

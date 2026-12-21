@@ -20,13 +20,13 @@ type Kind = "invoice" | "quote" | "credit_note";
  */
 const PATH_STEPS: Record<Kind, readonly string[]> = {
   invoice: ["draft", "pending_approval", "approved", "partially_paid", "paid"],
-  quote: ["draft", "pending_approval", "approved"],
+  quote: ["draft", "open", "approved"],
   credit_note: ["draft", "pending_approval", "approved"],
 };
 /** Statuses that sit between two path steps; shown as an extra step only while the document is in them. */
 const PATH_INSERT_AFTER: Record<Kind, Readonly<Record<string, string>>> = {
   invoice: { open: "draft", overdue: "approved", paid_retention: "partially_paid" },
-  quote: { open: "draft", changes_requested: "pending_approval" },
+  quote: { pending_approval: "draft", changes_requested: "open" },
   credit_note: { open: "draft" },
 };
 /** Reached only through recorded payments (backend rule), never by a manual transition. */
@@ -41,8 +41,10 @@ export function documentPath(
   kind: Kind,
   status: string,
   allowed?: readonly string[],
+  internalApprovalRequired = false,
 ): { steps: PathStep[]; currentId: string } | null {
   const ids = [...PATH_STEPS[kind]];
+  if (kind === "quote" && internalApprovalRequired) ids.splice(1, 0, "pending_approval");
   if (!ids.includes(status)) {
     const after = PATH_INSERT_AFTER[kind][status];
     if (!after) return null;
@@ -80,7 +82,7 @@ const ACTION_LABELS: Record<Kind, Readonly<Record<string, string>>> = {
     draft: "Return to draft",
   },
   quote: {
-    approved: "Approve quote",
+    approved: "Record acceptance",
     rejected: "Decline quote",
     changes_requested: "Mark changes requested",
     expired: "Mark expired",
@@ -117,7 +119,7 @@ export function transitionActions(
   allowed: readonly string[],
 ): { primary: TransitionAction | undefined; others: TransitionAction[] } {
   const actions = allowed
-    .filter((target) => target !== status)
+    .filter((target) => target !== status && !(kind === "quote" && ["approved", "rejected", "changes_requested"].includes(target)))
     .map<TransitionAction>((target) => ({
       target,
       label: actionLabel(kind, status, target),

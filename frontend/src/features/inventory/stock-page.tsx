@@ -235,7 +235,7 @@ function StockRecords() {
             );
           },
         },
-        "actions",
+        "actions-inline",
       ),
     ];
     // Items without tracking have no on-hand, reorder level, status or value yet.

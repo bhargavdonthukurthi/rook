@@ -45,16 +45,25 @@ function activityRoute(
   entityId: number,
   eventType: string,
   modules: readonly string[],
+  documentKind?: string | null,
 ): string | null {
   if (!entityId) return null;
-  if ((entityType === "invoice" || entityType === "credit_note" || entityType === "credit_notes") && modules.includes("invoices"))
+  if ((entityType === "credit_note" || entityType === "credit_notes") && modules.includes("invoices"))
+    return `${base}/credit-notes/${entityId}`;
+  if (entityType === "invoice" && modules.includes("invoices"))
     return `${base}/invoices/${entityId}`;
   if (entityType === "quote" && modules.includes("quotes"))
     return `${base}/quotes/${entityId}`;
   if (entityType === "document" || entityType === "documents") {
-    if (eventType.includes("quote") && modules.includes("quotes"))
+    if (documentKind === "quote" && modules.includes("quotes"))
       return `${base}/quotes/${entityId}`;
-    if (modules.includes("invoices")) return `${base}/invoices/${entityId}`;
+    if (documentKind === "credit_note" && modules.includes("invoices"))
+      return `${base}/credit-notes/${entityId}`;
+    if (documentKind === "invoice" && modules.includes("invoices"))
+      return `${base}/invoices/${entityId}`;
+    if (!documentKind && eventType.includes("quote") && modules.includes("quotes"))
+      return `${base}/quotes/${entityId}`;
+    return null;
   }
   if ((entityType === "payment_application" || entityType === "payment_applications") && modules.includes("payment_applications"))
     return `${base}/payment-applications/${entityId}`;
@@ -557,6 +566,7 @@ export function WorkspaceActivityFeedPanel({
             evt.entity_id,
             evt.event_type,
             modules,
+            evt.document_kind,
           );
           return (
             <div

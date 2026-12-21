@@ -421,7 +421,7 @@ export function ClientCard({
         )}
 
         <details className="document-editor-add-details">
-          <summary>Add details</summary>
+          <summary>Project, PO and contact details</summary>
           <div className="document-editor-add-detail-actions">
             {!showRecipientExtras && !salutation && !displayName && (
               <Button

@@ -12,6 +12,16 @@ export type SearchEntry = {
   detail?: string;
   href: string;
   keywords?: string;
+  /** Authoritative module or document identifier (e.g. "invoices", "quotes", "credit_notes"). */
+  moduleId?: string;
+};
+
+/** Contextual search descriptor derived from the authoritative module registry. */
+export type SearchContextMeta = {
+  moduleId: string;
+  label: string;
+  /** True only when cached workspace-search entries exist for this exact moduleId. */
+  supportsPaletteScope?: boolean;
 };
 
 /**
@@ -69,11 +79,17 @@ export function filterEntries(
 function PaletteBody({
   navigation,
   search,
+  context,
+  scope,
+  onScopeChange,
   onChoose,
   inputRef,
 }: {
   navigation: readonly NavigationItem[];
   search?: WorkspaceSearch;
+  context?: SearchContextMeta | null;
+  scope: "module" | "all";
+  onScopeChange: (scope: "module" | "all") => void;
   onChoose: (entry: SearchEntry) => void;
   inputRef: React.RefObject<HTMLInputElement | null>;
 }) {
@@ -82,29 +98,42 @@ function PaletteBody({
   const optionId = (index: number) => `${baseId}-option-${index}`;
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const canScope = Boolean(context?.supportsPaletteScope);
+  const activeScope = canScope ? scope : "all";
+  const activeLabel =
+    activeScope === "module" && context ? context.label : "Search workspace";
 
   // The body only exists while the palette is open, so entries are never read in the background.
   const [version, refresh] = useReducer((value: number) => value + 1, 0);
   useEffect(() => search?.subscribe(refresh), [search]);
 
   const entries = useMemo<SearchEntry[]>(
-    () => [
-      ...navigation.map((item) => ({
-        id: `page:${item.href}`,
-        group: PAGES_GROUP,
-        label: item.label,
-        href: item.href,
-      })),
-      ...(search?.getEntries() ?? []),
-    ],
+    () => {
+      const cached = search?.getEntries() ?? [];
+      if (activeScope === "module" && context) {
+        return cached.filter((entry) => entry.moduleId === context.moduleId);
+      }
+      return [
+        ...navigation.map((item) => ({
+          id: `page:${item.href}`,
+          group: PAGES_GROUP,
+          label: item.label,
+          href: item.href,
+        })),
+        ...cached,
+      ];
+    },
     // `version` invalidates the memo when the query cache changes while open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [navigation, search, version],
+    [navigation, search, version, activeScope, context],
   );
 
   const results = useMemo(
-    () => filterEntries(entries, query),
-    [entries, query],
+    () =>
+      activeScope === "module" && !query.trim()
+        ? entries.slice(0, COMMAND_PALETTE_RESULT_LIMIT)
+        : filterEntries(entries, query),
+    [entries, query, activeScope],
   );
 
   // Keep active item scrolled into view
@@ -118,10 +147,46 @@ function PaletteBody({
 
   return (
     <div className="combobox">
+      {canScope && context && (
+        <div
+          className="command-palette-scope"
+          role="tablist"
+          aria-label="Search scope"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeScope === "module"}
+            className="command-palette-scope-tab"
+            data-active={activeScope === "module" ? "" : undefined}
+            onClick={() => {
+              onScopeChange("module");
+              setActiveIndex(0);
+              inputRef.current?.focus();
+            }}
+          >
+            {context.label}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeScope === "all"}
+            className="command-palette-scope-tab"
+            data-active={activeScope === "all" ? "" : undefined}
+            onClick={() => {
+              onScopeChange("all");
+              setActiveIndex(0);
+              inputRef.current?.focus();
+            }}
+          >
+            All workspace
+          </button>
+        </div>
+      )}
       <input
         ref={inputRef}
         role="combobox"
-        aria-label="Search workspace"
+        aria-label={activeLabel}
         data-dialog-escape="close"
         aria-expanded={true}
         aria-autocomplete="list"
@@ -131,7 +196,11 @@ function PaletteBody({
             ? optionId(activeIndex)
             : undefined
         }
-        placeholder="Search pages, clients, projects, invoices, quotes, employees"
+        placeholder={
+          activeScope === "module" && context
+            ? `${context.label} (loaded in this organization)`
+            : "Search pages, settings and loaded records"
+        }
         className="combobox-input"
         value={query}
         onChange={(event) => {
@@ -163,7 +232,7 @@ function PaletteBody({
       <div
         id={listboxId}
         role="listbox"
-        aria-label="Search workspace"
+        aria-label={activeLabel}
         className="combobox-popup combobox-popup-inline"
       >
         {results.length > 0 ? (
@@ -197,7 +266,11 @@ function PaletteBody({
           </div>
         ) : (
           <div className="combobox-empty">
-            <p>No matching pages or records</p>
+            <p>
+              {activeScope === "module" && context
+                ? "No matching records loaded in this module"
+                : "No matching pages or loaded records"}
+            </p>
           </div>
         )}
         <div className="command-palette-footer">
@@ -227,33 +300,55 @@ export type CommandPaletteProps = {
   onOpenChange: (open: boolean) => void;
   navigation: readonly NavigationItem[];
   search?: WorkspaceSearch;
+  context?: SearchContextMeta | null;
+  initialScope?: "module" | "all";
 };
 
 /**
  * Global search dialog (design-standard 4.7): Radix Dialog with an integrated, always-open
- * command palette list. Searches module navigation plus whatever the supplied `search` source
- * already holds for this organization.
+ * command palette list. Searches module navigation plus records already loaded in this
+ * organization's query cache (not a full backend database search).
  */
 export function CommandPalette({
   open,
   onOpenChange,
   navigation,
   search,
+  context,
+  initialScope = "all",
 }: CommandPaletteProps) {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const [scope, setScope] = useState<"module" | "all">(initialScope);
+  useEffect(() => {
+    if (open) {
+      setScope(
+        initialScope === "module" && context?.supportsPaletteScope
+          ? "module"
+          : "all",
+      );
+    }
+  }, [open, initialScope, context?.moduleId, context?.supportsPaletteScope]);
+  const title =
+    scope === "module" && context?.supportsPaletteScope
+      ? context.label
+      : "Search workspace";
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="Search workspace"
-      description="Jump to a page, or to a client, project, invoice, quote or employee already loaded in this organization."
+      title={title}
+      description="Jump to a page, setting, or record already loaded in this organization."
       className="command-palette"
       initialFocusRef={inputRef}
     >
       <PaletteBody
+        key={`${context?.moduleId ?? "workspace"}:${open}`}
         navigation={navigation}
         search={search}
+        context={context}
+        scope={scope}
+        onScopeChange={setScope}
         inputRef={inputRef}
         onChoose={(entry) => {
           onOpenChange(false);

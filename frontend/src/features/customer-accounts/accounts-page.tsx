@@ -311,7 +311,7 @@ function AccountRecords() {
             );
           },
         },
-        "actions",
+        "actions-inline",
       ),
     ],
     [base, context.orgId, currency, canEdit],

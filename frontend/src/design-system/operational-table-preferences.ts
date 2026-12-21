@@ -1,5 +1,12 @@
 import { useState, useSyncExternalStore } from "react";
-import type { Column, VisibilityState } from "@tanstack/react-table";
+import type { Column, RowData, VisibilityState } from "@tanstack/react-table";
+
+declare module "@tanstack/react-table" {
+  interface ColumnMeta<TData extends RowData, TValue> {
+    /** Semantic role used by the shared operational layout; never a pixel width. */
+    listingKind?: ListingColumnKind;
+  }
+}
 
 export type OperationalTableScope = {
   userId: string | number | null | undefined;
@@ -14,6 +21,9 @@ export type ListingColumn = {
   label: string;
   required: boolean;
   visible: boolean;
+  /** Selection/actions are structural, never offered as business fields in the editor. */
+  internal: boolean;
+  kind: ListingColumnKind;
   width: number;
   min: number;
   max: number;
@@ -22,7 +32,8 @@ export type ListingPreferences = {
   schemaVersion: 1;
   columnOrder: string[];
   columnVisibility: Record<string, boolean>;
-  columnWidths: Record<string, number>;
+  /** @deprecated Ignored; kept only so older persisted preferences can be read safely. */
+  columnWidths?: Record<string, number>;
   pinnedColumns: string[];
 };
 
@@ -34,8 +45,6 @@ function subscribe(notify: () => void) {
   media?.addEventListener("change", notify);
   return () => media?.removeEventListener("change", notify);
 }
-const clamp = (n: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, Math.round(n)));
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const identifier = (value: unknown) =>
@@ -103,6 +112,45 @@ export function useListingPreferences(scope: OperationalTableScope) {
 }
 export type ListingController = ReturnType<typeof useListingPreferences>;
 
+export type ListingColumnKind =
+  | "selection"
+  | "actions"
+  | "actions-inline"
+  | "identity"
+  | "text"
+  | "date"
+  | "currency"
+  | "status"
+  | "reference"
+  | "default";
+
+/**
+ * Explicit `meta.listingKind` is authoritative. The heuristic remains only for columns that
+ * predate the metadata and keeps legacy callers working without page-specific width patches.
+ */
+export function listingColumnKind<T>(column: Column<T, unknown>): ListingColumnKind {
+  const { id, columnDef: def } = column;
+  if (id === "selection") return "selection";
+  if (def.meta?.listingKind) return def.meta.listingKind;
+  if (id === "actions" || def.meta?.cellClassName?.includes("data-table-actions-cell")) return "actions";
+  const label = typeof def.header === "string" ? def.header : def.meta?.mobileLabel ?? id;
+  const descriptor = `${id} ${label}`.toLowerCase();
+  if (def.meta?.align === "right") return "currency";
+  if (/\b(date|due|issue|start|end|created|updated|submitted|paid)\b/.test(descriptor)) return "date";
+  if (/\b(status|state|type|role|category|unit|currency)\b/.test(descriptor)) return "status";
+  if (/\b(reference|ref|number|code|identifier|id)\b/.test(descriptor)) return "reference";
+  if (def.meta?.cellClassName?.includes("data-table-col-text")) return "text";
+  return "default";
+}
+
+function humanLabel(value: string): string {
+  return value
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
 export function listingColumns<T>(
   columns: Column<T, unknown>[],
   visibility: VisibilityState | undefined,
@@ -112,29 +160,21 @@ export function listingColumns<T>(
   const primary = leaves.find((c) => c.id !== "selection" && c.id !== "actions");
   return leaves.map((column) => {
     const { id, columnDef: def } = column;
-    const selection = id === "selection";
-    const actions = id === "actions" || def.meta?.cellClassName?.includes("data-table-actions-cell");
+    const kind = listingColumnKind(column);
+    const selection = kind === "selection";
+    const actions = kind === "actions" || kind === "actions-inline";
     const required = column === primary || !column.getCanHide() || selection || !!actions;
-    const label = typeof def.header === "string" ? def.header : def.meta?.mobileLabel ?? id;
-    const descriptor = `${id} ${label}`.toLowerCase();
-    const amount = def.meta?.align === "right";
-    const date = /\b(date|due|issue|start|end|created|updated|submitted|paid)\b/.test(descriptor);
-    const status = /\b(status|state|type|role|category|unit|currency)\b/.test(descriptor);
-    const reference = /\b(reference|ref|number|code|identifier|id)\b/.test(descriptor);
-    const text = def.meta?.cellClassName?.includes("data-table-col-text") ?? false;
-    const floor = selection ? 48 : actions ? 116 : amount ? 152 : date ? 96 :
-      status ? 96 : reference ? 104 : text ? 136 : 88;
-    const baseWidth = selection ? 48 : actions ? 116 : amount ? 160 : date ? 104 :
-      status ? 104 : reference ? 120 : text ? 180 : 112;
-    const defaultMax = selection ? 64 : actions ? 176 : amount ? 240 : date ? 144 :
-      status ? 152 : reference ? 200 : text ? 300 : 160;
-    const min = clamp(def.minSize ?? floor, floor, 640);
-    const max = clamp(def.maxSize ?? defaultMax, min, 960);
+    const rawLabel = typeof def.header === "string" ? def.header : def.meta?.mobileLabel ?? id;
+    const label = rawLabel === id ? humanLabel(id) : rawLabel;
     return {
-      id, required, min, max,
+      id, required, kind,
+      internal: selection || actions,
+      // Width metadata is retained only for legacy preference parsing compatibility.
+      min: selection ? 36 : actions ? 40 : 80,
+      max: selection ? 48 : actions ? 200 : 960,
       label: selection ? "Selection" : label,
       visible: required || ((visibility?.[id] ?? true) && !(mobile && def.meta?.mobileHidden)),
-      width: clamp(def.size ?? baseWidth, min, max),
+      width: selection ? 40 : actions ? 44 : 120,
     };
   });
 }
@@ -143,24 +183,26 @@ export function listingColumns<T>(
 export function reconcileListing(columns: ListingColumn[], raw: unknown): ListingPreferences {
   const stored: Record<string, unknown> = record(raw) && raw.schemaVersion === 1 ? raw : {};
   const visibility: Record<string, unknown> = record(stored.columnVisibility) ? stored.columnVisibility : {};
-  const widths: Record<string, unknown> = record(stored.columnWidths) ? stored.columnWidths : {};
   const ids = columns.map((col) => col.id);
   const known = new Set(ids);
+  const fixedStart = ids.filter((id) => id === "selection");
+  const fixedEnd = ids.filter((id) => id === "actions");
+  const fixed = new Set([...fixedStart, ...fixedEnd]);
+  const middleIds = ids.filter((id) => !fixed.has(id));
   const order = Array.isArray(stored.columnOrder)
-    ? stored.columnOrder.filter((id): id is string => typeof id === "string" && known.has(id))
+    ? stored.columnOrder.filter(
+        (id): id is string => typeof id === "string" && known.has(id) && !fixed.has(id),
+      )
     : [];
+  const mergedMiddle = [...new Set([...order, ...middleIds])];
   return {
     schemaVersion: 1,
-    columnOrder: [...new Set([...order, ...ids])],
+    columnOrder: [...fixedStart, ...mergedMiddle, ...fixedEnd],
     columnVisibility: Object.fromEntries(columns.map((c) => {
       const visible = visibility[c.id];
       return [c.id, c.required || (typeof visible === "boolean" ? visible : c.visible)];
     })),
-    columnWidths: Object.fromEntries(columns.map((c) => {
-      const width = widths[c.id];
-      return [c.id, typeof width === "number" && Number.isFinite(width)
-        ? clamp(width, c.min, c.max) : c.width];
-    })),
+    // Manual widths are intentionally ignored; DataTable computes widths automatically.
     // Pinning is deliberately unsupported: rearranged sticky cells can overlap.
     pinnedColumns: [],
   };

@@ -1,3 +1,7 @@
+import {
+  formatQuoteRevision,
+  formatQuoteRevisionLong,
+} from "../../domain/quote-revision";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -126,7 +130,7 @@ export function QuoteRevisionsPanel({
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={isCurrent ? "info" : "neutral"}>
-                      Rev {rev.revision_number}
+                      {formatQuoteRevision(rev.revision_number)}
                     </Badge>
                     <StatusBadge domain="quote" value={rev.status} />
                     {isCurrent && <Badge tone="success">Viewing</Badge>}
@@ -177,7 +181,7 @@ export function QuoteRevisionsPanel({
                 >
                   {revNumbers.map((n) => (
                     <option key={n} value={String(n)}>
-                      Revision {n}
+                      {formatQuoteRevisionLong(n)}
                     </option>
                   ))}
                 </Select>
@@ -189,7 +193,7 @@ export function QuoteRevisionsPanel({
                 >
                   {revNumbers.map((n) => (
                     <option key={n} value={String(n)}>
-                      Revision {n}
+                      {formatQuoteRevisionLong(n)}
                     </option>
                   ))}
                 </Select>
@@ -264,7 +268,7 @@ export function QuoteRevisionsPanel({
 
       <DetailPanel title="Customer Decision History">
         <p className="text-xs text-muted-foreground mb-3">
-          Audit trail of every customer approval, decline, and change request across rounds.
+          Audit trail of every customer acceptance, decline, and change request across rounds.
         </p>
         {responses.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -284,7 +288,7 @@ export function QuoteRevisionsPanel({
                       value={resp.decision === "accepted" ? "approved" : resp.decision}
                     />
                     <Badge tone="neutral">
-                      Rev {resp.revision_number} · Round {resp.approval_round}
+                      {formatQuoteRevision(resp.revision_number)} · Round {resp.approval_round}
                     </Badge>
                     {resp.otp_verified ? (
                       <Badge tone="success">
@@ -335,7 +339,7 @@ export function QuoteRevisionsPanel({
                     <Badge tone={ap.decision === "approved" ? "success" : "danger"}>
                       {ap.decision === "approved" ? "Approved" : "Rejected"}
                     </Badge>
-                    <Badge tone="neutral">Rev {ap.revision_number}</Badge>
+                    <Badge tone="neutral">{formatQuoteRevision(ap.revision_number)}</Badge>
                     <span className="text-xs text-muted-foreground">
                       {ap.approver_name ?? `User #${ap.approver_user_id}`} ({ap.required_role})
                     </span>

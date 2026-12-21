@@ -25,7 +25,7 @@ export function CurrencyAmount({
   return (
     <div
       className={cn(
-        "currency-amount ml-auto max-w-[148px] text-right leading-tight tabular-nums",
+        "currency-amount ml-auto text-right leading-tight tabular-nums",
         bold && "font-semibold",
         className,
       )}
@@ -34,7 +34,7 @@ export function CurrencyAmount({
       <span className="currency-amount-code mr-1 inline-block text-xs text-muted-foreground">
         {code}
       </span>{" "}
-      <span className="currency-amount-value inline-block max-w-full [overflow-wrap:anywhere]">
+      <span className="currency-amount-value inline-block max-w-full">
         {formattedDigits}
       </span>
     </div>

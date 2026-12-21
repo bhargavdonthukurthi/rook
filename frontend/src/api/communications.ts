@@ -28,6 +28,16 @@ export const emailTemplatePreviewSchema = z.object({
   preheader: z.string(),
   text_body: z.string(),
   html_body: z.string(),
+  template_version: z.number().int().nullish(),
+  effective_template: z.string().optional(),
+  template_name: z.string().optional(),
+  editor_content: z.object({ subject: z.string(), preheader: z.string(), message: z.string() }).optional(),
+  sender: z.object({ from_name: z.string(), from_email: z.string(), reply_to: z.string().nullish(), config_version: z.number().int() }).optional(),
+  attachments: z.array(z.object({ filename: z.string(), reference_matches: z.boolean() })).optional(),
+  link: z.object({ state: z.enum(["excluded", "existing", "planned"]), settings: z.record(z.string(), z.unknown()).nullish() }).optional(),
+  reference_assigned: z.boolean().optional(),
+  document_version: z.string().nullish(),
+  planned_link: z.string().nullish(),
 });
 export type EmailTemplatePreview = z.infer<typeof emailTemplatePreviewSchema>;
 
@@ -235,6 +245,19 @@ export const shareLinkSchema = z.object({
   last_viewed_at: z.string().nullish(),
   revoked_at: z.string().nullish(),
   created_at: z.string(),
+  published_context: z
+    .object({
+      available: z.boolean(),
+      published_document_id: z.number().int().nullish(),
+      published_reference: z.string().nullish(),
+      published_revision_number: z.number().int().nullish(),
+      published_status: z.string().nullish(),
+      has_newer_draft: z.boolean().optional(),
+      has_newer_pending_approval: z.boolean().optional(),
+      newer_revision_number: z.number().int().nullish(),
+      unavailable_reason: z.string().nullish(),
+    })
+    .nullish(),
 });
 export type ShareLinkRow = z.infer<typeof shareLinkSchema>;
 
@@ -386,10 +409,20 @@ export const communicationsApi = {
       subject_template?: string;
       preheader_template?: string;
       message_template?: string;
+      document_id?: number;
+      statement_client_id?: number;
+      recipient_email?: string;
+      include_portal_link?: boolean;
+      allow_payment?: boolean;
+      expected_template_version?: number;
+      cta_label?: string;
+      closing_content?: string;
     },
+    signal?: AbortSignal,
   ) =>
     api.request(`${orgPath(context)}/email-templates/${encodeURIComponent(templateKey)}/preview`, {
       context,
+      signal,
       method: "POST",
       body,
       schema: emailTemplatePreviewSchema,
@@ -554,18 +587,27 @@ export const communicationsApi = {
     documentId: number,
     body: {
       recipient_email: string;
+      cc?: string[];
+      bcc?: string[];
       subject: string;
       message?: string;
       preheader?: string;
       template_id?: string;
       expected_template_version?: number;
+      expected_sender_version?: number;
+      expected_link_settings?: Record<string, unknown>;
+      planned_link?: string;
+      expected_document_version?: string;
       include_portal_link?: boolean;
+      attach_pdf?: boolean;
       allow_payment?: boolean;
     },
+    idempotencyKey = crypto.randomUUID(),
   ) =>
     api.request(`${orgPath(context)}/documents/${documentId}/send`, {
       context,
       method: "POST",
+      idempotencyKey,
       body,
       schema: z.record(z.string(), z.unknown()),
     }),
@@ -589,14 +631,24 @@ export const communicationsApi = {
     clientId: number,
     body: {
       recipient_email: string;
+      cc?: string[];
+      bcc?: string[];
       subject?: string;
       message?: string;
+      preheader?: string;
       include_portal_link?: boolean;
+      planned_link?: string;
+      expected_template_version?: number;
+      expected_sender_version?: number;
+      expected_link_settings?: Record<string, unknown>;
+      template_id?: string;
     },
+    idempotencyKey = crypto.randomUUID(),
   ) =>
     api.request(`${orgPath(context)}/clients/${clientId}/statement/send`, {
       context,
       method: "POST",
+      idempotencyKey,
       body,
       schema: z.record(z.string(), z.unknown()),
     }),
@@ -665,6 +717,21 @@ export const communicationsApi = {
       schema: shareLinkSchema,
     }),
 
+  retrieveShareLinkUrl: (
+    api: ApiClient,
+    context: RequestContext,
+    linkId: number,
+  ) =>
+    api.request(`${orgPath(context)}/share-links/${linkId}/url`, {
+      context,
+      schema: z.object({
+        id: z.number().int(),
+        recoverable: z.boolean(),
+        reason: z.string().nullish(),
+        portal_url: z.string().nullish(),
+      }),
+    }),
+
   revokeShareLink: (
     api: ApiClient,
     context: RequestContext,
@@ -720,16 +787,29 @@ export const communicationsApi = {
       schema: z.record(z.string(), z.unknown()),
     }),
 
-  publicPdfUrl: (api: ApiClient, token: string): string =>
-    `${api.baseUrl}/public/portal/${encodeURIComponent(token)}/pdf`,
+  publicPdfUrl: (
+    api: ApiClient,
+    token: string,
+    expectedDocumentId?: number,
+  ): string => {
+    const base = `${api.baseUrl}/public/portal/${encodeURIComponent(token)}/pdf`;
+    return expectedDocumentId !== undefined
+      ? `${base}?expected_document_id=${encodeURIComponent(String(expectedDocumentId))}`
+      : base;
+  },
 
   downloadPublicPdf: (
     api: ApiClient,
     token: string,
     otpSessionToken?: string | null,
+    expectedDocumentId?: number,
   ) =>
     api.request(`/public/portal/${encodeURIComponent(token)}/pdf`, {
       refresh: false,
+      query:
+        expectedDocumentId !== undefined
+          ? { expected_document_id: expectedDocumentId }
+          : undefined,
       headers: otpSessionToken ? { "X-Portal-Otp-Session": otpSessionToken } : undefined,
       response: "blob",
     }),
@@ -757,6 +837,8 @@ export const communicationsApi = {
       responder_name: string;
       responder_email?: string;
       reason?: string;
+      expected_document_id: number;
+      idempotency_key: string;
     },
     otpSessionToken?: string | null,
   ) =>

@@ -1,0 +1,189 @@
+.page.page-form.email-composer-page {
+  max-width: 52rem;
+  gap: var(--space-12);
+}
+.email-compose-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+}
+.email-compose-context strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.email-compose-surface {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.email-compose-surface > * + * {
+  border-block-start: 1px solid var(--border);
+}
+.email-compose-envelope {
+  display: grid;
+}
+.email-compose-envelope > * + * {
+  border-block-start: 1px solid var(--border);
+}
+.email-recipients-compact {
+  display: grid;
+}
+.email-recipients-compact > * + * {
+  border-block-start: 1px solid var(--border);
+}
+.email-compose-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  padding: var(--space-8) var(--space-16);
+}
+.email-compose-label {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.email-compose-control {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+.email-compose-readonly {
+  margin: 0;
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.email-compose-to-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.email-compose-to-line > .input,
+.email-compose-to-line > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.email-compose-copy-toggles {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+}
+.email-compose-template-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-12);
+  padding: var(--space-8) var(--space-16);
+  background: var(--surface-subtle);
+}
+.email-compose-template-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.email-compose-template-control select {
+  width: auto;
+  min-width: 12rem;
+  max-width: 100%;
+  min-height: var(--control-sm);
+}
+.email-compose-message {
+  display: grid;
+  gap: var(--space-6);
+  padding: var(--space-12) var(--space-16);
+}
+.email-compose-message textarea {
+  min-height: 14rem;
+  resize: vertical;
+}
+.email-compose-attachments {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-10) var(--space-16);
+  background: var(--surface-subtle);
+}
+.email-compose-attachment-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-12);
+}
+.email-compose-attachment-row .checkbox-field {
+  margin: 0;
+}
+.email-compose-options {
+  padding: var(--space-4) var(--space-16) var(--space-8);
+}
+.email-compose-options summary {
+  cursor: pointer;
+  font-size: var(--font-small);
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding-block: var(--space-6);
+}
+.email-compose-options[open] summary {
+  margin-block-end: var(--space-8);
+}
+.email-compose-send-error {
+  margin-top: var(--space-8);
+}
+@media (min-width: 768px) {
+  .email-compose-row {
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+    padding: var(--space-6) var(--space-16);
+  }
+}
+@media (max-width: 767px) {
+  .page.page-form.email-composer-page {
+    max-width: none;
+  }
+  .email-compose-copy-toggles .button {
+    min-height: var(--touch-target);
+  }
+  .email-compose-template-control select {
+    width: 100%;
+    min-height: var(--touch-target);
+  }
+}
+.email-compose-fields { min-width: 0; display: grid; gap: var(--space-12); }
+.email-compose-sender { display: grid; gap: var(--space-4); font-size: .875rem; overflow-wrap: anywhere; }
+.email-preview { min-width: 0; display: grid; gap: var(--space-12); }
+.email-preview-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
+.email-preview-envelope { padding-block: var(--space-12); display: grid; gap: var(--space-4); }
+.email-preview-frame { display: block; width: 100%; min-height: 36rem; border: 1px solid var(--border); background: var(--surface); }
+.email-preview-frame-mobile { max-width: 24rem; margin-inline: auto; }
+.email-preview-text { min-height: 24rem; padding: var(--space-16); border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
+
+.email-recipients { display: grid; gap: var(--space-8); min-width: 0; }
+.email-recipients .field-label-row { min-height: var(--control-sm); }
+.email-delivery-options { display: grid; gap: var(--space-12); }
+.email-attachment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-16);
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.email-attachment[data-selected="false"] { background: transparent; }
+.email-attachment .checkbox-field { margin: 0; }
+.email-attachment-name { overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--font-small); }
+.email-link-option { display: grid; gap: var(--space-4); }

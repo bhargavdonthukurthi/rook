@@ -619,16 +619,16 @@ export default function SupplierDetailPage() {
   const overdueBillCount = summary?.overdue_bill_count ?? 0;
 
   const highlightFields: HighlightField[] = [
-    { label: "Phone", value: supplier.phone },
+    { label: "Phone", value: supplier.phone, omitWhenEmpty: true },
     {
-      label: "Email",
+      label: "Email", omitWhenEmpty: true,
       value: supplier.email ? (
         <a href={`mailto:${supplier.email}`}>{supplier.email}</a>
       ) : undefined,
     },
     { label: "Payment terms", value: `${supplier.payment_terms_days} days` },
     {
-      label: "Total billed",
+      label: "Total billed", kind: "financial" as const,
       value: (
         <MoneyText
           minor={summary?.total_billed_minor ?? 0}
@@ -637,7 +637,7 @@ export default function SupplierDetailPage() {
       ),
     },
     {
-      label: "Total paid",
+      label: "Total paid", kind: "financial" as const,
       value: (
         <MoneyText
           minor={summary?.total_paid_minor ?? 0}
@@ -646,7 +646,7 @@ export default function SupplierDetailPage() {
       ),
     },
     {
-      label: "Balance payable",
+      label: "Balance payable", kind: "financial" as const,
       value: (
         <MoneyText minor={summary?.balance_minor ?? 0} currency={currency} />
       ),
@@ -654,6 +654,7 @@ export default function SupplierDetailPage() {
     ...(overdueMinor > 0
       ? [
           {
+            kind: "financial",
             label: `Overdue (${overdueBillCount} ${overdueBillCount === 1 ? "bill" : "bills"})`,
             value: (
               <span className="text-danger font-medium">
@@ -697,7 +698,7 @@ export default function SupplierDetailPage() {
           },
         ]
       : []),
-    { label: "Phone", value: supplier.phone },
+    { label: "Phone", value: supplier.phone, omitWhenEmpty: true },
     {
       label: "Email",
       value: supplier.email ? (

@@ -242,13 +242,12 @@ export default function ClientsPage() {
             </>
           }
           primaryAction={addClient}
-          chips={chips}
-          onClearChips={() => changeStatus("")}
         />
       }
     >
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "clients.list" }}
+        filterChips={[...chips, ...(showArchived ? [{ id: "archived", label: "Archived records", onRemove: () => setShowArchived(false) }] : [])]}
         mode="server"
         rowCount={query.data?.total ?? 0}
         label="Clients"

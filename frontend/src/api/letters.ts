@@ -77,9 +77,18 @@ export const letterDraftsApi = {
   remove: (a: ApiClient, c: RequestContext, id: number) =>
     a.request(`${draftRoot(c)}/${id}`, { context: c, method: "DELETE", response: "void", refresh: false }),
 };
-const multipart = (metadata: LetterPayload, pdf?: Blob, filename?: string) => {
+const multipart = (
+  metadata: LetterPayload,
+  pdf?: Blob,
+  filename?: string,
+  draft?: { id: number; revision: number },
+) => {
   const body = new FormData();
   body.append("metadata", JSON.stringify(metadata));
+  if (draft) {
+    body.append("draft_id", String(draft.id));
+    body.append("draft_revision", String(draft.revision));
+  }
   if (pdf) body.append("file", pdf, filename ?? "letter.pdf");
   return body;
 };
@@ -118,12 +127,13 @@ export const lettersApi = {
     pdf: Blob,
     filename: string,
     idempotencyKey: string = crypto.randomUUID(),
+    draft?: { id: number; revision: number },
   ) =>
     a.request(path(c), {
       context: c,
       method: "POST",
       idempotencyKey,
-      body: multipart(metadata, pdf, filename),
+      body: multipart(metadata, pdf, filename, draft),
       schema: letterRowSchema,
       refresh: false,
     }),

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     auth::OrgContext,
-    db::{row::row_to_json, uow::UnitOfWork},
+    db::{emit_event, row::row_to_json, uow::UnitOfWork},
     error::AppError,
     state::AppState,
     storage::object_key,
@@ -203,27 +203,56 @@ pub async fn complete_draft(
         return Err(AppError::Forbidden);
     }
     ctx.require_module(&conn, "letters").await?;
-    let values = vec![
-        input.letter_id,
-        ctx.org_id,
-        id,
-        input.revision,
-        input.letter_id,
-        ctx.user_id,
-        i64::from(ctx.can_manage()),
-        input.letter_id,
-        ctx.org_id,
-        ctx.user_id,
-        i64::from(ctx.can_manage()),
-    ]
-    .into_iter()
-    .map(LibsqlValue::Integer)
-    .collect::<Vec<_>>();
-    let changed = conn.execute("UPDATE letter_drafts SET finalized_letter_id = ? WHERE org_id = ? AND id = ? AND revision = ? AND archived_at IS NULL AND (finalized_letter_id IS NULL OR finalized_letter_id = ?) AND (created_by = ? OR ? = 1) AND EXISTS (SELECT 1 FROM letters WHERE letters.id = ? AND letters.org_id = ? AND (letters.created_by_user_id = ? OR ? = 1))", values).await?;
-    if changed == 0 {
-        return Err(AppError::Conflict("Draft changed or is unavailable".into()));
+
+    let mut rows = conn
+        .query(
+            "SELECT revision, created_by, finalized_letter_id, archived_at FROM letter_drafts WHERE org_id = ? AND id = ?",
+            (ctx.org_id, id),
+        )
+        .await?;
+    let draft = if let Some(row) = rows.next().await? {
+        let revision: i64 = row.get(0)?;
+        let created_by: i64 = row.get(1)?;
+        let finalized_letter_id: Option<i64> = row.get(2)?;
+        let archived_at: Option<String> = row.get(3)?;
+        Some((revision, created_by, finalized_letter_id, archived_at))
+    } else {
+        None
+    };
+    while rows.next().await?.is_some() {}
+
+    let Some((revision, created_by, finalized_letter_id, archived_at)) = draft else {
+        return Err(AppError::ResourceNotFound);
+    };
+    if created_by != ctx.user_id && !ctx.can_manage() {
+        return Err(AppError::Forbidden);
     }
-    Ok(Json(json!({ "id": id, "letter_id": input.letter_id })))
+
+    if finalized_letter_id == Some(input.letter_id)
+        && revision == input.revision
+        && archived_at.is_none()
+    {
+        let mut letter_rows = conn
+            .query(
+                "SELECT 1 FROM letters WHERE id = ? AND org_id = ? AND (created_by_user_id = ? OR ? = 1) LIMIT 1",
+                (
+                    input.letter_id,
+                    ctx.org_id,
+                    ctx.user_id,
+                    i64::from(ctx.can_manage()),
+                ),
+            )
+            .await?;
+        let exists = letter_rows.next().await?.is_some();
+        while letter_rows.next().await?.is_some() {}
+        if exists {
+            return Ok(Json(json!({ "id": id, "letter_id": input.letter_id })));
+        }
+    }
+
+    Err(AppError::Conflict(
+        "Draft finalization must happen atomically when saving the document.".into(),
+    ))
 }
 
 async fn set_draft_archived(
@@ -335,6 +364,14 @@ fn validate_letter_payload(payload: &LetterPayload) -> Result<(), AppError> {
     Ok(())
 }
 
+fn strip_letter_internal_fields(value: &mut JsonValue) {
+    if let Some(object) = value.as_object_mut() {
+        object.remove("saved_request_hash");
+        object.remove("request_key");
+        object.remove("request_hash");
+    }
+}
+
 async fn find_letter_request(
     conn: &libsql::Connection,
     ctx: &OrgContext,
@@ -345,22 +382,342 @@ async fn find_letter_request(
     let found = if let Some(row) = rows.next().await? {
         let saved_hash: Option<String> = row.get(0)?;
         if saved_hash.as_deref() != Some(hash) {
+            while rows.next().await?.is_some() {}
             return Err(AppError::Conflict(
                 "This request key was used for a different document".into(),
             ));
         }
         let mut result = row_to_json(&row)?;
-        if let Some(object) = result.as_object_mut() {
-            object.remove("saved_request_hash");
-            object.remove("request_key");
-            object.remove("request_hash");
-        }
+        strip_letter_internal_fields(&mut result);
         Some(result)
     } else {
         None
     };
     while rows.next().await?.is_some() {}
     Ok(found)
+}
+
+async fn find_letter_by_storage_key(
+    conn: &libsql::Connection,
+    org_id: i64,
+    storage_key: &str,
+) -> Result<Option<JsonValue>, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT * FROM letters WHERE org_id = ? AND storage_key = ? LIMIT 1",
+            (org_id, storage_key.to_owned()),
+        )
+        .await?;
+    let found = if let Some(row) = rows.next().await? {
+        let mut result = row_to_json(&row)?;
+        strip_letter_internal_fields(&mut result);
+        Some(result)
+    } else {
+        None
+    };
+    while rows.next().await?.is_some() {}
+    Ok(found)
+}
+
+async fn is_storage_key_referenced(
+    conn: &libsql::Connection,
+    org_id: i64,
+    storage_key: &str,
+) -> Result<bool, AppError> {
+    let mut letter_rows = conn
+        .query(
+            "SELECT 1 FROM letters WHERE org_id = ? AND storage_key = ? LIMIT 1",
+            (org_id, storage_key.to_owned()),
+        )
+        .await?;
+    let in_letters = letter_rows.next().await?.is_some();
+    while letter_rows.next().await?.is_some() {}
+    if in_letters {
+        return Ok(true);
+    }
+
+    let mut attachment_rows = conn
+        .query(
+            "SELECT 1 FROM attachments WHERE org_id = ? AND storage_key = ? LIMIT 1",
+            (org_id, storage_key.to_owned()),
+        )
+        .await?;
+    let in_attachments = attachment_rows.next().await?.is_some();
+    while attachment_rows.next().await?.is_some() {}
+    Ok(in_attachments)
+}
+
+/// Deletes an uploaded PDF only after confirming via DB that no committed row references it.
+/// Returns `false` if the reference check itself failed (object preserved, outcome uncertain).
+async fn delete_uploaded_pdf_if_unreferenced(
+    state: &AppState,
+    conn: &libsql::Connection,
+    org_id: i64,
+    uploaded_key: &str,
+) -> bool {
+    match is_storage_key_referenced(conn, org_id, uploaded_key).await {
+        Ok(true) => true,
+        Ok(false) => {
+            if state.storage.delete(uploaded_key).await.is_err() {
+                tracing::warn!(
+                    org_id,
+                    storage_key = uploaded_key,
+                    "Could not remove unreferenced PDF after its document failed to save"
+                );
+            }
+            true
+        }
+        Err(err) => {
+            tracing::warn!(
+                org_id,
+                storage_key = uploaded_key,
+                error = %err,
+                "Preserving uploaded PDF because database reference check failed"
+            );
+            false
+        }
+    }
+}
+
+/// Handles a pre-commit failure inside an active transaction by explicitly checking `tx.rollback()`.
+/// - On confirmed rollback, runs `recover_pre_commit_failure`.
+/// - On rollback failure, never uses the failed transaction's connection and never deletes the
+///   uploaded PDF; attempts authoritative reconciliation only on a separately acquired connection,
+///   and otherwise returns a recoverable `ServiceUnavailable`.
+#[allow(clippy::too_many_arguments)]
+async fn rollback_and_recover(
+    state: &AppState,
+    conn: &libsql::Connection,
+    tx: libsql::Transaction,
+    ctx: &OrgContext,
+    stage: &'static str,
+    draft_target: Option<(i64, i64)>,
+    request_key: Option<&str>,
+    request_hash: &str,
+    uploaded_key: Option<&str>,
+    original_error: AppError,
+) -> Result<Json<JsonValue>, AppError> {
+    if let Err(rollback_err) = tx.rollback().await {
+        tracing::warn!(
+            org_id = ctx.org_id,
+            user_id = ctx.user_id,
+            stage,
+            draft_id = draft_target.map(|(id, _)| id),
+            has_request_key = request_key.is_some(),
+            storage_key = uploaded_key,
+            original_error = %original_error,
+            rollback_error = %rollback_err,
+            "Rollback failed after pre-commit letter error; preserving uploaded PDF and reconciling on a fresh connection"
+        );
+
+        let fresh_conn = match state.conn() {
+            Ok(c) => c,
+            Err(conn_err) => {
+                tracing::warn!(
+                    org_id = ctx.org_id,
+                    user_id = ctx.user_id,
+                    stage,
+                    storage_key = uploaded_key,
+                    error = %conn_err,
+                    "Preserving uploaded PDF because fresh connection could not be acquired after rollback failure"
+                );
+                return Err(AppError::ServiceUnavailable(if request_key.is_some() {
+                    "Could not confirm whether the document was saved. Retry with the same request to finish safely."
+                        .into()
+                } else {
+                    "Could not confirm whether the document was saved. Check your saved documents before retrying."
+                        .into()
+                }));
+            }
+        };
+
+        if let Some(rk) = request_key {
+            return match find_letter_request(&fresh_conn, ctx, rk, request_hash).await {
+                Ok(Some(existing)) => Ok(Json(existing)),
+                Err(AppError::Conflict(msg)) => Err(AppError::Conflict(msg)),
+                Ok(None) | Err(_) => {
+                    tracing::warn!(
+                        org_id = ctx.org_id,
+                        user_id = ctx.user_id,
+                        stage,
+                        draft_id = draft_target.map(|(id, _)| id),
+                        storage_key = uploaded_key,
+                        "Preserving uploaded PDF because persistence could not be authoritatively resolved after rollback failure"
+                    );
+                    Err(AppError::ServiceUnavailable(
+                        "Could not confirm whether the document was saved. Retry with the same request to finish safely."
+                            .into(),
+                    ))
+                }
+            };
+        }
+
+        if let Some(uk) = uploaded_key
+            && let Ok(Some(committed)) = find_letter_by_storage_key(&fresh_conn, ctx.org_id, uk).await
+        {
+            return Ok(Json(committed));
+        }
+
+        tracing::warn!(
+            org_id = ctx.org_id,
+            user_id = ctx.user_id,
+            stage,
+            draft_id = draft_target.map(|(id, _)| id),
+            storage_key = uploaded_key,
+            "Preserving uploaded PDF because persistence could not be authoritatively resolved after rollback failure"
+        );
+        return Err(AppError::ServiceUnavailable(
+            "Could not confirm whether the document was saved. Check your saved documents before retrying."
+                .into(),
+        ));
+    }
+
+    recover_pre_commit_failure(
+        state,
+        conn,
+        ctx,
+        request_key,
+        request_hash,
+        uploaded_key,
+        original_error,
+    )
+    .await
+}
+
+/// Recovers from a failure inside the transaction *before* `commit()` was called (after rollback).
+async fn recover_pre_commit_failure(
+    state: &AppState,
+    conn: &libsql::Connection,
+    ctx: &OrgContext,
+    request_key: Option<&str>,
+    request_hash: &str,
+    uploaded_key: Option<&str>,
+    original_error: AppError,
+) -> Result<Json<JsonValue>, AppError> {
+    if let Some(rk) = request_key {
+        match find_letter_request(conn, ctx, rk, request_hash).await {
+            Ok(Some(existing)) => {
+                if let Some(uk) = uploaded_key
+                    && existing.get("storage_key").and_then(|v| v.as_str()) != Some(uk)
+                {
+                    let _ = delete_uploaded_pdf_if_unreferenced(state, conn, ctx.org_id, uk).await;
+                }
+                return Ok(Json(existing));
+            }
+            Err(AppError::Conflict(msg)) => {
+                if let Some(uk) = uploaded_key {
+                    let _ = delete_uploaded_pdf_if_unreferenced(state, conn, ctx.org_id, uk).await;
+                }
+                return Err(AppError::Conflict(msg));
+            }
+            Err(err) => {
+                tracing::warn!(
+                    org_id = ctx.org_id,
+                    error = %err,
+                    "Preserving uploaded PDF because idempotency lookup failed after rollback"
+                );
+                return Err(AppError::ServiceUnavailable(
+                    "Could not confirm whether the document was saved. Retry with the same request to finish safely."
+                        .into(),
+                ));
+            }
+            Ok(None) => {}
+        }
+    }
+
+    if let Some(uk) = uploaded_key
+        && !delete_uploaded_pdf_if_unreferenced(state, conn, ctx.org_id, uk).await
+    {
+        return Err(AppError::ServiceUnavailable(
+            "Could not confirm whether the document was saved. Retry with the same request to finish safely."
+                .into(),
+        ));
+    }
+
+    Err(original_error)
+}
+
+/// Resolves an ambiguous `tx.commit()` error.
+/// Never treats a negative (`Ok(None)`) lookup as confirmed rollback; preserves the uploaded PDF
+/// whenever persistence cannot be authoritatively resolved.
+async fn resolve_uncertain_commit(
+    state: &AppState,
+    conn: &libsql::Connection,
+    ctx: &OrgContext,
+    request_key: Option<&str>,
+    request_hash: &str,
+    uploaded_key: Option<&str>,
+    commit_error: libsql::Error,
+) -> Result<Json<JsonValue>, AppError> {
+    tracing::warn!(
+        org_id = ctx.org_id,
+        error = %commit_error,
+        "Letter commit returned an error; resolving persistence before touching storage"
+    );
+
+    if let Some(rk) = request_key {
+        match find_letter_request(conn, ctx, rk, request_hash).await {
+            Ok(Some(existing)) => {
+                if let Some(uk) = uploaded_key
+                    && existing.get("storage_key").and_then(|v| v.as_str()) != Some(uk)
+                {
+                    let _ = delete_uploaded_pdf_if_unreferenced(state, conn, ctx.org_id, uk).await;
+                }
+                return Ok(Json(existing));
+            }
+            Err(AppError::Conflict(msg)) => {
+                if let Some(uk) = uploaded_key {
+                    let _ = delete_uploaded_pdf_if_unreferenced(state, conn, ctx.org_id, uk).await;
+                }
+                return Err(AppError::Conflict(msg));
+            }
+            Ok(None) | Err(_) => {
+                return Err(AppError::ServiceUnavailable(
+                    "Could not confirm whether the document was saved. Retry with the same request to finish safely."
+                        .into(),
+                ));
+            }
+        }
+    }
+
+    if let Some(uk) = uploaded_key
+        && let Ok(Some(committed)) = find_letter_by_storage_key(conn, ctx.org_id, uk).await
+    {
+        return Ok(Json(committed));
+    }
+
+    Err(AppError::ServiceUnavailable(
+        "Could not confirm whether the document was saved. Check your saved documents before retrying."
+            .into(),
+    ))
+}
+
+fn parse_draft_target(
+    draft_id_raw: Option<String>,
+    draft_revision_raw: Option<String>,
+) -> Result<Option<(i64, i64)>, AppError> {
+    match (draft_id_raw, draft_revision_raw) {
+        (None, None) => Ok(None),
+        (Some(id_str), Some(rev_str)) => {
+            let draft_id: i64 = id_str
+                .trim()
+                .parse()
+                .map_err(|_| AppError::UnprocessableEntity("Invalid draft_id".into()))?;
+            let draft_revision: i64 = rev_str
+                .trim()
+                .parse()
+                .map_err(|_| AppError::UnprocessableEntity("Invalid draft_revision".into()))?;
+            if draft_id <= 0 || draft_revision <= 0 {
+                return Err(AppError::UnprocessableEntity(
+                    "draft_id and draft_revision must be positive integers".into(),
+                ));
+            }
+            Ok(Some((draft_id, draft_revision)))
+        }
+        _ => Err(AppError::UnprocessableEntity(
+            "draft_id and draft_revision must be provided together".into(),
+        )),
+    }
 }
 
 pub async fn list_letters(
@@ -468,6 +825,8 @@ pub async fn create_letter_handler(
     let mut metadata_str: Option<String> = None;
     let mut file_data: Option<Vec<u8>> = None;
     let mut content_type = "application/pdf".to_string();
+    let mut draft_id_raw: Option<String> = None;
+    let mut draft_revision_raw: Option<String> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -481,6 +840,22 @@ pub async fn create_letter_handler(
                 .await
                 .map_err(|e| AppError::BadRequest(e.to_string()))?;
             metadata_str = Some(text);
+        } else if name == "draft_id" {
+            let text = field
+                .text()
+                .await
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
+            if !text.trim().is_empty() {
+                draft_id_raw = Some(text);
+            }
+        } else if name == "draft_revision" {
+            let text = field
+                .text()
+                .await
+                .map_err(|e| AppError::BadRequest(e.to_string()))?;
+            if !text.trim().is_empty() {
+                draft_revision_raw = Some(text);
+            }
         } else if name == "file" || field.file_name().is_some() {
             if let Some(ct) = field.content_type() {
                 content_type = ct.to_string();
@@ -500,6 +875,7 @@ pub async fn create_letter_handler(
     let payload: LetterPayload = serde_json::from_str(&meta_raw)
         .map_err(|_| AppError::UnprocessableEntity("Invalid letter metadata".to_string()))?;
     validate_letter_payload(&payload)?;
+    let draft_target = parse_draft_target(draft_id_raw, draft_revision_raw)?;
     let request_key = headers
         .get("idempotency-key")
         .map(|value| {
@@ -522,12 +898,59 @@ pub async fn create_letter_handler(
     };
     let mut hasher = Sha256::new();
     hasher.update(meta_raw.as_bytes());
+    if let Some((draft_id, draft_revision)) = draft_target {
+        hasher.update(b"\0draft:");
+        hasher.update(draft_id.to_string().as_bytes());
+        hasher.update(b":");
+        hasher.update(draft_revision.to_string().as_bytes());
+        hasher.update(b"\0");
+    }
     hasher.update(&content);
     let request_hash = format!("{:x}", hasher.finalize());
     if let Some(request_key) = request_key
         && let Some(existing) = find_letter_request(&conn, &ctx, request_key, &request_hash).await?
     {
         return Ok(Json(existing));
+    }
+    if let Some((draft_id, draft_revision)) = draft_target {
+        let mut draft_rows = conn
+            .query(
+                "SELECT revision, created_by, finalized_letter_id, archived_at FROM letter_drafts WHERE org_id = ? AND id = ?",
+                (ctx.org_id, draft_id),
+            )
+            .await?;
+        let draft = if let Some(row) = draft_rows.next().await? {
+            let revision: i64 = row.get(0)?;
+            let created_by: i64 = row.get(1)?;
+            let finalized_letter_id: Option<i64> = row.get(2)?;
+            let archived_at: Option<String> = row.get(3)?;
+            Some((revision, created_by, finalized_letter_id, archived_at))
+        } else {
+            None
+        };
+        while draft_rows.next().await?.is_some() {}
+
+        let Some((revision, created_by, finalized_letter_id, archived_at)) = draft else {
+            return Err(AppError::ResourceNotFound);
+        };
+        if created_by != ctx.user_id && !ctx.can_manage() {
+            return Err(AppError::Forbidden);
+        }
+        if finalized_letter_id.is_some() {
+            return Err(AppError::Conflict(
+                "This draft has already been finalized.".into(),
+            ));
+        }
+        if archived_at.is_some() {
+            return Err(AppError::Conflict(
+                "This draft is archived and cannot be finalized.".into(),
+            ));
+        }
+        if revision != draft_revision {
+            return Err(AppError::Conflict(
+                "This draft has changed. Reload the latest version before saving.".into(),
+            ));
+        }
     }
     if payload
         .meta_json
@@ -584,71 +1007,184 @@ pub async fn create_letter_handler(
         .map(|s| LibsqlValue::Text(s.to_string()))
         .unwrap_or(LibsqlValue::Null);
 
-    let mut uow = UnitOfWork::new(&conn, ctx.org_id);
-    uow.add(
-        r#"INSERT INTO letters (
-            org_id, employee_id, client_id, candidate_name, letter_type, issue_date, subject,
-            signatory_name, signatory_title, details, meta_json, body_html,
-            template_id, template_version, template_name, storage_key, created_by_user_id, request_key, request_hash
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-        vec![
-            LibsqlValue::Integer(ctx.org_id),
-            payload
-                .employee_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            payload
-                .client_id
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(payload.candidate_name.clone()),
-            LibsqlValue::Text(payload.letter_type.clone()),
-            LibsqlValue::Text(payload.issue_date.clone()),
-            LibsqlValue::Text(payload.subject.clone()),
-            LibsqlValue::Text(payload.signatory_name.clone()),
-            LibsqlValue::Text(payload.signatory_title.clone()),
-            LibsqlValue::Text(payload.details.clone()),
-            LibsqlValue::Text(meta_json_str),
-            LibsqlValue::Text(body_html_str),
-            template_id_val,
-            payload
-                .template_version
-                .map(LibsqlValue::Integer)
-                .unwrap_or(LibsqlValue::Null),
-            template_name_val,
-            key.as_ref()
-                .map(|k| LibsqlValue::Text(k.clone()))
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Integer(ctx.user_id),
-            request_key.map(|key| LibsqlValue::Text(key.to_owned())).unwrap_or(LibsqlValue::Null),
-            request_key.map(|_| LibsqlValue::Text(request_hash.clone())).unwrap_or(LibsqlValue::Null),
-        ],
-    );
-
-    uow.event(
-        "letter.created",
-        "letters",
-        0,
-        json!({ "letter_type": payload.letter_type }),
-    );
-
-    let letter_id = match uow.commit().await {
-        Ok(id) => id,
-        Err(error) => {
-            if let Some(uploaded_key) = key.as_ref()
-                && state.storage.delete(uploaded_key).await.is_err()
-            {
-                tracing::warn!("Could not remove a PDF after its document failed to save");
-            }
-            if let Some(request_key) = request_key
-                && let Some(existing) =
-                    find_letter_request(&conn, &ctx, request_key, &request_hash).await?
-            {
-                return Ok(Json(existing));
-            }
-            return Err(error);
+    let tx = match conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await
+    {
+        Ok(tx) => tx,
+        Err(err) => {
+            return recover_pre_commit_failure(
+                &state,
+                &conn,
+                &ctx,
+                request_key,
+                &request_hash,
+                key.as_deref(),
+                AppError::Database(err),
+            )
+            .await;
         }
     };
+
+    let insert_result = tx
+        .execute(
+            r#"INSERT INTO letters (
+                org_id, employee_id, client_id, candidate_name, letter_type, issue_date, subject,
+                signatory_name, signatory_title, details, meta_json, body_html,
+                template_id, template_version, template_name, storage_key, created_by_user_id, request_key, request_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+            vec![
+                LibsqlValue::Integer(ctx.org_id),
+                payload
+                    .employee_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                payload
+                    .client_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.candidate_name.clone()),
+                LibsqlValue::Text(payload.letter_type.clone()),
+                LibsqlValue::Text(payload.issue_date.clone()),
+                LibsqlValue::Text(payload.subject.clone()),
+                LibsqlValue::Text(payload.signatory_name.clone()),
+                LibsqlValue::Text(payload.signatory_title.clone()),
+                LibsqlValue::Text(payload.details.clone()),
+                LibsqlValue::Text(meta_json_str),
+                LibsqlValue::Text(body_html_str),
+                template_id_val,
+                payload
+                    .template_version
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                template_name_val,
+                key.as_ref()
+                    .map(|k| LibsqlValue::Text(k.clone()))
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Integer(ctx.user_id),
+                request_key
+                    .map(|k| LibsqlValue::Text(k.to_owned()))
+                    .unwrap_or(LibsqlValue::Null),
+                request_key
+                    .map(|_| LibsqlValue::Text(request_hash.clone()))
+                    .unwrap_or(LibsqlValue::Null),
+            ],
+        )
+        .await;
+    if let Err(err) = insert_result {
+        return rollback_and_recover(
+            &state,
+            &conn,
+            tx,
+            &ctx,
+            "insert_letter",
+            draft_target,
+            request_key,
+            &request_hash,
+            key.as_deref(),
+            AppError::Database(err),
+        )
+        .await;
+    }
+    let letter_id = tx.last_insert_rowid();
+
+    let event_payload = json!({ "letter_type": payload.letter_type });
+    if let Err(err) = emit_event(
+        &tx,
+        ctx.org_id,
+        "letter.created",
+        "letters",
+        letter_id,
+        Some(&event_payload),
+        Some(ctx.user_id),
+    )
+    .await
+    {
+        return rollback_and_recover(
+            &state,
+            &conn,
+            tx,
+            &ctx,
+            "emit_event",
+            draft_target,
+            request_key,
+            &request_hash,
+            key.as_deref(),
+            err,
+        )
+        .await;
+    }
+
+    if let Some((draft_id, draft_revision)) = draft_target {
+        let draft_update = tx
+            .execute(
+                r#"UPDATE letter_drafts
+                   SET finalized_letter_id = ?, updated_at = datetime('now')
+                   WHERE org_id = ?
+                     AND id = ?
+                     AND revision = ?
+                     AND archived_at IS NULL
+                     AND finalized_letter_id IS NULL
+                     AND (created_by = ? OR ? = 1)"#,
+                (
+                    letter_id,
+                    ctx.org_id,
+                    draft_id,
+                    draft_revision,
+                    ctx.user_id,
+                    i64::from(ctx.can_manage()),
+                ),
+            )
+            .await;
+        match draft_update {
+            Ok(1) => {}
+            Ok(_) => {
+                return rollback_and_recover(
+                    &state,
+                    &conn,
+                    tx,
+                    &ctx,
+                    "finalize_draft_conflict",
+                    draft_target,
+                    request_key,
+                    &request_hash,
+                    key.as_deref(),
+                    AppError::Conflict(
+                        "This draft changed, was archived, or was already finalized.".into(),
+                    ),
+                )
+                .await;
+            }
+            Err(err) => {
+                return rollback_and_recover(
+                    &state,
+                    &conn,
+                    tx,
+                    &ctx,
+                    "finalize_draft",
+                    draft_target,
+                    request_key,
+                    &request_hash,
+                    key.as_deref(),
+                    AppError::Database(err),
+                )
+                .await;
+            }
+        }
+    }
+
+    if let Err(commit_err) = tx.commit().await {
+        return resolve_uncertain_commit(
+            &state,
+            &conn,
+            &ctx,
+            request_key,
+            &request_hash,
+            key.as_deref(),
+            commit_err,
+        )
+        .await;
+    }
 
     // If employee_id is set, also create an attachment record
     if let Some(emp_id) = payload.employee_id {
@@ -682,11 +1218,13 @@ pub async fn create_letter_handler(
         )
         .await?;
 
-    let letter = if let Some(r) = rows.next().await? {
+    let mut letter = if let Some(r) = rows.next().await? {
         row_to_json(&r)?
     } else {
         return Err(AppError::ResourceNotFound);
     };
+    while rows.next().await?.is_some() {}
+    strip_letter_internal_fields(&mut letter);
 
     Ok(Json(letter))
 }

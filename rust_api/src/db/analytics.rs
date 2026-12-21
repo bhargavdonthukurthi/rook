@@ -685,8 +685,11 @@ async fn build_action_center(
     // Human-readable activity feed from events.
     let mut feed_rows = conn
         .query(
-            "SELECT e.id, e.event_type, e.entity_type, e.entity_id, COALESCE(NULLIF(u.display_name, ''), u.username, 'System') AS actor, e.created_at \
-             FROM events e LEFT JOIN users u ON u.id = e.created_by_user_id \
+            "SELECT e.id, e.event_type, e.entity_type, e.entity_id, COALESCE(NULLIF(u.display_name, ''), u.username, 'System') AS actor, e.created_at, \
+                    CASE WHEN e.entity_type IN ('document', 'documents') THEN d.kind ELSE NULL END AS document_kind \
+             FROM events e \
+             LEFT JOIN users u ON u.id = e.created_by_user_id \
+             LEFT JOIN documents d ON e.entity_type IN ('document', 'documents') AND d.id = e.entity_id AND d.org_id = e.org_id \
              WHERE e.org_id = ?1 ORDER BY e.created_at DESC, e.id DESC LIMIT 10",
             [LibsqlValue::Integer(org_id)],
         )
@@ -715,6 +718,7 @@ async fn build_action_center(
             .as_text()
             .map(|s| s.to_string())
             .unwrap_or_default();
+        let document_kind = r.get_value(6)?.as_text().map(|s| s.to_string());
         let summary = describe_event(&event_type, &entity_type, entity_id);
         recent_activity_feed.push(json!({
             "id": id,
@@ -723,7 +727,8 @@ async fn build_action_center(
             "entity_id": entity_id,
             "actor_name": actor_name,
             "created_at": created_at,
-            "summary": summary
+            "summary": summary,
+            "document_kind": document_kind
         }));
     }
 

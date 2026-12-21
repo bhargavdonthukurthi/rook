@@ -114,6 +114,7 @@ export default function PaymentsPage() {
     );
   return (
     <ListPage
+      operational
       title="Payments"
       description={
         hasInvoicePayments && hasAccounts

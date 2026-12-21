@@ -1,5 +1,7 @@
 # Email template implementation handover
 
+> Current source checkpoint (20 December 2026): reusable encrypted share links, read-only contextual previews and shared preview/send rendering are implemented in the unverified working tree. See [backend completion details](engineering/ui-ux-implementation-handover.md#backend-email-completion--20-december-2026). Migration 90 has not been applied by this task. Verification: PENDING; historical results below do not cover these changes.
+
 Status checkpoint: 2026-12-18. Branch `feat/email-communication-experience`.
 
 ## Current status

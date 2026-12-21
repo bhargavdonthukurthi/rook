@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Ban, Eye, MessageCircle, Plus, Printer, Truck, UserRound } from "lucide-react";
+import { Ban, MessageCircle, Plus, Printer, Truck, UserRound } from "lucide-react";
 import {
   Button,
   ButtonGroup,
@@ -365,11 +365,6 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
             )}
             <RowActions
               subject={sale.reference_no || `sale ${sale.id}`}
-              primary={{
-                label: "View",
-                icon: <Eye />,
-                href: `${base}/sales/${sale.id}`,
-              }}
               items={items}
             />
           </div>

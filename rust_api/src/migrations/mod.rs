@@ -4712,8 +4712,85 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
-    // Migration 90: business document drafts and idempotent finalization.
     if !versions.contains(&90) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE document_share_links ADD COLUMN token_enc TEXT").await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (90)", ()).await?;
+        tx.commit().await?;
+    }
+
+    if !versions.contains(&91) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            "CREATE TABLE IF NOT EXISTS custom_field_definitions ( \
+                id INTEGER PRIMARY KEY AUTOINCREMENT, \
+                org_id INTEGER NOT NULL, \
+                entity_type TEXT NOT NULL, \
+                field_key TEXT NOT NULL, \
+                label TEXT NOT NULL, \
+                field_type TEXT NOT NULL, \
+                required INTEGER NOT NULL DEFAULT 0, \
+                options_json TEXT NOT NULL DEFAULT '[]', \
+                created_by_user_id INTEGER, \
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), \
+                UNIQUE (org_id, entity_type, field_key) \
+            )",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_custom_field_defs_org_entity \
+             ON custom_field_definitions (org_id, entity_type)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (91)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    if !versions.contains(&92) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            "CREATE TABLE IF NOT EXISTS quote_response_idempotency ( \
+                id INTEGER PRIMARY KEY AUTOINCREMENT, \
+                org_id INTEGER NOT NULL, \
+                share_link_id INTEGER NOT NULL, \
+                idempotency_key TEXT NOT NULL, \
+                request_hash TEXT NOT NULL, \
+                document_id INTEGER NOT NULL, \
+                response_receipt_json TEXT NOT NULL, \
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), \
+                UNIQUE (org_id, share_link_id, idempotency_key) \
+            )",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_resp_idem_lookup \
+             ON quote_response_idempotency (org_id, share_link_id, idempotency_key)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (92)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 93: business document drafts and idempotent finalization.
+    if !versions.contains(&93) {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
@@ -4727,10 +4804,9 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN request_hash TEXT").await?;
         tx.execute("CREATE INDEX IF NOT EXISTS idx_letter_drafts_org_updated ON letter_drafts(org_id, updated_at DESC, id DESC)", ()).await?;
         tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_letter_drafts_request_key ON letter_drafts(org_id, created_by, request_key) WHERE request_key IS NOT NULL", ()).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (90)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (93)", ()).await?;
         tx.commit().await?;
     }
-
     Ok(())
 }
 

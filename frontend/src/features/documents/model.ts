@@ -545,15 +545,13 @@ export function filterDocuments(
         return (
           (r.balance_due_minor ?? r.balance_due) > 0 && r.status !== "draft"
         );
-      if (filter === "paid")
-        return (
-          r.status === "paid" || (r.balance_due_minor ?? r.balance_due) === 0
-        );
+      if (filter === "paid") return r.status === "paid";
       if (filter === "overdue")
         return (
-          !["paid", "void"].includes(r.status) &&
+          ["approved", "overdue", "partially_paid"].includes(r.status) &&
+          (r.balance_due_minor ?? r.balance_due) > 0 &&
           !!r.due_date &&
-          r.due_date.slice(0, 10) <= today
+          r.due_date.slice(0, 10) < today
         );
     }
     return r.status === filter;

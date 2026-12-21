@@ -217,10 +217,22 @@ function LoadEditor(props: {
       </div>
     );
 
-  if (query.isPending) return <LoadingState label="Loading worker week" />;
+  if (query.isPending) {
+    const workerName = props.employee?.name;
+    return (
+      <LoadingState
+        label={
+          workerName
+            ? `Loading ${workerName}'s week`
+            : "Loading worker week"
+        }
+      />
+    );
+  }
   if (!query.data)
     return (
       <ErrorState
+        title="Could not load worker week"
         description={safeMessage(query.error)}
         onRetry={() => void query.refetch()}
       />

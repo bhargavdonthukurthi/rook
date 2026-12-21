@@ -85,6 +85,10 @@ pub struct QuoteRespondPayload {
     pub responder_email: String,
     #[serde(default)]
     pub reason: String,
+    /// Mandatory pinned document version being decided; prevents applying a decision to a newer revision.
+    pub expected_document_id: i64,
+    /// Mandatory client-supplied idempotency key persisted atomically with the response.
+    pub idempotency_key: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -113,6 +117,61 @@ pub async fn create_share_link(
     user_id: i64,
     payload: CreateShareLinkPayload,
 ) -> Result<CreatedShareLink, AppError> {
+    create_share_link_inner(conn, None, org_id, user_id, payload, true).await
+}
+
+pub async fn create_share_link_with_config(
+    conn: &Connection,
+    config: &Config,
+    org_id: i64,
+    user_id: i64,
+    payload: CreateShareLinkPayload,
+) -> Result<CreatedShareLink, AppError> {
+    create_share_link_inner(conn, Some(config), org_id, user_id, payload, true).await
+}
+
+/// Same as `create_share_link_with_config`, but checks active-link existence and
+/// `can_replace_existing` atomically inside the `IMMEDIATE` transaction so concurrent
+/// requests cannot bypass replacement permissions.
+pub async fn create_share_link_with_policy(
+    conn: &Connection,
+    config: &Config,
+    org_id: i64,
+    user_id: i64,
+    payload: CreateShareLinkPayload,
+    can_replace_existing: bool,
+) -> Result<CreatedShareLink, AppError> {
+    create_share_link_inner(conn, Some(config), org_id, user_id, payload, can_replace_existing)
+        .await
+}
+
+async fn create_share_link_inner(
+    conn: &Connection,
+    config: Option<&Config>,
+    org_id: i64,
+    user_id: i64,
+    payload: CreateShareLinkPayload,
+    can_replace_existing: bool,
+) -> Result<CreatedShareLink, AppError> {
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let created =
+        insert_share_link(&tx, config, org_id, user_id, payload, None, can_replace_existing)
+            .await?;
+    tx.commit().await?;
+    Ok(created)
+}
+
+async fn insert_share_link(
+    conn: &Connection,
+    config: Option<&Config>,
+    org_id: i64,
+    user_id: i64,
+    payload: CreateShareLinkPayload,
+    reserved: Option<(&str, &str)>,
+    can_replace_existing: bool,
+) -> Result<CreatedShareLink, AppError> {
     let et = payload.entity_type.trim();
     if et != "document" && et != "statement" {
         return Err(AppError::UnprocessableEntity(
@@ -125,10 +184,6 @@ pub async fn create_share_link(
         ));
     }
 
-    let tx = conn
-        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-        .await?;
-    let conn = &tx;
     let mut quote_family_id: Option<i64> = None;
     if et == "document" {
         ensure_document_reference(conn, org_id, payload.entity_id, Some(user_id)).await?;
@@ -153,6 +208,7 @@ pub async fn create_share_link(
                 );
             }
         }
+        while q_rows.next().await?.is_some() {}
     } else {
         let mut c_rows = conn
             .query(
@@ -166,15 +222,17 @@ pub async fn create_share_link(
         if c_rows.next().await?.is_none() {
             return Err(AppError::ResourceNotFound);
         }
+        while c_rows.next().await?.is_some() {}
     }
 
     let mut raw = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw);
-    let token = general_purpose::URL_SAFE_NO_PAD.encode(raw);
+    let token = reserved.map(|(token, _)| token.to_string()).unwrap_or_else(|| general_purpose::URL_SAFE_NO_PAD.encode(raw));
     let token_hash = hash_share_token(&token);
+    let token_enc = config.map(|config| crate::email::seal_secret(config, &token)).transpose()?;
 
     let days = payload.expires_in_days.unwrap_or(30).clamp(1, 365);
-    let expires_at = (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339();
+    let expires_at = reserved.map(|(_, expires)| expires.to_string()).unwrap_or_else(|| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339());
     let perms = payload.permissions.unwrap_or_default();
     let perms_json = serde_json::to_string(&perms).unwrap_or_else(|_| "{}".to_string());
     let clean_allowed_email = payload
@@ -186,8 +244,47 @@ pub async fn create_share_link(
         .transpose()?;
 
     // Enforce at most 1 active portal link per document / quotation family:
-    // revoke any prior active link atomically before inserting the new one.
+    // Check active-link existence and replacement permission atomically inside this
+    // IMMEDIATE transaction before revoking any prior active link.
     if et == "document" {
+        let has_active = if let Some(fam_id) = quote_family_id {
+            let mut rows = conn
+                .query(
+                    "SELECT 1 FROM document_share_links \
+                     WHERE org_id = ? AND entity_type = 'document' AND revoked_at IS NULL \
+                       AND (expires_at IS NULL OR datetime(expires_at) > datetime('now')) \
+                       AND (entity_id = ? OR quote_family_id = ?) LIMIT 1",
+                    [
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Integer(payload.entity_id),
+                        LibsqlValue::Integer(fam_id),
+                    ],
+                )
+                .await?;
+            let found = rows.next().await?.is_some();
+            while rows.next().await?.is_some() {}
+            found
+        } else {
+            let mut rows = conn
+                .query(
+                    "SELECT 1 FROM document_share_links \
+                     WHERE org_id = ? AND entity_type = 'document' AND entity_id = ? \
+                       AND revoked_at IS NULL \
+                       AND (expires_at IS NULL OR datetime(expires_at) > datetime('now')) LIMIT 1",
+                    [
+                        LibsqlValue::Integer(org_id),
+                        LibsqlValue::Integer(payload.entity_id),
+                    ],
+                )
+                .await?;
+            let found = rows.next().await?.is_some();
+            while rows.next().await?.is_some() {}
+            found
+        };
+        if has_active && !can_replace_existing {
+            return Err(AppError::Forbidden);
+        }
+
         if let Some(fam_id) = quote_family_id {
             conn.execute(
                 "UPDATE document_share_links SET revoked_at = datetime('now') \
@@ -216,8 +313,8 @@ pub async fn create_share_link(
     conn.execute(
         "INSERT INTO document_share_links \
          (org_id, token_hash, entity_type, entity_id, allow_payment, expires_at, created_by_user_id, \
-          quote_family_id, portal_permissions_json, require_otp, allowed_email) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          quote_family_id, portal_permissions_json, require_otp, allowed_email, token_enc) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Text(token_hash),
@@ -234,6 +331,7 @@ pub async fn create_share_link(
             clean_allowed_email
                 .map(LibsqlValue::Text)
                 .unwrap_or(LibsqlValue::Null),
+            token_enc.map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null),
         ],
     )
     .await?;
@@ -259,8 +357,158 @@ pub async fn create_share_link(
         portal_path: format!("/portal/{}", token),
         token,
     };
-    tx.commit().await?;
     Ok(created)
+}
+
+pub struct EmailShareLink {
+    pub id: i64,
+    pub url: Option<String>,
+    pub settings: JsonValue,
+}
+
+/// Read-only lookup for an authorized email composer. Existing access settings are
+/// authoritative; sending never rotates a live token or changes its permissions.
+pub async fn email_share_link(
+    conn: &Connection,
+    config: &Config,
+    org_id: i64,
+    entity_type: &str,
+    entity_id: i64,
+    recipient: Option<&str>,
+    existing_url: Option<&str>,
+) -> Result<Option<EmailShareLink>, AppError> {
+    let family_id = if entity_type == "document" {
+        let document = find_by_id(conn, org_id, entity_id).await?.ok_or(AppError::ResourceNotFound)?;
+        if document.get("kind").and_then(JsonValue::as_str) == Some("quote") {
+            document.get("quote_family_id").and_then(JsonValue::as_i64).filter(|id| *id > 0).unwrap_or(entity_id)
+        } else { -1 }
+    } else if entity_type == "statement" {
+        crate::db::verify_child(conn, org_id, "clients", entity_id).await?;
+        entity_id
+    } else {
+        return Err(AppError::UnprocessableEntity("Unsupported share-link entity".into()));
+    };
+    let mut rows = conn.query(
+        "SELECT id, token_hash, token_enc, require_otp, allowed_email, allow_payment, expires_at, portal_permissions_json \
+         FROM document_share_links WHERE org_id = ? AND entity_type = ? \
+         AND (entity_id = ? OR (entity_type = 'document' AND quote_family_id = ?)) \
+         AND revoked_at IS NULL AND (expires_at IS NULL OR julianday(expires_at) > julianday('now')) ORDER BY id DESC",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Text(entity_type.into()), LibsqlValue::Integer(entity_id), LibsqlValue::Integer(family_id)],
+    ).await?;
+    let Some(row) = rows.next().await? else { return Ok(None); };
+    let id = row.get::<i64>(0)?;
+    let expected_hash = row.get::<String>(1)?;
+    let encrypted = row.get::<Option<String>>(2)?;
+    let require_otp = row.get::<i64>(3)? != 0;
+    let allowed_email = row.get::<Option<String>>(4)?;
+    let allow_payment = row.get::<i64>(5)? != 0;
+    let expires_at = row.get::<Option<String>>(6)?;
+    let permissions: JsonValue = serde_json::from_str(&row.get::<String>(7)?).map_err(|_| AppError::Conflict("Share-link permissions are invalid. Review the link in Share.".into()))?;
+    let mut duplicate = false;
+    while rows.next().await?.is_some() { duplicate = true; }
+    if duplicate { return Err(AppError::Conflict("Multiple active links exist. Review them in Share before sending.".into())); }
+    if require_otp && let (Some(allowed), Some(recipient)) = (allowed_email.as_deref(), recipient) {
+        if !validate_email_address(allowed)?.eq_ignore_ascii_case(&validate_email_address(recipient)?) {
+            return Err(AppError::UnprocessableEntity("The recipient does not match the private link's allowed email.".into()));
+        }
+    }
+    let app_url = config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?;
+    let token = if let Some(url) = existing_url.filter(|url| !url.trim().is_empty()) {
+        let prefix = format!("{app_url}/portal/");
+        Some(url.trim().strip_prefix(&prefix).filter(|token| !token.is_empty() && token.len() <= 256 && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'))
+            .ok_or_else(|| AppError::UnprocessableEntity("Use the original portal URL for this application.".into()))?.to_string())
+    } else if let Some(encrypted) = encrypted {
+        Some(crate::email::open_secret(config, &encrypted).ok_or_else(|| AppError::ServiceUnavailable("The stored share link cannot be opened with the configured encryption keys.".into()))?)
+    } else { None };
+    if let Some(token) = token.as_deref() {
+        if !bool::from(hash_share_token(token).as_bytes().ct_eq(expected_hash.as_bytes())) {
+            return Err(AppError::UnprocessableEntity("The supplied URL does not match the active share link.".into()));
+        }
+    }
+    Ok(Some(EmailShareLink {
+        id,
+        url: token.map(|token| format!("{app_url}/portal/{token}")),
+        settings: json!({"id": id, "require_otp": require_otp, "allowed_email": allowed_email, "allow_payment": allow_payment, "expires_at": expires_at, "permissions": permissions}),
+    }))
+}
+
+pub fn preview_email_link_plan(
+    config: &Config,
+    org_id: i64,
+    user_id: i64,
+    entity_type: &str,
+    entity_id: i64,
+    allow_payment: bool,
+) -> Result<(EmailShareLink, String), AppError> {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    let token = general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let expires = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
+    let plan = json!({"org_id": org_id, "user_id": user_id, "entity_type": entity_type, "entity_id": entity_id,
+        "token": token, "allow_payment": allow_payment, "expires_at": expires,
+        "valid_until": chrono::Utc::now().timestamp() + 900});
+    let sealed = crate::email::seal_secret(config, &plan.to_string())?;
+    let app_url = config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?;
+    Ok((EmailShareLink { id: 0, url: Some(format!("{app_url}/portal/{token}")), settings: json!({
+        "id": 0, "require_otp": false, "allowed_email": null, "allow_payment": allow_payment,
+        "expires_at": expires, "permissions": PortalPermissions::default(),
+    }) }, sealed))
+}
+
+/// The immediate transaction serializes lookup and creation across concurrent sends.
+pub async fn email_share_link_or_create(
+    conn: &Connection,
+    config: &Config,
+    org_id: i64,
+    user_id: i64,
+    payload: CreateShareLinkPayload,
+    recipient: &str,
+    existing_url: Option<&str>,
+    planned_link: Option<&str>,
+    expected_settings: Option<&JsonValue>,
+) -> Result<EmailShareLink, AppError> {
+    let plan = planned_link.map(|sealed| {
+        let raw = crate::email::open_secret(config, sealed).ok_or_else(|| AppError::Conflict("The link preview expired or is no longer valid. Refresh it before sending.".into()))?;
+        let value: JsonValue = serde_json::from_str(&raw).map_err(|_| AppError::Conflict("Invalid link preview. Refresh before sending.".into()))?;
+        if value["org_id"].as_i64() != Some(org_id) || value["user_id"].as_i64() != Some(user_id)
+            || value["entity_id"].as_i64() != Some(payload.entity_id) || value["entity_type"].as_str() != Some(payload.entity_type.as_str())
+            || value["allow_payment"].as_bool() != Some(payload.allow_payment)
+            || value["valid_until"].as_i64().unwrap_or(0) <= chrono::Utc::now().timestamp()
+            || value["token"].as_str().is_none() || value["expires_at"].as_str().is_none() {
+            return Err(AppError::Conflict("The link preview changed or expired. Refresh before sending.".into()));
+        }
+        Ok(value)
+    }).transpose()?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    if let Some(link) = email_share_link(&tx, config, org_id, &payload.entity_type, payload.entity_id, Some(recipient), existing_url).await? {
+        if expected_settings.is_some_and(|expected| expected != &link.settings) {
+            return Err(AppError::Conflict("Share-link settings changed. Reopen the email before sending.".into()));
+        }
+        if let Some(plan) = plan.as_ref() {
+            let expected = format!("{}/portal/{}", config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?, plan["token"].as_str().unwrap_or_default());
+            if link.url.as_deref() != Some(expected.as_str()) { return Err(AppError::Conflict("An active link changed after preview. Refresh before sending.".into())); }
+        }
+        let url = link.url.as_deref().ok_or_else(|| AppError::Conflict("This share link is unavailable. Create a replacement from Share before sending.".into()))?;
+        let prefix = format!("{}/portal/", config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?);
+        let token = url.strip_prefix(&prefix).ok_or_else(|| AppError::Conflict("Invalid portal URL".into()))?;
+        let encrypted = crate::email::seal_secret(config, token)?;
+        tx.execute("UPDATE document_share_links SET token_enc = ? WHERE org_id = ? AND id = ?", [LibsqlValue::Text(encrypted), LibsqlValue::Integer(org_id), LibsqlValue::Integer(link.id)]).await?;
+        tx.commit().await?;
+        return Ok(link);
+    }
+    if expected_settings.is_some() {
+        return Err(AppError::Conflict("The previewed share link is no longer active. Refresh before sending.".into()));
+    }
+    if existing_url.is_some_and(|url| !url.trim().is_empty()) {
+        return Err(AppError::Conflict("The supplied link is no longer active. Review sharing before sending.".into()));
+    }
+    let entity_type = payload.entity_type.clone();
+    let entity_id = payload.entity_id;
+    let reserved = plan.as_ref().and_then(|plan| Some((plan["token"].as_str()?, plan["expires_at"].as_str()?)));
+    insert_share_link(&tx, Some(config), org_id, user_id, payload, reserved, false).await?;
+    let link = email_share_link(&tx, config, org_id, &entity_type, entity_id, Some(recipient), None).await?.ok_or(AppError::ResourceNotFound)?;
+    tx.commit().await?;
+    Ok(link)
 }
 
 pub async fn list_share_links(
@@ -311,7 +559,116 @@ pub async fn list_share_links(
     while let Some(r) = rows.next().await? {
         out.push(row_to_json(&r)?);
     }
+
+    // Attach authoritative published-version context for quotation share links so
+    // SharePortalDialog explains what customers currently see, any newer unpublished
+    // draft/pending_approval revision, and why the portal is unavailable when blocked.
+    if entity_type == "document" {
+        let mut fam_id = quote_family_id;
+        let mut is_quote = fam_id.is_some();
+        if !is_quote {
+            let mut k_rows = conn
+                .query(
+                    "SELECT kind, quote_family_id FROM documents WHERE org_id = ? AND id = ? LIMIT 1",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
+                )
+                .await?;
+            if let Some(kr) = k_rows.next().await? {
+                if kr.get::<String>(0).ok().as_deref() == Some("quote") {
+                    is_quote = true;
+                    fam_id = kr
+                        .get::<Option<i64>>(1)
+                        .ok()
+                        .flatten()
+                        .filter(|&id| id > 0)
+                        .or(Some(entity_id));
+                }
+            }
+            while k_rows.next().await?.is_some() {}
+        }
+        if is_quote
+            && let Some(family_id) = fam_id
+        {
+            let ctx = build_quote_published_context(conn, org_id, family_id).await?;
+            for item in &mut out {
+                if let Some(obj) = item.as_object_mut() {
+                    obj.insert("published_context".to_string(), ctx.clone());
+                }
+            }
+        }
+    }
+
     Ok(out)
+}
+
+async fn build_quote_published_context(
+    conn: &Connection,
+    org_id: i64,
+    fam_id: i64,
+) -> Result<JsonValue, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT id, reference, revision_number, status, archived_at \
+             FROM documents \
+             WHERE org_id = ? AND COALESCE(quote_family_id, id) = ? AND kind = 'quote' \
+             ORDER BY revision_number DESC, id DESC",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(fam_id)],
+        )
+        .await?;
+    let mut all = Vec::new();
+    while let Some(r) = rows.next().await? {
+        let id = r.get::<i64>(0).unwrap_or(0);
+        let reference = r.get::<String>(1).unwrap_or_default();
+        let revision_number = r.get::<i64>(2).unwrap_or(1).max(1);
+        let status = r.get::<String>(3).unwrap_or_default();
+        let archived = r
+            .get_value(4)
+            .ok()
+            .and_then(|v| v.as_text().map(|s| !s.trim().is_empty()))
+            .unwrap_or(false);
+        all.push((id, reference, revision_number, status, archived));
+    }
+
+    let resolved = resolve_customer_visible_quote(conn, org_id, fam_id).await;
+    let published = match &resolved {
+        Ok(pub_id) => all.iter().find(|row| row.0 == *pub_id),
+        Err(_) => None,
+    };
+    let pub_rev_num = published.map(|p| p.2).unwrap_or(0);
+    let newer = all
+        .iter()
+        .find(|row| row.2 > pub_rev_num && matches!(row.3.as_str(), "draft" | "pending_approval"));
+    let latest = all.first();
+
+    let unavailable_reason = if published.is_some() {
+        None
+    } else if let Some((_, _, _, st, arch)) = latest {
+        if *arch {
+            Some("archived".to_string())
+        } else if st == "withdrawn" {
+            Some("withdrawn".to_string())
+        } else if st == "superseded" {
+            Some("superseded".to_string())
+        } else if st == "pending_approval" {
+            Some("pending_approval".to_string())
+        } else {
+            Some("not_issued".to_string())
+        }
+    } else {
+        Some("not_issued".to_string())
+    };
+
+    Ok(json!({
+        "available": published.is_some(),
+        "published_document_id": published.map(|p| p.0),
+        "published_reference": published.map(|p| p.1.clone()),
+        "published_revision_number": published.map(|p| p.2),
+        "published_status": published.map(|p| p.3.clone()),
+        "has_newer_draft": newer.is_some_and(|n| n.3 == "draft"),
+        "has_newer_pending_approval": newer.is_some_and(|n| n.3 == "pending_approval"),
+        "newer_revision_number": newer.map(|n| n.2),
+        "unavailable_reason": unavailable_reason,
+    }))
 }
 
 pub async fn list_all_org_share_links(
@@ -360,6 +717,263 @@ pub async fn list_quote_responses(
         out.push(row_to_json(&r)?);
     }
     Ok(out)
+}
+
+#[derive(Debug, Serialize)]
+pub struct RetrievedShareLinkUrl {
+    pub id: i64,
+    pub recoverable: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub portal_url: Option<String>,
+}
+
+/// Retrieves an active portal link URL using its encrypted token (`token_enc`).
+/// Distinguishes missing legacy tokens (`token_enc IS NULL`) from decryption failures
+/// (returns an operational error — never mislabels corruption/key mismatch as legacy).
+pub async fn retrieve_share_link_url(
+    conn: &Connection,
+    config: &Config,
+    org_id: i64,
+    link_id: i64,
+) -> Result<(String, i64, RetrievedShareLinkUrl), AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT entity_type, entity_id, token_enc, revoked_at, expires_at \
+             FROM document_share_links WHERE org_id = ? AND id = ? LIMIT 1",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(link_id)],
+        )
+        .await?;
+    let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let entity_type: String = row.get(0)?;
+    let entity_id: i64 = row.get(1)?;
+    let token_enc: Option<String> = row.get(2).ok().flatten();
+    let revoked_at: Option<String> = row.get(3).ok().flatten();
+    let expires_at: Option<String> = row.get(4).ok().flatten();
+    while rows.next().await?.is_some() {}
+
+    if revoked_at.is_some_and(|s| !s.trim().is_empty()) {
+        return Err(AppError::Conflict(
+            "This portal link has been revoked.".to_string(),
+        ));
+    }
+    if let Some(exp) = expires_at.as_deref()
+        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
+        && dt < chrono::Utc::now()
+    {
+        return Err(AppError::Conflict(
+            "This portal link has expired.".to_string(),
+        ));
+    }
+
+    let Some(enc) = token_enc.filter(|s| !s.trim().is_empty()) else {
+        return Ok((
+            entity_type,
+            entity_id,
+            RetrievedShareLinkUrl {
+                id: link_id,
+                recoverable: false,
+                reason: Some("legacy_unencrypted".to_string()),
+                portal_url: None,
+            },
+        ));
+    };
+
+    // Decryption failure is an operational error — never mislabel as legacy or trigger replacement.
+    let token = crate::email::open_secret(config, &enc).ok_or_else(|| {
+        AppError::ServiceUnavailable(
+            "Portal link could not be decrypted. Check encryption key configuration.".to_string(),
+        )
+    })?;
+    let app_url = config
+        .validated_public_app_url()
+        .map_err(AppError::UnprocessableEntity)?;
+    Ok((
+        entity_type,
+        entity_id,
+        RetrievedShareLinkUrl {
+            id: link_id,
+            recoverable: true,
+            reason: None,
+            portal_url: Some(format!("{}/portal/{}", app_url, token)),
+        },
+    ))
+}
+
+/// Centralized server-authoritative customer-visible quotation version selector.
+/// 1. Checks the latest revision for terminal blocking states (`archived_at`, `withdrawn`,
+///    `superseded`) BEFORE filtering candidates — even when `issued_at IS NULL`.
+/// 2. Skips unpublished working revisions (`draft`, `pending_approval`, or unissued rows
+///    without prior customer-response evidence) so previously published versions stay live.
+/// 3. Never resurrects an older revision behind a blocked published version.
+async fn resolve_customer_visible_quote(
+    conn: &Connection,
+    org_id: i64,
+    fam_id: i64,
+) -> Result<i64, AppError> {
+    let mut q_rows = conn
+        .query(
+            "SELECT d.id, d.status, d.archived_at, d.issued_at, \
+                    EXISTS(SELECT 1 FROM quote_responses qr WHERE qr.org_id = d.org_id AND qr.document_id = d.id) AS has_response \
+             FROM documents d \
+             WHERE d.org_id = ? AND COALESCE(d.quote_family_id, d.id) = ? AND d.kind = 'quote' \
+             ORDER BY d.revision_number DESC, d.id DESC",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(fam_id)],
+        )
+        .await?;
+
+    let mut candidates = Vec::new();
+    while let Some(qr) = q_rows.next().await? {
+        let rev_id = qr.get::<i64>(0).unwrap_or(0);
+        let rev_status = qr.get::<String>(1).unwrap_or_default();
+        let rev_archived = qr
+            .get_value(2)
+            .ok()
+            .and_then(|v| v.as_text().map(|s| !s.trim().is_empty()))
+            .unwrap_or(false);
+        let has_issued_at = qr
+            .get_value(3)
+            .ok()
+            .and_then(|v| v.as_text().map(|s| !s.trim().is_empty()))
+            .unwrap_or(false);
+        let has_response = qr.get::<i64>(4).unwrap_or(0) != 0;
+        candidates.push((rev_id, rev_status, rev_archived, has_issued_at, has_response));
+    }
+
+    let Some(latest) = candidates.first() else {
+        return Err(AppError::CustomNotFound(
+            "This quotation has not been issued yet.".to_string(),
+        ));
+    };
+
+    // Terminal blocking states on the latest revision block portal access before filtering candidates.
+    if latest.2 || matches!(latest.1.as_str(), "withdrawn" | "superseded") {
+        return Err(AppError::CustomNotFound(
+            "This quotation is no longer available.".to_string(),
+        ));
+    }
+
+    for (rev_id, rev_status, rev_archived, has_issued_at, has_response) in candidates {
+        // Unpublished working revisions never become customer-visible.
+        if matches!(rev_status.as_str(), "draft" | "pending_approval") {
+            continue;
+        }
+        // Only treat a row as published if it was authoritatively issued or already received a customer response.
+        if !has_issued_at && !has_response {
+            continue;
+        }
+        // Do not resurrect older versions behind a blocked published revision.
+        if rev_archived || matches!(rev_status.as_str(), "withdrawn" | "superseded") {
+            return Err(AppError::CustomNotFound(
+                "This quotation is no longer available.".to_string(),
+            ));
+        }
+        return Ok(rev_id);
+    }
+
+    Err(AppError::CustomNotFound(
+        "This quotation has not been issued yet.".to_string(),
+    ))
+}
+
+/// Selectively sanitizes `meta_json` for unauthenticated public portal responses.
+/// Preserves document rendering/layout keys and public `{ label, value }` custom fields only.
+fn sanitize_public_meta_json(meta: &JsonValue) -> JsonValue {
+    let Some(obj) = meta.as_object() else {
+        return json!({});
+    };
+    const ALLOWED_KEYS: &[&str] = &[
+        "document_title",
+        "po_number",
+        "quote_pricing_mode",
+        "show_subtotal",
+        "show_total",
+        "hidden_columns",
+        "salutation",
+        "subject",
+        "bank_details",
+        "tax_id",
+        "client_display_name",
+        "terms",
+        "print_custom_fields",
+    ];
+    let mut out = serde_json::Map::new();
+    for &key in ALLOWED_KEYS {
+        if let Some(val) = obj.get(key) {
+            out.insert(key.to_string(), val.clone());
+        }
+    }
+    let sanitize_table = |val: &JsonValue| -> Option<JsonValue> {
+        let m = val.as_object()?;
+        const TABLE_KEYS: &[&str] = &[
+            "isCustomTable",
+            "columns",
+            "headers",
+            "rows",
+            "merges",
+            "amountColumnIndex",
+            "quantityColumnIndex",
+            "rateColumnIndex",
+            "columnWidths",
+            "rowHeights",
+            "showSubtotal",
+            "showTotal",
+            "boxedTotal",
+            "fontSize",
+            "cellPadding",
+            "centerMergedCells",
+            "hideHeaders",
+            "title",
+        ];
+        let mut clean = serde_json::Map::new();
+        for &tk in TABLE_KEYS {
+            if let Some(tv) = m.get(tk) {
+                clean.insert(tk.to_string(), tv.clone());
+            }
+        }
+        if clean.is_empty() {
+            None
+        } else {
+            Some(JsonValue::Object(clean))
+        }
+    };
+    if let Some(table) = obj.get("custom_table").and_then(sanitize_table) {
+        out.insert("custom_table".to_string(), table);
+    }
+    if let Some(arr) = obj.get("additional_tables").and_then(|v| v.as_array()) {
+        let cleaned: Vec<JsonValue> = arr.iter().filter_map(sanitize_table).collect();
+        if !cleaned.is_empty() {
+            out.insert("additional_tables".to_string(), JsonValue::Array(cleaned));
+        }
+    }
+    if let Some(cf) = obj.get("custom_fields") {
+        // Selectively keep only explicitly public `{ label, value }` string pairs.
+        // Skip entries marked private/internal or with leading underscore labels.
+        if let Some(arr) = cf.as_array() {
+            let public_pairs: Vec<JsonValue> = arr
+                .iter()
+                .filter_map(|item| {
+                    let m = item.as_object()?;
+                    if m.get("private").and_then(|v| v.as_bool()) == Some(true)
+                        || m.get("internal").and_then(|v| v.as_bool()) == Some(true)
+                    {
+                        return None;
+                    }
+                    let label = m.get("label")?.as_str()?.trim();
+                    let value = m.get("value")?.as_str()?.trim();
+                    if label.is_empty() || label.starts_with('_') || value.is_empty() {
+                        return None;
+                    }
+                    Some(json!({ "label": label, "value": value }))
+                })
+                .collect();
+            if !public_pairs.is_empty() {
+                out.insert("custom_fields".to_string(), JsonValue::Array(public_pairs));
+            }
+        }
+    }
+    JsonValue::Object(out)
 }
 
 pub async fn revoke_share_link(
@@ -558,40 +1172,11 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    // Persistent quotation portal link: resolve the latest non-draft revision in the family.
-    // If that latest revision is archived or withdrawn/superseded, do NOT fall back to an older revision.
+    // Persistent quotation portal link: centralized customer-visible version resolution.
     if entity_type == "document"
         && let Some(fam_id) = quote_family_id
     {
-        let mut q_rows = conn
-            .query(
-                "SELECT id, status, archived_at FROM documents \
-                 WHERE org_id = ? AND quote_family_id = ? AND kind = 'quote' \
-                   AND status != 'draft' \
-                 ORDER BY revision_number DESC, id DESC \
-                 LIMIT 1",
-                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(fam_id)],
-            )
-            .await?;
-        if let Some(qr) = q_rows.next().await? {
-            let rev_id = qr.get::<i64>(0).unwrap_or(entity_id);
-            let rev_status = qr.get::<String>(1).unwrap_or_default();
-            let rev_archived = qr
-                .get_value(2)
-                .ok()
-                .and_then(|v| v.as_text().map(|s| !s.trim().is_empty()))
-                .unwrap_or(false);
-            if rev_archived || matches!(rev_status.as_str(), "withdrawn" | "superseded") {
-                return Err(AppError::CustomNotFound(
-                    "This quotation is no longer available.".to_string(),
-                ));
-            }
-            entity_id = rev_id;
-        } else {
-            return Err(AppError::CustomNotFound(
-                "This quotation has not been issued yet.".to_string(),
-            ));
-        }
+        entity_id = resolve_customer_visible_quote(conn, org_id, fam_id).await?;
     }
 
     Ok(ShareTarget {
@@ -861,7 +1446,7 @@ pub async fn get_public_portal(
                  items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
                  adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
                  retention_amount_minor, retention_status, payment_terms, bank_details, meta_json, \
-                 quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key \
+                 quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key, storage_key \
                  FROM documents WHERE org_id = ? AND id = ?",
                 [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
             )
@@ -873,7 +1458,12 @@ pub async fn get_public_portal(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if doc_kind == "quote" && doc.get("status").and_then(|v| v.as_str()) == Some("draft") {
+        if doc_kind == "quote"
+            && matches!(
+                doc.get("status").and_then(|v| v.as_str()),
+                Some("draft" | "pending_approval")
+            )
+        {
             return Err(AppError::CustomNotFound(
                 "This quotation revision is not available in the portal.".to_string(),
             ));
@@ -882,12 +1472,26 @@ pub async fn get_public_portal(
             .get("issued_pdf_storage_key")
             .and_then(|v| v.as_str())
             .is_some_and(|s| !s.trim().is_empty());
+        let has_saved_pdf = has_issued_pdf
+            || (doc_kind != "quote"
+                && doc
+                    .get("storage_key")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|s| !s.trim().is_empty()));
         if let JsonValue::Object(ref mut map) = doc {
             map.remove("issued_pdf_storage_key");
+            map.remove("storage_key");
             map.insert(
                 "has_issued_pdf".to_string(),
                 JsonValue::Bool(has_issued_pdf),
             );
+            map.insert(
+                "has_saved_pdf".to_string(),
+                JsonValue::Bool(has_saved_pdf),
+            );
+            if let Some(meta) = map.get("meta_json").cloned() {
+                map.insert("meta_json".to_string(), sanitize_public_meta_json(&meta));
+            }
         }
 
         let client_id = doc.get("client_id").and_then(|v| v.as_i64());
@@ -1044,6 +1648,26 @@ pub async fn get_public_portal(
     }))
 }
 
+fn is_quote_expired(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let now = chrono::Utc::now();
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return dt < now;
+    }
+    if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S"))
+    {
+        return ndt < now.naive_utc();
+    }
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        return date < now.date_naive();
+    }
+    false
+}
+
 pub async fn respond_to_public_quote(
     conn: &Connection,
     config: &Config,
@@ -1123,16 +1747,86 @@ pub async fn respond_to_public_quote(
         ));
     }
 
+    let idempotency_key = payload.idempotency_key.trim().to_string();
+    if idempotency_key.is_empty() || idempotency_key.len() > 128 {
+        return Err(AppError::UnprocessableEntity(
+            "A valid idempotency_key is required.".to_string(),
+        ));
+    }
+    if payload.expected_document_id <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Please refresh the quotation portal to respond to the current version.".to_string(),
+        ));
+    }
+
+    let request_hash = {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(decision.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(payload.expected_document_id.to_string().as_bytes());
+        hasher.update(b"\n");
+        hasher.update(name.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(recorded_responder_email.to_ascii_lowercase().as_bytes());
+        hasher.update(b"\n");
+        hasher.update(payload.reason.trim().as_bytes());
+        format!("{:x}", hasher.finalize())
+    };
+
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+
+    // Check durable idempotency record BEFORE checking current quote status so valid
+    // retries return the stored receipt even after the quote status changed.
+    let mut idem_rows = tx
+        .query(
+            "SELECT request_hash, response_receipt_json FROM quote_response_idempotency \
+             WHERE org_id = ? AND share_link_id = ? AND idempotency_key = ? LIMIT 1",
+            [
+                LibsqlValue::Integer(target.org_id),
+                LibsqlValue::Integer(target.link_id),
+                LibsqlValue::Text(idempotency_key.clone()),
+            ],
+        )
+        .await?;
+    if let Some(ir) = idem_rows.next().await? {
+        let existing_hash: String = ir.get(0)?;
+        let existing_receipt_json: String = ir.get(1)?;
+        while idem_rows.next().await?.is_some() {}
+        if existing_hash != request_hash {
+            return Err(AppError::Conflict(
+                "Idempotency key was already used for a different response.".to_string(),
+            ));
+        }
+        let receipt: JsonValue = serde_json::from_str(&existing_receipt_json)
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        return Ok(receipt);
+    }
+    drop(idem_rows);
+
+    // Re-resolve the customer-visible published version INSIDE the IMMEDIATE transaction
+    // before checking expected_document_id so concurrent publications cannot race past the check.
+    let current_doc_id = if let Some(fam_id) = target.quote_family_id {
+        resolve_customer_visible_quote(&tx, target.org_id, fam_id).await?
+    } else {
+        target.entity_id
+    };
+    if payload.expected_document_id != current_doc_id {
+        return Err(AppError::Conflict(
+            "A newer quotation version has been published. Please review it before responding."
+                .to_string(),
+        ));
+    }
+
     let mut doc_rows = tx
         .query(
-            "SELECT id, kind, status, reference, revision_number, quote_family_id, quote_expires_at \
+            "SELECT id, kind, status, reference, revision_number, quote_family_id, quote_expires_at, due_date \
              FROM documents WHERE org_id = ? AND id = ?",
             [
                 LibsqlValue::Integer(target.org_id),
-                LibsqlValue::Integer(target.entity_id),
+                LibsqlValue::Integer(current_doc_id),
             ],
         )
         .await?;
@@ -1164,26 +1858,27 @@ pub async fn respond_to_public_quote(
         .as_text()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let due_date = r
+        .get_value(7)?
+        .as_text()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     if kind != "quote" {
         return Err(AppError::UnprocessableEntity(
             "Customer accept/reject is only available for quotes".to_string(),
         ));
     }
-    if let Some(exp) = quote_expires_at.as_deref()
-        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
-        && dt < chrono::Utc::now()
+    if let Some(exp) = quote_expires_at.as_deref().or(due_date.as_deref())
+        && is_quote_expired(exp)
     {
         return Err(AppError::Conflict(
             "This quotation has expired. Please request a revised quotation.".to_string(),
         ));
     }
-    if !matches!(
-        status.as_str(),
-        "draft" | "open" | "pending_approval" | "changes_requested"
-    ) {
+    if !matches!(status.as_str(), "open" | "changes_requested") {
         return Err(AppError::Conflict(format!(
-            "Quote has already been marked as '{}'",
+            "Quotation cannot accept a customer response in status '{}'",
             status
         )));
     }
@@ -1318,6 +2013,33 @@ pub async fn respond_to_public_quote(
     )
     .await?;
 
+    let receipt_payload = json!({
+        "decision": decision,
+        "status": new_doc_status,
+        "responder_name": name,
+        "document_id": target.entity_id,
+        "revision_number": revision_number,
+        "approval_round": approval_round,
+        "receipt_number": receipt_number,
+        "otp_verified": otp_verified,
+    });
+    let receipt_json = serde_json::to_string(&receipt_payload)
+        .map_err(|e| AppError::Internal(e.to_string()))?;
+    tx.execute(
+        "INSERT INTO quote_response_idempotency \
+         (org_id, share_link_id, idempotency_key, request_hash, document_id, response_receipt_json) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            LibsqlValue::Integer(target.org_id),
+            LibsqlValue::Integer(target.link_id),
+            LibsqlValue::Text(idempotency_key),
+            LibsqlValue::Text(request_hash),
+            LibsqlValue::Integer(target.entity_id),
+            LibsqlValue::Text(receipt_json),
+        ],
+    )
+    .await?;
+
     tx.commit().await?;
 
     // Best-effort notification to the organization's email address
@@ -1332,11 +2054,12 @@ pub async fn respond_to_public_quote(
     {
         let clean_org_email = org_email.trim();
         if !clean_org_email.is_empty() && validate_email_address(clean_org_email).is_ok() {
-            let portal_url = config
+            let workspace_url = config
                 .validated_public_app_url()
                 .ok()
-                .map(|app_url| format!("{}/portal/{}", app_url, raw_token.trim()))
-                .unwrap_or_default();
+                .map(|app_url| {
+                    format!("{}/org/{}/quotes/{}", app_url, target.org_id, target.entity_id)
+                });
             let org_name = orow
                 .get::<Option<String>>(0)
                 .ok()
@@ -1365,7 +2088,7 @@ pub async fn respond_to_public_quote(
                     },
                     receipt_number: Some(receipt_number.clone()),
                     message: Some(follow_note.clone()),
-                    action_url: Some(portal_url.clone()),
+                    action_url: workspace_url,
                     action_label: Some("View quotation".to_string()),
                     ..Default::default()
                 },
@@ -1408,15 +2131,7 @@ pub async fn respond_to_public_quote(
         }
     }
 
-    Ok(json!({
-        "decision": decision,
-        "status": new_doc_status,
-        "responder_name": name,
-        "revision_number": revision_number,
-        "approval_round": approval_round,
-        "receipt_number": receipt_number,
-        "otp_verified": otp_verified,
-    }))
+    Ok(receipt_payload)
 }
 
 pub async fn request_portal_otp(
@@ -1684,6 +2399,7 @@ pub async fn get_public_portal_pdf(
     storage: &ObjectStorage,
     raw_token: &str,
     otp_session_token: Option<&str>,
+    expected_document_id: Option<i64>,
 ) -> Result<(Vec<u8>, String), AppError> {
     let target = resolve_active_link(conn, raw_token).await?;
     if target.require_otp
@@ -1702,13 +2418,40 @@ pub async fn get_public_portal_pdf(
     let doc = find_by_id(conn, target.org_id, target.entity_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    let key = doc
-        .get("issued_pdf_storage_key")
-        .and_then(|v| v.as_str())
-        .or_else(|| doc.get("pdf_storage_key").and_then(|v| v.as_str()))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or(AppError::ResourceNotFound)?;
+    let doc_kind = doc.get("kind").and_then(|v| v.as_str()).unwrap_or("invoice");
+
+    // Mandatory version pinning for quotation PDFs (optional for non-quote document types).
+    if doc_kind == "quote" {
+        let Some(expected_id) = expected_document_id else {
+            return Err(AppError::UnprocessableEntity(
+                "expected_document_id is required to download a quotation PDF.".to_string(),
+            ));
+        };
+        if expected_id != target.entity_id {
+            return Err(AppError::Conflict(
+                "A newer quotation version has been published. Please review it before downloading."
+                    .to_string(),
+            ));
+        }
+    }
+
+    // Document-specific artifact rules:
+    // - Quotations require their immutable issued artifact (`issued_pdf_storage_key`).
+    // - Invoices / credit notes prefer `issued_pdf_storage_key` and allow matching saved `storage_key`.
+    let key = if doc_kind == "quote" {
+        doc.get("issued_pdf_storage_key")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or(AppError::ResourceNotFound)?
+    } else {
+        doc.get("issued_pdf_storage_key")
+            .and_then(|v| v.as_str())
+            .or_else(|| doc.get("storage_key").and_then(|v| v.as_str()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or(AppError::ResourceNotFound)?
+    };
     if !storage.configured() {
         return Err(AppError::ServiceUnavailable(
             "Object storage is not configured".to_string(),
@@ -1723,7 +2466,12 @@ pub async fn get_public_portal_pdf(
         .get("revision_number")
         .and_then(|v| v.as_i64())
         .unwrap_or(1);
-    Ok((bytes, format!("{reference}-rev{rev}.pdf")))
+    let filename = if doc_kind == "quote" && rev > 1 {
+        format!("{reference}-rev{}.pdf", rev - 1)
+    } else {
+        format!("{reference}.pdf")
+    };
+    Ok((bytes, filename))
 }
 
 pub async fn create_stripe_checkout_session(

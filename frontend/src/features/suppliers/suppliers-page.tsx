@@ -288,6 +288,9 @@ function SupplierRecords() {
           state={readTableState(params)}
           onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
           itemLabel={["supplier", "suppliers"]}
+          filterChips={showArchived ? [{ id: "archived", label: "Archived suppliers", onRemove: () => setShowArchived(false) }] : []}
+          isFiltered={showArchived}
+          onClearAllFilters={(next) => { setShowArchived(false); setParams(writeTableState(params, next), { replace: true }); }}
           columns={columns}
           data={rows}
           filters={<FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active suppliers</option><option value="archived">Archived suppliers</option></Select></FilterField>}

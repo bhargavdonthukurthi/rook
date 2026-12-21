@@ -1725,7 +1725,8 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     retention_percent, retention_amount, retention_amount_minor, retention_release_date, \
     retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, \
     round_off, currency, total, total_minor, balance_due, balance_due_minor, subtotal_minor, \
-    discount_amount_minor, tax_amount_minor, meta_json, archived_at, created_at, updated_at";
+    discount_amount_minor, tax_amount_minor, revision_number, is_latest_revision, \
+    quote_family_id, supersedes_document_id, meta_json, archived_at, created_at, updated_at";
 
 pub async fn list_by_org_and_kind(
     db: &Connection,
@@ -4543,7 +4544,7 @@ pub async fn issue_quote_revision(
 
     let reference = ensure_document_reference(&tx, org_id, quote_id, Some(user_id)).await?;
     let pdf_key = doc
-        .get("pdf_storage_key")
+        .get("storage_key")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())

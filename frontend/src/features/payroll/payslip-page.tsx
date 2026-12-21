@@ -308,7 +308,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
             </>
           }
           fields={[
-            { label: "Net pay", value: <MoneyText minor={row.net_pay_minor} currency={row.currency} /> },
+            { label: "Net pay", kind: "financial" as const, value: <MoneyText minor={row.net_pay_minor} currency={row.currency} /> },
             {
               label: "Employee",
               value: row.employee_code
@@ -316,7 +316,7 @@ function PayslipDetail({ row }: { row: Payslip }) {
                 : row.employee_name,
             },
             {
-              label: "Role and department",
+              label: "Role and department", omitWhenEmpty: true,
               value: [row.employee_role, row.department]
                 .filter(Boolean)
                 .join(" · "),

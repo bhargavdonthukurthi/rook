@@ -265,7 +265,7 @@ export function formatDueUrgency(
   }
   if (kind === "quote") {
     if (status === "approved" || status === "accepted") {
-      return { label: "Approved", tone: "success" };
+      return { label: "Accepted", tone: "success" };
     }
     if (status === "rejected" || status === "declined") {
       return { label: "Declined", tone: "danger" };

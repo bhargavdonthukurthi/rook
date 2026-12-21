@@ -1,10 +1,15 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
+import {
+  formatQuoteRevision,
+  formatQuoteRevisionBadge,
+} from "../../domain/quote-revision";
 import { QuoteKanbanBoard } from "./quote-kanban-board";
 import { useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChevronDown, Copy, Pencil, Plus, Upload } from "lucide-react";
 import {
+  Badge,
   Button,
   ButtonGroup,
   ConfirmDialog,
@@ -35,6 +40,7 @@ import {
   tableAmountColumn,
   tableTextColumn,
   tableTokenColumn,
+  useRegisterListingSearch,
   writeTableState,
   type FilterChip,
   type RowActionItem,
@@ -74,7 +80,8 @@ const STATUS_TABS = {
   quote: [
     ALL,
     "draft",
-    "pending",
+    "open",
+    "pending_approval",
     "changes_requested",
     "approved",
     "rejected",
@@ -100,7 +107,7 @@ const STATUS_TABS = {
 function tabLabel(kind: "quote" | "invoice" | "credit_note", value: string) {
   if (value === ALL) return "All";
   if (value === "unpaid") return "Unpaid";
-  if (kind === "quote" && value === "pending") return "Pending";
+  if (kind === "quote" && value === "pending") return "Awaiting review & customer";
   return statusLabel(kind === "credit_note" ? "invoice" : kind, value);
 }
 
@@ -186,14 +193,49 @@ export default function DocumentsPage() {
           accessorKey: "reference",
           enableHiding: false,
           header: "Reference",
-          cell: ({ row }) => (
-            <Link to={`${path}/${row.original.id}`} aria-label={`View ${row.original.reference || `draft ${noun} ${row.original.id}`}`}>
-              {row.original.reference || "Draft"}
-              {kind === "quote" && row.original.revision_number > 1
-                ? ` (Rev ${row.original.revision_number})`
-                : ""}
-            </Link>
-          ),
+          cell: ({ row, table }) => {
+            const revNum = row.original.revision_number;
+            const isEarlier = !row.original.is_latest_revision;
+            const revBadge =
+              kind === "quote" ? formatQuoteRevisionBadge(revNum) : null;
+            const showQuoteRev =
+              kind === "quote" && (revBadge !== null || isEarlier);
+            const revLabel =
+              revBadge ?? (isEarlier ? "Original" : null);
+            const revColVisible =
+              kind === "quote" &&
+              (table.getColumn("revision_number")?.getIsVisible() ?? true);
+            const refLabel = row.original.reference || "Draft";
+            const a11yRev = showQuoteRev
+              ? ` (${revLabel}${isEarlier ? ", earlier revision" : ""})`
+              : "";
+            return (
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <Link
+                  to={`${path}/${row.original.id}`}
+                  aria-label={`View ${row.original.reference || `draft ${noun} ${row.original.id}`}${a11yRev}`}
+                >
+                  {refLabel}
+                </Link>
+                {showQuoteRev && (
+                  <span
+                    className={
+                      revColVisible
+                        ? "inline-flex items-center gap-1 md:hidden"
+                        : "inline-flex items-center gap-1"
+                    }
+                  >
+                    {revLabel && (
+                      <span className="text-xs text-secondary whitespace-nowrap">
+                        {revLabel}
+                      </span>
+                    )}
+                    {isEarlier && <Badge tone="neutral">Earlier</Badge>}
+                  </span>
+                )}
+              </span>
+            );
+          },
         },
         "reference",
       ),
@@ -219,10 +261,11 @@ export default function DocumentsPage() {
         cell: ({ row }) => <DateText value={row.original.issue_date} />,
       }),
       tableTokenColumn({
-        accessorKey: "due_date",
+        id: "due_date",
+        accessorFn: (row) => kind === "quote" ? row.quote_expires_at || row.due_date : row.due_date,
         meta: { mobileHidden: true },
         header: kind === "quote" ? "Valid until" : "Due date",
-        cell: ({ row }) => <DateText value={row.original.due_date} />,
+        cell: ({ row }) => <DateText value={kind === "quote" ? row.original.quote_expires_at || row.original.due_date : row.original.due_date} />,
       }),
       tableTokenColumn({
         accessorKey: "status",
@@ -271,11 +314,35 @@ export default function DocumentsPage() {
               ),
           }),
         ),
+      ...(kind === "quote" ? [
+        tableTokenColumn<AnyDocumentRow>(
+          {
+            accessorKey: "revision_number",
+            header: "Revision",
+            meta: { mobileHidden: true },
+            cell: ({ row }) => {
+              const revNum = row.original.revision_number;
+              const isEarlier = !row.original.is_latest_revision;
+              return (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span>{formatQuoteRevision(revNum)}</span>
+                  {isEarlier && <Badge tone="neutral">Earlier</Badge>}
+                </span>
+              );
+            },
+          },
+          "reference",
+        ),
+        tableTokenColumn<AnyDocumentRow>({ accessorKey: "next_follow_up_at", header: "Next follow-up", meta: { mobileHidden: true }, cell: ({ row }) => <DateText value={row.original.next_follow_up_at} /> }, "date"),
+      ] : []),
+      ...(kind === "invoice" ? [tableAmountColumn<AnyDocumentRow>({
+        id: "retention_amount", header: "Retention",
+        accessorFn: (row) => savedMinor(row.retention_amount_minor, row.retention_amount, effectiveCurrency(row, organization.currency)),
+        cell: ({ row }) => <CurrencyAmount minor={savedMinor(row.original.retention_amount_minor, row.original.retention_amount, effectiveCurrency(row.original, organization.currency))} currency={effectiveCurrency(row.original, organization.currency)} />,
+      })] : []),
       ...(canManage(role) || (canEdit && kind !== "credit_note") ? [tableTokenColumn<AnyDocumentRow>(
         {
           id: "actions",
-          size: 116,
-          minSize: 116,
           meta: { mobileLabel: "Actions" },
           header: () => <span className="sr-only">Actions</span>,
           enableSorting: false,
@@ -456,6 +523,62 @@ export default function DocumentsPage() {
       </div>
     ) : undefined;
   const isKanban = kind === "quote" && params.get("view") === "kanban";
+  const tableState = readTableState(params);
+  const kanbanNeedle = tableState.globalFilter.trim().toLowerCase();
+  const kanbanData = useMemo(() => {
+    if (!isKanban || !kanbanNeedle) return data;
+    return data.filter((row) =>
+      [row.reference, clientName(row), row.recipient, row.project, row.status]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(kanbanNeedle)),
+    );
+  }, [isKanban, kanbanNeedle, data]);
+  useRegisterListingSearch(
+    {
+      label: "Search quotations",
+      value: tableState.globalFilter,
+      onChange: (value) =>
+        setParams(
+          writeTableState(params, {
+            ...tableState,
+            globalFilter: value,
+            pagination: { ...tableState.pagination, pageIndex: 0 },
+          }),
+          { replace: true },
+        ),
+    },
+    isKanban,
+  );
+  const kanbanChips: FilterChip[] = kanbanNeedle
+    ? [
+        ...chips,
+        {
+          id: "__table-search",
+          label: `Search: ${tableState.globalFilter}`,
+          onRemove: () =>
+            setParams(
+              writeTableState(params, {
+                ...tableState,
+                globalFilter: "",
+                pagination: { ...tableState.pagination, pageIndex: 0 },
+              }),
+              { replace: true },
+            ),
+        },
+      ]
+    : chips;
+  const clearKanbanFilters = () =>
+    setParams(
+      applyFilters(
+        writeTableState(params, {
+          ...tableState,
+          globalFilter: "",
+          pagination: { ...tableState.pagination, pageIndex: 0 },
+        }),
+        emptyFilters,
+      ),
+      { replace: true },
+    );
   const viewSwitcher = kind === "quote" && (
     <ButtonGroup label="Quote display">
       {(["list", "kanban"] as const).map((view) => {
@@ -557,6 +680,7 @@ export default function DocumentsPage() {
         filters={
           <>
             <TabsList
+              variant="status"
               label={`${
                 kind === "quote"
                   ? "Quote"
@@ -592,17 +716,18 @@ export default function DocumentsPage() {
           {isKanban && context.orgId !== null ? (
             <>
               {viewSwitcher}
-              <FilterChips chips={chips} onClearAll={clearFilters} />
+              <FilterChips chips={kanbanChips} onClearAll={clearKanbanFilters} />
               {query.isPending ? <LoadingState label="Loading quotes" /> :
                 query.isError ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
-                !data.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered} onClear={clearFilters} title={isFiltered ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered ? undefined : newDocument} /> :
-                <QuoteKanbanBoard rows={data} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
+                !kanbanData.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered || Boolean(kanbanNeedle)} onClear={clearKanbanFilters} title={isFiltered || kanbanNeedle ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered || kanbanNeedle ? undefined : newDocument} /> :
+                <QuoteKanbanBoard rows={kanbanData} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
             </>
           ) : (
           <DataTable
             label={kind === "quote" ? "Quotes" : kind === "credit_note" ? "Credit notes" : "Invoices"}
             operational={{ userId: context.userId, orgId: context.orgId, tableId: `documents.${kind}` }}
             itemLabel={[noun, `${noun}s`]}
+            defaultColumnVisibility={{ next_follow_up_at: false, retention_amount: false }}
             mode="client"
             state={readTableState(params)}
             onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}

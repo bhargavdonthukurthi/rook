@@ -45,7 +45,7 @@ export const securityApi = {
     context: RequestContext,
     signal?: AbortSignal,
   ) =>
-    api.request("/api/v1/auth/sessions", {
+    api.request("/auth/sessions", {
       context,
       signal,
       schema: sessionsResponseSchema,
@@ -56,14 +56,14 @@ export const securityApi = {
     context: RequestContext,
     sessionId: string,
   ) =>
-    api.request(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
+    api.request(`/auth/sessions/${encodeURIComponent(sessionId)}`, {
       context,
       method: "DELETE",
       schema: revokeSessionResponseSchema,
     }),
 
   revokeOtherSessions: (api: ApiClient, context: RequestContext) =>
-    api.request("/api/v1/auth/sessions/revoke-others", {
+    api.request("/auth/sessions/revoke-others", {
       context,
       method: "POST",
       schema: revokeSessionResponseSchema,
@@ -75,7 +75,7 @@ export const securityApi = {
     limit = 50,
     signal?: AbortSignal,
   ) =>
-    api.request("/api/v1/auth/security-activity", {
+    api.request("/auth/security-activity", {
       context,
       signal,
       query: { limit },

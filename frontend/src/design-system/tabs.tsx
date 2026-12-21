@@ -1,4 +1,4 @@
-import { useCallback, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import * as RadixTabs from "@radix-ui/react-tabs";
 import { Link, useSearchParams } from "react-router-dom";
 import { Badge } from "./badge";
@@ -7,17 +7,67 @@ import { cn } from "./utils";
 export function Tabs({ className, ...props }: RadixTabs.TabsProps) {
   return <RadixTabs.Root {...props} className={cn("tabs", className)} />;
 }
+export type TabsListVariant = "default" | "status";
 export type TabsListProps = RadixTabs.TabsListProps & {
   /** Accessible name for the tablist (Radix does not name it). */
   label: string;
+  /** `status` enables compact listing navigation: one row, then two rows, then contained scroll. */
+  variant?: TabsListVariant;
 };
-/** Scrolls horizontally on narrow screens instead of wrapping or clipping. */
-export function TabsList({ label, className, ...props }: TabsListProps) {
+export function TabsList({ label, variant = "default", className, ...props }: TabsListProps) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [scroll, setScroll] = useState(false);
+  useLayoutEffect(() => {
+    const node = listRef.current;
+    if (!node) return;
+    const measure = () => {
+      const items = Array.from(node.children) as HTMLElement[];
+      if (items.length === 0) {
+        setScroll(false);
+        return;
+      }
+      const gap = parseFloat(window.getComputedStyle(node).columnGap || "0");
+      let rows = 1;
+      let occupied = 0;
+      let oversized = false;
+      for (const item of items) {
+        const width = item.getBoundingClientRect().width;
+        oversized ||= width > node.clientWidth;
+        if (occupied > 0 && occupied + gap + width > node.clientWidth) {
+          rows += 1;
+          occupied = width;
+        } else occupied += (occupied > 0 ? gap : 0) + width;
+      }
+      const mobile = window.matchMedia("(max-width: 767px)").matches;
+      const scrolling = node.clientWidth > 0 && (mobile || oversized || rows > 2);
+      setScroll(scrolling);
+      const active = node.querySelector<HTMLElement>('[data-state="active"]');
+      if (scrolling && active) {
+        const bounds = node.getBoundingClientRect();
+        const selected = active.getBoundingClientRect();
+        const delta = selected.left < bounds.left ? selected.left - bounds.left
+          : selected.right > bounds.right ? selected.right - bounds.right : 0;
+        if (delta) node.scrollBy({ left: delta });
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [variant, props.children, scroll]);
   return (
     <RadixTabs.List
+      ref={listRef}
+      tabIndex={scroll ? 0 : undefined}
       {...props}
       aria-label={label}
-      className={cn("tabs-list", className)}
+      className={cn(
+        "tabs-list",
+        "tabs-list-status",
+        scroll && "tabs-list-status-scroll",
+        className,
+      )}
     />
   );
 }

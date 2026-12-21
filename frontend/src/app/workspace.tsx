@@ -45,6 +45,7 @@ import {
   moduleRegistry,
   moduleVisible,
   navigation,
+  resolveRouteSearchContext,
   settingsAllowedFor,
 } from "./module-registry";
 import { useWorkspace, WorkspaceContext } from "./workspace-context";
@@ -233,6 +234,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
         returnToHref={isSettings ? `/org/${context.orgId}` : undefined}
         navigation={items}
         search={search}
+        searchContext={resolveRouteSearchContext(location.pathname)}
         headerActions={
           !isSettings && profile.data && modules.data ? (
             <QuickCreateMenu

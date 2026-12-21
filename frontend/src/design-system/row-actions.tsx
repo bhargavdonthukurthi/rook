@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { createContext, useContext, useId, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Ellipsis } from "lucide-react";
 import { Button, IconButton, buttonVariants } from "./controls";
@@ -46,16 +46,21 @@ function isInternal(href: string) {
   return href.startsWith("/") && !href.startsWith("//");
 }
 
+export const CompactRowActionsContext = createContext(false);
+
 /** The single row-action pattern: one inline primary action plus a kebab menu, destructive items last. */
 export function RowActions({
   subject,
-  primary,
+  primary: inlinePrimary,
   items = [],
   className,
 }: RowActionsProps) {
   const reasonId = useId();
-  const regular = items.filter((item) => !item.destructive);
-  const destructive = items.filter((item) => item.destructive);
+  const compact = useContext(CompactRowActionsContext);
+  const primary = compact ? undefined : inlinePrimary;
+  const menuItems = compact && inlinePrimary ? [inlinePrimary, ...items] : items;
+  const regular = menuItems.filter((item: RowActionItem) => !item.destructive);
+  const destructive = menuItems.filter((item: RowActionItem) => item.destructive);
   const primaryContent = (
     <>
       {primary?.icon && <span aria-hidden="true">{primary.icon}</span>}
@@ -111,7 +116,7 @@ export function RowActions({
             )}
           </>
         ))}
-      {items.length > 0 && (
+      {menuItems.length > 0 && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <IconButton label={`Actions for ${subject}`} variant="ghost">

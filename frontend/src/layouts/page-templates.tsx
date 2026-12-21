@@ -168,6 +168,7 @@ export function FormPage({
   unsaved = false,
   noValidate = false,
   wide = false,
+  className,
   ...header
 }: PageProps & {
   summary?: ReactNode;
@@ -177,6 +178,7 @@ export function FormPage({
   unsaved?: boolean;
   noValidate?: boolean;
   wide?: boolean;
+  className?: string;
   onSubmit: React.ComponentProps<"form">["onSubmit"];
 }) {
   return (
@@ -185,6 +187,7 @@ export function FormPage({
         "page page-form",
         wide && "page-wide",
         header.headingLevel === 2 && "page-embedded",
+        className,
       )}
     >
       <PageHeader {...header} />

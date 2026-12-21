@@ -328,7 +328,7 @@ export default function PayrollPage() {
               cell: ({ row }) => (
                 <RowActions
                   subject={row.original.title}
-                  primary={{ label: "View", href: runPath(row.original.id) }}
+                  items={[{ label: "Open pay run", href: runPath(row.original.id) }]}
                 />
               ),
             },

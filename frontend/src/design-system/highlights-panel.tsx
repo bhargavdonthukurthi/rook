@@ -1,6 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
 import { Button } from "./controls";
 import { cn } from "./utils";
+import { RecordStatusContext } from "./display";
 
 /** Lightning-style record header: object icon, record name (the page h1), status, actions. */
 export type RecordHeaderProps = {
@@ -35,9 +36,11 @@ export function RecordHeader({
         )}
         <div className="record-header-heading">
           {objectLabel && <p className="record-header-object">{objectLabel}</p>}
-          <h1>{title}</h1>
+          <div className="record-header-title">
+            <h1>{title}</h1>
+            {status && <RecordStatusContext.Provider value={true}><span className="record-header-status">{status}</span></RecordStatusContext.Provider>}
+          </div>
         </div>
-        {status && <span className="record-header-status">{status}</span>}
       </div>
       {(actions || overflow) && (
         <div className="record-header-actions">
@@ -49,9 +52,17 @@ export function RecordHeader({
   );
 }
 
-export type HighlightField = { label: string; value: ReactNode; emphasis?: boolean };
+export type HighlightField = {
+  label: string;
+  value: ReactNode;
+  emphasis?: boolean;
+  /** Financial values keep digits together and receive their own flexible grid space. */
+  kind?: "text" | "financial";
+  /** Optional metadata disappears from the summary when blank; it stays in details/editing. */
+  omitWhenEmpty?: boolean;
+};
 export type HighlightsPanelProps = RecordHeaderProps & {
-  /** Key fields. Only the first 7 are rendered. */
+  /** Up to seven key fields; essential financial values are always retained. */
   fields?: HighlightField[];
   className?: string;
 };
@@ -60,7 +71,7 @@ export const MAX_HIGHLIGHT_FIELDS = 7;
 export const NARROW_HIGHLIGHT_FIELDS = 3;
 
 const isBlank = (value: ReactNode) =>
-  value === null || value === undefined || value === "" || value === false;
+  value === null || value === undefined || value === false || (typeof value === "string" && value.trim() === "");
 
 export function HighlightsPanel({
   fields = [],
@@ -69,8 +80,10 @@ export function HighlightsPanel({
 }: HighlightsPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
-  const visible = fields.slice(0, MAX_HIGHLIGHT_FIELDS);
-  const collapsible = visible.length > NARROW_HIGHLIGHT_FIELDS;
+  const candidates = fields.filter((field) => !(field.omitWhenEmpty && isBlank(field.value)));
+  let optionalSlots = Math.max(0, MAX_HIGHLIGHT_FIELDS - candidates.filter((field) => field.kind === "financial").length);
+  const visible = candidates.filter((field) => field.kind === "financial" || optionalSlots-- > 0);
+  const collapsible = visible.some((field, index) => index >= NARROW_HIGHLIGHT_FIELDS && field.kind !== "financial");
   return (
     <section
       className={cn("highlights-panel", className)}
@@ -85,9 +98,10 @@ export function HighlightsPanel({
               key={`${field.label}-${index}`}
               className={cn(
                 "highlights-field",
-                index >= NARROW_HIGHLIGHT_FIELDS && "highlights-field-extra",
+                index >= NARROW_HIGHLIGHT_FIELDS && field.kind !== "financial" && "highlights-field-extra",
               )}
               data-emphasis={field.emphasis || undefined}
+              data-financial={field.kind === "financial" || undefined}
             >
               <dt>{field.label}</dt>
               <dd>
@@ -117,5 +131,27 @@ export function HighlightsPanel({
         </Button>
       )}
     </section>
+  );
+}
+
+/**
+ * Shared record-action hierarchy: one contextual primary, a small set of secondary actions,
+ * and an overflow supplied by the module's existing `RowActions`.
+ */
+export function RecordActions({
+  primary,
+  secondary,
+  overflow,
+}: {
+  primary?: ReactNode;
+  secondary?: ReactNode;
+  overflow?: ReactNode;
+}) {
+  return (
+    <div className="record-actions">
+      {primary && <span className="record-action-primary">{primary}</span>}
+      {secondary && <span className="record-action-secondary">{secondary}</span>}
+      {overflow}
+    </div>
   );
 }

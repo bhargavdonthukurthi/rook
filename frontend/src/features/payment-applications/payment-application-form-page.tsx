@@ -692,7 +692,7 @@ function PaymentApplicationFormContent({
 
           {/* Section 2: Progress Spreadsheet */}
           <FormSection
-            title="Scope of Work & Progress (11-Column Spreadsheet)"
+            title="Work progress"
             description="Detailed schedule of values, completed previous work, and current progress percentages."
           >
             <PaymentApplicationTable
