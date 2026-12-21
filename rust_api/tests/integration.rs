@@ -99,6 +99,26 @@ async fn setup_test_db() -> AppState {
     .await
     .unwrap();
 
+    // Project writes validate custom fields against the migration 91 schema.
+    conn.execute(
+        r#"CREATE TABLE custom_field_definitions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            entity_type TEXT NOT NULL,
+            field_key TEXT NOT NULL,
+            label TEXT NOT NULL,
+            field_type TEXT NOT NULL,
+            required INTEGER NOT NULL DEFAULT 0,
+            options_json TEXT NOT NULL DEFAULT '[]',
+            created_by_user_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (org_id, entity_type, field_key)
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
     // 6. Events table (migration 6 schema)
     conn.execute(
         r#"CREATE TABLE events (
