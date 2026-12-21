@@ -329,8 +329,40 @@
 .listing-popover.popover-surface {
   width: min(24rem, calc(100vw - var(--space-24)));
   max-height: min(32rem, calc(100dvh - var(--space-24)));
-  overflow: hidden;
-  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-16);
+}
+.listing-filter-editor {
+  display: grid;
+  gap: var(--space-16);
+  min-width: 0;
+}
+.listing-filter-fields {
+  display: grid;
+  gap: var(--space-12);
+  min-width: 0;
+}
+.listing-filter-fields .filter-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-4);
+}
+.listing-filter-fields .filter-field-label {
+  white-space: normal;
+}
+.listing-filter-fields .filter-field .input,
+.listing-filter-fields .filter-field .combobox,
+.listing-filter-fields .filter-field .combobox-input {
+  width: 100%;
+  min-width: 0;
+}
+.listing-filter-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--border);
 }
 @media (width < 768px) {
   .data-table-operational .search-bar {

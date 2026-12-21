@@ -547,8 +547,14 @@ function TableView<T>({
           {filters}
           {listing && advancedFilters && (
             <ListingPanel title="Filters" mobile={listing.mobile}>
-              {(close) => <div className="listing-column-editor">{advancedFilters}
-                <Button variant="secondary" onClick={close}>Done</Button></div>}
+              {(close) => (
+                <div className="listing-filter-editor">
+                  <div className="listing-filter-fields">{advancedFilters}</div>
+                  <div className="listing-filter-footer">
+                    <Button variant="secondary" onClick={close}>Done</Button>
+                  </div>
+                </div>
+              )}
             </ListingPanel>
           )}
           {listing && prefs && (
