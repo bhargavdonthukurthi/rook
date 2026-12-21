@@ -4716,7 +4716,9 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE document_share_links ADD COLUMN token_enc TEXT").await?;
+        if table_exists(&tx, "document_share_links").await? {
+            execute_ignore_dup(&tx, "ALTER TABLE document_share_links ADD COLUMN token_enc TEXT").await?;
+        }
         tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (90)", ()).await?;
         tx.commit().await?;
     }
@@ -4794,9 +4796,11 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_key TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_hash TEXT").await?;
-        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_letters_request_key ON letters(org_id, created_by_user_id, request_key) WHERE request_key IS NOT NULL", ()).await?;
+        if table_exists(&tx, "letters").await? {
+            execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_key TEXT").await?;
+            execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_hash TEXT").await?;
+            tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_letters_request_key ON letters(org_id, created_by_user_id, request_key) WHERE request_key IS NOT NULL", ()).await?;
+        }
         tx.execute("CREATE TABLE IF NOT EXISTS letter_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', document_json TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, created_by INTEGER NOT NULL, finalized_letter_id INTEGER, archived_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), created_at TEXT NOT NULL DEFAULT (datetime('now')))", ()).await?;
         execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN finalized_letter_id INTEGER").await?;
         execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN archived_at TEXT").await?;
