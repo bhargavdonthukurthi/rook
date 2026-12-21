@@ -216,7 +216,7 @@ function PriceListRecords({ showCustomers }: { showCustomers: boolean }) {
           );
         },
       },
-      "actions",
+      "actions-inline",
     ),
   );
 

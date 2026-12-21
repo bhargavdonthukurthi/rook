@@ -10,6 +10,7 @@ pub mod compensation_archives;
 pub mod compliance;
 pub mod contract_archives;
 pub mod contracts;
+pub mod custom_fields;
 pub mod customer_accounts;
 pub mod document_imports;
 pub mod document_templates;
@@ -227,6 +228,10 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/clients/{client_id}/template-defaults",
             get(document_templates::get_client_template_defaults)
                 .put(document_templates::set_client_template_default),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/custom-fields",
+            get(custom_fields::list_custom_fields).post(custom_fields::create_custom_field),
         )
         .route("/api/v1/organizations/{org_id}/projects/search", get(projects::search_projects))
         .route(
@@ -1507,6 +1512,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/share-links/{link_id}",
             patch(portal::update_org_share_link).delete(portal::revoke_org_share_link),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/share-links/{link_id}/url",
+            get(portal::retrieve_org_share_link_url),
         )
         .route(
             "/api/v1/webhooks/email/{provider}",

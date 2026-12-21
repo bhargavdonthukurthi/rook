@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   Checkbox,
   ConfirmDialog,
+  EmailCopyFields,
   FormField,
   InlineAlert,
   Input,
@@ -23,13 +24,16 @@ import {
   type EmailTemplatePreview,
 } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
-import { useAnyDocument } from "./hooks";
+import { safeMessage } from "../../api/errors";
+import { prepareQuoteForDispatch } from "./quote-dispatch";
+import { useAnyDocument, useInvalidateDocuments } from "./hooks";
 import { createDocumentPdf } from "./pdf";
 import { effectiveCurrency, savedMinor, toDraft, type AnyDocumentRow, type DocumentRow } from "./model";
 import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
-import { decimalMoney, exponentForCurrency } from "../../domain/money";
 import { isRatesOnly } from "../../domain/quote-pricing";
+import { formatQuoteRevision } from "../../domain/quote-revision";
+import { parseEmailCopies } from "../../domain/email-recipients";
 
 function supportsDocumentType(instance: EmailTemplateInstance, documentType: string): boolean {
   const compatibleTypes = Array.isArray(instance.compatible_document_types_json)
@@ -59,147 +63,203 @@ export default function EmailComposerPage() {
       communicationsApi.listEmailTemplateInstances(store.api, context),
   });
 
-  if (!Number.isSafeInteger(id) || id <= 0 || documentQuery.isError || documentQuery.isLoading || !documentQuery.data || templatesQuery.isLoading || instancesQuery.isLoading) {
-    return <FormPage title="Compose email" saveActions={null} onSubmit={(event) => event.preventDefault()}>
-      {documentQuery.isLoading || templatesQuery.isLoading || instancesQuery.isLoading ? <LoadingState label="Opening composer" /> : <InlineAlert tone="error">Could not load this document.</InlineAlert>}
-    </FormPage>;
+  const bootstrapQuery = useQuery({
+    queryKey: queryKey(context, "email-composer-initial", id),
+    enabled: Number.isSafeInteger(id) && id > 0 && Boolean(documentQuery.data) && canEditNonRetail(role),
+    queryFn: ({ signal }) => communicationsApi.previewEmailTemplate(store.api, context, "default", { document_id: id }, signal),
+    gcTime: 0,
+    retry: false,
+  });
+
+  if (!Number.isSafeInteger(id) || id <= 0 || documentQuery.isError || documentQuery.isLoading || !documentQuery.data || templatesQuery.isLoading || instancesQuery.isLoading || bootstrapQuery.isLoading) {
+    return (
+      <FormPage className="email-composer-page" title="Compose email" saveActions={null} onSubmit={(event) => event.preventDefault()}>
+        {documentQuery.isLoading || templatesQuery.isLoading || instancesQuery.isLoading || bootstrapQuery.isLoading ? (
+          <LoadingState label="Opening composer" />
+        ) : (
+          <InlineAlert tone="error">Could not load this document.</InlineAlert>
+        )}
+      </FormPage>
+    );
   }
   const expectedKind = pathname.includes("/credit-notes/") ? "credit_note" : pathname.includes("/quotes/") ? "quote" : "invoice";
-  if (documentQuery.data.kind !== expectedKind || documentQuery.data.archived_at || !canEditNonRetail(role)) {
-    return <FormPage title="Email unavailable" saveActions={null} onSubmit={(event) => event.preventDefault()}>
-      <InlineAlert tone="error">This document is not available to send from this workspace.</InlineAlert>
-    </FormPage>;
+  if (
+    documentQuery.data.kind !== expectedKind ||
+    documentQuery.data.archived_at ||
+    !canEditNonRetail(role) ||
+    (documentQuery.data.kind === "quote" && (!documentQuery.data.is_latest_revision || ["withdrawn", "superseded"].includes(documentQuery.data.status)))
+  ) {
+    return (
+      <FormPage className="email-composer-page" title="Email unavailable" saveActions={null} onSubmit={(event) => event.preventDefault()}>
+        <InlineAlert tone="error">This document is not available to send from this workspace.</InlineAlert>
+      </FormPage>
+    );
   }
-  return <Composer key={JSON.stringify([context.sessionKey, context.generation, context.orgId, id])} row={documentQuery.data} templates={templatesQuery.data ?? []} instances={instancesQuery.data ?? []} templateLoadError={templatesQuery.isError || instancesQuery.isError} />;
+  if (bootstrapQuery.isError) {
+    return (
+      <FormPage className="email-composer-page" title="Compose email" saveActions={null} onSubmit={(event) => event.preventDefault()}>
+        <InlineAlert tone="error" action={<Button type="button" variant="secondary" onClick={() => void bootstrapQuery.refetch()}>Try again</Button>}>
+          {safeMessage(bootstrapQuery.error)}
+        </InlineAlert>
+      </FormPage>
+    );
+  }
+  return (
+    <Composer
+      key={JSON.stringify([context.sessionKey, context.generation, context.orgId, id])}
+      row={documentQuery.data}
+      initialPreview={bootstrapQuery.data}
+      templates={templatesQuery.data ?? []}
+      instances={instancesQuery.data ?? []}
+      templateLoadError={templatesQuery.isError || instancesQuery.isError}
+    />
+  );
 }
 
-function Composer({row, templates, instances, templateLoadError}: {
-  row: AnyDocumentRow; templates: EmailTemplate[]; instances: EmailTemplateInstance[]; templateLoadError: boolean;
+function Composer({
+  row,
+  templates,
+  instances,
+  templateLoadError,
+  initialPreview,
+}: {
+  row: AnyDocumentRow;
+  initialPreview?: EmailTemplatePreview;
+  templates: EmailTemplate[];
+  instances: EmailTemplateInstance[];
+  templateLoadError: boolean;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const retry = useLocation().state as { recipientEmail?: unknown; subject?: unknown; message?: unknown } | null;
   const { store } = useAuth();
   const { context, organization, role } = useWorkspace();
-  const {id, kind} = row;
-  const label =
-    kind === "quote" ? "Quotation" : kind === "credit_note" ? "Credit note" : "Invoice";
+  const { id, kind } = row;
+  const invalidateDocuments = useInvalidateDocuments();
+  const label = kind === "quote" ? "Quotation" : kind === "credit_note" ? "Credit note" : "Invoice";
 
-  const defaultTemplate = kind === "quote"
-    ? "quotation_issued"
-    : kind === "credit_note"
-      ? "credit_note"
-      : "invoice_issued";
-  const settings = useQuery({
-    queryKey: queryKey(context, "email-settings"),
-    queryFn: ({signal}) => communicationsApi.getEmailSettings(store.api, context, signal),
-    enabled: canManage(role),
-  }).data;
-  const purposeSender = settings?.mode === "platform" ? settings.purpose_senders[kind === "quote" ? "quotation" : "billing"] : undefined;
-  const sender = purposeSender?.from_email || (settings?.mode === "platform" ? settings.platform_from_email : settings?.from_email);
-  const replyTo = purposeSender?.reply_to || settings?.reply_to;
+  const defaultTemplate =
+    kind === "quote"
+      ? row.revision_number > 1
+        ? "revised_quotation"
+        : "quotation_issued"
+      : kind === "credit_note"
+        ? "credit_note"
+        : "invoice_issued";
   const currency = effectiveCurrency(row, organization.currency);
   const total = savedMinor(row.total_minor, row.total, currency);
   const ratesOnly = isRatesOnly(kind, row.meta_json);
   const fixedTemplates = templates
-    .filter((template) => template.supported && !template.centrally_controlled)
+    .filter(
+      (template) =>
+        template.supported &&
+        !template.centrally_controlled &&
+        [defaultTemplate, "generic_document", ...(kind === "quote" ? ["quotation_issued", "revised_quotation"] : [])].includes(
+          template.template_key,
+        ),
+    )
     .map((template) => ({
       ...template,
-      label: template.label ?? template.template_key.replaceAll("_", " "),
+      label: template.label ?? template.template_key.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
     }));
   const documentType = kind === "invoice" ? "invoice" : kind === "quote" ? "quote" : "credit_note";
-  const compatibleInstances = instances.filter((instance) =>
-        instance.status === "active" &&
-        !instance.is_system &&
-        instance.purpose ===
-          (kind === "invoice" ? "billing" : kind === "quote" ? "quotation" : "billing") &&
-        supportsDocumentType(instance, documentType),
-      );
+  const compatibleInstances = instances.filter(
+    (instance) =>
+      instance.status === "active" &&
+      !instance.is_system &&
+      [kind === "quote" ? "quotation" : "billing", "general"].includes(instance.purpose) &&
+      supportsDocumentType(instance, documentType),
+  );
   const templateOptions = [
     ...fixedTemplates,
     ...compatibleInstances.map((instance) => ({
       template_key: `instance:${instance.id}`,
       label: instance.name,
-      subject_template: instance.subject ?? "",
-      preheader_template: instance.preheader ?? "",
-      message_template: instance.message ?? "",
     })),
   ];
-  function contentFor(key: string) {
-    const option = templateOptions.find((entry) => entry.template_key === key);
-    if (option && (key.startsWith("instance:") || ("has_override" in option && option.has_override))) {
-      return {subject: option.subject_template, preheader: option.preheader_template, message: option.message_template};
-    }
-    // Built-in subject/body examples are rendered with sample data by the settings endpoint.
-    const identity = [label, row.reference].filter(Boolean).join(" ");
-    const purpose = key !== defaultTemplate ? option?.label : undefined;
-    return {
-      subject: `${purpose ? `${purpose}: ` : ""}${identity} from ${organization.name}`,
-      preheader: option?.preheader_template ?? "",
-      message: `Dear ${row.recipient || "Customer"},\n\n${purpose ? `${purpose}: ` : "Please review "}${identity}.`,
-    };
-  }
   const defaultInstance = compatibleInstances.find((entry) => entry.is_default === 1);
-  const initialKey = defaultInstance ? `instance:${defaultInstance.id}` : defaultTemplate;
-  const [recipient, setRecipient] = useState(row.client_email ?? "");
+  const initialKey = initialPreview?.effective_template ?? (defaultInstance ? `instance:${defaultInstance.id}` : defaultTemplate);
+
+  const [recipient, setRecipient] = useState(typeof retry?.recipientEmail === "string" ? retry.recipientEmail : row.client_email ?? "");
+  const [cc, setCc] = useState("");
+  const [bcc, setBcc] = useState("");
   const [templateKey, setTemplateKey] = useState(initialKey);
-  const [subject, setSubject] = useState(() => contentFor(initialKey).subject);
-  const [preheader, setPreheader] = useState(() => contentFor(initialKey).preheader);
-  const [message, setMessage] = useState(() => contentFor(initialKey).message);
-  const [includePortal, setIncludePortal] = useState(true);
+  const [subject, setSubject] = useState(() => (typeof retry?.subject === "string" ? retry.subject : initialPreview?.editor_content?.subject ?? ""));
+  const [preheader, setPreheader] = useState(() => initialPreview?.editor_content?.preheader ?? "");
+  const [message, setMessage] = useState(() => (typeof retry?.message === "string" ? retry.message : initialPreview?.editor_content?.message ?? ""));
+  const [includePortal, setIncludePortal] = useState(false);
+  const [attachPdf, setAttachPdf] = useState(true);
   const [allowPayment, setAllowPayment] = useState(kind === "invoice");
-  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile" | "dark" | "text">("desktop");
-  const [preview, setPreview] = useState<EmailTemplatePreview | null>(null);
+  const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
+  const [messageEdited, setMessageEdited] = useState(false);
   const [dirty, setDirty] = useState(false);
-  const contentRevision = useRef(0);
+  const sendLock = useRef(false);
+  const sendAttempt = useRef(crypto.randomUUID());
+  const issuedDuringSend = useRef(false);
+  const documentVersion = useRef(row.updated_at);
+  const [sender, setSender] = useState(initialPreview?.sender);
   const [sendConfirm, setSendConfirm] = useState(false);
-  const [selectedVersion, setSelectedVersion] = useState(defaultInstance?.current_version_id);
+  const [selectedVersion, setSelectedVersion] = useState(initialPreview?.template_version ?? defaultInstance?.current_version_id);
   const [error, setError] = useState<string | null>(null);
+  const [toError, setToError] = useState<string | undefined>(undefined);
+  const [ccError, setCcError] = useState<string | undefined>(undefined);
+  const [bccError, setBccError] = useState<string | undefined>(undefined);
+
   const instanceKey = templateKey.startsWith("instance:");
   const selectedInstance = instanceKey
     ? compatibleInstances.find((entry) => templateKey === `instance:${entry.id}`)
     : undefined;
-  const staleTemplate = instanceKey && (!selectedInstance || selectedInstance.current_version_id !== selectedVersion);
+  const staleTemplate = canManage(role) && instanceKey && (!selectedInstance || selectedInstance.current_version_id !== selectedVersion);
 
-  function chooseTemplate(key: string) {
-    const content = contentFor(key);
-    setTemplateKey(key);
-    setSelectedVersion(compatibleInstances.find((entry) => key === `instance:${entry.id}`)?.current_version_id);
-    setSubject(content.subject);
-    setPreheader(content.preheader);
-    setMessage(content.message);
-    markDirty();
-  }
-
-  const previewMutation = useMutation({
-    mutationFn: (_revision: number) =>
-      communicationsApi.previewEmailTemplate(store.api, context, templateKey, {
-        variables: {
-          contact_name: row?.recipient ?? "",
-          organization_name: organization.name,
-          product_name: "SoloHQ",
-          document_type: kind.replaceAll("_", " "),
-          document_reference: row?.reference ?? "",
-          revision_number: row?.revision_number ?? undefined,
-          amount: ratesOnly ? undefined : decimalMoney(total, exponentForCurrency(currency)),
-          currency,
-          date: row?.issue_date ?? undefined,
-          due_date: row?.due_date ?? undefined,
-          message,
-          action_label: kind === "invoice" ? "View invoice" : "Open document",
-        },
-        subject_template: subject,
-        preheader_template: preheader,
-        message_template: message,
-      }),
-    onSuccess: (result, revision) => {
-      if (contentRevision.current === revision) setPreview(result);
+  const templateMutation = useMutation({
+    mutationFn: (key: string) => communicationsApi.previewEmailTemplate(store.api, context, key, { document_id: id }),
+    onSuccess: (content, key) => {
+      if (!store.isCurrent(context)) return;
+      setTemplateKey(key);
+      setSelectedVersion(content.template_version);
+      setSubject(content.editor_content?.subject ?? content.subject);
+      setPreheader(content.editor_content?.preheader ?? content.preheader);
+      setMessage(content.editor_content?.message ?? "");
+      setSender(content.sender);
+      setMessageEdited(false);
+      setError(null);
+      markDirty();
+      void queryClient.invalidateQueries({ queryKey: queryKey(context, "email-composer-template-instances") });
+    },
+    onError: (err) => {
+      if (store.isCurrent(context)) setError(safeMessage(err));
     },
   });
 
+  function chooseTemplate(key: string) {
+    templateMutation.mutate(key);
+  }
+
+  function requestTemplate(key: string) {
+    if (messageEdited) setPendingTemplate(key);
+    else chooseTemplate(key);
+  }
+
+  const canSend = !staleTemplate && !templateMutation.isPending;
+
   const sendMutation = useMutation({
     mutationFn: async () => {
-      if (!row) throw new Error("Document is unavailable.");
-      const current = await documentsApi.prepareReference(store.api, context, id);
-      if (current.storage_key && current.pdf_reference !== current.reference) {
+      if (sendLock.current) throw new Error("Sending is already in progress.");
+      const copies = parseEmailCopies(cc, bcc);
+      sendLock.current = true;
+      if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the composer again.");
+      const latest = await documentsApi.getAny(store.api, context, id);
+      if (documentVersion.current && latest.updated_at !== documentVersion.current)
+        throw new Error("The document changed. Reopen the email to load its current details before sending.");
+      let current = await documentsApi.prepareReference(store.api, context, id);
+      documentVersion.current = current.updated_at;
+      if (current.kind === "quote" && !current.issued_at && ["draft", "pending_approval", "changes_requested"].includes(current.status)) {
+        current = await prepareQuoteForDispatch(store.api, context, current, organization.currency);
+        issuedDuringSend.current = true;
+        documentVersion.current = current.updated_at;
+      }
+      if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the composer again.");
+      if (attachPdf && (!current.storage_key || current.pdf_reference !== current.reference)) {
         const pdfRow: DocumentRow = {
           ...current,
           kind: current.kind === "quote" ? "quote" : "invoice",
@@ -212,202 +272,340 @@ function Composer({row, templates, instances, templateLoadError}: {
           new AbortController().signal,
           pdfRow,
         );
-        await documentsApi.uploadPdf(store.api, context, id, pdf, current.reference);
+        current = await documentsApi.uploadPdf(store.api, context, id, pdf, current.reference);
       }
-      return communicationsApi.sendDocumentEmail(store.api, context, id, {
-        recipient_email: recipient.trim(),
-        subject: subject.trim(),
-        preheader: preheader.trim(),
-        message: message.trim(),
-        template_id: templateKey,
-        expected_template_version:
-          selectedVersion ?? undefined,
-        include_portal_link: includePortal,
-        allow_payment: kind === "invoice" ? allowPayment : false,
-      });
+      if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the composer again.");
+      documentVersion.current = current.updated_at;
+      return communicationsApi.sendDocumentEmail(
+        store.api,
+        context,
+        id,
+        {
+          recipient_email: recipient.trim(),
+          ...copies,
+          subject: subject.trim(),
+          preheader: preheader.trim(),
+          message: message.trim(),
+          template_id: templateKey,
+          expected_template_version: selectedVersion ?? undefined,
+          expected_sender_version: sender?.config_version,
+          expected_document_version: current.updated_at ?? undefined,
+          include_portal_link: includePortal,
+          attach_pdf: attachPdf,
+          allow_payment: kind === "invoice" ? allowPayment : false,
+        },
+        sendAttempt.current,
+      );
+    },
+    retry: false,
+    onSuccess: async () => {
+      if (store.isCurrent(context)) await invalidateDocuments(context);
     },
     onError: (err) => {
-      setError(err instanceof Error ? err.message : String(err));
+      if (store.isCurrent(context))
+        setError(
+          `${issuedDuringSend.current ? "The quotation was issued, but email sending did not finish. Your message is preserved; retry sending this revision. " : ""}${err instanceof Error ? err.message : String(err)}`,
+        );
+    },
+    onSettled: () => {
+      sendLock.current = false;
     },
   });
 
-  const section = kind === "quote"
-    ? "quotes"
-    : kind === "credit_note"
-      ? "credit-notes"
-      : "invoices";
+  const section = kind === "quote" ? "quotes" : kind === "credit_note" ? "credit-notes" : "invoices";
   const backPath = `/org/${context.orgId}/${section}/${id}`;
   useEffect(() => {
     if (sendMutation.isSuccess && store.isCurrent(context)) void navigate(backPath);
   }, [sendMutation.isSuccess, store, context, navigate, backPath]);
 
   function markDirty() {
-    contentRevision.current += 1;
+    sendAttempt.current = crypto.randomUUID();
     setDirty(true);
-    setPreview(null);
   }
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    if (staleTemplate) return;
-    if (!recipient.trim() || !subject.trim()) {
-      setError("Recipient and subject are required.");
+    setToError(undefined);
+    setCcError(undefined);
+    setBccError(undefined);
+    if (!canSend || sendMutation.isPending || sendLock.current) return;
+
+    const toInput = event.currentTarget.querySelector("#email-to-input") as HTMLInputElement | null;
+    if (!recipient.trim() || (toInput && !toInput.checkValidity())) {
+      setToError("Enter a valid recipient email address.");
+      toInput?.focus();
+      return;
+    }
+    try {
+      parseEmailCopies(cc, bcc);
+    } catch (err) {
+      const msg = safeMessage(err);
+      if (/bcc/i.test(msg)) setBccError(msg);
+      else setCcError(msg);
+      return;
+    }
+    if (!subject.trim()) {
+      setError("Enter a subject before sending.");
       return;
     }
     setSendConfirm(true);
   }
 
+  const showRevision = kind === "quote" && (row.revision_number > 1 || !row.is_latest_revision);
+  const pdfName = row.reference ? `${row.reference}.pdf` : `${label}.pdf`;
+
   return (
     <>
       <FormPage
-        title={`Email ${label.toLowerCase()}${row.reference ? ` ${row.reference}` : ""}`}
+        className="email-composer-page"
+        title="Compose email"
+        breadcrumbs={
+          <Button type="button" variant="ghost" size="sm" onClick={() => navigate(backPath)}>
+            Back to {label.toLowerCase()}
+          </Button>
+        }
         unsaved={dirty && !sendMutation.isSuccess}
-        wide
+        noValidate
         onSubmit={onSubmit}
         saveActions={
-          <>
+          <div className="flex w-full flex-wrap items-center gap-2">
+            <Button type="submit" pending={sendMutation.isPending} disabled={!canSend}>
+              Send
+            </Button>
             <Button type="button" variant="secondary" disabled={sendMutation.isPending} onClick={() => navigate(backPath)}>
               Cancel
             </Button>
-            <Button type="submit" pending={sendMutation.isPending} disabled={staleTemplate}>
-              Send email
-            </Button>
-          </>
+          </div>
         }
       >
-        {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        {staleTemplate && <InlineAlert tone="warning" action={selectedInstance ? <Button type="button" size="sm" variant="secondary" onClick={() => chooseTemplate(templateKey)}>Load current version</Button> : undefined}>
-          The selected template changed or is no longer available. Review its current version or choose another template before sending.
-        </InlineAlert>}
-        {templateLoadError && <InlineAlert tone="warning">Template settings could not be loaded. Review the message before sending.</InlineAlert>}
-        <p className="text-sm">{row.recipient && <>{row.recipient} · </>}{ratesOnly ? "Rates only" : <MoneyText minor={total} currency={currency} />}{!row.reference && " · Reference assigned on send"}</p>
-        {exponentForCurrency(currency) !== exponentForCurrency(organization.currency) && <InlineAlert tone="warning">This document uses a different currency precision than the organization. The delivery service may format the amount differently from this preview.</InlineAlert>}
-        <div className={canManage(role) ? "grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6" : "space-y-4"}>
-          <div className="space-y-4">
-            <FormField label="Recipient" required>
-              <Input
-                type="email"
-                required
-                aria-label="Recipient"
-                value={recipient}
-                onChange={(event) => { setRecipient(event.target.value); markDirty(); }}
-              />
-            </FormField>
-            <div className="text-sm text-secondary">
-              <p>From: {sender ? `${settings?.from_name || organization.name} <${sender}>` : "Set by organization email settings"}</p>
-              {replyTo && <p>Reply-to: {replyTo}</p>}
-              {row.storage_key && <p>Attachment: Document PDF</p>}
+        <div className="email-compose-context" aria-label="Document being sent">
+          <strong>{row.reference || label}</strong>
+          {showRevision && <span>{formatQuoteRevision(row.revision_number)}</span>}
+          {row.recipient && <span>{row.recipient}</span>}
+          <span>{ratesOnly ? "Rates only" : <MoneyText minor={total} currency={currency} />}</span>
+          {!row.reference && <span>Reference assigned on send</span>}
+        </div>
+
+        {staleTemplate && (
+          <InlineAlert
+            tone="warning"
+            action={
+              selectedInstance ? (
+                <Button type="button" size="sm" variant="secondary" onClick={() => requestTemplate(templateKey)}>
+                  Load current version
+                </Button>
+              ) : undefined
+            }
+          >
+            The selected template changed or is no longer available. Review its current version or choose another template before sending.
+          </InlineAlert>
+        )}
+        {templateLoadError && (
+          <InlineAlert tone="warning">
+            Template settings could not be loaded. Review the message before sending.
+          </InlineAlert>
+        )}
+
+        <fieldset
+          className="email-compose-surface"
+          disabled={sendMutation.isPending || templateMutation.isPending}
+        >
+          <legend className="sr-only">Email content</legend>
+
+          <div className="email-compose-envelope">
+            <div className="email-compose-row">
+              <span className="email-compose-label">From</span>
+              <div className="email-compose-control">
+                <p className="email-compose-readonly">
+                  {sender ? `${sender.from_name} <${sender.from_email}>` : "Loading sender…"}
+                </p>
+              </div>
             </div>
-            <FormField label="Template">
-              <Select
-                value={templateKey}
-                onChange={(event) => chooseTemplate(event.target.value)}
-                aria-label="Email template"
-              >
-                {!templateOptions.some((entry) => entry.template_key === defaultTemplate) && <option value={defaultTemplate}>{label} email</option>}
-                {templateOptions.map((template) => (
-                  <option key={template.template_key} value={template.template_key}>
-                    {template.label}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            <FormField label="Subject" required>
-              <Input
-                required
-                value={subject}
-                onChange={(event) => { setSubject(event.target.value); markDirty(); }}
+            {sender?.reply_to && sender.reply_to.toLowerCase() !== sender.from_email.toLowerCase() && (
+              <div className="email-compose-row">
+                <span className="email-compose-label">Reply-to</span>
+                <div className="email-compose-control">
+                  <p className="email-compose-readonly">{sender.reply_to}</p>
+                </div>
+              </div>
+            )}
+            <EmailCopyFields
+              compactRow
+              to={recipient}
+              onToChange={(value) => {
+                setRecipient(value);
+                setToError(undefined);
+                markDirty();
+              }}
+              cc={cc}
+              bcc={bcc}
+              onCcChange={(value) => {
+                setCc(value);
+                setCcError(undefined);
+                markDirty();
+              }}
+              onBccChange={(value) => {
+                setBcc(value);
+                setBccError(undefined);
+                markDirty();
+              }}
+              toError={toError}
+              ccError={ccError}
+              bccError={bccError}
+            />
+            <div className="email-compose-row">
+              <label className="email-compose-label" htmlFor="email-subject-input">
+                Subject
+              </label>
+              <div className="email-compose-control">
+                <Input
+                  id="email-subject-input"
+                  required
+                  value={subject}
+                  onChange={(event) => {
+                    setSubject(event.target.value);
+                    setMessageEdited(true);
+                    markDirty();
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {canManage(role) && (
+            <div className="email-compose-template-bar">
+              <div className="email-compose-template-control">
+                <label className="email-compose-label" htmlFor="email-template-select">
+                  Template
+                </label>
+                <Select
+                  id="email-template-select"
+                  value={templateKey}
+                  onChange={(event) => requestTemplate(event.target.value)}
+                  aria-label="Email template"
+                >
+                  {!templateOptions.some((entry) => entry.template_key === defaultTemplate) && (
+                    <option value={defaultTemplate}>{label} email</option>
+                  )}
+                  {templateOptions.map((template) => (
+                    <option key={template.template_key} value={template.template_key}>
+                      {template.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              {selectedInstance && (
+                <span className="text-xs text-secondary">
+                  Version {selectedInstance.version_number ?? 1}
+                  {selectedInstance.is_default ? " · Organization default" : ""}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="email-compose-message">
+            <label className="sr-only" htmlFor="email-message-input">
+              Message
+            </label>
+            <Textarea
+              id="email-message-input"
+              rows={9}
+              placeholder="Write your message…"
+              value={message}
+              onChange={(event) => {
+                setMessage(event.target.value);
+                setMessageEdited(true);
+                markDirty();
+              }}
+            />
+          </div>
+
+          <section className="email-compose-attachments" aria-label="Attachments and delivery options">
+            <div className="email-compose-attachment-row">
+              <Checkbox
+                checked={attachPdf}
+                onCheckedChange={(value) => {
+                  setAttachPdf(value);
+                  markDirty();
+                }}
+                label="Attach PDF"
               />
-            </FormField>
-            <FormField label="Preheader">
-              <Input
-                value={preheader}
-                onChange={(event) => { setPreheader(event.target.value); markDirty(); }}
-              />
-            </FormField>
-            <FormField label="Message">
-              <Textarea
-                rows={7}
-                value={message}
-                onChange={(event) => { setMessage(event.target.value); markDirty(); }}
-              />
-            </FormField>
-            <div className="space-y-2">
+              <span className="email-attachment-name">{pdfName}</span>
+            </div>
+            <div className="email-compose-attachment-row">
               <Checkbox
                 checked={includePortal}
-                onCheckedChange={(value) => { setIncludePortal(value === true); markDirty(); }}
-                label="Include secure portal link"
+                onCheckedChange={(value) => {
+                  setIncludePortal(value);
+                  markDirty();
+                }}
+                label="Include portal link"
               />
+              {includePortal && (
+                <span className="text-xs text-secondary">
+                  Current sharing settings apply. New links are public; use Share for private access.
+                </span>
+              )}
+            </div>
+          </section>
+
+          <details className="email-compose-options">
+            <summary>Message options</summary>
+            <div className="space-y-3">
+              <FormField label="Preheader" hint="A short summary shown beside the subject in the inbox.">
+                <Input
+                  value={preheader}
+                  onChange={(event) => {
+                    setPreheader(event.target.value);
+                    setMessageEdited(true);
+                    markDirty();
+                  }}
+                />
+              </FormField>
               {kind === "invoice" && includePortal && (
                 <Checkbox
                   checked={allowPayment}
-                  onCheckedChange={(value) => { setAllowPayment(value === true); markDirty(); }}
-                  label="Allow online payment"
+                  onCheckedChange={(value) => {
+                    setAllowPayment(value === true);
+                    markDirty();
+                  }}
+                  label="Allow online payment on new links"
                 />
               )}
             </div>
-            {canManage(role) && <Button type="button" variant="secondary" onClick={() => previewMutation.mutate(contentRevision.current)} pending={previewMutation.isPending}>
-              Generate preview
-            </Button>}
-          </div>
+          </details>
+        </fieldset>
 
-          {canManage(role) && <div className="space-y-4 min-w-0">
-            {previewMutation.isError && <InlineAlert tone="error">Could not generate the preview. Try again.</InlineAlert>}
-            {preview && <div className="space-y-1">
-              <h2 className="text-sm font-semibold wrap-anywhere">{preview.subject}</h2>
-              {preview.preheader && <p className="text-sm text-secondary wrap-anywhere">{preview.preheader}</p>}
-            </div>}
-            <div className="flex flex-wrap gap-2">
-              {(["desktop", "mobile", "dark", "text"] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  type="button"
-                  variant={previewMode === mode ? "primary" : "secondary"}
-                  aria-pressed={previewMode === mode}
-                  onClick={() => setPreviewMode(mode)}
-                >
-                  {mode === "text"
-                    ? "Plain text"
-                    : mode === "desktop"
-                      ? "Desktop"
-                      : mode === "mobile"
-                        ? "Mobile"
-                        : "Dark mode"}
-                </Button>
-              ))}
-            </div>
-            {previewMode === "text" ? (
-              <pre className="whitespace-pre-wrap border p-4 text-sm min-h-96">
-                {preview?.text_body ?? "Generate a preview to see the plain-text fallback."}
-              </pre>
-            ) : preview ? (
-              <iframe
-                title="Email preview"
-                sandbox=""
-                srcDoc={
-                  previewMode === "dark"
-                    ? preview.html_body.replace(
-                        "<body style=",
-                        '<body data-preview-theme="dark" style=',
-                      )
-                    : preview.html_body
-                }
-                className={`block w-full border bg-surface min-h-96 ${previewMode === "mobile" ? "max-w-sm mx-auto" : ""}`}
-              />
-            ) : (
-              <InlineAlert tone="info">Generate a preview before sending.</InlineAlert>
-            )}
-          </div>}
-        </div>
+        {error && (
+          <div className="email-compose-send-error">
+            <InlineAlert tone="error">{error}</InlineAlert>
+          </div>
+        )}
       </FormPage>
 
       <ConfirmDialog
+        open={pendingTemplate !== null}
+        title="Replace your message?"
+        description="Switching templates replaces the subject, preheader and message. Your recipient and delivery options stay the same."
+        confirmLabel="Replace message"
+        onConfirm={() => {
+          if (pendingTemplate) chooseTemplate(pendingTemplate);
+          setPendingTemplate(null);
+        }}
+        onOpenChange={(open) => {
+          if (!open) setPendingTemplate(null);
+        }}
+      />
+      <ConfirmDialog
         open={sendConfirm}
         title={`Send ${label.toLowerCase()} email?`}
-        description={`The email will be sent to ${recipient || "the selected recipient"}.`}
-        confirmLabel="Send email"
-        onConfirm={() => { setSendConfirm(false); if (!staleTemplate) sendMutation.mutate(); }}
+        description={`${kind === "quote" && ["draft", "pending_approval"].includes(row.status) ? "The quotation will be issued using the current approval policy, then sent. " : ""}Send to ${recipient || "the selected recipient"}${cc.trim() || bcc.trim() ? " and the selected copy recipients" : ""}? Delivery options: ${attachPdf ? `PDF attached (${pdfName})` : "no PDF attached"}; ${includePortal ? "portal link included" : "no portal link"}. Successful sending means the provider accepted the message, not confirmed delivery.`}
+        confirmLabel="Send"
+        onConfirm={() => {
+          setSendConfirm(false);
+          if (canSend && !sendLock.current && !sendMutation.isPending) sendMutation.mutate();
+        }}
         onOpenChange={setSendConfirm}
       />
     </>

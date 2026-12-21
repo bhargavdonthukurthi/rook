@@ -60,6 +60,7 @@ export const dashboardActivityEventSchema = z.object({
   actor_name: rowText,
   created_at: rowText,
   summary: rowText,
+  document_kind: z.string().nullable().optional(),
 });
 
 export const dashboardSchema = z.object({

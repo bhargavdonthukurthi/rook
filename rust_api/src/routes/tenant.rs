@@ -319,11 +319,29 @@ pub async fn approve_notification_draft(
     }
 
     let delivery = if send_email {
-        let recipient = existing
-            .get("recipient")
+        let channel = existing
+            .get("channel")
             .and_then(|v| v.as_str())
+            .unwrap_or("email");
+        if channel != "email" {
+            return Err(AppError::UnprocessableEntity(
+                "Cannot send customer email for an internal notification. Approve without sending."
+                    .to_string(),
+            ));
+        }
+        let recipient = existing
+            .get("current_recipient")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                existing
+                    .get("recipient")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or("")
-            .trim()
             .to_string();
         if recipient.is_empty() || !recipient.contains('@') {
             return Err(AppError::UnprocessableEntity(

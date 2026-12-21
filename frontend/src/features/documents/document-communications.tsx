@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -22,9 +22,10 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
-import { communicationsApi, type EmailDelivery } from "../../api/communications";
+import { communicationsApi } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
+import { formatQuoteRevision } from "../../domain/quote-revision";
 import { savedMinor, toDraft, type AnyDocumentRow, type DocumentRow } from "./model";
 import { useInvalidateDocuments } from "./hooks";
 import { createDocumentPdf } from "./pdf";
@@ -76,7 +77,7 @@ export function SendDocumentEmailDialog({
   const [email, setEmail] = useState(defaultEmail);
   const [subject, setSubject] = useState(defaultSubjectText);
   const [message, setMessage] = useState(defaultMessage);
-  const [includePortal, setIncludePortal] = useState(true);
+  const [includePortal, setIncludePortal] = useState(false);
   const [allowPay, setAllowPay] = useState(kind === "invoice");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -227,6 +228,8 @@ export function SharePortalDialog({
   entityId,
   title,
   allowPaymentOption = false,
+  beforeCreate,
+  prepareMessage,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -234,6 +237,8 @@ export function SharePortalDialog({
   entityId: number;
   title: string;
   allowPaymentOption?: boolean;
+  beforeCreate?: () => Promise<void>;
+  prepareMessage?: string;
 }) {
   const { store } = useAuth();
   const { context, role } = useWorkspace();
@@ -250,6 +255,11 @@ export function SharePortalDialog({
   const [allowedEmail, setAllowedEmail] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("30");
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [retrievedUrl, setRetrievedUrl] = useState<string | null>(null);
+  const [unrecoverableLegacy, setUnrecoverableLegacy] = useState(false);
+  const [retrieveError, setRetrieveError] = useState<string | null>(null);
+  const [retrieving, setRetrieving] = useState(false);
+  const [replaceConfirmOpen, setReplaceConfirmOpen] = useState(false);
   const [revokeId, setRevokeId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -262,11 +272,93 @@ export function SharePortalDialog({
     enabled: open,
   });
 
+  const activeLink = (linksQuery.data ?? []).find((link) => {
+    const expired = !!link.expires_at && Date.parse(link.expires_at) <= Date.now();
+    return !link.revoked_at && !expired;
+  });
+  const publishedContext =
+    (activeLink?.published_context ?? linksQuery.data?.[0]?.published_context) ||
+    null;
+
+  // Preserve the active link's access, permissions, and expiry when opening the dialog
+  // so replacing a private link never silently reverts it to public defaults.
+  const hydratedLinkIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!open) {
+      hydratedLinkIdRef.current = null;
+      return;
+    }
+    if (!activeLink || hydratedLinkIdRef.current === activeLink.id) return;
+    hydratedLinkIdRef.current = activeLink.id;
+    setAllowPayment(allowPaymentOption ? Boolean(activeLink.allow_payment) : false);
+    setRequireOtp(Boolean(activeLink.require_otp));
+    setAllowedEmail(activeLink.allowed_email ?? "");
+    if (activeLink.expires_at) {
+      const ms = Date.parse(activeLink.expires_at) - Date.now();
+      if (Number.isFinite(ms) && ms > 0) {
+        setExpiresInDays(String(Math.max(1, Math.ceil(ms / 86_400_000))));
+      }
+    }
+    if (activeLink.portal_permissions_json) {
+      try {
+        const parsed = JSON.parse(activeLink.portal_permissions_json) as Record<string, unknown>;
+        if (typeof parsed.can_accept === "boolean") setCanAccept(parsed.can_accept);
+        if (typeof parsed.can_decline === "boolean") setCanDecline(parsed.can_decline);
+        if (typeof parsed.can_request_changes === "boolean") setCanRequestChanges(parsed.can_request_changes);
+        if (typeof parsed.can_download_pdf === "boolean") setCanDownloadPdf(parsed.can_download_pdf);
+      } catch {
+        // Keep current defaults if stored JSON is malformed.
+      }
+    }
+  }, [open, activeLink, allowPaymentOption]);
+
+  const activeLinkId = activeLink?.id;
+  async function loadActiveUrl(linkId: number) {
+    setRetrieving(true);
+    setRetrieveError(null);
+    setUnrecoverableLegacy(false);
+    try {
+      const result = await communicationsApi.retrieveShareLinkUrl(store.api, context, linkId);
+      if (!store.isCurrent(context)) return;
+      if (result.recoverable && result.portal_url) {
+        setRetrievedUrl(result.portal_url);
+      } else if (result.reason === "legacy_unencrypted") {
+        setRetrievedUrl(null);
+        setUnrecoverableLegacy(true);
+      } else {
+        setRetrievedUrl(null);
+        setRetrieveError("Could not retrieve the portal link URL.");
+      }
+    } catch (err) {
+      if (store.isCurrent(context)) {
+        setRetrievedUrl(null);
+        setRetrieveError(safeMessage(err));
+      }
+    } finally {
+      if (store.isCurrent(context)) setRetrieving(false);
+    }
+  }
+
   async function createLink() {
+    if (busy) return;
+    if (entityType === "document" && requireOtp) {
+      const emailInput = document.createElement("input");
+      emailInput.type = "email";
+      emailInput.required = true;
+      emailInput.value = allowedEmail.trim();
+      if (!emailInput.checkValidity()) {
+        setError("Enter the recipient email address for this private link.");
+        return;
+      }
+    }
     setBusy(true);
     setError(null);
     setCopied(false);
+    let prepared = false;
     try {
+      await beforeCreate?.();
+      prepared = Boolean(beforeCreate);
+      if (!store.isCurrent(context)) return;
       const created = await communicationsApi.createShareLink(store.api, context, {
         entity_type: entityType,
         entity_id: entityId,
@@ -287,6 +379,7 @@ export function SharePortalDialog({
             }
           : {}),
       });
+      if (!store.isCurrent(context)) return;
       const localUrl = `${window.location.origin}${created.portal_path}`;
       setCreatedUrl(localUrl);
       if (entityType === "document") await invalidateDocuments(context);
@@ -294,7 +387,7 @@ export function SharePortalDialog({
         queryKey: queryKey(context, "share-links", entityType, String(entityId)),
       });
     } catch (err) {
-      setError(safeMessage(err));
+      if (store.isCurrent(context)) setError(`${prepared ? "Document preparation completed, but link creation did not finish. Retry creating the link. " : ""}${safeMessage(err)}`);
     } finally {
       setBusy(false);
     }
@@ -331,32 +424,120 @@ export function SharePortalDialog({
       open={open}
       onOpenChange={(next) => {
         if (busy && !next) return;
-        if (!next) { setCreatedUrl(null); setCopied(false); setError(null); }
+        if (!next) {
+          setCreatedUrl(null);
+          setRetrievedUrl(null);
+          setUnrecoverableLegacy(false);
+          setRetrieveError(null);
+          setReplaceConfirmOpen(false);
+          setCopied(false);
+          setError(null);
+        }
         onOpenChange(next);
       }}
-      title={`Share ${title}`}
-      description="Choose how customers can access this record."
+      title={`Portal link — ${title}`}
+      description="Manage customer access without issuing or replacing links unintentionally."
     >
       <div className="space-y-4">
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        {createdUrl && (
+        {prepareMessage && <InlineAlert tone="info">{prepareMessage}</InlineAlert>}
+        {publishedContext && (
+          <InlineAlert tone={publishedContext.available ? "info" : "warning"}>
+            <div className="space-y-1 text-xs">
+              {publishedContext.available ? (
+                <p>
+                  Customers currently see{" "}
+                  <strong>
+                    {publishedContext.published_reference || "this quotation"} (
+                    {formatQuoteRevision(publishedContext.published_revision_number)})
+                  </strong>
+                  .
+                </p>
+              ) : (
+                <p>
+                  The customer portal is currently unavailable:{" "}
+                  {publishedContext.unavailable_reason === "archived"
+                    ? "this quotation is archived."
+                    : publishedContext.unavailable_reason === "withdrawn"
+                      ? "this quotation was withdrawn."
+                      : publishedContext.unavailable_reason === "superseded"
+                        ? "this quotation was superseded."
+                        : publishedContext.unavailable_reason === "pending_approval"
+                          ? "the revision is awaiting internal approval and has not been published."
+                          : "no revision has been issued yet."}
+                </p>
+              )}
+              {publishedContext.has_newer_draft && (
+                <p>
+                  A newer draft (
+                  {formatQuoteRevision(publishedContext.newer_revision_number)})
+                  is saved internally and not yet visible to customers.
+                </p>
+              )}
+              {publishedContext.has_newer_pending_approval && (
+                <p>
+                  A newer revision (
+                  {formatQuoteRevision(publishedContext.newer_revision_number)})
+                  is pending internal approval and not yet visible to customers.
+                </p>
+              )}
+            </div>
+          </InlineAlert>
+        )}
+        {(createdUrl || retrievedUrl) && (
           <div className="border border-border p-3 bg-surface-subtle space-y-2">
             <p className="text-xs font-medium text-muted-foreground">
-              New tokenized share link (save or copy now — raw tokens are only shown once):
+              Active portal link (customers always see the latest issued version).
             </p>
-            <div className="flex items-center gap-2">
-              <Input readOnly value={createdUrl} aria-label="Portal URL" />
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                readOnly
+                value={createdUrl ?? retrievedUrl ?? ""}
+                aria-label="Portal URL"
+              />
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => void copyUrl(createdUrl)}
+                onClick={() => void copyUrl(createdUrl ?? retrievedUrl ?? "")}
               >
                 <Copy aria-hidden="true" />
-                {copied ? "Copied" : "Copy"}
+                {copied ? "Copied" : "Copy link"}
               </Button>
+              <a
+                href={createdUrl ?? retrievedUrl ?? "#"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
+              >
+                Open portal
+              </a>
             </div>
           </div>
+        )}
+        {!createdUrl && !retrievedUrl && activeLink && !unrecoverableLegacy && !retrieveError && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border border-border p-3 bg-surface-subtle">
+            <span className="text-xs text-muted-foreground">
+              An active portal link exists for this record.
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              pending={retrieving}
+              onClick={() => { if (activeLinkId) void loadActiveUrl(activeLinkId); }}
+            >
+              Show active link
+            </Button>
+          </div>
+        )}
+        {unrecoverableLegacy && (
+          <InlineAlert tone="warning">
+            Created before link recovery was enabled — replace link to generate a retrievable URL.
+          </InlineAlert>
+        )}
+        {retrieveError && (
+          <InlineAlert tone="error">{retrieveError}</InlineAlert>
         )}
         {allowPaymentOption && (
           <Checkbox
@@ -375,7 +556,7 @@ export function SharePortalDialog({
               <Checkbox
                 checked={canAccept}
                 onCheckedChange={(v) => setCanAccept(v === true)}
-                label="Allow customer approval"
+                label="Allow customer acceptance"
                 disabled={busy}
               />
               <Checkbox
@@ -397,17 +578,17 @@ export function SharePortalDialog({
                 disabled={busy}
               />
             </div>
-            <Checkbox
-              checked={requireOtp}
-              onCheckedChange={(v) => setRequireOtp(v === true)}
-              label="Require email OTP verification before viewing"
-              disabled={busy}
-            />
+            <FormField label="Link access">
+              <Select value={requireOtp ? "private" : "public"} onChange={(event) => setRequireOtp(event.target.value === "private")} disabled={busy}>
+                <option value="public">Public link — anyone with the link</option>
+                <option value="private">Private link — verify recipient email</option>
+              </Select>
+            </FormField>
             <p className="text-xs text-muted-foreground">{requireOtp
-              ? "A customer must verify their email before opening this link."
+              ? "Only the recipient below can open this link after verifying a code sent to their email."
               : "Anyone with this link can view the document until it expires or is revoked."}</p>
             {requireOtp && (
-              <FormField label="Restrict OTP to email (optional)">
+              <FormField label="Recipient email" required>
                 <Input
                   type="email"
                   value={allowedEmail}
@@ -434,12 +615,32 @@ export function SharePortalDialog({
         )}
         <div className="flex flex-wrap justify-between items-center gap-2">
           <span className="text-xs text-muted-foreground">
-            {entityType === "document" ? "A new link replaces the previous active document link." : "Anyone with the statement link can view it for 30 days, unless it is revoked earlier."}
+            {activeLink
+              ? manage
+                ? "Replacing generates a new URL and immediately disables the previous link."
+                : "Only admins or owners can replace an active portal link."
+              : entityType === "document"
+                ? "Creates an active customer portal link for this document."
+                : "Anyone with the statement link can view it for 30 days, unless revoked earlier."}
           </span>
-          <Button type="button" pending={busy} onClick={() => void createLink()}>
-            <Link2 aria-hidden="true" />
-            Create link
-          </Button>
+          {activeLink ? (
+            manage && (
+              <Button
+                type="button"
+                variant="secondary"
+                pending={busy}
+                onClick={() => setReplaceConfirmOpen(true)}
+              >
+                <Link2 aria-hidden="true" />
+                Replace link
+              </Button>
+            )
+          ) : (
+            <Button type="button" pending={busy} onClick={() => void createLink()}>
+              <Link2 aria-hidden="true" />
+              Create link
+            </Button>
+          )}
         </div>
 
         {linksQuery.isError && <InlineAlert tone="error" action={<Button size="sm" variant="secondary" onClick={() => void linksQuery.refetch()}>Retry</Button>}>Could not load issued links.</InlineAlert>}
@@ -461,7 +662,8 @@ export function SharePortalDialog({
                       {link.revoked_at ? "Revoked" : expired ? "Expired" : "Active"}
                     </Badge>
                     {link.allow_payment && <Badge tone="info">Pay enabled</Badge>}
-                    <Badge tone="neutral">{link.require_otp ? "OTP required" : "Anyone with link"}</Badge>
+                    <Badge tone="neutral">{link.require_otp ? link.allowed_email ? "Private link" : "Email verification required" : "Public link"}</Badge>
+                    {link.require_otp && link.allowed_email && <span className="wrap-anywhere">{link.allowed_email}</span>}
                   </div>
                   <p className="text-muted-foreground">
                     Created <DateText value={link.created_at} />
@@ -491,6 +693,17 @@ export function SharePortalDialog({
         )}
       </div>
     </Dialog>
+    <ConfirmDialog
+      open={replaceConfirmOpen}
+      title="Replace active portal link?"
+      description="The previous portal URL will stop working immediately. Customers will need the new link to open this record."
+      confirmLabel="Replace link"
+      onOpenChange={(next) => { if (!next) setReplaceConfirmOpen(false); }}
+      onConfirm={async () => {
+        setReplaceConfirmOpen(false);
+        await createLink();
+      }}
+    />
     <ConfirmDialog open={revokeId !== null} title="Revoke portal link?" description="Customers will no longer be able to use this link." confirmLabel="Revoke link" onOpenChange={(next) => { if (!next) setRevokeId(null); }} onConfirm={async () => {
       if (revokeId !== null) await revokeLink(revokeId);
       setRevokeId(null);
@@ -572,18 +785,52 @@ export function IssueCreditNoteDialog({
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        <p className="text-sm text-muted-foreground">
-          Invoice total:{" "}
-          <MoneyText
-            currency={currency}
-            minor={savedMinor(invoice.total_minor, invoice.total, currency)}
-          />
-          {" · "}Balance due:{" "}
-          <MoneyText
-            currency={currency}
-            minor={savedMinor(invoice.balance_due_minor, invoice.balance_due, currency)}
-          />
-        </p>
+        <div className="rounded border border-border bg-surface-subtle/50 p-3 space-y-2 text-sm">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <p className="text-xs text-muted-foreground">Original invoice</p>
+              <p className="font-semibold text-foreground">{invoice.reference}</p>
+              <p className="text-xs text-muted-foreground">
+                Total:{" "}
+                <MoneyText
+                  currency={currency}
+                  minor={savedMinor(invoice.total_minor, invoice.total, currency)}
+                />
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Current balance due</p>
+              <p className="font-semibold text-foreground tabular-nums">
+                <MoneyText
+                  currency={currency}
+                  minor={savedMinor(invoice.balance_due_minor, invoice.balance_due, currency)}
+                />
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">
+                {mode === "full" ? "Credit scope" : "Entered credit (before tax)"}
+              </p>
+              <p className="font-semibold text-foreground tabular-nums">
+                {mode === "full" ? (
+                  <MoneyText
+                    currency={currency}
+                    minor={savedMinor(invoice.total_minor, invoice.total, currency)}
+                  />
+                ) : Number.isFinite(Number(partialAmount)) && Number(partialAmount) > 0 ? (
+                  `${currency} ${partialAmount.trim()}`
+                ) : (
+                  "—"
+                )}
+              </p>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground border-t border-border pt-2">
+            {issueImmediately && manage
+              ? "When issued, the server calculates final tax and updates the invoice balance."
+              : "Saving as a draft does not change the invoice balance until the credit note is issued."}
+          </p>
+        </div>
         <FormField label="Credit scope">
           <Select
             value={mode}
@@ -640,7 +887,9 @@ export function IssueCreditNoteDialog({
             Cancel
           </Button>
           <Button type="submit" pending={busy}>
-            Create Credit Note
+            {issueImmediately && manage
+              ? "Issue and apply credit"
+              : "Create draft credit note"}
           </Button>
         </div>
       </form>
@@ -650,9 +899,11 @@ export function IssueCreditNoteDialog({
 
 export function DocumentActivityTimelinePanel({
   documentId,
+  documentKind,
   canEdit,
 }: {
   documentId: number;
+  documentKind: "quote" | "invoice" | "credit_note";
   canEdit: boolean;
 }) {
   const { store } = useAuth();
@@ -662,7 +913,7 @@ export function DocumentActivityTimelinePanel({
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [retryTarget, setRetryTarget] = useState<EmailDelivery | null>(null);
+  const section = documentKind === "quote" ? "quotes" : documentKind === "credit_note" ? "credit-notes" : "invoices";
 
   const timeline = useQuery({
     queryKey: queryKey(context, "doc-timeline", String(documentId)),
@@ -753,14 +1004,13 @@ export function DocumentActivityTimelinePanel({
                       action={
                         <>
                           {canEdit && (
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => setRetryTarget(d)}
+                            <Link
+                              className={buttonVariants({ variant: "secondary", size: "sm" })}
+                              to={`/org/${context.orgId}/${section}/${documentId}/compose-email`}
+                              state={{ recipientEmail: d.recipient_email, subject: d.subject }}
                             >
-                              Retry send
-                            </Button>
+                              Review and retry
+                            </Link>
                           )}
                           {canManage(role) && (
                             <Link
@@ -781,21 +1031,6 @@ export function DocumentActivityTimelinePanel({
               );
             })}
           </div>
-        )}
-        {retryTarget && (
-          <SendDocumentEmailDialog
-            key={`retry-${retryTarget.id}`}
-            open
-            onOpenChange={(open) => {
-              if (!open) setRetryTarget(null);
-            }}
-            documentId={documentId}
-            reference={retryTarget.subject}
-            kind="invoice"
-            defaultEmail={retryTarget.recipient_email}
-            defaultSubject={retryTarget.subject}
-            recipientName=""
-          />
         )}
 
         <div className="space-y-2">

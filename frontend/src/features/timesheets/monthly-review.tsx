@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import {
   Badge,
-  Button,
+  RowActions,
   DataTable,
   StatusBadge,
   selectionColumn,
@@ -131,17 +131,12 @@ export function MonthlyReviewTable({
     tableTokenColumn(
       {
         id: "review",
-        header: "Review",
-        meta: { mobileLabel: "Review" },
+        header: "Actions",
+        enableHiding: false,
+        enableSorting: false,
+        meta: { mobileLabel: "Actions" },
         cell: ({ row }) => (
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label={`Review ${employeeLabel(row.original)}`}
-            onClick={() => onReview(row.original)}
-          >
-            Review
-          </Button>
+          <RowActions subject={employeeLabel(row.original)} items={[{ label: "Review", onSelect: () => onReview(row.original) }]} />
         ),
       },
       "actions",

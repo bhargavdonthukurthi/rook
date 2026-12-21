@@ -2,7 +2,7 @@ import { PortfolioProfitability } from "../billing/public";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKey } from "../../auth/session";
 import { FolderKanban, Plus, Trash2 } from "lucide-react";
 import {
@@ -11,12 +11,9 @@ import {
   DataTable,
   DateText,
   ConfirmDialog,
-  Dialog,
   FilterField,
   InlineAlert,
-  Input,
   ListHeader,
-  MoneyText,
   RowActions,
   Select,
   StatusBadge,
@@ -37,6 +34,7 @@ import {
 } from "../../api/resource-hooks";
 import { projectsApi } from "../../api/projects";
 import { clientsApi } from "../../api/clients";
+import { customFieldsApi, type CustomFieldDefinition } from "../../api/custom-fields";
 import type { Project } from "../../api/resource-schemas";
 import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
@@ -53,6 +51,7 @@ const STATUS_PARAM = "status";
 export default function ProjectsPage() {
   const { store } = useAuth();
   const { context, role, organization, modules } = useWorkspace();
+  const queryClient = useQueryClient();
   const action = useResourceAction();
   const [params, setParams] = useSearchParams();
   const report = params.get("section") === "report";
@@ -60,45 +59,6 @@ export default function ProjectsPage() {
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [lifecycle, setLifecycle] = useState<{ project: Project; kind: "archive" | "restore" } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [repairOpen, setRepairOpen] = useState(false);
-  const [repairData, setRepairData] = useState<
-    Awaited<ReturnType<typeof projectsApi.previewRepairConverted>> | null
-  >(null);
-  const [repairSelected, setRepairSelected] = useState<number[]>([]);
-  const [confirmOverwrite, setConfirmOverwrite] = useState<number[]>([]);
-  const [repairLoading, setRepairLoading] = useState(false);
-  const [repairError, setRepairError] = useState("");
-  const [affectedOpen, setAffectedOpen] = useState(false);
-  const [affectedData, setAffectedData] = useState<
-    Awaited<ReturnType<typeof projectsApi.affectedContractInvoices>> | null
-  >(null);
-  const [affectedError, setAffectedError] = useState("");
-  const openRepairPreview = () => {
-    setRepairOpen(true);
-    setRepairLoading(true);
-    setRepairError("");
-    void projectsApi
-      .previewRepairConverted(store.api, context)
-      .then((res) => {
-        setRepairData(res);
-        setRepairSelected(
-          res.candidates
-            .filter((c) => c.needs_repair && !c.blocked_reason)
-            .map((c) => c.project_id),
-        );
-        setConfirmOverwrite([]);
-      })
-      .catch((e) => setRepairError(safeMessage(e)))
-      .finally(() => setRepairLoading(false));
-  };
-  const openAffectedReport = () => {
-    setAffectedOpen(true);
-    setAffectedError("");
-    void projectsApi
-      .affectedContractInvoices(store.api, context)
-      .then((res) => setAffectedData(res))
-      .catch((e) => setAffectedError(safeMessage(e)));
-  };
   const prefill = useMemo(
     () => ({
       name: params.get("name") ?? "",
@@ -173,6 +133,17 @@ export default function ProjectsPage() {
       new Map((clients.data?.data ?? []).map((c) => [c.id, clientDisplayName(c)])),
     [clients.data],
   );
+  const customFieldDefsQuery = useQuery({
+    queryKey: queryKey(context, "custom-fields", "project"),
+    queryFn: ({ signal }) =>
+      customFieldsApi.list(store.api, context, "project", signal),
+    enabled: !report && modules.includes("projects"),
+    retry: false,
+  });
+  const customFieldDefs = useMemo<CustomFieldDefinition[]>(
+    () => customFieldDefsQuery.data ?? [],
+    [customFieldDefsQuery.data],
+  );
   const statuses = useMemo(
     () => [
       ...new Set([
@@ -230,7 +201,14 @@ export default function ProjectsPage() {
       tableTextColumn({
         accessorKey: "tagline",
         header: "Scope",
-        cell: ({ row }) => formatProjectScope(row.original.tagline),
+        cell: ({ row }) => {
+          const scope = formatProjectScope(row.original.tagline);
+          return (
+            <span className="data-table-truncate" title={scope}>
+              {scope}
+            </span>
+          );
+        },
       }),
       tableTokenColumn({
         accessorKey: "start_date",
@@ -257,6 +235,57 @@ export default function ProjectsPage() {
             )}
           />
         ),
+      }),
+      ...customFieldDefs.map((def): ColumnDef<Project> => {
+        const readVal = (project: Project): unknown => {
+          const cf = project.meta_json?.custom_fields;
+          if (!cf || typeof cf !== "object" || Array.isArray(cf)) return undefined;
+          return (cf as Record<string, unknown>)[def.field_key];
+        };
+        if (def.field_type === "number") {
+          return tableAmountColumn({
+            id: `custom:${def.field_key}`,
+            header: def.label,
+            enableSorting: false,
+            enableGlobalFilter: false,
+            cell: ({ row }) => {
+              const raw = readVal(row.original);
+              return typeof raw === "number" && Number.isFinite(raw) ? (
+                <span>{raw.toLocaleString()}</span>
+              ) : (
+                <span className="data-table-empty-value">—</span>
+              );
+            },
+          });
+        }
+        return tableTextColumn({
+          id: `custom:${def.field_key}`,
+          header: def.label,
+          enableSorting: false,
+          enableGlobalFilter: false,
+          cell: ({ row }) => {
+            const raw = readVal(row.original);
+            if (raw === undefined || raw === null || raw === "") {
+              return <span className="data-table-empty-value">—</span>;
+            }
+            if (def.field_type === "boolean") {
+              return typeof raw === "boolean" ? (
+                <span>{raw ? "Yes" : "No"}</span>
+              ) : (
+                <span className="data-table-empty-value">—</span>
+              );
+            }
+            if (def.field_type === "date" && typeof raw === "string") {
+              return <DateText value={raw} />;
+            }
+            const text = String(raw);
+            return (
+              <span className="data-table-truncate" title={text}>
+                {text}
+              </span>
+            );
+          },
+        });
       }),
       tableTokenColumn(
         {
@@ -302,6 +331,7 @@ export default function ProjectsPage() {
       clientNames,
       clients.isPending,
       canClientLink,
+      customFieldDefs,
     ],
   );
   if (!currency)
@@ -336,30 +366,37 @@ export default function ProjectsPage() {
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <ModuleReportLink />
-              {canManage(role) && (
-                <Button variant="secondary" size="sm" onClick={openRepairPreview}>
-                  Repair converted quotes
-                </Button>
-              )}
-              {modules.includes("invoices") && (
-                <Button variant="ghost" size="sm" onClick={openAffectedReport}>
-                  Affected contract invoices
-                </Button>
-              )}
               <ExportButton
                 spec={{ route: "projects/export", name: "projects" }}
               />
             </div>
           }
           primaryAction={newProject}
-          chips={chips}
-          onClearChips={() => writeUrl(tableState, "")}
         />
       }
     >
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "projects.list" }}
+        defaultColumnVisibility={{ tagline: false }}
+        customFields={{
+          entityLabel: "Project",
+          canCreate: canManage(role),
+          onCreate: async (input) => {
+            const created = await customFieldsApi.create(store.api, context, {
+              entity_type: "project",
+              ...input,
+            });
+            await queryClient.invalidateQueries({
+              queryKey: queryKey(context, "custom-fields", "project"),
+            });
+            return {
+              columnId: `custom:${created.field_key}`,
+              label: created.label,
+            };
+          },
+        }}
+        filterChips={[...chips, ...(showArchived ? [{ id: "archived", label: "Archived records", onRemove: () => setShowArchived(false) }] : [])]}
         mode="server"
         rowCount={query.data?.total ?? 0}
         label="Projects"
@@ -460,182 +497,6 @@ export default function ProjectsPage() {
             if (!open) setDeleting(null);
           }}
         />
-      )}
-      {repairOpen && (
-        <Dialog
-          open
-          size="lg"
-          title="Repair converted projects (preview)"
-          description="Review projects created from quotes. Existing non-zero manual values require explicit overwrite confirmation; invoiced projects are never overwritten."
-          onOpenChange={(open) => {
-            if (!open && !action.pending) setRepairOpen(false);
-          }}
-        >
-          <div className="grid gap-3">
-            {repairError && <InlineAlert tone="error">{repairError}</InlineAlert>}
-            {repairLoading ? (
-              <p className="text-sm text-muted-foreground">Scanning converted projects...</p>
-            ) : repairData ? (
-              <>
-                <p className="text-sm">
-                  Converted projects scanned: {repairData.total_converted_projects} · Repairable:{" "}
-                  {repairData.repairable_count}
-                </p>
-                {repairData.candidates.filter((c) => c.needs_repair).length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    All converted projects match their source quotes, contracts, and budgets.
-                  </p>
-                ) : (
-                  <div className="grid gap-2">
-                    {repairData.candidates
-                      .filter((c) => c.needs_repair)
-                      .map((c) => {
-                        const selected = repairSelected.includes(c.project_id);
-                        const confirmed = confirmOverwrite.includes(c.project_id);
-                        return (
-                          <div key={c.project_id} className="border p-3 text-sm">
-                            <div className="flex items-center justify-between gap-2">
-                              <strong>
-                                {c.project_name} ({c.quote_reference || `#${c.quote_id}`})
-                              </strong>
-                              <Input
-                                type="checkbox"
-                                checked={selected}
-                                disabled={Boolean(c.blocked_reason) || action.pending}
-                                onChange={(e) =>
-                                  setRepairSelected((prev) =>
-                                    e.target.checked
-                                      ? [...prev, c.project_id]
-                                      : prev.filter((id) => id !== c.project_id),
-                                  )
-                                }
-                              />
-                            </div>
-                            <p className="text-xs text-muted-foreground">
-                              Current:{" "}
-                              <MoneyText
-                                currency={c.currency}
-                                minor={c.current_contract_value_minor}
-                              />{" "}
-                              → Expected:{" "}
-                              <MoneyText
-                                currency={c.currency}
-                                minor={c.expected_contract_value_minor}
-                              />{" "}
-                              · Actions: {c.actions.join(", ")}
-                            </p>
-                            {c.blocked_reason && (
-                              <InlineAlert tone="warning">{c.blocked_reason}</InlineAlert>
-                            )}
-                            {c.requires_overwrite_confirmation && !c.blocked_reason && (
-                              <div className="mt-2 flex items-center gap-2">
-                                <Input
-                                  type="checkbox"
-                                  checked={confirmed}
-                                  disabled={action.pending}
-                                  onChange={(e) =>
-                                    setConfirmOverwrite((prev) =>
-                                      e.target.checked
-                                        ? [...prev, c.project_id]
-                                        : prev.filter((id) => id !== c.project_id),
-                                    )
-                                  }
-                                />
-                                <span className="text-xs">
-                                  Confirm overwriting non-zero manual value
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
-                <div className="page-actions">
-                  <Button
-                    variant="secondary"
-                    disabled={action.pending}
-                    onClick={() => setRepairOpen(false)}
-                  >
-                    Close
-                  </Button>
-                  {repairData.repairable_count > 0 && (
-                    <Button
-                      pending={action.pending}
-                      disabled={repairSelected.length === 0}
-                      onClick={() => {
-                        void action.run(
-                          async () => {
-                            await projectsApi.applyRepairConverted(store.api, context, {
-                              project_ids: repairSelected,
-                              confirm_overwrite_ids: confirmOverwrite,
-                            });
-                            setRepairOpen(false);
-                          },
-                          ["projects", "contracts"],
-                          "Selected converted projects repaired.",
-                        );
-                      }}
-                    >
-                      Apply selected repairs
-                    </Button>
-                  )}
-                </div>
-              </>
-            ) : null}
-          </div>
-        </Dialog>
-      )}
-      {affectedOpen && (
-        <Dialog
-          open
-          size="lg"
-          title="Affected historical contract invoices (read-only)"
-          description="Historical invoices on contracts with missing VAT or post-VAT retention are listed here for accountant review and are never altered automatically."
-          onOpenChange={(open) => {
-            if (!open) setAffectedOpen(false);
-          }}
-        >
-          <div className="grid gap-3">
-            {affectedError && <InlineAlert tone="error">{affectedError}</InlineAlert>}
-            {affectedData ? (
-              <>
-                <p className="text-sm">
-                  Scanned {affectedData.total_contract_invoices} contract invoices · Flagged:{" "}
-                  {affectedData.affected_count}
-                </p>
-                {affectedData.affected_invoices.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No affected historical contract invoices detected.
-                  </p>
-                ) : (
-                  <div className="grid gap-2">
-                    {affectedData.affected_invoices.map((inv) => (
-                      <div key={inv.invoice_id} className="border p-3 text-sm">
-                        <div className="flex items-center justify-between">
-                          <strong>
-                            {inv.reference || `Invoice #${inv.invoice_id}`} · {inv.project_name || ""}
-                          </strong>
-                          <span>{inv.issues.join(", ")}</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          Stored VAT: <MoneyText currency={inv.currency} minor={inv.stored_tax_amount_minor} /> · Expected VAT ({inv.expected_tax_percent}%): <MoneyText currency={inv.currency} minor={inv.expected_tax_amount_minor} /> · Stored retention: <MoneyText currency={inv.currency} minor={inv.stored_retention_amount_minor} /> · Expected pre-VAT retention: <MoneyText currency={inv.currency} minor={inv.expected_pre_vat_retention_minor} />
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </>
-            ) : (
-              !affectedError && <p className="text-sm text-muted-foreground">Loading report...</p>
-            )}
-            <div className="page-actions">
-              <Button variant="secondary" onClick={() => setAffectedOpen(false)}>
-                Close
-              </Button>
-            </div>
-          </div>
-        </Dialog>
       )}
     </ListPage>
   );

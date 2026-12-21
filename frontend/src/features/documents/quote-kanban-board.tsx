@@ -1,3 +1,4 @@
+import { formatQuoteRevisionBadge } from "../../domain/quote-revision";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -35,7 +36,7 @@ const COLUMNS: { id: KanbanColumnId; title: string }[] = [
   { id: "under_negotiation", title: "Under negotiation" },
   { id: "changes_requested", title: "Changes requested" },
   { id: "on_hold", title: "On hold" },
-  { id: "won", title: "Approved / Won" },
+  { id: "won", title: "Accepted / Won" },
   { id: "closed_lost", title: "Declined / Lost" },
   { id: "withdrawn", title: "Withdrawn" },
 ];
@@ -125,7 +126,11 @@ export function QuoteKanbanBoard({
                           >
                             {row.reference || `Draft #${row.id}`}
                           </Link>
-                          <Badge tone="neutral">Rev {row.revision_number}</Badge>
+                          {formatQuoteRevisionBadge(row.revision_number) && (
+                            <Badge tone="neutral">
+                              {formatQuoteRevisionBadge(row.revision_number)}
+                            </Badge>
+                          )}
                         </div>
                         <p className="text-muted-foreground truncate">
                           {row.recipient || "No client"}

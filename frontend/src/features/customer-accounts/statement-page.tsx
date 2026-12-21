@@ -355,13 +355,13 @@ function Statement({ id }: { id: number }) {
   const fields: HighlightField[] = [
     owes || summary.credit_balance_minor <= 0
       ? {
-          label: "Balance due",
+          label: "Balance due", kind: "financial" as const,
           value: (
             <MoneyText minor={summary.balance_due_minor} currency={currency} />
           ),
         }
       : {
-          label: "Credit on account",
+          label: "Credit on account", kind: "financial" as const,
           value: (
             <MoneyText
               minor={summary.credit_balance_minor}
@@ -389,7 +389,7 @@ function Statement({ id }: { id: number }) {
         ),
     },
     {
-      label: "Last payment",
+      label: "Last payment", omitWhenEmpty: true,
       value: summary.last_payment_date ? (
         <DateText value={summary.last_payment_date} />
       ) : undefined,
@@ -401,11 +401,11 @@ function Statement({ id }: { id: number }) {
     ...(limit !== null
       ? [
           {
-            label: "Credit limit",
+            label: "Credit limit", kind: "financial" as const,
             value: <MoneyText minor={limit} currency={currency} />,
           },
           {
-            label: "Available",
+            label: "Available", kind: "financial" as const,
             value: (
               <MoneyText
                 minor={statement.client.credit_available_minor ?? 0}
@@ -416,13 +416,13 @@ function Statement({ id }: { id: number }) {
         ]
       : []),
     {
-      label: "Total sales",
+      label: "Total sales", kind: "financial" as const,
       value: (
         <MoneyText minor={summary.total_sales_minor} currency={currency} />
       ),
     },
     {
-      label: "Total received",
+      label: "Total received", kind: "financial" as const,
       value: (
         <MoneyText minor={summary.total_received_minor} currency={currency} />
       ),
@@ -431,7 +431,7 @@ function Statement({ id }: { id: number }) {
     ...((summary.total_tax_minor ?? 0) > 0
       ? [
           {
-            label: "Tax charged",
+            label: "Tax charged", kind: "financial" as const,
             value: (
               <MoneyText
                 minor={summary.total_tax_minor ?? 0}

@@ -360,7 +360,7 @@ function SaleRecord({ id }: { id: number }) {
     },
     { label: "Sale date", value: <DateText value={sale.entry_date} /> },
     {
-      label: "Due date",
+      label: "Due date", omitWhenEmpty: true,
       value: sale.due_date ? <DateText value={sale.due_date} /> : undefined,
     },
     ...(outlet
@@ -375,14 +375,14 @@ function SaleRecord({ id }: { id: number }) {
     ...(paymentReference
       ? [{ label: "Payment reference", value: paymentReference }]
       : []),
-    { label: "Bill amount", value: money(sale.amount_minor) },
-    { label: "Paid", value: voided ? undefined : money(sale.settled_minor) },
+    { label: "Bill amount", kind: "financial", value: money(sale.amount_minor) },
+    { label: "Paid", kind: "financial", value: voided ? undefined : money(sale.settled_minor) },
     {
-      label: "Balance",
+      label: "Balance", kind: "financial",
       value: voided ? undefined : money(sale.remaining_minor),
     },
     {
-      label: "Paid with the sale",
+      label: "Paid with the sale", omitWhenEmpty: true,
       value:
         sale.is_cash_sale && sale.method ? methodLabel(sale.method) : undefined,
     },

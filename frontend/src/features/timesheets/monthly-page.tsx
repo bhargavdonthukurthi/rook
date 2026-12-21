@@ -12,6 +12,8 @@ import {
   DateText,
   ErrorState,
   FilterField,
+  FilterChips,
+  type FilterChip,
   FormDialog,
   FormField,
   Input,
@@ -282,6 +284,11 @@ export function MonthlyTimesheets({
       {viewSwitch}
     </>
   );
+  const monthChips: FilterChip[] = [
+    ...(month !== today.slice(0, 7) ? [{ id: "month", label: `Month: ${month}`, onRemove: () => setMonth(today.slice(0, 7)) }] : []),
+    ...(project ? [{ id: "monthProject", label: `Project: ${projects.data.find((item) => String(item.id) === project)?.name ?? project}`, onRemove: () => setMonthFilter("monthProject", "") }] : []),
+    ...(status ? [{ id: "monthStatus", label: `Status: ${statusLabel("timesheet", status)}`, onRemove: () => setMonthFilter("monthStatus", "") }] : []),
+  ];
   const periodFilters = (
     <div className="timesheets-toolbar">
       <PeriodNav
@@ -423,6 +430,11 @@ export function MonthlyTimesheets({
     >
       <TabsContent value="monthly" className="timesheets-view monthly-owner-review">
         {periodFilters}
+        <FilterChips chips={monthChips} onClearAll={() => {
+          setParams((current) => patchParams(current, { [MONTH_PARAM]: null, monthProject: null, monthStatus: null }), { replace: true });
+          setTableState((current) => ({ ...current, globalFilter: "", pagination: { ...current.pagination, pageIndex: 0 } }));
+          resetScope();
+        }} />
         {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
         {!rosterEnabled && (
           <InlineAlert tone="error">

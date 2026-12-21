@@ -355,7 +355,7 @@ export function PaymentApplicationsListPage() {
                   : `${filteredData.length} ${filteredData.length === 1 ? "application" : "applications"}`
               }
             />
-            <TabsList label="Payment application status">
+            <TabsList variant="status" label="Payment application status">
             <TabsTrigger value="all" count={allApps.length}>
               All
             </TabsTrigger>

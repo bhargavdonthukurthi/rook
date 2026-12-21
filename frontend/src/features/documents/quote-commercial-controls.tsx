@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Calendar, CheckSquare, XCircle } from "lucide-react";
 import {
@@ -22,7 +22,7 @@ import { safeMessage } from "../../api/errors";
 import type { AnyDocumentRow } from "./model";
 
 const COMMERCIAL_STAGES = [
-  { value: "new", label: "New / Pending" },
+  { value: "new", label: "New" },
   { value: "under_negotiation", label: "Under negotiation" },
   { value: "on_hold", label: "On hold" },
   { value: "won", label: "Won" },
@@ -56,9 +56,11 @@ export function isFollowUpOverdue(row: AnyDocumentRow): boolean {
 export function QuoteCommercialPanel({
   quote,
   canEdit,
+  onDirtyChange,
 }: {
   quote: AnyDocumentRow;
   canEdit: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { store } = useAuth();
   const { context } = useWorkspace();
@@ -73,6 +75,11 @@ export function QuoteCommercialPanel({
     quote.next_follow_up_at ? quote.next_follow_up_at.slice(0, 10) : "",
   );
   const [notes, setNotes] = useState(quote.internal_notes ?? "");
+  const signature = JSON.stringify([stage, assignedUserId, nextFollowUp, notes]);
+  const [savedSignature, setSavedSignature] = useState(signature);
+  const dirty = canEdit && signature !== savedSignature;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -85,6 +92,7 @@ export function QuoteCommercialPanel({
   const overdue = isFollowUpOverdue(quote);
 
   async function saveCommercial() {
+    if (saving || !canEdit || !store.isCurrent(context)) return;
     setSaving(true);
     setError("");
     try {
@@ -100,9 +108,9 @@ export function QuoteCommercialPanel({
         next_follow_up_at: nextFollowUp,
         internal_notes: notes,
       });
-      await queryClient.invalidateQueries({
-        queryKey: queryScopeKey(context),
-      });
+      if (!store.isCurrent(context)) return;
+      setSavedSignature(signature);
+      await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
       notify({ tone: "success", title: "Commercial details updated." });
     } catch (err) {
       setError(safeMessage(err));
@@ -121,6 +129,7 @@ export function QuoteCommercialPanel({
           </InlineAlert>
         )}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {membersQuery.isError && <InlineAlert tone="warning">Team owners could not be loaded. The current assignment is retained.</InlineAlert>}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <FormField label="Commercial stage">
             <Select
@@ -144,6 +153,7 @@ export function QuoteCommercialPanel({
               disabled={!canEdit || saving}
             >
               <option value="unassigned">Unassigned</option>
+              {assignedUserId && !membersQuery.data?.some((member) => String(member.user_id) === assignedUserId) && <option value={assignedUserId}>Assigned team member</option>}
               {(membersQuery.data ?? []).map((m) => (
                 <option key={m.user_id} value={String(m.user_id)}>
                   {m.display_name || m.email || `User #${m.user_id}`}
@@ -178,12 +188,13 @@ export function QuoteCommercialPanel({
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground flex items-center gap-1.5">
               <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-              Follow-up reminders trigger automatically when overdue.
+              Track the next follow-up for this quotation.
             </span>
             <Button
               type="button"
               variant="secondary"
               pending={saving}
+              disabled={!dirty}
               onClick={() => void saveCommercial()}
             >
               Save commercial details
@@ -340,7 +351,7 @@ export function ManualDecisionDialog({
             rows={2}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="e.g. Approved via signed PO #PO-4012 on WhatsApp"
+            placeholder="e.g. Accepted via signed PO #PO-4012 on WhatsApp"
             disabled={busy}
           />
         </FormField>

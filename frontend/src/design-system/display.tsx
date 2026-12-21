@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { formatMoney } from "../domain/money";
 import {
   ArrowDown,
@@ -101,11 +102,11 @@ export const statusRegistry: Readonly<
     rejected: status("Rejected", "danger", TriangleAlert),
   },
   quote: {
-    pending_approval: status("Pending approval", "warning", Clock),
+    pending_approval: status("Pending internal approval", "warning", Clock),
     draft: status("Draft", "neutral", Clock),
-    open: status("Open", "info", Info),
+    open: status("Awaiting customer", "info", Info),
     changes_requested: status("Changes requested", "warning", Clock),
-    approved: status("Approved", "success", CircleCheck),
+    approved: status("Accepted", "success", CircleCheck),
     rejected: status("Declined", "danger", TriangleAlert),
     expired: status("Expired", "danger", TriangleAlert),
     superseded: status("Superseded", "neutral", Minus),
@@ -293,17 +294,24 @@ export function resolveStatus(domain: string, value: string): StatusDefinition {
 export function statusLabel(domain: string, value: string): string {
   return resolveStatus(domain, value).label;
 }
+export const RecordStatusContext = createContext(false);
+
 export function StatusBadge({
   domain,
   value,
+  variant,
 }: {
   domain: string;
   value: string;
+  /** `table` stays compact; `record` is the recognisable record-header presentation. */
+  variant?: "table" | "record";
 }) {
+  const record = useContext(RecordStatusContext);
   const definition = resolveStatus(domain, value);
+  const presentation = variant ?? (record ? "record" : "table");
   const Icon = definition.icon;
   return (
-    <span className={`status-badge tone-${definition.tone}`}>
+    <span className={`status-badge tone-${definition.tone}${presentation === "record" ? " status-badge-record" : ""}`}>
       <Icon aria-hidden="true" />
       {definition.label}
     </span>

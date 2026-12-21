@@ -40,7 +40,7 @@ export type DesignState =
   | { kind: "custom"; source: DesignSource | null };
 
 export const DEFAULT_DESIGN_LABEL = "Default design";
-export const CUSTOM_DESIGN_LABEL = "Earlier version of a design";
+export const CUSTOM_DESIGN_LABEL = "Saved design (previous version)";
 
 /** Key inside the document `meta_json` holding the canvas design the document was created with. */
 export const LAYOUT_SNAPSHOT_KEY = "template_layout_v2";

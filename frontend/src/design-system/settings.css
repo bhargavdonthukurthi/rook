@@ -358,12 +358,13 @@
 }
 .settings-form-actions[data-dirty="true"] {
   position: sticky;
-  bottom: var(--space-12);
+  bottom: 0;
   z-index: 20;
   padding: var(--space-12) var(--space-16);
+  padding-block-end: max(var(--space-12), env(safe-area-inset-bottom));
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-top: 1px solid var(--border);
+  border-radius: 0;
 }
 .settings-form-actions > .settings-inline-actions:last-child {
   margin-left: auto;

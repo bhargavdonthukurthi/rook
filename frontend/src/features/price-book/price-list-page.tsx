@@ -311,7 +311,7 @@ function PriceListScreen({ id }: { id: number }) {
           },
         ]
       : []),
-    { label: "Description", value: current.description || undefined },
+    { label: "Description", value: current.description || undefined, omitWhenEmpty: true },
   ];
   const count = edits.size;
   const filtered = category !== "" || onlyPriced || search !== "";

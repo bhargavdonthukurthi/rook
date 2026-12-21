@@ -435,6 +435,7 @@ export function EmployeeDialog({
                 control={form.control}
                 name="salary"
                 label="Salary / base rate"
+                hint="Base amount per month, day, or hour matching the worker's compensation schedule."
                 inputProps={{ readOnly: hidden, inputMode: "decimal" }}
               />
             )}

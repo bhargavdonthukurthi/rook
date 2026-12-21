@@ -106,25 +106,45 @@ function RunStateShell({
 function EntryList({
   entries,
   showEmployee = false,
+  orgId,
+  periodStart,
 }: {
   entries: readonly EntryRef[];
   showEmployee?: boolean;
+  orgId: number | null;
+  periodStart?: string;
 }) {
   if (entries.length === 0) return <span className="text-muted">None</span>;
   return (
     <ul>
-      {entries.map((entry) => (
-        <li key={entry.id}>
-          {showEmployee && entry.employee ? `${entry.employee}, ` : ""}
-          {entry.date ? (
-            <DateText value={entry.date} />
-          ) : (
-            <span className="text-muted">Date unavailable</span>
-          )}
-          {entry.hours !== null && <> · {formatHours(entry.hours)}</>}{" "}
-          <span className="text-muted">(entry #{entry.id})</span>
-        </li>
-      ))}
+      {entries.map((entry) => {
+        const targetDate = entry.date || periodStart;
+        const timesheetParams = new URLSearchParams({ view: "weekly" });
+        if (targetDate) timesheetParams.set("week", targetDate);
+        if (entry.employeeId) timesheetParams.set("employee_id", String(entry.employeeId));
+        const timesheetHref =
+          orgId !== null
+            ? `/org/${orgId}/timesheets?${timesheetParams.toString()}`
+            : null;
+        return (
+          <li key={entry.id}>
+            {showEmployee && entry.employee ? `${entry.employee}, ` : ""}
+            {entry.date ? (
+              <DateText value={entry.date} />
+            ) : (
+              <span className="text-muted">Date unavailable</span>
+            )}
+            {entry.hours !== null && <> · {formatHours(entry.hours)}</>}{" "}
+            {timesheetHref ? (
+              <Link to={timesheetHref} className="underline">
+                (entry #{entry.id})
+              </Link>
+            ) : (
+              <span className="text-muted">(entry #{entry.id})</span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -313,9 +333,7 @@ function RunOwner({ id }: { id: number }) {
           objectLabel={`Pay run ${run.run_number}`}
           title={run.title}
           status={
-            !isCancelled && PATH_STEPS.some((step) => step.id === run.status)
-              ? undefined
-              : <StatusBadge domain="payroll" value={run.status} />
+            <StatusBadge domain="payroll" value={run.status} />
           }
           actions={headerActions}
           overflow={
@@ -325,7 +343,7 @@ function RunOwner({ id }: { id: number }) {
             ]} />
           }
           fields={[
-            { label: "Net pay", value: <MoneyText minor={run.total_net_minor} currency={run.currency} /> },
+            { label: "Net pay", kind: "financial" as const, value: <MoneyText minor={run.total_net_minor} currency={run.currency} /> },
             {
               label: "Pay period",
               value: (
@@ -338,7 +356,7 @@ function RunOwner({ id }: { id: number }) {
             { label: "Pay date", value: <DateText value={run.pay_date} /> },
             { label: "Workers", value: run.employees_count },
             {
-              label: "Gross pay",
+              label: "Gross pay", kind: "financial" as const,
               value: (
                 <MoneyText
                   minor={run.total_gross_minor}
@@ -347,7 +365,7 @@ function RunOwner({ id }: { id: number }) {
               ),
             },
             {
-              label: "Deductions",
+              label: "Deductions", kind: "financial" as const,
               value: (
                 <span className="text-destructive">
                   {run.total_deductions_minor > 0 ? "-" : ""}
@@ -359,7 +377,7 @@ function RunOwner({ id }: { id: number }) {
               ),
             },
             {
-              label: "Reimbursements",
+              label: "Reimbursements", kind: "financial" as const,
               value: (
                 <MoneyText
                   minor={run.total_reimbursements_minor}
@@ -454,7 +472,13 @@ function RunOwner({ id }: { id: number }) {
               {
                 id: "entries",
                 header: "Time entries",
-                cell: ({ row }) => <EntryList entries={row.original.entries} />,
+                cell: ({ row }) => (
+                  <EntryList
+                    entries={row.original.entries}
+                    orgId={context.orgId}
+                    periodStart={run.period_start}
+                  />
+                ),
               },
             ]}
           />
@@ -479,7 +503,12 @@ function RunOwner({ id }: { id: number }) {
                 id: "entries",
                 header: "Included entries",
                 cell: ({ row }) => (
-                  <EntryList entries={row.original.entries} showEmployee />
+                  <EntryList
+                    entries={row.original.entries}
+                    showEmployee
+                    orgId={context.orgId}
+                    periodStart={run.period_start}
+                  />
                 ),
               },
               {

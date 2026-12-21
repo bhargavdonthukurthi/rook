@@ -210,6 +210,7 @@ export function payslipCategoryLabel(
 
 type TimesheetEntry = {
   id: number;
+  employee_id?: number;
   employee_name: string;
   work_date: string;
   total_hours: number;
@@ -218,6 +219,7 @@ type TimesheetEntry = {
 };
 export type EntryRef = {
   id: number;
+  employeeId?: number | null;
   employee: string;
   /** Null while timesheets are unavailable; the id then stays as secondary text. */
   date: string | null;
@@ -238,11 +240,12 @@ export function resolveEntries(
     return entry
       ? {
           id,
+          employeeId: entry.employee_id ?? null,
           employee: entry.employee_name || fallbackEmployee,
           date: entry.work_date,
           hours: entry.total_hours || entry.regular_hours + entry.overtime_hours,
         }
-      : { id, employee: fallbackEmployee, date: null, hours: null };
+      : { id, employeeId: null, employee: fallbackEmployee, date: null, hours: null };
   });
 }
 

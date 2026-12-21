@@ -20,6 +20,7 @@ use crate::rate_limit::RateLimiter;
 use crate::storage::ObjectStorage;
 
 pub mod renderer;
+pub mod document;
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct OrgEmailSettings {
@@ -133,7 +134,7 @@ pub struct EmailTemplateUpdatePayload {
     pub message_template: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct EmailTemplatePreviewPayload {
     #[serde(default)]
     pub variables: renderer::EmailTemplateVariables,
@@ -143,6 +144,24 @@ pub struct EmailTemplatePreviewPayload {
     pub preheader_template: Option<String>,
     #[serde(default)]
     pub message_template: Option<String>,
+    #[serde(default)]
+    pub document_id: Option<i64>,
+    #[serde(default)]
+    pub statement_client_id: Option<i64>,
+    #[serde(default)]
+    pub recipient_email: Option<String>,
+    #[serde(default)]
+    pub include_portal_link: bool,
+    #[serde(default)]
+    pub allow_payment: bool,
+    #[serde(default)]
+    pub existing_portal_url: Option<String>,
+    #[serde(default)]
+    pub expected_template_version: Option<i64>,
+    #[serde(default)]
+    pub cta_label: Option<String>,
+    #[serde(default)]
+    pub closing_content: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -232,12 +251,12 @@ fn legacy_backup_fernet(config: &Config) -> Option<Fernet> {
         .and_then(Fernet::new)
 }
 
-fn seal_secret(config: &Config, secret: &str) -> Result<String, AppError> {
+pub(crate) fn seal_secret(config: &Config, secret: &str) -> Result<String, AppError> {
     let fernets = primary_credential_fernets(config)?;
     Ok(fernets[0].encrypt(secret.as_bytes()))
 }
 
-fn open_secret(config: &Config, token: &str) -> Option<String> {
+pub(crate) fn open_secret(config: &Config, token: &str) -> Option<String> {
     if let Ok(fernets) = primary_credential_fernets(config) {
         for f in fernets {
             if let Ok(bytes) = f.decrypt(token)
@@ -405,6 +424,31 @@ pub fn validate_email_address(raw: &str) -> Result<String, AppError> {
         ));
     }
     Ok(trimmed)
+}
+
+/// Copy recipients stay in the provider envelope; never put Bcc in rendered content.
+#[derive(Default)]
+pub struct EmailCopies {
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+}
+
+pub fn validate_email_copies(to: &str, cc: &[String], bcc: &[String]) -> Result<EmailCopies, AppError> {
+    if cc.len() + bcc.len() > 49 {
+        return Err(AppError::UnprocessableEntity("Use at most 50 recipients including To, Cc and Bcc.".into()));
+    }
+    let to = validate_email_address(to)?;
+    let mut seen = std::collections::HashSet::from([to.to_ascii_lowercase()]);
+    let mut copies = EmailCopies::default();
+    // A duplicate explicitly marked Bcc must not appear in Cc.
+    for (label, addresses, target) in [("Bcc", bcc, &mut copies.bcc), ("Cc", cc, &mut copies.cc)] {
+        for address in addresses {
+            let address = validate_email_address(address).map_err(|_| AppError::UnprocessableEntity(format!("Enter valid email addresses in {label}.")))?;
+            address.parse::<Mailbox>().map_err(|_| AppError::UnprocessableEntity(format!("Enter valid email addresses in {label}.")))?;
+            if seen.insert(address.to_ascii_lowercase()) { target.push(address); }
+        }
+    }
+    Ok(copies)
 }
 
 fn allow_private_smtp_hosts(config: &Config) -> bool {
@@ -679,6 +723,26 @@ fn purpose_reply_to(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+pub(crate) fn resolved_sender_json(
+    settings: &OrgEmailSettings,
+    config: &Config,
+    org_name: &str,
+    org_email: Option<&str>,
+    purpose: renderer::EmailPurpose,
+) -> Result<JsonValue, AppError> {
+    let resolved = resolve_email_provider(settings, config, org_email)?.for_purpose(settings, Some(purpose))?;
+    let platform = matches!(&resolved, ResolvedEmailProvider::PlatformResend { .. } | ResolvedEmailProvider::PlatformPostmark { .. } | ResolvedEmailProvider::PlatformDevSandbox { .. });
+    let fallback_reply = if settings.reply_to.is_empty() { org_email.map(str::to_string) } else { Some(settings.reply_to.clone()) };
+    let reply = if platform { purpose_reply_to(settings, Some(purpose)).or(fallback_reply) } else { fallback_reply };
+    let from_name = if settings.from_name.is_empty() { if org_name.is_empty() { "SoloHQ" } else { org_name } } else { &settings.from_name };
+    let from_name = reject_header_injection(from_name, "Sender display name")?.replace(['<', '>'], "");
+    Ok(json!({
+        "from_name": from_name,
+        "from_email": resolved.sender_addr(), "reply_to": reply,
+        "config_version": settings.config_version,
+    }))
 }
 
 fn resolve_email_provider(
@@ -1246,6 +1310,7 @@ async fn send_via_smtp(
     from_name: &str,
     reply_to: Option<&str>,
     recipient: &str,
+    copies: &EmailCopies,
     subject: &str,
     text_body: &str,
     html_body: Option<&str>,
@@ -1259,6 +1324,13 @@ async fn send_via_smtp(
         .map_err(|_| AppError::UnprocessableEntity("Invalid recipient email".to_string()))?;
 
     let mut builder = Message::builder().from(from_mb).to(to_mb).subject(subject);
+    for address in &copies.cc {
+        builder = builder.cc(address.parse::<Mailbox>().map_err(|_| AppError::UnprocessableEntity("Invalid Cc address".into()))?);
+    }
+    // Lettre includes Bcc in the SMTP envelope and strips its MIME header by default.
+    for address in &copies.bcc {
+        builder = builder.bcc(address.parse::<Mailbox>().map_err(|_| AppError::UnprocessableEntity("Invalid Bcc address".into()))?);
+    }
 
     if let Some(rt) = reply_to
         && !rt.trim().is_empty()
@@ -1376,6 +1448,7 @@ async fn send_via_resend(
     from: &str,
     reply_to: Option<&str>,
     to: &str,
+    copies: &EmailCopies,
     subject: &str,
     text: &str,
     html: Option<&str>,
@@ -1388,6 +1461,8 @@ async fn send_via_resend(
         "subject": subject,
         "text": text
     });
+    if !copies.cc.is_empty() { payload["cc"] = json!(copies.cc); }
+    if !copies.bcc.is_empty() { payload["bcc"] = json!(copies.bcc); }
     if let Some(h) = html {
         payload["html"] = json!(h);
     }
@@ -1463,6 +1538,7 @@ async fn send_via_postmark(
     from: &str,
     reply_to: Option<&str>,
     to: &str,
+    copies: &EmailCopies,
     subject: &str,
     text: &str,
     html: Option<&str>,
@@ -1475,6 +1551,8 @@ async fn send_via_postmark(
         "TextBody": text,
         "MessageStream": "outbound"
     });
+    if !copies.cc.is_empty() { payload["Cc"] = json!(copies.cc.join(",")); }
+    if !copies.bcc.is_empty() { payload["Bcc"] = json!(copies.bcc.join(",")); }
     if let Some(h) = html {
         payload["HtmlBody"] = json!(h);
     }
@@ -1549,6 +1627,7 @@ async fn dispatch_resolved_email(
     from_name: &str,
     reply_to: Option<&str>,
     recipient: &str,
+    copies: &EmailCopies,
     subject: &str,
     text_body: &str,
     html_body: Option<&str>,
@@ -1572,6 +1651,7 @@ async fn dispatch_resolved_email(
                 &clean_from_name,
                 reply_to,
                 recipient,
+                copies,
                 &clean_subject,
                 text_body,
                 html_body,
@@ -1587,6 +1667,7 @@ async fn dispatch_resolved_email(
                 &formatted_from,
                 reply_to,
                 recipient,
+                copies,
                 &clean_subject,
                 text_body,
                 html_body,
@@ -1602,6 +1683,7 @@ async fn dispatch_resolved_email(
                 &formatted_from,
                 reply_to,
                 recipient,
+                copies,
                 &clean_subject,
                 text_body,
                 html_body,
@@ -2703,96 +2785,64 @@ pub async fn restore_email_template(
 
 pub async fn preview_email_template(
     conn: &Connection,
-    config: &Config,
+    _config: &Config,
     org_id: i64,
     template_key: &str,
     payload: EmailTemplatePreviewPayload,
 ) -> Result<JsonValue, AppError> {
+    let mut subject = None;
+    let mut preheader = None;
+    let mut message = None;
+    let mut cta = None;
+    let mut closing = None;
+    let mut version = None;
+    let mut purpose = "general".to_string();
     let template = if let Some(raw_id) = template_key.strip_prefix("instance:") {
-        let id = raw_id.parse::<i64>().map_err(|_| {
-            AppError::UnprocessableEntity("Invalid email template instance id".to_string())
-        })?;
-        let mut rows = conn
-            .query(
-                "SELECT system_template_key FROM email_template_instances \
-                 WHERE org_id = ? AND id = ? AND status = 'active'",
-                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id)],
-            )
-            .await?;
-        if let Some(row) = rows.next().await? {
-            let key = row
-                .get::<Option<String>>(0)?
-                .unwrap_or_else(|| "generic_document".to_string());
-            renderer::EmailTemplateId::parse_key(&key)
-                .unwrap_or(renderer::EmailTemplateId::GenericDocument)
-        } else {
-            return Err(AppError::ResourceNotFound);
+        let id = raw_id.parse::<i64>().map_err(|_| AppError::UnprocessableEntity("Invalid email template instance id".into()))?;
+        let mut rows = conn.query(
+            "SELECT i.system_template_key, i.current_version_id, i.is_system, v.subject, v.preheader, v.message, v.cta_label, v.closing_content, i.purpose \
+             FROM email_template_instances i JOIN email_template_versions v ON v.id = i.current_version_id AND v.org_id = i.org_id AND v.template_id = i.id \
+             WHERE i.org_id IN (?, 0) AND i.id = ? AND i.status = 'active'",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id)],
+        ).await?;
+        let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+        let key = row.get::<Option<String>>(0)?.unwrap_or_else(|| "generic_document".into());
+        version = Some(row.get::<i64>(1)?);
+        purpose = row.get::<String>(8)?;
+        if row.get::<i64>(2)? == 0 {
+            subject = Some(row.get::<String>(3)?); preheader = Some(row.get::<String>(4)?); message = Some(row.get::<String>(5)?);
+            cta = Some(row.get::<String>(6)?); closing = Some(row.get::<String>(7)?);
         }
+        while rows.next().await?.is_some() {}
+        renderer::EmailTemplateId::parse_key(&key).ok_or_else(|| AppError::UnprocessableEntity("Unknown email template".into()))?
     } else {
-        let Some(template) = renderer::EmailTemplateId::parse_key(template_key) else {
-            return Err(AppError::UnprocessableEntity(
-                "Unknown email template".to_string(),
-            ));
-        };
-        template
+        renderer::EmailTemplateId::parse_key(template_key).ok_or_else(|| AppError::UnprocessableEntity("Unknown email template".into()))?
     };
-    let mut subject_override = payload.subject_template;
-    let mut preheader_override = payload.preheader_template;
-    let mut message_override = payload.message_template;
-    let mut rows = conn
-        .query(
-            "SELECT subject_template, preheader_template, message_template FROM email_templates WHERE org_id = ? AND scope_type = 'organization' AND template_key = ? LIMIT 1",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Text(template_key.to_string())],
-        )
-        .await?;
-    if let Some(row) = rows.next().await?
-        && (subject_override.is_none()
-            && preheader_override.is_none()
-            && message_override.is_none())
-    {
-        subject_override = Some(row.get::<String>(0)?);
-        preheader_override = Some(row.get::<String>(1)?);
-        message_override = Some(row.get::<String>(2)?);
+    if payload.expected_template_version.is_some() && payload.expected_template_version != version {
+        return Err(AppError::Conflict("The template changed. Load its current version before previewing.".into()));
     }
-    let mut org_rows = conn
-        .query(
-            "SELECT name, email FROM orgs WHERE id = ?",
-            [LibsqlValue::Integer(org_id)],
-        )
-        .await?;
-    let (org_name, support_email) = if let Some(row) = org_rows.next().await? {
-        (
-            row.get::<Option<String>>(0)?
-                .unwrap_or_else(|| "SoloHQ".to_string()),
-            row.get::<Option<String>>(1)?
-                .filter(|v| !v.trim().is_empty()),
-        )
-    } else {
-        ("SoloHQ".to_string(), None)
-    };
-    let rendered = renderer::render_email(
-        template,
-        &payload.variables,
-        &renderer::EmailBrand {
-            organization_name: org_name.clone(),
-            from_name: org_name,
-            support_email,
-            website_url: config.validated_public_app_url().ok(),
-            logo_url: None,
-            brand_color: None,
-        },
-        Some(&renderer::EmailTemplateOverrides {
-            subject: subject_override,
-            preheader: preheader_override,
-            message: message_override,
-        }),
-    );
-    Ok(json!({
-        "subject": rendered.subject,
-        "preheader": rendered.preheader,
-        "text_body": rendered.text_body,
-        "html_body": rendered.html_body,
-    }))
+    if subject.is_none() {
+        let mut rows = conn.query("SELECT subject_template, preheader_template, message_template FROM email_templates WHERE org_id = ? AND scope_type = 'organization' AND template_key = ? LIMIT 1", [LibsqlValue::Integer(org_id), LibsqlValue::Text(template.key().into())]).await?;
+        if let Some(row) = rows.next().await? { subject = Some(row.get(0)?); preheader = Some(row.get(1)?); message = Some(row.get(2)?); }
+        while rows.next().await?.is_some() {}
+    }
+    let protected = centrally_controlled_template_key(template.key());
+    let overrides = if protected { None } else { Some(renderer::EmailTemplateOverrides {
+        subject: payload.subject_template.or(subject), preheader: payload.preheader_template.or(preheader), message: payload.message_template.or(message),
+    }) };
+    let cta = if protected { None } else { payload.cta_label.or(cta) };
+    let closing = if protected { None } else { payload.closing_content.or(closing) };
+    // Library editing is explicitly sample-context rendering, separate from document previews.
+    if template_key.starts_with("instance:") && !protected {
+        for text in overrides.as_ref().into_iter().flat_map(|value| [&value.subject, &value.preheader, &value.message]).chain([&cta, &closing]).flatten() {
+            document::validate_text(text, &purpose)?;
+        }
+    }
+    let (_, org_name, org_email) = load_raw_email_settings(conn, org_id).await?;
+    let rendered = renderer::render_email_with_content(template, &payload.variables, &renderer::EmailBrand {
+        organization_name: org_name.clone(), from_name: org_name, support_email: org_email, ..Default::default()
+    }, overrides.as_ref(), cta.as_deref(), closing.as_deref());
+    Ok(json!({"subject": rendered.subject, "preheader": rendered.preheader, "text_body": rendered.text_body, "html_body": rendered.html_body, "template_version": version}))
 }
 
 pub async fn send_test_email(
@@ -2893,6 +2943,7 @@ pub async fn send_test_email(
         &from_name,
         resolved_reply_to.as_deref(),
         &recipient,
+        &EmailCopies::default(),
         &rendered.subject,
         &rendered.text_body,
         Some(&rendered.html_body),
@@ -2946,6 +2997,38 @@ pub async fn send_org_email(
     storage: &ObjectStorage,
     input: SendEmailInput,
 ) -> Result<JsonValue, AppError> {
+    send_org_email_inner(conn, config, storage, input, None, EmailCopies::default()).await
+}
+
+pub async fn send_org_email_at_settings_version(
+    conn: &Connection,
+    config: &Config,
+    storage: &ObjectStorage,
+    input: SendEmailInput,
+    expected_version: u64,
+) -> Result<JsonValue, AppError> {
+    send_org_email_inner(conn, config, storage, input, Some(expected_version), EmailCopies::default()).await
+}
+
+pub async fn send_org_email_with_copies_at_settings_version(
+    conn: &Connection,
+    config: &Config,
+    storage: &ObjectStorage,
+    input: SendEmailInput,
+    expected_version: u64,
+    copies: EmailCopies,
+) -> Result<JsonValue, AppError> {
+    send_org_email_inner(conn, config, storage, input, Some(expected_version), copies).await
+}
+
+async fn send_org_email_inner(
+    conn: &Connection,
+    config: &Config,
+    storage: &ObjectStorage,
+    input: SendEmailInput,
+    expected_settings_version: Option<u64>,
+    copies: EmailCopies,
+) -> Result<JsonValue, AppError> {
     let limiters = email_rate_limiters(config)?;
     check_email_rate_limit(
         &limiters.org_outbound,
@@ -2953,8 +3036,13 @@ pub async fn send_org_email(
         "Organization outbound email rate limit exceeded. Please retry shortly.",
     )?;
     let recipient = validate_email_address(&input.recipient_email)?;
+    let copies = validate_email_copies(&recipient, &copies.cc, &copies.bcc)?;
     let _ = reject_header_injection(&input.subject, "Subject")?;
     let (settings, org_name, org_email) = load_raw_email_settings(conn, input.org_id).await?;
+    if expected_settings_version.is_some_and(|expected| expected != settings.config_version) {
+        return Err(AppError::Conflict("Sender configuration changed. Reopen the email before sending.".into()));
+    }
+
     let idempotency_key = input
         .idempotency_key
         .as_deref()
@@ -3039,16 +3127,10 @@ pub async fn send_org_email(
         .or(input.html_body.as_deref());
 
     let mut attachment: Option<(String, Vec<u8>)> = None;
-    if let Some(ref key) = input.attachment_storage_key
-        && !key.trim().is_empty()
-        && storage.configured()
-        && let Ok((bytes, _ct)) = storage.download(key).await
-    {
-        let fname = input
-            .attachment_filename
-            .clone()
-            .unwrap_or_else(|| "document.pdf".to_string());
-        attachment = Some((fname, bytes));
+    if let Some(key) = input.attachment_storage_key.as_deref().filter(|key| !key.trim().is_empty()) {
+        if !storage.configured() { return Err(AppError::ServiceUnavailable("The document PDF is unavailable. No email was sent.".into())); }
+        let (bytes, _) = storage.download(key).await.map_err(|_| AppError::ServiceUnavailable("The document PDF could not be loaded. No email was sent.".into()))?;
+        attachment = Some((input.attachment_filename.clone().unwrap_or_else(|| "document.pdf".into()), bytes));
     }
 
     let (provider_name, send_result) =
@@ -3087,6 +3169,7 @@ pub async fn send_org_email(
                         &from_name,
                         resolved_reply_to.as_deref(),
                         &recipient,
+                        &copies,
                         render_subject,
                         render_text,
                         render_html,
@@ -3211,6 +3294,7 @@ pub async fn send_org_email(
                 Some(&json!({
                     "provider": provider_name,
                     "recipient": clean_input.recipient_email,
+                    "cc_count": copies.cc.len(), "bcc_count": copies.bcc.len(),
                     "subject": clean_input.subject,
                     "provider_message_id": msg_id
                 })),
@@ -3241,6 +3325,7 @@ pub async fn send_org_email(
                 Some(&json!({
                     "provider": provider_name,
                     "recipient": clean_input.recipient_email,
+                    "cc_count": copies.cc.len(), "bcc_count": copies.bcc.len(),
                     "error": msg
                 })),
                 clean_input.user_id,

@@ -7,6 +7,7 @@ pub mod clients;
 pub mod compliance;
 pub mod contract_archives;
 pub mod contracts;
+pub mod custom_fields;
 pub mod customer_accounts;
 pub mod day_close;
 pub mod document_imports;

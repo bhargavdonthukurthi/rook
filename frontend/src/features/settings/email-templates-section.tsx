@@ -1,7 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Badge,
+  EmailPreview,
+  LoadingState,
+  RowActions,
+  ConfirmDialog,
   Button,
   FormField,
   InlineAlert,
@@ -9,8 +13,13 @@ import {
   SearchBar,
   Select,
   Textarea,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
 } from "../../design-system";
 import { SettingsCard } from "../../layouts";
+import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
@@ -95,12 +104,25 @@ export function EmailTemplatesSection() {
   const manage = canManage(role);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
+  const [libraryView, setLibraryView] = useState("organization");
+  const [discardAction, setDiscardAction] = useState<(() => void) | null>(null);
+  const [legacyBaseline, setLegacyBaseline] = useState("");
+  const [legacyNotice, setLegacyNotice] = useState(false);
+  const [instanceBaseline, setInstanceBaseline] = useState("");
+  const legacySaveSnapshot = useRef("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [preheader, setPreheader] = useState("");
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState<EmailTemplatePreview | null>(null);
-  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile" | "dark" | "text">("desktop");
+  const previewIdentity = useRef(0);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [instanceSearch, setInstanceSearch] = useState("");
+  const [instanceStatus, setInstanceStatus] = useState("active");
+  const [editVersionId, setEditVersionId] = useState<number | null | undefined>(null);
+  const [editVersion, setEditVersion] = useState<number | null | undefined>(null);
+  const [instancePreview, setInstancePreview] = useState<EmailTemplatePreview | null>(null);
   const [newName, setNewName] = useState("");
   const [newPurpose, setNewPurpose] = useState("quotation");
   const [selectedInstanceId, setSelectedInstanceId] = useState<number | null>(null);
@@ -126,6 +148,7 @@ export function EmailTemplatesSection() {
       queryKey: queryKey(context, "email-template-instances"),
     });
     await instancesQuery.refetch();
+    await queryClient.invalidateQueries({ queryKey: queryKey(context, "email-composer-template-instances") });
   };
   const selectedInstance = instancesQuery.data?.find(
     (instance) => instance.id === selectedInstanceId,
@@ -161,16 +184,30 @@ export function EmailTemplatesSection() {
 
   const selected = templates.find((template) => template.template_key === selectedKey) ?? null;
 
+  const legacySignature = JSON.stringify([subject, preheader, message]);
+  const legacyDirty = Boolean(selected && !selected.centrally_controlled && legacyBaseline !== legacySignature);
+  const instanceSignature = JSON.stringify([editName, editDescription, editSubject, editPreheader, editMessage, editCta, editClosing, editVariableRefs]);
+  const instanceDirty = Boolean(selectedInstanceId && instanceBaseline !== instanceSignature);
+  function requestReplacement(action: () => void, dirty: boolean) {
+    if (dirty) setDiscardAction(() => action);
+    else action();
+  }
+  function instanceContent(instance: NonNullable<typeof selectedInstance>) {
+    return JSON.stringify([instance.name, instance.description, instance.subject ?? "", instance.preheader ?? "", instance.message ?? "", instance.cta_label ?? "", instance.closing_content ?? "", instance.variable_refs_json ?? []]);
+  }
   function selectTemplate(template: EmailTemplate) {
+    previewIdentity.current += 1;
     setSelectedKey(template.template_key);
+    setLegacyNotice(false);
     setSubject(template.subject_template);
     setPreheader(template.preheader_template);
     setMessage(template.message_template);
+    setLegacyBaseline(JSON.stringify([template.subject_template, template.preheader_template, template.message_template]));
     setPreview(null);
   }
 
   const previewMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (_identity: number) =>
       selected
         ? communicationsApi.previewEmailTemplate(store.api, context, selected.template_key, {
             variables: sampleVariables,
@@ -179,10 +216,11 @@ export function EmailTemplatesSection() {
             ...(message ? { message_template: message } : {}),
           })
         : Promise.reject(new Error("Select a template")),
-    onSuccess: setPreview,
+    onSuccess: (result, identity) => { if (previewIdentity.current === identity) setPreview(result); },
   });
 
   const saveMutation = useMutation({
+    onMutate: () => { legacySaveSnapshot.current = legacySignature; },
     mutationFn: () =>
       selected
         ? communicationsApi.updateEmailTemplate(store.api, context, selected.template_key, {
@@ -192,21 +230,25 @@ export function EmailTemplatesSection() {
           })
         : Promise.reject(new Error("Select a template")),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "email-templates"),
-      });
+      setLegacyBaseline(legacySaveSnapshot.current);
+      setLegacyNotice(true);
+      await queryClient.invalidateQueries({ queryKey: queryKey(context, "email-templates") });
+      await queryClient.invalidateQueries({ queryKey: queryKey(context, "email-composer-templates") });
     },
   });
 
   const restoreMutation = useMutation({
-    mutationFn: () =>
-      selected
-        ? communicationsApi.restoreEmailTemplate(store.api, context, selected.template_key)
-        : Promise.reject(new Error("Select a template")),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "email-templates"),
-      });
+    mutationFn: async () => {
+      if (!selected) throw new Error("Select a template");
+      await communicationsApi.restoreEmailTemplate(store.api, context, selected.template_key);
+      const refreshed = await communicationsApi.listEmailTemplates(store.api, context);
+      return { templates: refreshed, restored: refreshed.find((template) => template.template_key === selected.template_key) };
+    },
+    onSuccess: async ({ templates: refreshed, restored }) => {
+      queryClient.setQueryData(queryKey(context, "email-templates"), refreshed);
+      if (restored) selectTemplate(restored);
+      setLegacyNotice(true);
+      await queryClient.invalidateQueries({ queryKey: queryKey(context, "email-composer-templates") });
     },
   });
 
@@ -222,9 +264,10 @@ export function EmailTemplatesSection() {
         cta_label: "Open document",
         variable_refs: ["contact_name", "organization_name", "message"],
       }),
-    onSuccess: async () => {
+    onSuccess: async (instance) => {
       setNewName("");
       await invalidateInstances();
+      editInstance(instance);
     },
   });
 
@@ -244,24 +287,79 @@ export function EmailTemplatesSection() {
               cta_label: editCta,
               closing_content: editClosing,
               variable_refs: editVariableRefs,
+              expected_version: editVersion ?? undefined,
             },
           )
         : Promise.reject(new Error("Select a template")),
-    onSuccess: async () => {
+    onSuccess: async (instance) => {
+      setEditVersion(instance.version_number);
+      setEditVersionId(instance.current_version_id);
+      setInstanceBaseline(instanceContent(instance));
       await invalidateInstances();
     },
   });
+
+  const instanceAction = useMutation({
+    mutationFn: async (action: () => Promise<unknown>) => action(),
+    onMutate: () => setActionError(null),
+    onSuccess: async () => { await invalidateInstances(); },
+    onError: () => setActionError("The template action could not be completed. Your edits are preserved. Try again."),
+  });
+  const instancePreviewMutation = useMutation({
+    mutationFn: (_identity: number) => communicationsApi.previewEmailTemplate(
+      store.api, context, `instance:${selectedInstanceId}`, {
+        variables: sampleVariables,
+        subject_template: editSubject,
+        preheader_template: editPreheader,
+        message_template: editMessage,
+        cta_label: editCta,
+        closing_content: editClosing,
+        expected_template_version: editVersionId ?? undefined,
+      },
+    ),
+    onSuccess: (result, identity) => { if (previewIdentity.current === identity) setInstancePreview(result); },
+  });
+  function editInstance(instance: NonNullable<typeof selectedInstance>) {
+    previewIdentity.current += 1;
+    updateInstanceMutation.reset();
+    instancePreviewMutation.reset();
+    setActionError(null);
+    setSelectedInstanceId(instance.id);
+    setInstanceBaseline(instanceContent(instance));
+    setEditVersion(instance.version_number);
+    setEditVersionId(instance.current_version_id);
+    setEditName(instance.name);
+    setEditDescription(instance.description);
+    setEditSubject(instance.subject ?? "");
+    setEditPreheader(instance.preheader ?? "");
+    setEditMessage(instance.message ?? "");
+    setEditCta(instance.cta_label ?? "");
+    setEditClosing(instance.closing_content ?? "");
+    setEditVariableRefs(instance.variable_refs_json ?? []);
+    setVersionHistory([]);
+    setPreviewVersion(null);
+    setInstancePreview(null);
+  }
 
   if (!manage) return null;
 
   return (
     <div className="settings-section-stack">
+      <UnsavedChangesGuard unsaved={legacyDirty || instanceDirty || Boolean(newName.trim())} />
+      <Tabs value={libraryView} onValueChange={setLibraryView}>
+        <TabsList label="Email template library">
+          <TabsTrigger value="organization">Organization templates</TabsTrigger>
+          <TabsTrigger value="builtin">Built-in messages</TabsTrigger>
+        </TabsList>
+        <TabsContent value="builtin">
       <SettingsCard
         settingId="email-templates"
         title="Email Templates"
-        description="Searchable customer, portal, account and payroll templates with approved variables and live previews."
+        description="Built-in messages by purpose. Unavailable purposes have no delivery workflow; security content is protected."
       >
-        {templatesQuery.isError ? (
+        {(saveMutation.isError || restoreMutation.isError) && <InlineAlert tone="error">Could not save the template change. Your edits are preserved.</InlineAlert>}
+        {legacyNotice && !legacyDirty && <InlineAlert tone="success">Template updated.</InlineAlert>}
+        {templatesQuery.isLoading ? <LoadingState label="Loading email templates" /> : templatesQuery.isError ? (
           <InlineAlert tone="error">Could not load email templates.</InlineAlert>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
@@ -297,9 +395,10 @@ export function EmailTemplatesSection() {
                       type="button"
                       variant="ghost"
                       key={template.template_key}
-                      className="w-full min-h-14 px-4 py-3 justify-start text-left"
-                      onClick={() => selectTemplate(template)}
-                      disabled={!template.supported && template.centrally_controlled}
+                      className="w-full min-h-14 px-4 py-3 flex-col items-stretch justify-start text-left"
+                      aria-pressed={selectedKey === template.template_key}
+                      onClick={() => requestReplacement(() => selectTemplate(template), legacyDirty)}
+                      disabled={saveMutation.isPending || restoreMutation.isPending || (!template.supported && template.centrally_controlled)}
                     >
                       <div className="flex items-center justify-between gap-3 w-full">
                         <span className="font-medium">{label}</span>
@@ -342,29 +441,33 @@ export function EmailTemplatesSection() {
                       <FormField label="Subject">
                         <Input
                           value={subject}
-                          onChange={(event) => setSubject(event.target.value)}
-                          disabled={!selected.supported}
+                          onChange={(event) => { previewIdentity.current += 1; setSubject(event.target.value); setPreview(null); }}
+                          disabled={!selected.supported || saveMutation.isPending || restoreMutation.isPending}
                         />
                       </FormField>
                       <FormField label="Preheader">
                         <Input
                           value={preheader}
-                          onChange={(event) => setPreheader(event.target.value)}
-                          disabled={!selected.supported}
+                          onChange={(event) => { previewIdentity.current += 1; setPreheader(event.target.value); setPreview(null); }}
+                          disabled={!selected.supported || saveMutation.isPending || restoreMutation.isPending}
                         />
                       </FormField>
                       <FormField label="Message">
                         <Textarea
                           rows={5}
                           value={message}
-                          onChange={(event) => setMessage(event.target.value)}
-                          disabled={!selected.supported}
+                          onChange={(event) => { previewIdentity.current += 1; setMessage(event.target.value); setPreview(null); }}
+                          disabled={!selected.supported || saveMutation.isPending || restoreMutation.isPending}
                         />
                       </FormField>
+                      <details className="record-disclosure">
+                        <summary>Available variables</summary>
+                        <div className="flex flex-wrap gap-2 text-xs">{(variablesByPurpose[selected.purpose] ?? variablesByPurpose.general ?? []).map((variable) => <code key={variable}>{`{{${variable}}}`}</code>)}</div>
+                      </details>
                       <div className="flex flex-wrap gap-2">
                         <Button
                           type="button"
-                          onClick={() => previewMutation.mutate()}
+                          onClick={() => previewMutation.mutate(previewIdentity.current)}
                           pending={previewMutation.isPending}
                         >
                           Preview
@@ -374,13 +477,14 @@ export function EmailTemplatesSection() {
                           variant="secondary"
                           onClick={() => saveMutation.mutate()}
                           pending={saveMutation.isPending}
+                          disabled={!selected.supported || saveMutation.isPending || restoreMutation.isPending}
                         >
                           Save override
                         </Button>
                         <Button
                           type="button"
                           variant="secondary"
-                          onClick={() => restoreMutation.mutate()}
+                          onClick={() => requestReplacement(() => restoreMutation.mutate(), legacyDirty)}
                           pending={restoreMutation.isPending}
                           disabled={!selected.has_override}
                         >
@@ -390,68 +494,20 @@ export function EmailTemplatesSection() {
                     </>
                   )}
 
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant={previewMode === "desktop" ? "primary" : "secondary"}
-                      onClick={() => setPreviewMode("desktop")}
-                    >
-                      Desktop
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={previewMode === "mobile" ? "primary" : "secondary"}
-                      onClick={() => setPreviewMode("mobile")}
-                    >
-                      Mobile
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={previewMode === "dark" ? "primary" : "secondary"}
-                      onClick={() => setPreviewMode("dark")}
-                    >
-                      Dark mode
-                    </Button>
-                    <Button
-                      type="button"
-                      variant={previewMode === "text" ? "primary" : "secondary"}
-                      onClick={() => setPreviewMode("text")}
-                    >
-                      Plain text
-                    </Button>
-                  </div>
-
-                  {preview && previewMode === "text" ? (
-                    <pre className="whitespace-pre-wrap border p-4 text-sm">
-                      {preview.text_body}
-                    </pre>
-                  ) : preview ? (
-                    <iframe
-                      title="Email template preview"
-                      sandbox=""
-                      srcDoc={
-                        previewMode === "dark"
-                          ? preview.html_body.replace(
-                              "<body style=",
-                              '<body data-preview-theme="dark" style=',
-                            )
-                          : preview.html_body
-                      }
-                      className="block w-full border bg-surface min-h-96"
-                    />
-                  ) : (
-                    <InlineAlert tone="info">Preview is generated from realistic sample data.</InlineAlert>
-                  )}
+                  {selected.centrally_controlled && selected.supported && <Button type="button" variant="secondary" onClick={() => previewMutation.mutate(previewIdentity.current)} pending={previewMutation.isPending}>Preview protected template</Button>}
+                  <EmailPreview preview={preview ?? undefined} pending={previewMutation.isPending} error={previewMutation.isError} onRetry={() => previewMutation.mutate(previewIdentity.current)} note="Template library previews use example data. Compose from a record to use its actual details." />
                 </>
               )}
             </div>
           </div>
         )}
       </SettingsCard>
+        </TabsContent>
+        <TabsContent value="organization">
       <SettingsCard
         settingId="email-template-instances"
-        title="Custom Template Instances"
-        description="Create, duplicate, archive and default organization-owned templates per purpose."
+        title="Organization templates"
+        description="Reusable messages for your business. Choose a default for each purpose or keep alternatives for individual sends."
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormField label="Template name">
@@ -478,132 +534,72 @@ export function EmailTemplatesSection() {
         <div className="flex justify-end">
           <Button
             type="button"
-            onClick={() => createInstanceMutation.mutate()}
+            onClick={() => requestReplacement(() => createInstanceMutation.mutate(), instanceDirty)}
             pending={createInstanceMutation.isPending}
-            disabled={!newName.trim()}
+            disabled={!newName.trim() || updateInstanceMutation.isPending || instanceAction.isPending}
           >
             Create template
           </Button>
         </div>
-        {instancesQuery.isError ? (
+        {(createInstanceMutation.isError || updateInstanceMutation.isError) && <InlineAlert tone="error">Could not save the template. Your edits are preserved; review the current version before retrying.</InlineAlert>}
+        {actionError && <InlineAlert tone="error">{actionError}</InlineAlert>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <SearchBar label="Search organization templates" value={instanceSearch} onValueChange={setInstanceSearch} />
+          <Select aria-label="Template status" value={instanceStatus} onChange={(event) => setInstanceStatus(event.target.value)}>
+            <option value="active">Active templates</option>
+            <option value="archived">Archived templates</option>
+            <option value="all">All templates</option>
+          </Select>
+        </div>
+        {instancesQuery.isLoading ? <LoadingState label="Loading organization templates" /> : instancesQuery.isError ? (
           <InlineAlert tone="error">Could not load custom template instances.</InlineAlert>
         ) : (
           <div className="divide-y border">
-            {(instancesQuery.data ?? []).map((instance) => (
-              <div key={instance.id} className="p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-medium">{instance.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {instance.purpose} · {instance.status}
-                      {instance.is_default ? " · Organization default" : ""}
-                      {instance.is_system ? " · System" : ""}
-                    </p>
+            {(instancesQuery.data ?? []).filter((instance) =>
+              (instanceStatus === "all" || instance.status === instanceStatus) &&
+              `${instance.name} ${instance.description} ${instance.purpose}`.toLowerCase().includes(instanceSearch.trim().toLowerCase()),
+            ).map((instance) => (
+              <div key={instance.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="font-medium wrap-anywhere">{instance.name}</p>
+                  {instance.description && <p className="text-sm text-secondary wrap-anywhere">{instance.description}</p>}
+                  <div className="flex flex-wrap gap-2 items-center text-xs text-secondary">
+                    <span>{instance.purpose.replaceAll("_", " ")} · Version {instance.version_number ?? 1}</span>
+                    {instance.is_default === 1 && <Badge tone="info">Default</Badge>}
+                    {instance.is_system === 1 && <Badge tone="neutral">System</Badge>}
+                    {instance.status !== "active" && <Badge tone="neutral">Archived</Badge>}
                   </div>
-                  <Badge tone={instance.status === "active" ? "success" : "neutral"}>
-                    v{instance.version_number ?? 1}
-                  </Badge>
                 </div>
-                {!instance.is_system && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={() => {
-                        setSelectedInstanceId(instance.id);
-                        setEditName(instance.name);
-                        setEditDescription(instance.description);
-                        setEditSubject(instance.subject ?? "");
-                        setEditPreheader(instance.preheader ?? "");
-                        setEditMessage(instance.message ?? "");
-                        setEditCta(instance.cta_label ?? "");
-                        setEditClosing(instance.closing_content ?? "");
-                        setEditVariableRefs(
-                          Array.isArray(instance.variable_refs_json)
-                            ? instance.variable_refs_json
-                            : [],
-                        );
-                        setVersionHistory([]);
-                        setPreviewVersion(null);
-                      }}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={() =>
-                        communicationsApi
-                          .duplicateEmailTemplateInstance(
-                            store.api,
-                            context,
-                            instance.id,
-                            `${instance.name} Copy`,
-                          )
-                          .then(invalidateInstances)
-                      }
-                    >
-                      Duplicate
-                    </Button>
-                    {instance.status === "active" ? (
-                      <>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() =>
-                            communicationsApi
-                              .setEmailTemplateDefault(store.api, context, instance.id)
-                              .then(invalidateInstances)
-                          }
-                        >
-                          Set default
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() =>
-                            communicationsApi
-                              .archiveEmailTemplateInstance(store.api, context, instance.id)
-                              .then(invalidateInstances)
-                          }
-                        >
-                          Archive
-                        </Button>
-                      </>
-                    ) : (
-                      <>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() =>
-                            communicationsApi
-                              .restoreEmailTemplateInstance(store.api, context, instance.id)
-                              .then(invalidateInstances)
-                          }
-                        >
-                          Restore
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() =>
-                            communicationsApi
-                              .deleteEmailTemplateInstance(store.api, context, instance.id)
-                              .then(invalidateInstances)
-                          }
-                        >
-                          Delete
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
+                {!instance.is_system && <RowActions subject={instance.name}
+                  primary={{ label: "Edit", disabled: instanceAction.isPending || updateInstanceMutation.isPending || createInstanceMutation.isPending, onSelect: () => requestReplacement(() => editInstance(instance), instanceDirty) }}
+                  items={[
+                    { label: "Duplicate", disabled: instanceAction.isPending, onSelect: () => instanceAction.mutate(() => communicationsApi.duplicateEmailTemplateInstance(store.api, context, instance.id, `${instance.name} Copy`)) },
+                    ...(instance.status === "active" ? [
+                      { label: "Set as default", disabled: instance.is_default === 1 || instanceAction.isPending, onSelect: () => instanceAction.mutate(() => communicationsApi.setEmailTemplateDefault(store.api, context, instance.id)) },
+                      { label: "Archive", disabled: instanceAction.isPending, onSelect: () => instanceAction.mutate(() => communicationsApi.archiveEmailTemplateInstance(store.api, context, instance.id)) },
+                    ] : [
+                      { label: "Restore", disabled: instanceAction.isPending, onSelect: () => instanceAction.mutate(() => communicationsApi.restoreEmailTemplateInstance(store.api, context, instance.id)) },
+                      { label: "Delete", destructive: true, disabled: instanceAction.isPending, onSelect: () => setDeleteId(instance.id) },
+                    ]),
+                  ]}
+                />}
               </div>
             ))}
+            {!(instancesQuery.data ?? []).some((instance) =>
+              (instanceStatus === "all" || instance.status === instanceStatus) &&
+              `${instance.name} ${instance.description} ${instance.purpose}`.toLowerCase().includes(instanceSearch.trim().toLowerCase()),
+            ) && <p className="p-4 text-sm text-secondary">{instanceSearch ? "No templates match this search." : "No templates in this view. Create a template above or choose another status."}</p>}
           </div>
         )}
-        {selectedInstanceId && (
+        {selectedInstanceId && selectedInstance && !selectedInstance.is_system && (
           <div className="space-y-4 border-t pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3>{editName || "Edit template"}</h3>
+              <Button type="button" variant="ghost" size="sm" disabled={updateInstanceMutation.isPending || instanceAction.isPending} onClick={() => requestReplacement(() => { setSelectedInstanceId(null); setInstancePreview(null); }, instanceDirty)}>Close editor</Button>
+            </div>
+            {selectedInstance.version_number !== editVersion && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => requestReplacement(() => editInstance(selectedInstance), instanceDirty)}>Load current version</Button>}>This template has a newer version. Your edits are preserved; load the current version before saving.</InlineAlert>}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+            <div className="space-y-4 min-w-0">
             <FormField label="Template name">
               <Input
                 value={editName}
@@ -619,33 +615,33 @@ export function EmailTemplatesSection() {
             <FormField label="Template subject">
               <Input
                 value={editSubject}
-                onChange={(event) => setEditSubject(event.target.value)}
+                onChange={(event) => { previewIdentity.current += 1; setEditSubject(event.target.value); setInstancePreview(null); }}
               />
             </FormField>
             <FormField label="Template preheader">
               <Input
                 value={editPreheader}
-                onChange={(event) => setEditPreheader(event.target.value)}
+                onChange={(event) => { previewIdentity.current += 1; setEditPreheader(event.target.value); setInstancePreview(null); }}
               />
             </FormField>
             <FormField label="Template message">
               <Textarea
                 rows={5}
                 value={editMessage}
-                onChange={(event) => setEditMessage(event.target.value)}
+                onChange={(event) => { previewIdentity.current += 1; setEditMessage(event.target.value); setInstancePreview(null); }}
               />
             </FormField>
             <FormField label="CTA label">
               <Input
                 value={editCta}
-                onChange={(event) => setEditCta(event.target.value)}
+                onChange={(event) => { previewIdentity.current += 1; setEditCta(event.target.value); setInstancePreview(null); }}
               />
             </FormField>
             <FormField label="Closing content">
               <Textarea
                 rows={3}
                 value={editClosing}
-                onChange={(event) => setEditClosing(event.target.value)}
+                onChange={(event) => { previewIdentity.current += 1; setEditClosing(event.target.value); setInstancePreview(null); }}
               />
             </FormField>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -678,6 +674,8 @@ export function EmailTemplatesSection() {
                     if (!editVariableRefs.includes(variable)) {
                       setEditVariableRefs([...editVariableRefs, variable]);
                     }
+                    previewIdentity.current += 1;
+                    setInstancePreview(null);
                     setEditMessage((current) =>
                       `${current}${current.trim() ? " " : ""}{{${variable}}}`,
                     );
@@ -688,17 +686,20 @@ export function EmailTemplatesSection() {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="secondary" pending={instancePreviewMutation.isPending} onClick={() => instancePreviewMutation.mutate(previewIdentity.current)}>Preview message</Button>
               <Button
                 type="button"
                 onClick={() => updateInstanceMutation.mutate()}
                 pending={updateInstanceMutation.isPending}
+                disabled={!instanceDirty || !editName.trim() || !editSubject.trim() || selectedInstance.version_number !== editVersion || instanceAction.isPending}
               >
                 Save new version
               </Button>
               <Button
                 type="button"
                 variant="secondary"
-                onClick={async () => {
+                disabled={instanceAction.isPending}
+                onClick={() => instanceAction.mutate(async () => {
                   const versions = await communicationsApi.listEmailTemplateVersions(
                     store.api,
                     context,
@@ -706,14 +707,15 @@ export function EmailTemplatesSection() {
                   );
                   setVersionHistory(versions);
                   setPreviewVersion(versions[0] ?? null);
-                }}
+                })}
               >
                 Version history
               </Button>
               <Button
                 type="button"
                 variant="secondary"
-                onClick={async () => {
+                disabled={instanceAction.isPending || updateInstanceMutation.isPending}
+                onClick={() => requestReplacement(() => instanceAction.mutate(async () => {
                   const versions = versionHistory.length
                     ? versionHistory
                     : await communicationsApi.listEmailTemplateVersions(
@@ -725,17 +727,20 @@ export function EmailTemplatesSection() {
                     (version) => version.version_number === (versions[0]?.version_number ?? 1) - 1,
                   );
                   if (!previous) return;
-                  await communicationsApi.restoreEmailTemplateVersion(
+                  const restored = await communicationsApi.restoreEmailTemplateVersion(
                     store.api,
                     context,
                     selectedInstanceId,
                     previous.id,
                   );
-                  await invalidateInstances();
-                }}
+                  editInstance(restored);
+                }), instanceDirty)}
               >
                 Restore previous version
               </Button>
+            </div>
+            </div>
+            <EmailPreview preview={instancePreview ?? undefined} pending={instancePreviewMutation.isPending} error={instancePreviewMutation.isError} onRetry={() => instancePreviewMutation.mutate(previewIdentity.current)} note="Example data rendered with this template's subject, preheader, message, button label and closing content." />
             </div>
             {versionHistory.length > 0 && (
               <div className="space-y-3 border-t pt-4">
@@ -763,6 +768,8 @@ export function EmailTemplatesSection() {
                     <p className="text-sm">Subject: {previewVersion.subject}</p>
                     <p className="text-sm">Preheader: {previewVersion.preheader}</p>
                     <p className="whitespace-pre-wrap text-sm">{previewVersion.message}</p>
+                    <p className="text-sm">Button label: {previewVersion.cta_label || "Default"}</p>
+                    {previewVersion.closing_content && <p className="whitespace-pre-wrap text-sm">{previewVersion.closing_content}</p>}
                     <p className="text-sm font-medium">Changed fields vs current draft</p>
                     <ul className="list-disc space-y-1 pl-5 text-sm">
                       {[
@@ -773,6 +780,8 @@ export function EmailTemplatesSection() {
                           current: editPreheader,
                         },
                         { field: "Message", previous: previewVersion.message, current: editMessage },
+                        { field: "Button label", previous: previewVersion.cta_label, current: editCta },
+                        { field: "Closing", previous: previewVersion.closing_content, current: editClosing },
                       ]
                         .filter((item) => item.previous !== item.current)
                         .map((item) => (
@@ -788,6 +797,10 @@ export function EmailTemplatesSection() {
           </div>
         )}
       </SettingsCard>
+        </TabsContent>
+      </Tabs>
+      <ConfirmDialog open={discardAction !== null} title="Discard unsaved edits?" description="Opening another template or restoring a version replaces the current editor contents." confirmLabel="Discard edits" onOpenChange={(open) => { if (!open) setDiscardAction(null); }} onConfirm={() => { const action = discardAction; setDiscardAction(null); action?.(); }} />
+      <ConfirmDialog open={deleteId !== null} title="Delete template?" description="Permanently delete this archived template. The server protects templates referenced by delivery history." confirmLabel="Delete template" destructive onOpenChange={(open) => { if (!open) setDeleteId(null); }} onConfirm={() => { if (deleteId) instanceAction.mutate(() => communicationsApi.deleteEmailTemplateInstance(store.api, context, deleteId)); setDeleteId(null); }} />
     </div>
   );
 }

@@ -481,8 +481,17 @@ function Profile({ id }: { id: number }) {
   const query = useEmployee(id);
   const actions = useEmployeeActions();
   const [requested, setTab] = useTabParam<ProfileTab>(TAB_VALUES, "overview");
+  const list = `/org/${context.orgId}/employees`;
 
-  if (query.isPending) return <LoadingState label="Loading employee profile" />;
+  if (query.isPending)
+    return (
+      <div className="page page-detail">
+        <Breadcrumbs
+          items={[{ label: "Employees", href: list }, { label: "Employee" }]}
+        />
+        <LoadingState label="Loading employee profile" />
+      </div>
+    );
   if (!query.data)
     return (
       <RecordError
@@ -500,7 +509,7 @@ function Profile({ id }: { id: number }) {
     requested === "compensation" && !canManage(role) ? "overview" : requested;
 
   const fields: HighlightField[] = [
-    { label: "Worker ID", value: row.employee_code },
+    { label: "Worker ID", omitWhenEmpty: true, value: row.employee_code },
     {
       label: "Type",
       value: (
@@ -509,11 +518,11 @@ function Profile({ id }: { id: number }) {
         </Badge>
       ),
     },
-    { label: "Role", value: row.role },
-    { label: "Department", value: row.department },
-    { label: "Location", value: row.work_location },
+    { label: "Role", omitWhenEmpty: true, value: row.role },
+    { label: "Department", omitWhenEmpty: true, value: row.department },
+    { label: "Location", omitWhenEmpty: true, value: row.work_location },
     {
-      label: "Reports to",
+      label: "Reports to", omitWhenEmpty: true,
       value: row.manager_name ? (
         row.manager_id ? (
           <Link to={`${base}/employees/${row.manager_id}`}>
@@ -525,7 +534,7 @@ function Profile({ id }: { id: number }) {
       ) : undefined,
     },
     {
-      label: "Joined",
+      label: "Joined", omitWhenEmpty: true,
       value: row.joining_date ? (
         <DateText value={row.joining_date} />
       ) : undefined,

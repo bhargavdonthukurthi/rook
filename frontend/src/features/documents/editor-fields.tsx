@@ -22,6 +22,7 @@ import {
   Input,
   Popover,
   RHFTextarea,
+  RowActions,
   Select,
 } from "../../design-system";
 import { documentPageMargins } from "../../document-engine/table-layout";
@@ -63,6 +64,13 @@ const NEW_LINE: LineItem = {
   quantity: "1",
   unitPrice: "0",
   type: "standard",
+};
+
+const TAX_CATEGORY_LABELS: Record<string, string> = {
+  standard: "Standard VAT",
+  zero_rated: "Zero-rated",
+  exempt: "Exempt",
+  reverse_charge: "Reverse charge",
 };
 
 function CellError({ id, message }: { id: string; message?: string }) {
@@ -109,6 +117,7 @@ export function EditorFields({
   const watchedItems = useWatch({ control: form.control, name: "items" });
   const { errors } = useFormState({ control: form.control, name: "items" });
   const isCustomTable = form.watch("isCustomTable");
+  const tableLabel = form.watch("tableLabel") || "";
   const showBoqMode = capabilities.multiColumnBoq || isCustomTable;
   const pdfLayout = form.watch("pdfLayout") || "letterhead";
   const printWidth =
@@ -135,6 +144,8 @@ export function EditorFields({
     run?.();
   });
   const [announcement, setAnnouncement] = useState("");
+  const [tableOptionsOpen, setTableOptionsOpen] = useState(false);
+  const [openTaxRowKey, setOpenTaxRowKey] = useState<string | null>(null);
   const [removed, setRemoved] = useState<{
     key: number;
     index: number;
@@ -151,17 +162,18 @@ export function EditorFields({
   const focusDescription = (index: number) => {
     afterRender.current = () => form.setFocus(`items.${index}.description`);
   };
-  const focusRowAction = (key: string, action: string, fallback: string) => {
+  const focusRowActions = (key: string) => {
     afterRender.current = () => {
-      const row = tableRef.current?.querySelector(`[data-row-key="${key}"]`);
-      const button =
-        row?.querySelector<HTMLButtonElement>(
-          `button[data-action="${action}"]:not(:disabled)`,
-        ) ??
-        row?.querySelector<HTMLButtonElement>(
-          `button[data-action="${fallback}"]:not(:disabled)`,
+      const focus = () => {
+        const row = tableRef.current?.querySelector(`[data-row-key="${key}"]`);
+        const trigger = row?.querySelector<HTMLButtonElement>(
+          '.row-actions button[aria-haspopup="menu"]:not(:disabled)',
         );
-      button?.focus();
+        trigger?.focus();
+      };
+      // Focus after Radix DropdownMenu finishes closing so focus lands on the moved row's trigger.
+      focus();
+      requestAnimationFrame(focus);
     };
   };
 
@@ -199,7 +211,7 @@ export function EditorFields({
     setAnnouncement(`Item ${index + 1} duplicated as item ${index + 2}.`);
   }
   function moveLine(index: number, to: number, fieldKey: string) {
-    focusRowAction(fieldKey, to < index ? "up" : "down", "down");
+    focusRowActions(fieldKey);
     items.move(index, to);
     setAnnouncement(`Item ${index + 1} moved to position ${to + 1}.`);
   }
@@ -261,10 +273,7 @@ export function EditorFields({
   return (
     <div className="document-editor-fields">
       <div className="document-editor-top">
-        {/* Document details come first in reading and focus order, matching their place above Bill to. */}
-        {documentDetails}
-
-        {/* 1. Recipient / Bill To Section */}
+        {/* 1. Recipient / Bill To Section comes first for customer-first entry */}
         <section className="document-editor-recipient">
           <ClientCard
             form={form}
@@ -291,6 +300,9 @@ export function EditorFields({
             <div className="mt-3"><InlineAlert tone="error">Project choices could not load. Retry the search or enter the project name manually.</InlineAlert></div>
           )}
         </section>
+
+        {/* 2. Document details (reference, currency, dates) */}
+        {documentDetails}
       </div>
 
       {/* 2. Line Items Section (Full Width Paper Canvas Table) */}
@@ -314,101 +326,135 @@ export function EditorFields({
             </div>
           </div>
 
-          {/* Mode switcher + quick column visibility */}
+          {/* Consolidated Table options: format, visible columns and section title */}
           <div className="flex flex-wrap items-center gap-2">
-            {!isCustomTable && (
-              <Popover
-                label="Visible columns"
-                trigger={
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={locked}
-                  >
-                    <Columns3 aria-hidden="true" />
-                    <span>
-                      Columns
-                      {hiddenColumns.length > 0
-                        ? ` (${hiddenColumns.length} hidden)`
-                        : ""}
-                    </span>
-                  </Button>
-                }
-              >
-                <div className="p-2 space-y-1.5 min-w-48 text-xs">
-                  <p className="font-semibold text-foreground pb-1 border-b border-border">
-                    Show table columns
-                  </p>
-                  {(
-                    [
-                      ["sn", "# (Line number)"],
-                      ["type", "Type & VAT"],
-                      ["quantity", "Quantity"],
-                      ["rate", "Rate"],
-                      ...(!ratesOnly ? [["amount", "Amount"]] : []),
-                    ] as const
-                  ).map(([colKey, colLabel]) => (
-                    <label
-                      key={colKey}
-                      className="flex items-center gap-2 cursor-pointer py-0.5"
+            <Popover
+              open={tableOptionsOpen}
+              onOpenChange={setTableOptionsOpen}
+              label="Table options"
+              trigger={
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={locked}
+                  aria-expanded={tableOptionsOpen}
+                  onClick={() => setTableOptionsOpen((v) => !v)}
+                >
+                  <Columns3 aria-hidden="true" />
+                  <span>
+                    Table options
+                    {(() => {
+                      const tags: string[] = [];
+                      if (isCustomTable) tags.push("BOQ");
+                      if (!isCustomTable && hiddenColumns.length > 0)
+                        tags.push(`${hiddenColumns.length} hidden`);
+                      return tags.length > 0 ? ` (${tags.join(", ")})` : "";
+                    })()}
+                  </span>
+                </Button>
+              }
+            >
+              <div className="p-3 space-y-3 min-w-60 text-xs">
+                {showBoqMode && (
+                  <div className="space-y-1.5">
+                    <p className="font-semibold text-foreground">Table format</p>
+                    <ButtonGroup label="Table format">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        aria-pressed={!isCustomTable}
+                        disabled={locked}
+                        onClick={() =>
+                          form.setValue("isCustomTable", false, {
+                            shouldDirty: true,
+                          })
+                        }
+                      >
+                        <Rows aria-hidden="true" />
+                        <span>Simple</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        aria-pressed={isCustomTable}
+                        disabled={locked}
+                        onClick={() =>
+                          form.setValue("isCustomTable", true, {
+                            shouldDirty: true,
+                          })
+                        }
+                      >
+                        <FileSpreadsheet aria-hidden="true" />
+                        <span>BOQ</span>
+                      </Button>
+                    </ButtonGroup>
+                  </div>
+                )}
+
+                {!isCustomTable && (
+                  <>
+                    <FormField
+                      label="Section title"
+                      hint="Optional printed heading above the line items."
                     >
                       <Input
-                        type="checkbox"
-                        className="w-4 h-4 min-h-0"
-                        checked={showColumn(colKey)}
+                        {...form.register("tableLabel")}
                         disabled={locked}
-                        onChange={() => toggleColumn(colKey)}
+                        type="text"
+                        placeholder="e.g. Scope of Work"
                       />
-                      <span>{colLabel}</span>
-                    </label>
-                  ))}
-                  {hiddenColumns.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={locked}
-                      onClick={() =>
-                        form.setValue("hiddenColumns", [], { shouldDirty: true })
-                      }
-                    >
-                      Show all columns
-                    </Button>
-                  )}
-                </div>
-              </Popover>
-            )}
-            {showBoqMode && (
-              <ButtonGroup label="Table format">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  aria-pressed={!isCustomTable}
-                  disabled={locked}
-                  onClick={() =>
-                    form.setValue("isCustomTable", false, { shouldDirty: true })
-                  }
-                >
-                  <Rows aria-hidden="true" />
-                  <span>Simple Items</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  aria-pressed={isCustomTable}
-                  disabled={locked}
-                  onClick={() =>
-                    form.setValue("isCustomTable", true, { shouldDirty: true })
-                  }
-                >
-                  <FileSpreadsheet aria-hidden="true" />
-                  <span>Multi-Column BOQ</span>
-                </Button>
-              </ButtonGroup>
-            )}
+                    </FormField>
+
+                    <div className="space-y-1.5 pt-2 border-t border-border">
+                      <p className="font-semibold text-foreground">
+                        Visible columns
+                      </p>
+                      {(
+                        [
+                          ["sn", "# (Line number)"],
+                          ["type", "Type"],
+                          ["quantity", "Quantity"],
+                          ["rate", "Rate"],
+                          ...(!ratesOnly ? [["amount", "Amount"]] : []),
+                        ] as const
+                      ).map(([colKey, colLabel]) => (
+                        <label
+                          key={colKey}
+                          className="flex items-center gap-2 cursor-pointer py-0.5"
+                        >
+                          <Input
+                            type="checkbox"
+                            className="w-4 h-4 min-h-0"
+                            checked={showColumn(colKey)}
+                            disabled={locked}
+                            onChange={() => toggleColumn(colKey)}
+                          />
+                          <span>{colLabel}</span>
+                        </label>
+                      ))}
+                      {hiddenColumns.length > 0 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={locked}
+                          onClick={() =>
+                            form.setValue("hiddenColumns", [], {
+                              shouldDirty: true,
+                            })
+                          }
+                        >
+                          Show all columns
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
+            </Popover>
           </div>
         </div>
 
@@ -416,20 +462,13 @@ export function EditorFields({
         {!isCustomTable && (
           <fieldset
             disabled={locked}
-            className="space-y-4 min-w-0 max-w-full [min-inline-size:0]"
+            className="space-y-3 min-w-0 max-w-full [min-inline-size:0]"
           >
-            {/* Optional heading printed above the items */}
-            <FormField
-              label="Section title"
-              hint="Optional heading above the line items, e.g. Scope of Work, Deliverables or Phase 1."
-            >
-              <Input
-                {...form.register("tableLabel")}
-                disabled={locked}
-                type="text"
-                placeholder="e.g. Scope of Work"
-              />
-            </FormField>
+            {tableLabel.trim() && (
+              <p className="text-xs font-medium text-muted-foreground">
+                Section title: <span className="text-foreground">{tableLabel.trim()}</span>
+              </p>
+            )}
 
             {/* High-density line-item grid with per-row actions and visible errors. */}
             <div className="document-editor-grid-scroll overflow-x-auto">
@@ -598,7 +637,7 @@ export function EditorFields({
                           />
                         </td>
 
-                        {/* Type & Tax Category */}
+                        {/* Pricing type (per-line VAT override lives in Row options) */}
                         {showColumn("type") && (
                           <td className="py-1 px-1 border border-border/80 align-top space-y-1">
                             <Controller
@@ -626,29 +665,14 @@ export function EditorFields({
                                 </Select>
                               )}
                             />
-                            {itemType !== "descriptionOnly" && (
-                              <Controller
-                                control={form.control}
-                                name={`items.${index}.taxCategory`}
-                                render={({ field }) => (
-                                  <Select
-                                    name={field.name}
-                                    value={field.value ?? "standard"}
-                                    disabled={locked}
-                                    aria-label={`Item ${number} VAT category`}
-                                    className="document-editor-cell-input text-xs"
-                                    onChange={(event) =>
-                                      field.onChange(event.target.value)
-                                    }
-                                  >
-                                    <option value="standard">Std VAT</option>
-                                    <option value="zero_rated">Zero-rated</option>
-                                    <option value="exempt">Exempt</option>
-                                    <option value="reverse_charge">Reverse chg</option>
-                                  </Select>
-                                )}
-                              />
-                            )}
+                            {itemType !== "descriptionOnly" &&
+                              row?.taxCategory &&
+                              row.taxCategory !== "standard" && (
+                                <span className="inline-block rounded bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                                  {TAX_CATEGORY_LABELS[row.taxCategory] ??
+                                    row.taxCategory}
+                                </span>
+                              )}
                             <CellError
                               id={errorId("type")}
                               message={rowErrors?.type?.message}
@@ -727,47 +751,61 @@ export function EditorFields({
                           </td>
                         )}
 
-                        {/* Row actions: reorder, duplicate, remove */}
+                        {/* Row actions: remove visible; tax details, reorder & duplicate in controls */}
                         <td className="py-1 px-1 border border-border/80 align-top">
                           <div className="document-editor-row-actions">
-                            <IconButton
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              data-action="up"
-                              label={`Move item ${number} up`}
-                              disabled={locked || index === 0}
-                              onClick={() =>
-                                moveLine(index, index - 1, item.id)
-                              }
-                            >
-                              <ArrowUp aria-hidden="true" />
-                            </IconButton>
-                            <IconButton
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              data-action="down"
-                              label={`Move item ${number} down`}
-                              disabled={
-                                locked || index === items.fields.length - 1
-                              }
-                              onClick={() =>
-                                moveLine(index, index + 1, item.id)
-                              }
-                            >
-                              <ArrowDown aria-hidden="true" />
-                            </IconButton>
-                            <IconButton
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              label={`Duplicate item ${number}`}
-                              disabled={locked}
-                              onClick={() => duplicateLine(index)}
-                            >
-                              <Copy aria-hidden="true" />
-                            </IconButton>
+                            {itemType !== "descriptionOnly" && (
+                              <Popover
+                                open={openTaxRowKey === item.id}
+                                onOpenChange={(next) =>
+                                  setOpenTaxRowKey(next ? item.id : null)
+                                }
+                                label={`Item ${number} tax options`}
+                                trigger={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    disabled={locked}
+                                    aria-label={`Item ${number} VAT category`}
+                                    aria-expanded={openTaxRowKey === item.id}
+                                    onClick={() =>
+                                      setOpenTaxRowKey((cur) =>
+                                        cur === item.id ? null : item.id,
+                                      )
+                                    }
+                                    className="px-1.5 text-xs"
+                                  >
+                                    VAT
+                                  </Button>
+                                }
+                              >
+                                <div className="p-2 space-y-1.5 min-w-44 text-xs">
+                                  <FormField label="VAT category">
+                                    <Controller
+                                      control={form.control}
+                                      name={`items.${index}.taxCategory`}
+                                      render={({ field }) => (
+                                        <Select
+                                          name={field.name}
+                                          value={field.value ?? "standard"}
+                                          disabled={locked}
+                                          aria-label={`Item ${number} VAT category`}
+                                          onChange={(event) =>
+                                            field.onChange(event.target.value)
+                                          }
+                                        >
+                                          <option value="standard">Standard VAT</option>
+                                          <option value="zero_rated">Zero-rated</option>
+                                          <option value="exempt">Exempt</option>
+                                          <option value="reverse_charge">Reverse charge</option>
+                                        </Select>
+                                      )}
+                                    />
+                                  </FormField>
+                                </div>
+                              </Popover>
+                            )}
                             <IconButton
                               type="button"
                               variant="ghost"
@@ -778,6 +816,32 @@ export function EditorFields({
                             >
                               <Trash2 aria-hidden="true" />
                             </IconButton>
+                            <RowActions
+                              subject={`Item ${number}`}
+                              items={[
+                                {
+                                  label: "Move up",
+                                  icon: <ArrowUp aria-hidden="true" />,
+                                  disabled: locked || index === 0,
+                                  onSelect: () =>
+                                    moveLine(index, index - 1, item.id),
+                                },
+                                {
+                                  label: "Move down",
+                                  icon: <ArrowDown aria-hidden="true" />,
+                                  disabled:
+                                    locked || index === items.fields.length - 1,
+                                  onSelect: () =>
+                                    moveLine(index, index + 1, item.id),
+                                },
+                                {
+                                  label: "Duplicate",
+                                  icon: <Copy aria-hidden="true" />,
+                                  disabled: locked,
+                                  onSelect: () => duplicateLine(index),
+                                },
+                              ]}
+                            />
                           </div>
                         </td>
                       </tr>

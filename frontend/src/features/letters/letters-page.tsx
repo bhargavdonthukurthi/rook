@@ -346,7 +346,7 @@ function LettersOwner() {
           className={buttonVariants({ variant: "secondary" })}
         >
           <FilePen aria-hidden="true" />
-          Compose a letter
+          Write a letter
         </Link>
       }
     >
@@ -360,7 +360,7 @@ function LettersOwner() {
       >
         <TabsList label="Letters views">
           <TabsTrigger value="generator" disabled={viewer}>
-            Generator
+            Standard letter
           </TabsTrigger>
           <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>

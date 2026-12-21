@@ -1,3 +1,8 @@
+import {
+  formatQuoteRevision,
+  formatQuoteRevisionLong,
+  quoteRevisionFilenameSuffix,
+} from "../../domain/quote-revision";
 import { useMemo, useState, type FormEvent } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -153,7 +158,15 @@ export function PortalDocumentView({
   const reference = strVal(doc, "reference", "Document");
   const issueDate = strVal(doc, "issue_date");
   const dueDate = strVal(doc, "due_date");
+  const quoteExpiresAt = strVal(doc, "quote_expires_at");
+  const validUntilDate = docKind === "quote" ? quoteExpiresAt || dueDate : dueDate;
   const currency = strVal(doc, "currency", defaultCurrency) || defaultCurrency;
+  const ratesOnly =
+    docKind === "quote" &&
+    doc.meta_json &&
+    typeof doc.meta_json === "object" &&
+    !Array.isArray(doc.meta_json) &&
+    (doc.meta_json as Record<string, unknown>).quote_pricing_mode === "rates_only";
   const totalMinor = numVal(doc, "total_minor");
   const balanceMinor = numVal(doc, "balance_due_minor");
   const subtotalMinor = numVal(doc, "subtotal_minor");
@@ -173,14 +186,14 @@ export function PortalDocumentView({
   );
   const taxSlabs = useMemo(() => extractTaxSlabs(doc), [doc]);
   const urgency = useMemo(
-    () => formatDueUrgency(dueDate, docStatus, docKind, balanceMinor),
-    [dueDate, docStatus, docKind, balanceMinor],
+    () => formatDueUrgency(validUntilDate, docStatus, docKind, balanceMinor),
+    [validUntilDate, docStatus, docKind, balanceMinor],
   );
 
   const revisionNumber = numVal(doc, "revision_number") || 1;
   const canRespondQuote =
     docKind === "quote" &&
-    ["draft", "open", "pending_approval", "changes_requested"].includes(docStatus);
+    ["open", "changes_requested"].includes(docStatus);
   const latestAcceptedReceipt = quoteResponses.find((r) => r.decision === "accepted");
   const canPayOnline =
     docKind === "invoice" &&
@@ -191,7 +204,7 @@ export function PortalDocumentView({
     docStatus !== "draft";
   const isPaidInFull =
     docKind === "invoice" && (docStatus === "paid" || balanceMinor <= 0);
-  const bankDetailsRaw = strVal(doc, "bank_details") || orgBank;
+  const bankDetailsRaw = strVal(doc, "bank_details") || (docKind === "invoice" ? orgBank : "");
 
   const lineColumns = useMemo<ColumnDef<PortalLine>[]>(() => {
     const showQty = !meta.hiddenColumns.has("quantity") && !meta.hiddenColumns.has("qty");
@@ -340,9 +353,9 @@ export function PortalDocumentView({
                 </h2>
                 <StatusBadge
                   domain={docKind === "quote" ? "quote" : "invoice"}
+                  variant="record"
                   value={mapDocumentStatusForBadge(docStatus)}
                 />
-                {urgency && <Badge tone={urgency.tone}>{urgency.label}</Badge>}
               </div>
             </div>
 
@@ -358,7 +371,7 @@ export function PortalDocumentView({
                   {docKind === "quote" ? "Valid until" : "Due date"}
                 </p>
                 <p className="font-medium text-foreground">
-                  {dueDate ? <DateText value={dueDate} /> : "—"}
+                  {validUntilDate ? <DateText value={validUntilDate} /> : "—"}
                 </p>
               </div>
               {meta.project && (
@@ -392,7 +405,7 @@ export function PortalDocumentView({
 
             <div className="border border-border bg-surface-subtle p-4 space-y-1 text-xs">
               <p className="font-semibold uppercase tracking-wide text-muted-foreground">
-                Bill To
+                {docKind === "quote" ? "Prepared for" : "Bill to"}
               </p>
               <p className="text-sm font-semibold text-foreground">
                 {strVal(doc, "recipient", "Client")}
@@ -575,11 +588,11 @@ export function PortalDocumentView({
                       {resp.decision === "changes_requested"
                         ? "Changes requested"
                         : resp.decision === "accepted"
-                          ? "Approved"
+                          ? "Accepted"
                           : "Declined"}
                     </Badge>
                     <Badge tone="neutral">
-                      Rev {resp.revision_number} · Round {resp.approval_round}
+                      {formatQuoteRevision(resp.revision_number)} · Round {resp.approval_round}
                     </Badge>
                     <span className="font-medium">{resp.responder_name}</span>
                     {resp.receipt_number && (
@@ -614,18 +627,60 @@ export function PortalDocumentView({
                   setPdfPending(true);
                   const run = async () => {
                     if (onDownloadServerPdf) {
-                      try {
-                        const blob = await onDownloadServerPdf();
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = `${reference}-rev${revisionNumber}.pdf`;
-                        a.click();
-                        URL.revokeObjectURL(url);
-                        return;
-                      } catch {
-                        // Fall back to client-side deterministic PDF generation if server blob is unavailable
-                      }
+                      const blob = await onDownloadServerPdf();
+                      const url = URL.createObjectURL(blob);
+                      window.open(url, "_blank", "noopener,noreferrer");
+                      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                      return;
+                    }
+                    if (docKind === "quote") {
+                      throw new Error(
+                        "The issued PDF for this quotation is currently unavailable. Please contact the sender.",
+                      );
+                    }
+                    await downloadPortalDocumentPdf({
+                      doc,
+                      organization,
+                      clientTaxId: clientTaxId ?? undefined,
+                      paidMinor: effectivePaidMinor,
+                    });
+                  };
+                  void run()
+                    .catch((err) => setPdfError(safeMessage(err)))
+                    .finally(() => setPdfPending(false));
+                }}
+              >
+                View PDF
+              </Button>
+            )}
+            {portalPermissions.can_download_pdf && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="flex-1"
+                pending={pdfPending}
+                onClick={() => {
+                  setPdfError(null);
+                  setPdfPending(true);
+                  const run = async () => {
+                    if (onDownloadServerPdf) {
+                      const blob = await onDownloadServerPdf();
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download =
+                        docKind === "quote"
+                          ? `${reference}${quoteRevisionFilenameSuffix(revisionNumber)}.pdf`
+                          : `${reference}.pdf`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      return;
+                    }
+                    if (docKind === "quote") {
+                      throw new Error(
+                        "The issued PDF for this quotation is currently unavailable. Please contact the sender.",
+                      );
                     }
                     await downloadPortalDocumentPdf({
                       doc,
@@ -654,6 +709,11 @@ export function PortalDocumentView({
             </Button>
           </div>
           {pdfError && <p className="text-xs text-danger">{pdfError}</p>}
+          {docKind === "quote" && portalPermissions.can_download_pdf && !onDownloadServerPdf && (
+            <p className="text-xs text-muted-foreground">
+              The issued PDF file is not yet available for this quotation.
+            </p>
+          )}
         </div>
 
         {docKind === "invoice" && (
@@ -665,7 +725,7 @@ export function PortalDocumentView({
               <div className="text-2xl font-semibold text-foreground portal-tabular">
                 <MoneyText minor={balanceMinor} currency={currency} />
               </div>
-              {urgency && (
+              {urgency && !["paid", "approved", "accepted", "rejected", "declined"].includes(docStatus) && (
                 <div className="pt-0.5">
                   <Badge tone={urgency.tone}>{urgency.label}</Badge>
                 </div>
@@ -703,14 +763,18 @@ export function PortalDocumentView({
             <div className="space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Quoted total
+                  {ratesOnly ? "Pricing" : "Quoted total"}
                 </p>
-                {revisionNumber > 1 && <Badge tone="info">Revision {revisionNumber}</Badge>}
+                {revisionNumber > 1 && (
+                  <Badge tone="info">
+                    {formatQuoteRevisionLong(revisionNumber)}
+                  </Badge>
+                )}
               </div>
               <div className="text-2xl font-semibold text-foreground portal-tabular">
-                <MoneyText minor={totalMinor} currency={currency} />
+                {ratesOnly ? "Rates only" : <MoneyText minor={totalMinor} currency={currency} />}
               </div>
-              {urgency && (
+              {urgency && !["paid", "approved", "accepted", "rejected", "declined"].includes(docStatus) && (
                 <div className="pt-0.5">
                   <Badge tone={urgency.tone}>{urgency.label}</Badge>
                 </div>
@@ -721,7 +785,7 @@ export function PortalDocumentView({
               <div className="border border-border bg-surface-subtle p-3 space-y-1 text-xs">
                 <div className="flex items-center gap-1.5 font-semibold text-foreground">
                   <CheckCircle2 className="h-4 w-4 text-brand shrink-0" aria-hidden="true" />
-                  <span>Approval Confirmation</span>
+                  <span>Acceptance confirmation</span>
                 </div>
                 {latestAcceptedReceipt.receipt_number && (
                   <p className="font-mono text-muted-foreground">
@@ -729,8 +793,8 @@ export function PortalDocumentView({
                   </p>
                 )}
                 <p className="text-muted-foreground">
-                  Approved by {latestAcceptedReceipt.responder_name} (Rev{" "}
-                  {latestAcceptedReceipt.revision_number}, Round{" "}
+                  Accepted by {latestAcceptedReceipt.responder_name} (
+                  {formatQuoteRevision(latestAcceptedReceipt.revision_number)}, Round{" "}
                   {latestAcceptedReceipt.approval_round})
                 </p>
               </div>

@@ -690,18 +690,44 @@ pub async fn upload_document_pdf(
         .get("storage_key")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let existing_issued_key = current
+        .get("issued_pdf_storage_key")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let is_issued = current
+        .get("issued_at")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let capture_issued_pdf = key.is_some() && is_issued && existing_issued_key.is_none();
     let mut uow = UnitOfWork::new(&tx, ctx.org_id);
-    uow.add(
-        "UPDATE documents SET storage_key = ?, pdf_reference = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-        vec![
-            key.as_ref()
-                .map(|k| LibsqlValue::Text(k.clone()))
-                .unwrap_or(LibsqlValue::Null),
-            LibsqlValue::Text(expected_reference),
-            LibsqlValue::Integer(document_id),
-            LibsqlValue::Integer(ctx.org_id),
-        ],
-    );
+    if capture_issued_pdf {
+        let new_key = key.clone().unwrap_or_default();
+        uow.add(
+            "UPDATE documents SET storage_key = ?, issued_pdf_storage_key = ?, pdf_reference = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            vec![
+                LibsqlValue::Text(new_key.clone()),
+                LibsqlValue::Text(new_key),
+                LibsqlValue::Text(expected_reference),
+                LibsqlValue::Integer(document_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        );
+    } else {
+        uow.add(
+            "UPDATE documents SET storage_key = ?, pdf_reference = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            vec![
+                key.as_ref()
+                    .map(|k| LibsqlValue::Text(k.clone()))
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(expected_reference),
+                LibsqlValue::Integer(document_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        );
+    }
     if key.is_some() {
         uow.event(
             "document.pdf_generated",
@@ -713,7 +739,9 @@ pub async fn upload_document_pdf(
     uow.commit_in_transaction().await?;
     tx.commit().await?;
 
-    if let Some(ref old) = previous_key {
+    if let Some(ref old) = previous_key
+        && existing_issued_key.as_deref() != Some(old.as_str())
+    {
         delete_replaced_object(&state.storage, Some(old), key.as_deref()).await;
     }
 

@@ -1,6 +1,6 @@
 import { useId, useSyncExternalStore } from "react";
 import { Link } from "react-router-dom";
-import { Check, ChevronDown, LogOut, Search } from "lucide-react";
+import { Check, ChevronDown, LogOut, Search, X } from "lucide-react";
 import {
   Button,
   Combobox,
@@ -33,18 +33,82 @@ export function roleLabel(role: string): string {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : "";
 }
 
-export function GlobalSearchButton({ onOpen }: { onOpen: () => void }) {
+export function GlobalSearchButton({
+  onOpen,
+  label = "Search workspace",
+}: {
+  onOpen: () => void;
+  label?: string;
+}) {
   return (
     <Button
       variant="secondary"
       className="header-search"
-      aria-label="Search workspace"
+      aria-label={label}
       aria-keyshortcuts="Control+K Meta+K"
       onClick={onOpen}
     >
       <Search aria-hidden="true" />
-      <span className="header-search-label">Search workspace</span>
+      <span className="header-search-label">{label}</span>
+      <kbd className="hidden lg:inline-flex items-center rounded border border-border px-1 text-xs text-muted-foreground">
+        Ctrl+K
+      </kbd>
     </Button>
+  );
+}
+
+/**
+ * Inline header search bound directly to the primary operational listing's state
+ * (single source of truth). Typing is never disabled while requests are in flight.
+ */
+export function HeaderListingSearch({
+  label,
+  value,
+  onChange,
+  onOpenWorkspaceSearch,
+  inputRef,
+}: {
+  label: string;
+  value: string;
+  onChange: (next: string) => void;
+  onOpenWorkspaceSearch: () => void;
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+}) {
+  return (
+    <div className="header-search-inline" role="search">
+      <div className="header-search-input-wrap">
+        <Search className="header-search-icon" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="search"
+          className="header-search-input"
+          aria-label={label}
+          placeholder={label}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        {value && (
+          <button
+            type="button"
+            className="header-search-clear"
+            aria-label={`Clear ${label.toLowerCase()}`}
+            onClick={() => onChange("")}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        className="header-search-scope"
+        aria-label="Search workspace (Ctrl+K)"
+        aria-keyshortcuts="Control+K Meta+K"
+        title="Search entire workspace (Ctrl+K)"
+        onClick={onOpenWorkspaceSearch}
+      >
+        Workspace
+      </button>
+    </div>
   );
 }
 
@@ -168,18 +232,25 @@ export function OrganizationSwitcher({
       description: "Create another workspace",
     },
   ];
+  const currentName =
+    organizations.find((org) => org.id === currentId)?.name ?? "";
   return (
     <FormField label="Organization">
-      <Combobox
-        options={options}
-        value={String(currentId)}
-        emptyText="No matching organization"
-        onValueChange={(value) => {
-          if (value === NEW_ORGANIZATION) onCreate();
-          else if (value !== null && Number(value) !== currentId)
-            onSwitch(Number(value));
-        }}
-      />
+      <div className="header-org-sizer">
+        <span className="header-org-sizer-ghost" aria-hidden="true">
+          {currentName}
+        </span>
+        <Combobox
+          options={options}
+          value={String(currentId)}
+          emptyText="No matching organization"
+          onValueChange={(value) => {
+            if (value === NEW_ORGANIZATION) onCreate();
+            else if (value !== null && Number(value) !== currentId)
+              onSwitch(Number(value));
+          }}
+        />
+      </div>
     </FormField>
   );
 }

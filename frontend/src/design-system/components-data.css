@@ -22,23 +22,13 @@
 .data-table th.data-table-col-amount-header {
   white-space: nowrap;
 }
-.data-table th.data-table-col-reference,
-.data-table td.data-table-col-reference {
-  min-width: 105px;
-}
-.data-table th.data-table-col-actions,
-.data-table td.data-table-col-actions {
-  min-width: 116px;
-}
 .data-table td.data-table-col-text {
-  min-width: 140px;
-  max-width: 220px;
   white-space: normal;
   overflow-wrap: break-word;
   line-height: 1.375;
 }
 .data-table td.data-table-col-amount {
-  white-space: normal;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 /* Protect row action links & buttons from `.button:where(a)` character-wrapping (e.g., Vi / e / w). */
@@ -138,7 +128,7 @@
 .page.page-operational {
   width: 100%;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-16);
+  gap: var(--space-12);
 }
 .page-operational .list-header {
   padding: 0;
@@ -147,7 +137,7 @@
 }
 .data-table-operational .filter-bar,
 .data-table-operational .bulk-action-bar {
-  min-height: var(--control-lg);
+  min-height: var(--control-md);
 }
 .data-table-operational .filter-bar {
   gap: var(--space-8);
@@ -156,6 +146,21 @@
 .data-table-operational .filter-bar .input,
 .data-table-operational .filter-bar .button {
   min-height: var(--control-md);
+}
+.data-table-operational .data-table-result-count {
+  padding: var(--space-4) var(--space-12);
+}
+.data-table-operational .pagination {
+  gap: var(--space-4) var(--space-8);
+  padding: var(--space-6) var(--space-12);
+  min-height: var(--control-lg);
+}
+.data-table-truncate {
+  display: block;
+  max-width: min(26rem, 32vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .data-table-operational .search-bar {
   flex: 0 1 calc(var(--space-64) * 4);
@@ -172,7 +177,7 @@
   visibility: hidden;
 }
 .data-table-operational .listing-filter-chips {
-  padding: var(--space-8) var(--space-12);
+  padding: var(--space-4) var(--space-12);
   border-bottom: 1px solid var(--border);
 }
 .data-table-operational table {
@@ -180,93 +185,152 @@
 }
 .data-table-operational th {
   position: relative;
-  padding-inline-end: var(--space-16);
 }
 .data-table-operational td {
-  height: max(var(--row-height), var(--control-lg));
+  height: var(--row-height);
 }
 .data-table-operational th,
 .data-table-operational td {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  padding: var(--space-4) var(--space-8);
+}
+.data-table-operational th:first-child,
+.data-table-operational td:first-child {
+  padding-inline-start: var(--space-12);
+}
+.data-table-operational th:last-child,
+.data-table-operational td:last-child {
+  padding-inline-end: var(--space-12);
 }
 .data-table-operational td.data-table-col-token,
-.data-table-operational td.data-table-col-reference {
+.data-table-operational td.data-table-col-reference,
+.data-table-operational td.data-table-col-text {
   white-space: normal;
+}
+.data-table-operational td.data-table-col-amount,
+.data-table-operational td.data-table-col-actions {
+  white-space: nowrap;
+}
+/* Framework-managed widths win over the legacy utility min/max classes on semantic columns. */
+.data-table-operational th.data-table-col-reference,
+.data-table-operational td.data-table-col-reference,
+.data-table-operational th.data-table-col-actions,
+.data-table-operational td.data-table-col-actions,
+.data-table-operational th.data-table-col-text-header,
+.data-table-operational td.data-table-col-text {
+  min-width: 0;
+}
+.data-table-operational td.data-table-col-text {
+  max-width: none;
 }
 .data-table-operational .row-actions {
   max-width: 100%;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .data-table-operational th .sort-button {
   max-width: 100%;
   white-space: normal;
   text-align: inherit;
 }
-.listing-resize {
-  position: absolute;
-  inset-block: 0;
-  inset-inline-end: 0;
-  width: var(--space-12);
-  border: 0;
-  background: transparent;
-  cursor: col-resize;
-  touch-action: none;
-}
-.listing-resize::before {
-  content: "";
-  position: absolute;
-  inset-block: 25%;
-  inset-inline-end: var(--space-4);
-  border-inline-end: 1px solid var(--control-border);
-}
-.listing-resize:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-.listing-column-editor,
-.listing-column-list {
+.listing-column-editor {
   display: grid;
   gap: var(--space-8);
   min-width: 0;
 }
+.listing-column-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+}
+.listing-column-count {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  font-variant-numeric: tabular-nums;
+}
+.listing-column-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+}
+.listing-column-scroll {
+  min-height: 0;
+  max-height: min(22rem, 50dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
 .listing-column-list {
+  display: grid;
+  gap: var(--space-2);
   list-style: none;
   padding: 0;
   margin: 0;
 }
-.listing-column-list li {
+.listing-column-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-8);
   padding-block: var(--space-4);
   border-bottom: 1px solid var(--border);
 }
-.listing-column-list label,
+.listing-column-choice,
 .listing-column-buttons {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-8);
+  gap: var(--space-4);
   align-items: center;
+  min-width: 0;
 }
-.listing-column-list small,
-.listing-column-width {
+.listing-column-choice .checkbox-field {
+  min-width: 0;
+}
+.listing-column-choice .field-label {
+  font-size: var(--font-small);
+  line-height: var(--line-small);
+  gap: var(--space-8);
+}
+.listing-column-choice input[type="checkbox"] {
+  accent-color: var(--brand);
+}
+.listing-column-choice .listing-column-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.listing-column-required {
+  color: var(--text-secondary);
+  font-size: var(--font-small);
+  white-space: nowrap;
+}
+.listing-column-empty {
+  margin: 0;
+  padding-block: var(--space-8);
   color: var(--text-secondary);
   font-size: var(--font-small);
 }
-.listing-column-width {
-  grid-column: 1 / -1;
-  font-variant-numeric: tabular-nums;
+.listing-column-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--border);
 }
-.listing-column-width input {
-  flex: 1;
-  min-width: 0;
+.listing-column-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
 }
 .listing-popover.popover-surface {
-  width: min(18rem, 95vw);
-  max-height: min(45vh, 30rem);
-  overflow: auto;
-  padding: var(--space-12);
+  width: min(24rem, calc(100vw - var(--space-24)));
+  max-height: min(32rem, calc(100dvh - var(--space-24)));
+  overflow: hidden;
+  padding: 0;
 }
 @media (width < 768px) {
   .data-table-operational .search-bar {
@@ -279,7 +343,7 @@
   .data-table-operational .pagination {
     flex-wrap: wrap;
   }
-  .listing-column-list label {
+  .listing-column-choice .checkbox-field {
     min-height: var(--touch-target);
   }
 }
@@ -291,12 +355,7 @@
 }
 
 @media (pointer: coarse) {
-  /* The Columns panel offers a full-width native range on touch devices. */
-  .listing-resize {
-    display: none;
-  }
-  .listing-column-list label,
-  .listing-column-width input {
+  .listing-column-choice .checkbox-field {
     min-height: var(--touch-target);
   }
   .data-table-operational .filter-bar .input,
@@ -598,3 +657,15 @@ h1.list-header-title {
 .pagination .combobox-input {
   width: 100%;
 }
+
+/* Intrinsic sizing is isolated from the visible table and cannot receive focus. */
+.data-table .data-table-measure {
+  position: fixed;
+  inset-inline-start: 0;
+  inset-block-start: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Operational records follow the page vertically; only wide tables scroll inside their region. */
+.data-table-operational.data-table-sticky .table-scroll { max-height: none; }
