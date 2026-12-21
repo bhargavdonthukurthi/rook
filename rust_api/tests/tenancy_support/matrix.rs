@@ -65,6 +65,8 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("PUT", "/clients/{client_id}/template-defaults"),
     ("GET", "/projects"),
     ("GET", "/projects/search"),
+    ("GET", "/custom-fields"),
+    ("POST", "/custom-fields"),
     ("POST", "/projects"),
     ("GET", "/projects/profitability-summary"),
     ("GET", "/projects/repair-converted"),
@@ -514,6 +516,7 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("GET", "/share-links"),
     ("POST", "/share-links"),
     ("PATCH", "/share-links/{link_id}"),
+    ("GET", "/share-links/{link_id}/url"),
     ("DELETE", "/share-links/{link_id}"),
     ("GET", "/audit-events"),
     ("GET", "/legal-acceptances"),
@@ -1028,6 +1031,18 @@ pub const CROSS_REF_ROWS: &[(&str, &str, &str)] = &[
 /// `(METHOD, path after ORG_PREFIX, optional JSON body, denied roles)`.
 /// Roles: `viewer`, `member`, `cashier`, `admin` (the owner is always allowed).
 pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
+    (
+        "POST",
+        "/custom-fields",
+        Some(r#"{"entity_type":"project","label":"Site code","field_type":"text"}"#),
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "GET",
+        "/share-links/{link_id}/url",
+        None,
+        &["viewer", "cashier"],
+    ),
     // Edit floor (owner/admin/member): viewer and cashier are refused
     (
         "POST",

@@ -80,12 +80,47 @@ async fn letter_drafts_are_isolated_and_reject_stale_updates() {
     harness.conn().execute("INSERT INTO letters (id, org_id, letter_type, issue_date, subject, created_by_user_id) VALUES (?, ?, 'custom', '2026-01-01', 'Final', ?)", (98766_i64, TENANT_A.org_id, OWNER_A)).await.unwrap();
     let completion = format!("{url}/complete");
     let body = r#"{"letter_id":98766,"revision":2}"#;
-    let completed = harness
+    // The legacy endpoint cannot finalize an unrelated letter after creation.
+    let rejected = harness
         .call("POST", &completion, Some(OWNER_A), Some(body))
+        .await;
+    assert_eq!(rejected.status, StatusCode::CONFLICT, "{}", rejected.text);
+    let still_active = harness.call("GET", &url, Some(OWNER_A), None).await;
+    assert_eq!(still_active.status, StatusCode::OK, "{}", still_active.text);
+
+    // Finalize the current revision atomically through the multipart creation API.
+    use tower::ServiceExt;
+    let metadata = r#"{"candidate_name":"Ada","letter_type":"custom","issue_date":"2026-01-01","subject":"Final","signatory_name":"","signatory_title":"","details":""}"#;
+    let multipart = format!(
+        "--boundary\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\r\n{metadata}\r\n--boundary\r\nContent-Disposition: form-data; name=\"draft_id\"\r\n\r\n{id}\r\n--boundary\r\nContent-Disposition: form-data; name=\"draft_revision\"\r\n\r\n2\r\n--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"letter.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\r\n--boundary--\r\n"
+    );
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(org_url("/letters", TENANT_A.org_id, &TENANT_A))
+        .header(
+            "Authorization",
+            format!("Bearer {}", tenancy_support::token_for(OWNER_A)),
+        )
+        .header("Content-Type", "multipart/form-data; boundary=boundary")
+        .header("Idempotency-Key", "finalize-isolated-draft")
+        .body(axum::body::Body::from(multipart))
+        .unwrap();
+    let response = harness.app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = {
+        use http_body_util::BodyExt;
+        response.into_body().collect().await.unwrap().to_bytes()
+    };
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    let finalized: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let body = serde_json::json!({ "letter_id": finalized["id"], "revision": 2 }).to_string();
+    // The legacy endpoint now only confirms an already-established association.
+    let completed = harness
+        .call("POST", &completion, Some(OWNER_A), Some(&body))
         .await;
     assert_eq!(completed.status, StatusCode::OK, "{}", completed.text);
     let retry = harness
-        .call("POST", &completion, Some(OWNER_A), Some(body))
+        .call("POST", &completion, Some(OWNER_A), Some(&body))
         .await;
     assert_eq!(retry.status, StatusCode::OK);
     let list = harness.call("GET", &root, Some(OWNER_A), None).await;
@@ -1412,12 +1447,19 @@ async fn sharing_a_draft_numbers_it_and_rejects_a_stale_pdf() {
         .call("GET", &format!("{documents}/{id}/pdf"), Some(OWNER_A), None)
         .await;
     assert_eq!(pdf.status, StatusCode::CONFLICT, "{}", pdf.snippet());
+    let unissued_response_body = serde_json::json!({
+        "decision": "accepted",
+        "responder_name": "Customer",
+        "expected_document_id": id,
+        "idempotency_key": "unissued-draft-response"
+    })
+    .to_string();
     let unissued_respond = h
         .call(
             "POST",
             &format!("/api/v1/public/portal/{token}/respond"),
             None,
-            Some(r#"{"decision":"accepted","responder_name":"Customer"}"#),
+            Some(&unissued_response_body),
         )
         .await;
     assert_eq!(
@@ -1429,12 +1471,19 @@ async fn sharing_a_draft_numbers_it_and_rejects_a_stale_pdf() {
     let issue_url = org_url(&format!("/quotes/{id}/issue"), TENANT_A.org_id, &TENANT_A);
     let issued = h.call("POST", &issue_url, Some(OWNER_A), None).await;
     assert!(issued.status.is_success(), "{}", issued.snippet());
+    let issued_response_body = serde_json::json!({
+        "decision": "accepted",
+        "responder_name": "Customer",
+        "expected_document_id": id,
+        "idempotency_key": "issued-draft-response"
+    })
+    .to_string();
     let respond = h
         .call(
             "POST",
             &format!("/api/v1/public/portal/{token}/respond"),
             None,
-            Some(r#"{"decision":"accepted","responder_name":"Customer"}"#),
+            Some(&issued_response_body),
         )
         .await;
     assert!(respond.status.is_success(), "{}", respond.snippet());
@@ -1578,7 +1627,10 @@ async fn list_and_export_endpoints_never_contain_other_tenants_rows() {
 
     for (user, own, other) in attack_pairs() {
         for (method, suffix) in routes.iter() {
-            let url = org_url(suffix, own.org_id, own);
+            let mut url = org_url(suffix, own.org_id, own);
+            if *suffix == "/custom-fields" {
+                url.push_str("?entity_type=project");
+            }
             let resp = h.call(method, &url, Some(user), None).await;
             checked += 1;
             if resp.text.contains(other.tag) {
