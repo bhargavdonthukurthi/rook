@@ -107,7 +107,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count, 89, "All 89 schema migrations must be applied");
+    assert_eq!(count, 93, "All 93 schema migrations must be applied");
 
     // Second run must be completely idempotent (no errors, no duplicates)
     migrate(&conn)
@@ -128,7 +128,7 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count2, 89, "Migration count remains 89");
+    assert_eq!(count2, count, "Idempotent rerun must preserve migration count");
 
     // Verify key tables exist
     let tables = [
