@@ -236,7 +236,11 @@ export function DocumentEditor({
             d.id ?? undefined,
           ),
         status: async (row, target) => {
-          if (row.kind !== "quote") return documentsApi.status(store.api, context, row.id, target);
+          if (row.kind !== "quote") {
+            const result = await documentsApi.status(store.api, context, row.id, target);
+            if (result.kind === "credit_note") throw new Error("Unexpected document kind");
+            return result;
+          }
           const issued = await prepareQuoteForDispatch(store.api, context, row, organization.currency);
           if (issued.kind !== "quote") throw new Error("Unexpected document kind");
           return issued;

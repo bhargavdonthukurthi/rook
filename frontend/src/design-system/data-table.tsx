@@ -193,32 +193,43 @@ function computeColumnWidths(
     flex.reduce((sum, s) => sum + s.need, 0),
     remaining,
   );
-  for (const spec of flex) { out[spec.id] = spec.need; flexRemaining -= spec.need; }
+  for (const spec of flex) {
+    const outValue = out[spec.id] ?? spec.need;
+    out[spec.id] = outValue;
+    flexRemaining -= spec.need;
+  }
   // Grow toward each column's comfortable width first, then share leftovers by flexibility.
   for (const spec of flex) {
-    const give = Math.min(Math.max(0, spec.preferred - out[spec.id]), Math.max(0, flexRemaining));
-    out[spec.id] += give;
+    const outValue = out[spec.id] ?? spec.need;
+    const give = Math.min(Math.max(0, spec.preferred - outValue), Math.max(0, flexRemaining));
+    out[spec.id] = outValue + give;
     flexRemaining -= give;
   }
   const totalFlex = flex.reduce((sum, s) => sum + s.flex, 0) || 1;
   for (let pass = 0; pass < 4 && flexRemaining > 1; pass++) {
     let used = 0;
     for (const spec of flex) {
-      const give = Math.min(spec.max - out[spec.id], flexRemaining * (spec.flex / totalFlex));
-      if (give > 0) { out[spec.id] += give; used += give; }
+      const outValue = out[spec.id] ?? spec.need;
+      const give = Math.min(spec.max - outValue, flexRemaining * (spec.flex / totalFlex));
+      if (give > 0) { out[spec.id] = outValue + give; used += give; }
     }
     if (used < 0.5) break;
     flexRemaining -= used;
   }
   // Round without drifting from the measured table width.
   let total = 0;
-  for (const id of ids) { out[id] = Math.floor(out[id]); total += out[id]; }
+  for (const id of ids) {
+    const outValue = out[id] ?? 0;
+    out[id] = Math.floor(outValue);
+    total += outValue;
+  }
   let drift = Math.round(width - total);
   for (const spec of specs) {
     if (drift === 0) break;
-    const room = drift > 0 ? spec.max - out[spec.id] : out[spec.id] - spec.need;
+    const outValue = out[spec.id] ?? spec.need;
+    const room = drift > 0 ? spec.max - outValue : outValue - spec.need;
     const give = Math.min(room, Math.abs(drift)) * Math.sign(drift);
-    out[spec.id] += give;
+    out[spec.id] = outValue + give;
     drift -= give;
   }
   return out;
