@@ -195,6 +195,7 @@ export function AppHeader({
   const [paletteScope, setPaletteScope] = useState<"module" | "all">("all");
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchTriggerRef = useRef<HTMLButtonElement>(null);
   const mobileSearchPanelId = useId();
   const location = useLocation();
   const listingSearch = useListingSearch();
@@ -263,7 +264,7 @@ export function AppHeader({
   }, [searchOpen, listingSearch, searchContext?.supportsPaletteScope]);
   return (
     <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur app-header-shell">
-      <div className="min-h-12 md:min-h-0 md:h-[52px] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 app-header">
+      <div className="min-h-12 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 app-header">
       <div className="header-actions header-context flex items-center gap-2 min-w-0">
         {onToggleCollapse && !settingsMode && collapsed && (
           <div className="hidden md:block shrink-0">
@@ -398,6 +399,7 @@ export function AppHeader({
         </div>
         <div className="md:hidden">
           <IconButton
+            ref={mobileSearchTriggerRef}
             label={
               listingSearch
                 ? contextualLabel ?? listingSearch.label
@@ -510,7 +512,9 @@ export function AppHeader({
           className="md:hidden header-mobile-search-bar"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
+              event.preventDefault();
               setMobileSearchOpen(false);
+              mobileSearchTriggerRef.current?.focus();
             }
           }}
         >
@@ -628,18 +632,14 @@ export function AppShell({
     pathname: string;
     label: string;
   } | null>(null);
-  const pathnameRef = useRef(location.pathname);
-  useEffect(() => {
-    pathnameRef.current = location.pathname;
-  }, [location.pathname]);
   const setBreadcrumbLabel = useCallback((label: string | null) => {
-    const pathname = pathnameRef.current;
+    const pathname = location.pathname;
     setBreadcrumbEntry((prev) => {
       if (!label) return prev?.pathname === pathname ? null : prev;
       if (prev?.pathname === pathname && prev.label === label) return prev;
       return { pathname, label };
     });
-  }, []);
+  }, [location.pathname]);
   const activeBreadcrumbLabel =
     breadcrumbEntry?.pathname === location.pathname
       ? breadcrumbEntry.label

@@ -50,7 +50,7 @@ export function GlobalSearchButton({
     >
       <Search aria-hidden="true" />
       <span className="header-search-label">{label}</span>
-      <kbd className="hidden lg:inline-flex items-center rounded border border-border px-1 text-xs text-muted-foreground">
+      <kbd className="header-search-keys hidden lg:inline-flex items-center" aria-hidden="true">
         Ctrl+K
       </kbd>
     </Button>

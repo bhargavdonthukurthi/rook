@@ -71,10 +71,6 @@ export function ListingSearchProvider({
 }) {
   const [active, setActive] = useState<ActiveEntry | null>(null);
   const ownerRef = useRef<{ id: string; scopeKey: string } | null>(null);
-  const scopeKeyRef = useRef(scopeKey);
-  useEffect(() => {
-    scopeKeyRef.current = scopeKey;
-  }, [scopeKey]);
 
   // Hide any previous route/org entry synchronously during render.
   const currentActive = active && active.scopeKey === scopeKey ? active : null;
@@ -86,7 +82,7 @@ export function ListingSearchProvider({
       value: string,
       onChangeRef: React.RefObject<(next: string) => void>,
     ) => {
-      const scope = scopeKeyRef.current;
+      const scope = scopeKey;
       // Only the primary (first active) operational listing for this scope may claim the header slot.
       if (
         ownerRef.current !== null &&
@@ -108,11 +104,11 @@ export function ListingSearchProvider({
       );
       return true;
     },
-    [],
+    [scopeKey],
   );
 
   const update = useCallback((id: string, label: string, value: string) => {
-    const scope = scopeKeyRef.current;
+    const scope = scopeKey;
     if (
       ownerRef.current === null ||
       ownerRef.current.id !== id ||
@@ -125,13 +121,13 @@ export function ListingSearchProvider({
       if (prev.label === label && prev.value === value) return prev;
       return { ...prev, label, value };
     });
-  }, []);
+  }, [scopeKey]);
 
   const release = useCallback((id: string) => {
-    if (ownerRef.current?.id !== id) return;
+    if (ownerRef.current?.id !== id || ownerRef.current.scopeKey !== scopeKey) return;
     ownerRef.current = null;
-    setActive((prev) => (prev?.id === id ? null : prev));
-  }, []);
+    setActive((prev) => (prev?.id === id && prev.scopeKey === scopeKey ? null : prev));
+  }, [scopeKey]);
 
   const contextValue = useMemo<ListingSearchContextValue>(
     () => ({

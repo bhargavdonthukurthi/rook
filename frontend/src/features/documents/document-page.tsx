@@ -317,10 +317,17 @@ function DocumentDetail({
     kind === "invoice" &&
     capabilities.invoicePayments &&
     !!transitions.data?.can_record_payment;
+  const canSubmitQuoteForApproval = kind === "quote" && canManage(role) && canEdit &&
+    row.is_latest_revision && !row.issued_at &&
+    ["draft", "changes_requested"].includes(row.status) && Boolean(approvalRequired) && !alreadyApproved;
+  const canRecordCustomerDecision = kind === "quote" && canManage(role) && canEdit &&
+    (row.status === "open" || (row.status === "changes_requested" && Boolean(row.issued_at)));
   // Allowed moves come from the server; managers only, as before.
   const moves =
     canManage(role) && !row.archived_at && transitions.data
-      ? transitionActions(kind, row.status, transitions.data.allowed)
+      ? transitionActions(kind, row.status, transitions.data.allowed.filter((target) =>
+          kind !== "quote" || target !== "pending_approval" || canSubmitQuoteForApproval,
+        ))
       : undefined;
   const lifecyclePath = documentPath(kind, row.status, transitions.data?.allowed, Boolean(approvalRequired));
   const visited = new Set((history.data?.transitions ?? []).filter((entry) => entry.document_id === id).flatMap((entry) => [entry.from_status, entry.to_status]));
@@ -445,23 +452,18 @@ function DocumentDetail({
     label: moves.primary.label, onSelect: () => setTarget(moves.primary!.target),
   });
   const conversionPrimary = kind === "quote" && row.status === "approved" && canEdit && (capabilities.invoices || (capabilities.projects && !row.project_id));
-  const successfulDelivery = deliveryTimeline.data?.deliveries.some((delivery) =>
-    ["sent", "delivered", "opened"].includes(delivery.status.toLowerCase()),
-  );
-  const contextualSend = kind === "quote" && canEdit && row.is_latest_revision &&
-    row.status === "open" && successfulDelivery !== undefined;
   let primary: RowActionItem | undefined;
   if (!conversionPrimary) {
     if (kind === "quote") {
       if (canReview) primary = workflow.find((item) => item.label === "Approve internally");
-      else if (["draft", "changes_requested"].includes(row.status) && !row.issued_at && approvalRequired && !alreadyApproved && transitions.data?.allowed.includes("pending_approval")) {
+      else if (canSubmitQuoteForApproval && transitions.data?.allowed.includes("pending_approval")) {
         primary = { label: "Submit for approval", disabled: action.pending, onSelect: () => setTarget("pending_approval") };
       } else if (canIssueQuote && (!approvalRequired || alreadyApproved)) {
         primary = { label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` };
-      } else if (contextualSend) {
-        primary = successfulDelivery && canManage(role)
-          ? { label: "Record decision", onSelect: () => setManualDecisionOpen(true) }
-          : { label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` };
+      } else if (row.status === "open" && canRecordCustomerDecision) {
+        primary = { label: "Record decision", disabled: action.pending, onSelect: () => setManualDecisionOpen(true) };
+      } else if (row.status === "open" && canEmailRevision) {
+        primary = { label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` };
       } else if (["changes_requested", "rejected", "expired"].includes(row.status) && canCreateRevision) {
         primary = workflow.find((item) => item.label === "Revise");
       }
@@ -479,7 +481,7 @@ function DocumentDetail({
     onSelect: () => void action.run(() => documentsApi.reopenQuote(store.api, context, id), quoteKeys, "Quotation reopened for approval."),
   });
   if (canManage(role) && canEdit && kind === "quote") {
-    if (["open", "pending_approval", "changes_requested"].includes(row.status) && primary?.label !== "Record decision") overflow.push({label: "Record decision", onSelect: () => setManualDecisionOpen(true)});
+    if (canRecordCustomerDecision && primary?.label !== "Record decision") overflow.push({label: "Record decision", disabled: action.pending, onSelect: () => setManualDecisionOpen(true)});
     if (!["approved", "superseded", "withdrawn"].includes(row.status)) overflow.push({label: "Withdraw", destructive: true, onSelect: () => setWithdrawOpen(true)});
   }
   if (canEdit && kind === "invoice" && !["draft", "open", "pending_approval", "void"].includes(row.status)) overflow.push({

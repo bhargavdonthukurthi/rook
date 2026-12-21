@@ -1682,6 +1682,14 @@ object.document-preview > iframe {
   height: 36px;
   padding: 0;
 }
+@media (min-width: 768px) {
+  .app-shell .header-actions .button.header-quick-create {
+    width: auto;
+    min-width: max-content;
+    flex-shrink: 0;
+    padding-inline: var(--space-12);
+  }
+}
 @media (min-width: 768px) and (pointer: fine) {
   .app-shell .header-actions .button,
   .app-shell .header-actions select,
