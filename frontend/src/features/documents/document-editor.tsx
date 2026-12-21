@@ -237,12 +237,11 @@ export function DocumentEditor({
           ),
         status: async (row, target) => {
           if (row.kind !== "quote") {
-            const result = await documentsApi.status(store.api, context, row.id, target);
-            return result;
+            return documentsApi.status(store.api, context, row.id, target);
           }
           const issued = await prepareQuoteForDispatch(store.api, context, row, organization.currency);
           if (issued.kind !== "quote") throw new Error("Unexpected document kind");
-          return issued;
+          return { ...issued, kind: "quote" };
         },
         pdf: async (row) => {
           setBrandingWarning("");
@@ -951,7 +950,7 @@ export function DocumentEditor({
               }
             />
           </fieldset>
-          <details className="rounded border border-border bg-surface px-4 py-2">
+          <details className="border border-border bg-surface px-4 py-2">
             <summary className="cursor-pointer text-sm font-medium text-foreground">
               Appearance
               <span className="ml-2 text-xs font-normal text-muted-foreground">

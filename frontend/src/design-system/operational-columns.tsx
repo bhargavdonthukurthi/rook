@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useRef,
   useState,
@@ -50,10 +51,16 @@ export function ListingPanel({
   const trigger = useRef<HTMLSpanElement>(null);
   const panelId = useId();
   const isColumns = title === "Customize columns";
-  function close() {
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !open && !mobile && !isColumns) {
+      trigger.current?.querySelector("button")?.focus();
+    }
+    wasOpen.current = open;
+  }, [open, mobile, isColumns]);
+  const close = () => {
     setOpen(false);
-    if (!mobile && !isColumns) trigger.current?.querySelector("button")?.focus();
-  }
+  };
   if (mobile || isColumns) {
     return (
       <Dialog
@@ -214,7 +221,7 @@ export function ColumnEditor({
     );
   }
 
-  function onRowKeyDown(event: KeyboardEvent<HTMLLIElement>, id: string) {
+  function onRowKeyDown(event: KeyboardEvent<HTMLDivElement>, id: string) {
     if (search) return;
     if (!(event.altKey || event.ctrlKey || event.metaKey)) return;
     if (event.key === "ArrowUp") {
@@ -420,9 +427,14 @@ export function ColumnEditor({
               <li
                 key={id}
                 className="listing-column-item"
-                onKeyDown={(event) => onRowKeyDown(event, id)}
               >
-                <div className="listing-column-choice">
+                {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+                <div
+                  className="listing-column-choice"
+                  role="group"
+                  aria-label={col.label}
+                  onKeyDown={(event) => onRowKeyDown(event, id)}
+                >
                   <Checkbox
                     label={col.label}
                     checked={prefs.columnVisibility[id] ?? col.visible}

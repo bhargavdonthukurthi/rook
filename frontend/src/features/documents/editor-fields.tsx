@@ -668,7 +668,7 @@ export function EditorFields({
                             {itemType !== "descriptionOnly" &&
                               row?.taxCategory &&
                               row.taxCategory !== "standard" && (
-                                <span className="inline-block rounded bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+                                <span className="inline-block bg-surface-subtle px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                                   {TAX_CATEGORY_LABELS[row.taxCategory] ??
                                     row.taxCategory}
                                 </span>

@@ -72,7 +72,9 @@ export function ListingSearchProvider({
   const [active, setActive] = useState<ActiveEntry | null>(null);
   const ownerRef = useRef<{ id: string; scopeKey: string } | null>(null);
   const scopeKeyRef = useRef(scopeKey);
-  scopeKeyRef.current = scopeKey;
+  useEffect(() => {
+    scopeKeyRef.current = scopeKey;
+  }, [scopeKey]);
 
   // Hide any previous route/org entry synchronously during render.
   const currentActive = active && active.scopeKey === scopeKey ? active : null;
@@ -176,7 +178,9 @@ export function useRegisterListingSearch(
   const blocked = useContext(ListingSearchBlockedContext);
   const id = useId();
   const onChangeRef = useRef(registration.onChange);
-  onChangeRef.current = registration.onChange;
+  useEffect(() => {
+    onChangeRef.current = registration.onChange;
+  }, [registration.onChange]);
 
   const active = enabled && !blocked && ctx !== null;
   const scopeKey = ctx?.scopeKey;
@@ -186,8 +190,10 @@ export function useRegisterListingSearch(
 
   const labelRef = useRef(registration.label);
   const valueRef = useRef(registration.value);
-  labelRef.current = registration.label;
-  valueRef.current = registration.value;
+  useEffect(() => {
+    labelRef.current = registration.label;
+    valueRef.current = registration.value;
+  }, [registration.label, registration.value]);
 
   useEffect(() => {
     if (!active || !claim || !release) return;

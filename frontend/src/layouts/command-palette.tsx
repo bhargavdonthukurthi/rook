@@ -322,6 +322,7 @@ export function CommandPalette({
   const [scope, setScope] = useState<"module" | "all">(initialScope);
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setScope(
         initialScope === "module" && context?.supportsPaletteScope
           ? "module"

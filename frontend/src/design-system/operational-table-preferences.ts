@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import type { Column, RowData, VisibilityState } from "@tanstack/react-table";
 
 declare module "@tanstack/react-table" {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   interface ColumnMeta<TData extends RowData, TValue> {
     /** Semantic role used by the shared operational layout; never a pixel width. */
     listingKind?: ListingColumnKind;

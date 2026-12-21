@@ -272,8 +272,16 @@ export function SharePortalDialog({
     enabled: open,
   });
 
+  const [nowMs, setNowMs] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNowMs(Date.now());
+  }, [open, linksQuery.dataUpdatedAt]);
+
   const activeLink = (linksQuery.data ?? []).find((link) => {
-    const expired = !!link.expires_at && Date.parse(link.expires_at) <= Date.now();
+    const expired =
+      !!link.expires_at && nowMs > 0 && Date.parse(link.expires_at) <= nowMs;
     return !link.revoked_at && !expired;
   });
   const publishedContext =
@@ -296,6 +304,7 @@ export function SharePortalDialog({
     if (activeLink.expires_at) {
       const ms = Date.parse(activeLink.expires_at) - Date.now();
       if (Number.isFinite(ms) && ms > 0) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setExpiresInDays(String(Math.max(1, Math.ceil(ms / 86_400_000))));
       }
     }
@@ -650,7 +659,10 @@ export function SharePortalDialog({
               Issued Portal Links
             </p>
             {linksQuery.data!.map((link) => {
-              const expired = !!link.expires_at && Date.parse(link.expires_at) <= Date.now();
+              const expired =
+                !!link.expires_at &&
+                nowMs > 0 &&
+                Date.parse(link.expires_at) <= nowMs;
               return (
               <div
                 key={link.id}
@@ -785,7 +797,7 @@ export function IssueCreditNoteDialog({
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        <div className="rounded border border-border bg-surface-subtle/50 p-3 space-y-2 text-sm">
+        <div className="border border-border bg-surface-subtle/50 p-3 space-y-2 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <p className="text-xs text-muted-foreground">Original invoice</p>

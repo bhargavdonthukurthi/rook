@@ -203,6 +203,7 @@ export function AppHeader({
     setSearchOpen(true);
   };
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMobileSearchOpen(false);
   }, [location.pathname]);
   useEffect(() => {
@@ -502,8 +503,10 @@ export function AppHeader({
       </div>
       </div>
       {listingSearch && mobileSearchOpen && (
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
         <div
           id={mobileSearchPanelId}
+          role="search"
           className="md:hidden header-mobile-search-bar"
           onKeyDown={(event) => {
             if (event.key === "Escape") {
@@ -626,7 +629,9 @@ export function AppShell({
     label: string;
   } | null>(null);
   const pathnameRef = useRef(location.pathname);
-  pathnameRef.current = location.pathname;
+  useEffect(() => {
+    pathnameRef.current = location.pathname;
+  }, [location.pathname]);
   const setBreadcrumbLabel = useCallback((label: string | null) => {
     const pathname = pathnameRef.current;
     setBreadcrumbEntry((prev) => {

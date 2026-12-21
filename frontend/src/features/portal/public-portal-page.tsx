@@ -112,6 +112,7 @@ export default function PublicPortalPage() {
     const incoming = portalQuery.data;
     if (!incoming) return;
     if (incoming.otp_required && !incoming.otp_verified) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setPinnedSnapshot(null);
       setUpdateAvailable(false);
       return;

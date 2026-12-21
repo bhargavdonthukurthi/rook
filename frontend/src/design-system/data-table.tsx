@@ -379,7 +379,7 @@ function TableView<T>({
     const kinds: Record<string, ListingColumnKind> = {};
     for (const column of table.getAllFlatColumns()) kinds[column.id] = listingColumnKind(column);
     return kinds;
-  }, [table, columns]);
+  }, [table]);
   const operational = Boolean(listing);
   const visibleColumnIds = useMemo(() => visibleLeafColumns.map((column) => column.id), [visibleLeafColumns]);
   const pageRows = table.getRowModel().rows;

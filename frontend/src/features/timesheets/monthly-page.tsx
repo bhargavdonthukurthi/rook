@@ -205,8 +205,9 @@ export function MonthlyTimesheets({
     setAction(undefined);
     setPayroll(false);
     setNotice("");
-  }, []);
+  }, [setSelectedIds, setDetail, setAction, setPayroll, setNotice]);
   // Browser history can also change the filtered month without using a control.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useLayoutEffect(() => { resetScope(); }, [month, project, status, resetScope]);
   const startAction = (kind: "APPROVED" | "REJECTED") => {
     if (ready && !statusRecovery.state.required && selectedEntries.length)

@@ -42,6 +42,7 @@ import { canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { normalizeCurrency } from "../../domain/money";
+import { formatNumber } from "../../domain/number-format";
 import { savedMinor } from "../clients/public";
 import { clientDisplayName } from "../clients/public";
 import { ProjectDialog } from "./project-dialog";
@@ -251,7 +252,7 @@ export default function ProjectsPage() {
             cell: ({ row }) => {
               const raw = readVal(row.original);
               return typeof raw === "number" && Number.isFinite(raw) ? (
-                <span>{raw.toLocaleString()}</span>
+                <span>{formatNumber(raw)}</span>
               ) : (
                 <span className="data-table-empty-value">—</span>
               );

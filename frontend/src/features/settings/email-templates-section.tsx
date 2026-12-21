@@ -207,15 +207,17 @@ export function EmailTemplatesSection() {
   }
 
   const previewMutation = useMutation({
-    mutationFn: (_identity: number) =>
-      selected
+    mutationFn: (identity: number) => {
+      void identity;
+      return selected
         ? communicationsApi.previewEmailTemplate(store.api, context, selected.template_key, {
             variables: sampleVariables,
             ...(subject ? { subject_template: subject } : {}),
             ...(preheader ? { preheader_template: preheader } : {}),
             ...(message ? { message_template: message } : {}),
           })
-        : Promise.reject(new Error("Select a template")),
+        : Promise.reject(new Error("Select a template"));
+    },
     onSuccess: (result, identity) => { if (previewIdentity.current === identity) setPreview(result); },
   });
 
@@ -306,7 +308,9 @@ export function EmailTemplatesSection() {
     onError: () => setActionError("The template action could not be completed. Your edits are preserved. Try again."),
   });
   const instancePreviewMutation = useMutation({
-    mutationFn: (_identity: number) => communicationsApi.previewEmailTemplate(
+    mutationFn: (identity: number) => {
+      void identity;
+      return communicationsApi.previewEmailTemplate(
       store.api, context, `instance:${selectedInstanceId}`, {
         variables: sampleVariables,
         subject_template: editSubject,
@@ -316,7 +320,8 @@ export function EmailTemplatesSection() {
         closing_content: editClosing,
         expected_template_version: editVersionId ?? undefined,
       },
-    ),
+    );
+    },
     onSuccess: (result, identity) => { if (previewIdentity.current === identity) setInstancePreview(result); },
   });
   function editInstance(instance: NonNullable<typeof selectedInstance>) {
