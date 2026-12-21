@@ -120,7 +120,7 @@ test("a member can only save a saved letter as new", async () => {
 test("a failed save keeps the work on screen and says so", async () => {
   vi.spyOn(lettersApi, "archive").mockRejectedValue(new Error("Storage is down"));
   const { user } = await open("/org/21/letters/compose?template=offer", "owner");
-  await user.click(await button("Someone else"));
+  await user.click(await button("Other or no recipient"));
   await user.type(await screen.findByLabelText(/^Recipient name/), "Someone Else");
   await user.click(await button("Save to records"));
   expect((await screen.findAllByText(/Your work is still here/))[0]).toBeVisible();

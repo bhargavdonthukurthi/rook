@@ -215,6 +215,8 @@ export interface UsePageViewOptions {
   debounceMs?: number;
   /** Replaces the PDF drawing with the layout report (tests, fixtures). */
   render?: PageRenderFn;
+  /** Extra document values used by a custom renderer. */
+  renderKey?: string;
   /** Replaces the pdf.js page renderer (tests, fixtures). */
   renderer?: PageRenderer;
   zoomDebounceMs?: number;
@@ -233,6 +235,7 @@ export function usePageView({
   active = true,
   debounceMs,
   render,
+  renderKey,
   renderer,
   zoomDebounceMs = ZOOM_REDRAW_DEBOUNCE_MS,
 }: UsePageViewOptions): PageViewModel {
@@ -240,7 +243,7 @@ export function usePageView({
   useEffect(() => {
     if (active) prewarmPageView();
   }, [active]);
-  const drawing = usePageRender({ org, kind, value, active, debounceMs, render });
+  const drawing = usePageRender({ org, kind, value, active, debounceMs, render, renderKey });
   const visible = useRef<PageWindow>({ first: 0, last: 0 });
   const setVisiblePages = useCallback((window: PageWindow) => {
     visible.current = window;

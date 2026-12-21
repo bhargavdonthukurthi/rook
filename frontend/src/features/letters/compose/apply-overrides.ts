@@ -98,6 +98,19 @@ export function applyLetterOverrides(
     if (overrides.subject !== undefined) title.title = overrides.subject;
     if (overrides.reference !== undefined && overrides.reference.trim() === "")
       title.showReferenceBadge = false;
+  } else if (overrides.subject?.trim()) {
+    const ids = new Set(blocksOf(next).map((block) => block.id));
+    let id = "composer_subject";
+    while (ids.has(id)) id += "_";
+    const rowIds = new Set(next.rows.map((row) => row.id));
+    let rowId = `${id}_row`;
+    while (rowIds.has(rowId)) rowId += "_";
+    const header = next.rows.findIndex((row) => row.columns.some((column) => column.block.type === "company_header"));
+    next.rows.splice(header < 0 ? 0 : header + 1, 0, {
+      id: rowId,
+      visible: true,
+      columns: [{ id: `${id}_column`, widthPct: 100, block: { type: "document_title", id, title: overrides.subject } }],
+    });
   }
   return next;
 }

@@ -35,6 +35,189 @@ fn attack_pairs() -> [(i64, &'static Tenant, &'static Tenant); 2] {
     ]
 }
 
+#[tokio::test]
+async fn letter_drafts_are_isolated_and_reject_stale_updates() {
+    let harness = Harness::new().await;
+    let root = org_url("/letters/drafts", TENANT_A.org_id, &TENANT_A);
+    let created = harness
+        .call(
+            "POST",
+            &root,
+            Some(OWNER_A),
+            Some(r#"{"title":"Draft","document":{"body":"private"}}"#),
+        )
+        .await;
+    assert_eq!(created.status, StatusCode::OK, "{}", created.text);
+    let json: serde_json::Value = serde_json::from_str(&created.text).unwrap();
+    let id = json["id"].as_i64().unwrap();
+    let url = format!("{root}/{id}");
+    let changed = harness
+        .call(
+            "PUT",
+            &url,
+            Some(OWNER_A),
+            Some(r#"{"title":"Changed","document":{"body":"updated"},"revision":1}"#),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    let stale = harness
+        .call(
+            "PUT",
+            &url,
+            Some(OWNER_A),
+            Some(r#"{"title":"Stale","document":{},"revision":1}"#),
+        )
+        .await;
+    assert_eq!(stale.status, StatusCode::CONFLICT);
+    let foreign = format!(
+        "{}/{id}",
+        org_url("/letters/drafts", TENANT_B.org_id, &TENANT_B)
+    );
+    let denied = harness.call("GET", &foreign, Some(OWNER_B), None).await;
+    assert_eq!(denied.status, StatusCode::NOT_FOUND);
+    let loaded = harness.call("GET", &url, Some(OWNER_A), None).await;
+    assert!(loaded.text.contains("updated"));
+    harness.conn().execute("INSERT INTO letters (id, org_id, letter_type, issue_date, subject, created_by_user_id) VALUES (?, ?, 'custom', '2026-01-01', 'Final', ?)", (98766_i64, TENANT_A.org_id, OWNER_A)).await.unwrap();
+    let completion = format!("{url}/complete");
+    let body = r#"{"letter_id":98766,"revision":2}"#;
+    let completed = harness
+        .call("POST", &completion, Some(OWNER_A), Some(body))
+        .await;
+    assert_eq!(completed.status, StatusCode::OK, "{}", completed.text);
+    let retry = harness
+        .call("POST", &completion, Some(OWNER_A), Some(body))
+        .await;
+    assert_eq!(retry.status, StatusCode::OK);
+    let list = harness.call("GET", &root, Some(OWNER_A), None).await;
+    assert!(!list.text.contains("Changed"));
+    let another = harness
+        .call(
+            "POST",
+            &root,
+            Some(OWNER_A),
+            Some(r#"{"title":"Cleanup","document":{}}"#),
+        )
+        .await;
+    let another_json: serde_json::Value = serde_json::from_str(&another.text).unwrap();
+    let another_url = format!("{root}/{}", another_json["id"].as_i64().unwrap());
+    assert_eq!(
+        harness
+            .call("DELETE", &another_url, Some(OWNER_A), None)
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        harness
+            .call(
+                "POST",
+                &format!("{another_url}/archive"),
+                Some(OWNER_A),
+                None
+            )
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert!(
+        harness
+            .call("GET", &format!("{root}?archived=true"), Some(OWNER_A), None)
+            .await
+            .text
+            .contains("Cleanup")
+    );
+    assert_eq!(
+        harness
+            .call(
+                "POST",
+                &format!("{another_url}/restore"),
+                Some(OWNER_A),
+                None
+            )
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        harness
+            .call(
+                "POST",
+                &format!("{another_url}/archive"),
+                Some(OWNER_A),
+                None
+            )
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        harness
+            .call("DELETE", &another_url, Some(OWNER_A), None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn finalized_composer_documents_cannot_be_overwritten() {
+    let harness = Harness::new().await;
+    let conn = harness.conn();
+    conn.execute("INSERT INTO letters (id, org_id, letter_type, issue_date, subject, meta_json) VALUES (?, ?, 'custom', '2026-01-01', 'Original', ?)", (98765_i64, TENANT_A.org_id, r#"{"composer":{"template_snapshot":{}}}"#)).await.unwrap();
+    let url = format!("{}/98765", org_url("/letters", TENANT_A.org_id, &TENANT_A));
+    use tower::ServiceExt;
+    let request = axum::http::Request::builder()
+        .method("PUT")
+        .uri(&url)
+        .header(
+            "Authorization",
+            format!("Bearer {}", tenancy_support::token_for(OWNER_A)),
+        )
+        .header("Content-Type", "multipart/form-data; boundary=empty")
+        .body(axum::body::Body::from("--empty--\r\n"))
+        .unwrap();
+    let response = harness.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn letter_creation_retries_return_the_same_record() {
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let harness = Harness::new().await;
+    let url = org_url("/letters", TENANT_A.org_id, &TENANT_A);
+    let metadata = r#"{"candidate_name":"Ada","letter_type":"custom","issue_date":"2026-01-01","subject":"Test","signatory_name":"","signatory_title":"","details":""}"#;
+    let send = |metadata: &str| {
+        let body = format!(
+            "--boundary\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\r\n{metadata}\r\n--boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"letter.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\r\n--boundary--\r\n"
+        );
+        let req = Request::builder()
+            .method("POST")
+            .uri(&url)
+            .header(
+                "Authorization",
+                format!("Bearer {}", tenancy_support::token_for(OWNER_A)),
+            )
+            .header("Content-Type", "multipart/form-data; boundary=boundary")
+            .header("Idempotency-Key", "retry-test")
+            .body(Body::from(body))
+            .unwrap();
+        harness.app.clone().oneshot(req)
+    };
+    let first = send(metadata).await.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    let first_body = first.into_body().collect().await.unwrap().to_bytes();
+    let second = send(metadata).await.unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+    let second_body = second.into_body().collect().await.unwrap().to_bytes();
+    let first_json: serde_json::Value = serde_json::from_slice(&first_body).unwrap();
+    let second_json: serde_json::Value = serde_json::from_slice(&second_body).unwrap();
+    assert_eq!(first_json["id"], second_json["id"]);
+    let changed = send(&metadata.replace("Test", "Changed")).await.unwrap();
+    assert_eq!(changed.status(), StatusCode::CONFLICT);
+}
+
 fn assert_no_failures(title: &str, checked: usize, failures: &[String]) {
     assert!(
         failures.is_empty(),

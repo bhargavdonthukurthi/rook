@@ -26,6 +26,16 @@ export const identity = {
   ],
 };
 export const server = setupServer(
+  http.get(`${base}/organizations/:id/letters/drafts`, () => HttpResponse.json([])),
+  http.post(`${base}/organizations/:id/letters/drafts`, () => HttpResponse.json({ id: 900, revision: 1 })),
+  http.put(`${base}/organizations/:id/letters/drafts/:draftId`, async ({ request, params }) => {
+    const body = await request.json() as { revision: number };
+    return HttpResponse.json({ id: Number(params.draftId), revision: body.revision + 1 });
+  }),
+  http.post(`${base}/organizations/:id/letters/drafts/:draftId/complete`, async ({ request, params }) => {
+    const body = await request.json() as { letter_id: number };
+    return HttpResponse.json({ id: Number(params.draftId), letter_id: body.letter_id });
+  }),
   // A organization with no saved document templates (the document form reads the list before it starts a new document).
   http.get(`${base}/organizations/:id/document-templates`, () =>
     HttpResponse.json({ data: [], total: 0, limit: 100, offset: 0 }),

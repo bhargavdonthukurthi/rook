@@ -121,6 +121,8 @@ export interface UsePageRenderOptions {
   debounceMs?: number;
   /** Replaces the real drawing (tests and fixtures). */
   render?: PageRenderFn;
+  /** Extra document values that affect a custom renderer without changing its template. */
+  renderKey?: string;
 }
 
 type Outcome = { token: string; error: string };
@@ -140,6 +142,7 @@ export function usePageRender({
   active = true,
   debounceMs,
   render = renderTemplateWithLayout,
+  renderKey,
 }: UsePageRenderOptions): PageRenderState {
   const { store } = useAuth();
   const { context } = useWorkspace();
@@ -163,8 +166,8 @@ export function usePageRender({
   });
   // The organization is identified by id only: saving a template refreshes the organization object, which must not redraw.
   const key = useMemo(
-    () => JSON.stringify([org.id, kind, value.pdfLayout, value.layoutSchemaV2]),
-    [org.id, kind, value],
+    () => JSON.stringify([org.id, kind, value.pdfLayout, value.layoutSchemaV2, renderKey]),
+    [org.id, kind, value, renderKey],
   );
   const token = `${key}#${attempt}`;
 

@@ -141,6 +141,99 @@ test("changing the body redraws the PDF with the new text", async () => {
   await waitFor(() => expect(lastSpec()).toContain("UNIQUE-PHRASE-42"));
 });
 
+test("a finalized document offers saving a new copy instead of replacing it", async () => {
+  const saved = {
+    ...savedRow,
+    meta_json: { composer: { ...savedRow.meta_json.composer, template_snapshot: {
+      schema: letterStarterById("starter-letter-offer")!.build(), pdf_layout: null, type: "offer",
+    } } },
+  };
+  await open("/org/21/letters/compose?letter=5", { saved });
+  expect(await screen.findByRole("button", { name: "Save as new" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Update saved letter" })).not.toBeInTheDocument();
+});
+
+test("saves a draft without the employee document number and reopens it", async () => {
+  let document: Record<string, unknown> = {};
+  server.use(
+    http.post(`${base}/organizations/:id/letters/drafts`, async ({ request }) => {
+      const body = await request.json() as { document: Record<string, unknown> };
+      document = body.document;
+      return HttpResponse.json({ id: 42, revision: 1 });
+    }),
+    http.get(`${base}/organizations/:id/letters/drafts/42`, () => HttpResponse.json({ id: 42, title: "Draft", revision: 1, created_by: 7, updated_at: "2026-01-01", document_json: document })),
+  );
+  const { user, router } = await open("/org/21/letters/compose?template=offer&employeeId=7");
+  const subject = await screen.findByLabelText("Subject");
+  await user.clear(subject);
+  await user.type(subject, "My draft");
+  await user.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(JSON.stringify(document)).toContain("My draft"));
+  expect(JSON.stringify(document)).not.toContain("P123456");
+  await act(async () => { await router.navigate("/org/21/letters/compose?draft=42"); });
+  expect(await screen.findByLabelText("Subject")).toHaveValue("My draft");
+});
+
+test("automatically saves edits to a draft", async () => {
+  let document: Record<string, unknown> | undefined;
+  server.use(http.post(`${base}/organizations/:id/letters/drafts`, async ({ request }) => {
+    document = (await request.json() as { document: Record<string, unknown> }).document;
+    return HttpResponse.json({ id: 55, revision: 1 });
+  }));
+  const { user } = await open("/org/21/letters/compose?template=starter-letter-other");
+  await user.type(await screen.findByLabelText("Subject"), "Automatically saved");
+  await waitFor(() => expect(JSON.stringify(document)).toContain("Automatically saved"), { timeout: 10000 });
+  expect(await screen.findByText("Draft saved")).toBeVisible();
+});
+
+test("a retry of an unchanged document reuses the request key and PDF", async () => {
+  const archive = vi.spyOn(lettersApi, "archive")
+    .mockRejectedValueOnce(new Error("Connection lost"))
+    .mockResolvedValueOnce({ ...savedRow, id: 9 } as never);
+  const { user } = await open("/org/21/letters/compose?template=offer&employeeId=7");
+  await screen.findByLabelText("Designation");
+  await user.click(screen.getByRole("button", { name: "Save to records" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledTimes(1));
+  await screen.findByText(/could not be saved/i);
+  await user.click(screen.getByRole("button", { name: "Save to records" }));
+  await waitFor(() => expect(archive).toHaveBeenCalledTimes(2));
+  expect(archive.mock.calls[0]![5]).toBe(archive.mock.calls[1]![5]);
+  expect(archive.mock.calls[0]![3]).toBe(archive.mock.calls[1]![3]);
+});
+
+test("adds a table to a blank document and previews its rows", async () => {
+  const { user } = await open("/org/21/letters/compose?template=starter-letter-other");
+  await user.click(await screen.findByRole("button", { name: "Add table" }));
+  await user.clear(screen.getByLabelText("Column 1 name"));
+  await user.type(screen.getByLabelText("Column 1 name"), "Equipment");
+  await user.click(screen.getByRole("button", { name: "Add row to Table" }));
+  await user.type(screen.getByLabelText("Equipment (row 1)"), "Helmet");
+  await waitFor(() => expect(lastSpec()).toContain("Helmet"));
+  await user.click(screen.getByRole("button", { name: "Add column" }));
+  expect(screen.getByLabelText("Column 3 name")).toHaveValue("New column");
+  await user.click(screen.getByRole("button", { name: "Remove column 1" }));
+  const dialog = screen.getByRole("alertdialog", { name: "Remove column?" });
+  expect(screen.getByLabelText("Equipment (row 1)")).toHaveValue("Helmet");
+  await user.click(within(dialog).getByRole("button", { name: "Remove column" }));
+  expect(screen.queryByLabelText("Equipment (row 1)")).not.toBeInTheDocument();
+});
+
+test("saves the edited wording as a reusable template without selected employee data", async () => {
+  const world = templateWorld();
+  const { user } = await open("/org/21/letters/compose?template=offer&employeeId=7", { world });
+  const editor = await bodyEditor();
+  await act(async () => void editor.commands.insertContent("Reusable wording"));
+  await user.click(screen.getByRole("button", { name: "Save as template" }));
+  const dialog = screen.getByRole("dialog", { name: "Save as template" });
+  await user.type(within(dialog).getByLabelText(/Template name/), "My offer");
+  await user.click(within(dialog).getByRole("button", { name: "Save template" }));
+  await waitFor(() => expect(world.puts.some((entry) => entry.method === "POST")).toBe(true));
+  const request = world.puts.find((entry) => entry.method === "POST")!;
+  expect(JSON.stringify(request.body)).toContain("Reusable wording");
+  expect(JSON.stringify(request.body)).not.toContain("Ada Lovelace");
+  expect(JSON.stringify(request.body)).not.toContain("P123456");
+});
+
 test("Save to records posts the template snapshot, the body and the employee, and the letter becomes a saved one", async () => {
   const archive = vi.spyOn(lettersApi, "archive").mockResolvedValue({ ...savedRow, id: 9 } as never);
   const { user, router, queryClient } = await open("/org/21/letters/compose?template=offer");
@@ -245,7 +338,7 @@ test("the browser leave warning is on only while the form has unsaved edits", as
   expect(leave()).toBe(false);
   await user.type(screen.getByLabelText("Reference (optional)"), "LTR-9");
   await waitFor(() => expect(leave()).toBe(true));
-  await user.click(await screen.findByRole("button", { name: "Someone else" }));
+  await user.click(await screen.findByRole("button", { name: "Other or no recipient" }));
   await user.type(await screen.findByLabelText(/^Recipient name/), "Grace");
   await user.click(screen.getByRole("button", { name: "Save to records" }));
   await waitFor(() => expect(archive).toHaveBeenCalledTimes(1));
@@ -352,10 +445,18 @@ test("custom template generates custom field inputs and per-document fillable ta
   const { user } = await open("/org/21/letters/compose?template=gate-pass-1", { world });
 
   const vehicleInput = await screen.findByLabelText(/Vehicle number/);
+  await user.click(screen.getByRole("button", { name: "Save to records" }));
+  expect(await screen.findByText(/Fill in the required details before saving: Vehicle number/)).toBeVisible();
   await user.type(vehicleInput, "DXB-4421");
   const eqInput = screen.getByLabelText("Equipment (row 1)");
   await user.clear(eqInput);
   await user.type(eqInput, "Safety Harness");
+
+  await user.click(screen.getByRole("button", { name: "Add row to Equipment list" }));
+  await user.type(screen.getByLabelText("Equipment (row 2)"), "Helmet");
+  await user.click(screen.getByRole("button", { name: "Move row 2 up" }));
+  expect(screen.getByLabelText("Equipment (row 1)")).toHaveValue("Helmet");
+  expect(screen.getByLabelText("Equipment (row 2)")).toHaveValue("Safety Harness");
 
   await waitFor(() => {
     const specText = lastSpec();

@@ -135,7 +135,7 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   },
   {
     id: "letters",
-    label: "Letters",
+    label: "Business Documents",
     icon: FileText,
     searchLabel: "Search letters",
   },

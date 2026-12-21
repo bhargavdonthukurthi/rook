@@ -28,6 +28,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 afterAll(() => server.close());
+test("the documents workspace opens with saved documents and clear creation actions", async () => {
+  server.use(http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])));
+  await coreSetup("/org/21/letters", "owner", ["letters"]);
+  expect(await screen.findByRole("heading", { name: "Business Documents" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("link", { name: "New document" })).toHaveAttribute("href", "/org/21/letters/compose?template=starter-letter-other");
+  expect(screen.getByRole("link", { name: "Templates" })).toHaveAttribute("href", "/org/21/documents/templates?kind=letter");
+});
 test("conditional forms omit hidden dates and require undertaking worker selection", async () => {
   server.use(
     http.get(`${base}/organizations/:org/employees`, () =>
@@ -35,7 +43,7 @@ test("conditional forms omit hidden dates and require undertaking worker selecti
     ),
     http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
   );
-  const { user } = await coreSetup("/org/21/letters", "member", [
+  const { user } = await coreSetup("/org/21/letters?tab=generator", "member", [
     "letters",
     "employees",
     "projects",
@@ -79,11 +87,11 @@ test("history includes orphan offer metadata and authenticated download/delete p
   await coreSetup("/org/21/letters", "viewer", ["letters"]);
   // Viewers land on History (no dead end) with a note, and the Generator tab is unavailable.
   await screen.findByText("Offer of Employment");
-  expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute(
+  expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  expect(screen.getByRole("tab", { name: "Generator" })).toBeDisabled();
+  expect(screen.getByRole("tab", { name: "Letter generator" })).toBeDisabled();
   expect(screen.getByText(/Your role can read letter history/)).toBeVisible();
   // "offer" is not in the letter_type registry yet, so it shows the shared unknown fallback.
   expect(screen.getByText("Offer letter")).toBeVisible();
@@ -101,7 +109,7 @@ test("switching organizations from a dirty letter waits for leave confirmation a
       HttpResponse.json([]),
     ),
   );
-  const { user, router } = await coreSetup("/org/21/letters", "owner", [
+  const { user, router } = await coreSetup("/org/21/letters?tab=generator", "owner", [
     "letters",
     "employees",
   ]);
@@ -161,7 +169,7 @@ test("uncertain archive remains blocked through history failure and allows a new
       return saved;
     },
   );
-  const { user } = await coreSetup("/org/21/letters", "owner", [
+  const { user } = await coreSetup("/org/21/letters?tab=generator", "owner", [
     "letters",
     "employees",
   ]);
@@ -170,23 +178,23 @@ test("uncertain archive remains blocked through history failure and allows a new
     screen.getByRole("button", { name: "Generate and archive PDF" }),
   );
   await screen.findByText(/The archive outcome is uncertain/);
-  await user.click(screen.getByRole("tab", { name: "History" }));
+  await user.click(screen.getByRole("tab", { name: "Documents" }));
   // The real server message is shown instead of a fixed string.
-  await screen.findByText("Could not load Letter history");
+  await screen.findByText("Could not load Saved documents");
   expect(screen.getByText(/temporarily unavailable/i)).toBeVisible();
   expect(screen.queryByText("Unable to load letter history.")).toBeNull();
-  await user.click(screen.getByRole("tab", { name: "Generator" }));
+  await user.click(screen.getByRole("tab", { name: "Letter generator" }));
   expect(
     screen.getByRole("button", { name: "Generate and archive PDF" }),
   ).toBeDisabled();
-  await user.click(screen.getByRole("tab", { name: "History" }));
+  await user.click(screen.getByRole("tab", { name: "Documents" }));
   deny = false;
   await user.click(
     await screen.findByRole("button", { name: "Refresh letter history" }),
   );
   await screen.findByText("Ada First");
   expect(writes).toBe(1);
-  await user.click(screen.getByRole("tab", { name: "Generator" }));
+  await user.click(screen.getByRole("tab", { name: "Letter generator" }));
   expect(
     screen.getByRole("button", { name: "Generate and archive PDF" }),
   ).toBeEnabled();
@@ -209,7 +217,7 @@ test("dirty generator history transition requires explicit leave and cancel reta
     ),
     http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
   );
-  const { user } = await coreSetup("/org/21/letters", "owner", [
+  const { user } = await coreSetup("/org/21/letters?tab=generator", "owner", [
     "letters",
     "employees",
   ]);
@@ -218,7 +226,7 @@ test("dirty generator history transition requires explicit leave and cancel reta
     screen.getByLabelText("Additional notes (optional)"),
     "Private unfinished details",
   );
-  await user.click(screen.getByRole("tab", { name: "History" }));
+  await user.click(screen.getByRole("tab", { name: "Documents" }));
   expect(await screen.findByRole("alertdialog")).toHaveAccessibleName(
     "Leave without saving?",
   );
@@ -227,10 +235,10 @@ test("dirty generator history transition requires explicit leave and cancel reta
   expect(screen.getByLabelText("Additional notes (optional)")).toHaveValue(
     "Private unfinished details",
   );
-  await user.click(await screen.findByRole("tab", { name: "History" }));
+  await user.click(await screen.findByRole("tab", { name: "Documents" }));
   await user.click(await screen.findByRole("button", { name: "Leave page" }));
-  await screen.findByRole("table", { name: "Letter history" });
-  await user.click(screen.getByRole("tab", { name: "Generator" }));
+  await screen.findByRole("table", { name: "Saved documents" });
+  await user.click(screen.getByRole("tab", { name: "Letter generator" }));
   expect(await screen.findByLabelText(/^Employee name/)).toHaveValue("");
   expect(screen.getByLabelText("Additional notes (optional)")).toHaveValue("");
 });
@@ -264,17 +272,17 @@ test("history shows registry type labels, not raw keys, and the tab lives in ?ta
       HttpResponse.json([]),
     ),
   );
-  const { user, router } = await coreSetup("/org/21/letters", "owner", [
+  const { user, router } = await coreSetup("/org/21/letters?tab=generator", "owner", [
     "letters",
     "employees",
   ]);
-  expect(await screen.findByRole("tab", { name: "Generator" })).toHaveAttribute(
+  expect(await screen.findByRole("tab", { name: "Letter generator" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  await user.click(screen.getByRole("tab", { name: "History" }));
-  expect(router.state.location.search).toBe("?tab=history");
-  const table = await screen.findByRole("table", { name: "Letter history" });
+  await user.click(screen.getByRole("tab", { name: "Documents" }));
+  expect(router.state.location.search).toBe("");
+  const table = await screen.findByRole("table", { name: "Saved documents" });
   expect(await within(table).findByText("Promotion letter")).toBeVisible();
   expect(within(table).getByText("Salary revision")).toBeVisible();
   expect(within(table).queryByText("salaryRevision")).toBeNull();
@@ -291,7 +299,7 @@ test("history opens from the URL and a viewer cannot reach the generator through
   );
   await coreSetup("/org/21/letters?tab=generator", "viewer", ["letters"]);
   await screen.findByText("Grace");
-  expect(screen.getByRole("tab", { name: "History" })).toHaveAttribute(
+  expect(screen.getByRole("tab", { name: "Documents" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -348,7 +356,7 @@ test("preview shows the letter text without archiving, then generates from the p
         storage_key: "owned-key",
       }),
     );
-  const { user } = await coreSetup("/org/21/letters", "member", [
+  const { user } = await coreSetup("/org/21/letters?tab=generator", "member", [
     "letters",
     "employees",
   ]);
@@ -399,7 +407,7 @@ test("undertaking letter UI allows customizing designation and worker fields", a
     http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
   );
 
-  const { user } = await coreSetup("/org/21/letters", "member", [
+  const { user } = await coreSetup("/org/21/letters?tab=generator", "member", [
     "letters",
     "employees",
     "projects",
@@ -410,6 +418,8 @@ test("undertaking letter UI allows customizing designation and worker fields", a
     await screen.findByLabelText("Letter type"),
     "Undertaking Letter",
   );
+
+  await user.click(await screen.findByRole("checkbox", { name: /Udai Kiran/ }));
 
   // Worker customization table is visible inline on the page
   await screen.findByText(/Customize Worker Details/i);
@@ -478,7 +488,7 @@ test("undertaking letter scales for large workforce: trade filter, view modes, s
     http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
   );
 
-  const { user } = await coreSetup("/org/21/letters", "member", [
+  const { user } = await coreSetup("/org/21/letters?tab=generator", "member", [
     "letters",
     "employees",
     "projects",
@@ -503,6 +513,10 @@ test("undertaking letter scales for large workforce: trade filter, view modes, s
   // Switch back to "all"
   await chooseOption(user, roleSelect, /^All trades/);
   expect(screen.getByText("Chinna")).toBeVisible();
+
+  for (const name of ["Rajesh Kadasu", "Chinna", "Siva Ramesh"]) {
+    await user.click(screen.getByRole("checkbox", { name: new RegExp(name) }));
+  }
 
   // 2. View Mode Toggle: Selected on Letter (3)
   const selectedTab = screen.getByRole("tab", { name: /^Selected on Letter/ });
@@ -582,7 +596,7 @@ test("undertaking uses saved organization template when available and archives w
     http.get(`${base}/organizations/:org/letters`, () => HttpResponse.json([])),
   );
 
-  const { user } = await coreSetup("/org/21/letters", "owner", [
+  const { user } = await coreSetup("/org/21/letters?tab=generator", "owner", [
     "letters",
     "employees",
     "projects",
@@ -599,6 +613,8 @@ test("undertaking uses saved organization template when available and archives w
     name: 'Edit "HSE Undertaking v2" in Templates',
   });
   expect(tmplSelect).toHaveValue("HSE Undertaking v2 (saved default)");
+
+  await user.click(await screen.findByRole("checkbox", { name: /Udai Kiran/ }));
 
   await user.type(
     screen.getByLabelText(/^Contractor \/ Client name/),
