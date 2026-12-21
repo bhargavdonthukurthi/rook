@@ -61,10 +61,10 @@ async function history(role: Role) {
   return coreSetup("/org/21/letters?tab=history", role, ["letters", "employees"]);
 }
 
-test("the letters page offers Compose a letter", async () => {
+test("the documents page offers a blank document", async () => {
   await history("owner");
-  const link = await screen.findByRole("link", { name: "Compose a letter" });
-  expect(link).toHaveAttribute("href", "/org/21/letters/compose");
+  const link = await screen.findByRole("link", { name: "New document" });
+  expect(link).toHaveAttribute("href", "/org/21/letters/compose?template=starter-letter-other");
 });
 
 test("a composed letter shows type, recipient, subject and date, opens in the composer and offers archive while preserving its PDF", async () => {

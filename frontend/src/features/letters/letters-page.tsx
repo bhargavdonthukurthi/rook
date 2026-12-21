@@ -51,7 +51,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { matchesCapability } from "../../app/capabilities";
 import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
-import { lettersApi, type LetterRow } from "../../api/letters";
+import { letterDraftsApi, lettersApi, type LetterRow } from "../../api/letters";
 import { employeesApi } from "../../api/employees";
 import { withStyleText } from "../../api/org-pdf-branding";
 import { useDocumentStyle } from "../documents/public";
@@ -329,25 +329,30 @@ export default function LettersPage() {
 function LettersOwner() {
   const { role, context } = useWorkspace();
   const viewer = role === "viewer";
-  // Viewers cannot generate, so History is their default and the only reachable tab.
-  const [requested, setRequested] = useTabParam(
-    VIEWS,
-    viewer ? "history" : "generator",
-  );
+  // Saved documents are the starting point. Older generator links still work.
+  const [requested, setRequested] = useTabParam(VIEWS, "history");
   const view = viewer ? "history" : requested;
   return (
     <ListPage
       operational={view === "history"}
-      title="Letters"
-      description="Generate and archive business letters, or retrieve their authenticated PDFs."
+      title="Business Documents"
+      description="Create, reuse and keep your business documents in one place."
       actions={
-        <Link
-          to={`/org/${context.orgId}/letters/compose`}
-          className={buttonVariants({ variant: "secondary" })}
-        >
-          <FilePen aria-hidden="true" />
-          Compose a letter
-        </Link>
+        <>
+          <Link
+            to={`/org/${context.orgId}/documents/templates?kind=letter`}
+            className={buttonVariants({ variant: "secondary" })}
+          >
+            Templates
+          </Link>
+          {!viewer && <Link
+            to={`/org/${context.orgId}/letters/compose?template=starter-letter-other`}
+            className={buttonVariants({ variant: "primary" })}
+          >
+            <FilePen aria-hidden="true" />
+            New document
+          </Link>}
+        </>
       }
     >
       {/* A dirty letter is protected by the generator form's unsaved-changes guard, which blocks the
@@ -358,11 +363,11 @@ function LettersOwner() {
         value={view}
         onValueChange={(next) => setRequested(next as (typeof VIEWS)[number])}
       >
-        <TabsList label="Letters views">
+        <TabsList label="Business Documents views">
+          <TabsTrigger value="history">Documents</TabsTrigger>
           <TabsTrigger value="generator" disabled={viewer}>
-            Generator
+            Letter generator
           </TabsTrigger>
-          <TabsTrigger value="history">History</TabsTrigger>
         </TabsList>
         <TabsContent value="generator">
           <Generator />
@@ -387,6 +392,15 @@ function History() {
   const [removing, setRemoving] = useState<LetterRow | null>(null);
   const [lifecycle, setLifecycle] = useState<{ letter: LetterRow; kind: "archive" | "restore" } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [draftToArchive, setDraftToArchive] = useState<{ id: number; title: string } | null>(null);
+  const [draftSearch, setDraftSearch] = useState("");
+  const [draftQuery, setDraftQuery] = useState("");
+  const [draftPage, setDraftPage] = useState(0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setDraftQuery(draftSearch.trim()); setDraftPage(0); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [draftSearch]);
+  const draftAction = useResourceAction();
   const recovery = useWriteRecovery("letters:archive");
   // Failures are re-thrown into the ConfirmDialog so it shows the server message.
   const failure = useRef<unknown>(null);
@@ -405,6 +419,11 @@ function History() {
     },
     retry: false,
   });
+  const drafts = useQuery({
+    queryKey: queryKey(context, "letter-drafts", draftQuery, draftPage),
+    queryFn: ({ signal }) => letterDraftsApi.list(store.api, context, signal, false, { q: draftQuery, limit: 21, offset: draftPage * 20 }),
+    retry: false,
+  });
   async function remove(letter: LetterRecord) {
     failure.current = null;
     const ok = await removal.run(
@@ -419,10 +438,20 @@ function History() {
   }
   return (
     <>
+      <section aria-label="Draft documents" className="space-y-2">
+        <h2>Drafts</h2>
+        <Input aria-label="Search drafts" value={draftSearch} onChange={(event) => setDraftSearch(event.target.value)} placeholder="Search drafts" />
+        {drafts.isPending && <p>Loading drafts…</p>}
+        {drafts.isError && <InlineAlert tone="error">Drafts could not be loaded. <Button type="button" variant="secondary" onClick={() => void drafts.refetch()}>Try again</Button></InlineAlert>}
+        {drafts.data?.length === 0 && <p>{draftQuery ? "No drafts match your search." : "No drafts yet."}</p>}
+        {drafts.data && drafts.data.length > 0 && <ul>{drafts.data.slice(0, 20).map((draft) => <li key={draft.id} className="flex flex-wrap items-center gap-2"><Link to={`/org/${context.orgId}/letters/compose?draft=${draft.id}`}>{draft.title || "Untitled document"}</Link>{canManage(role) && <Button type="button" variant="ghost" aria-label={`Archive draft ${draft.title || "Untitled document"}`} onClick={() => setDraftToArchive(draft)}>Archive</Button>}</li>)}</ul>}
+        {(draftPage > 0 || (drafts.data?.length ?? 0) > 20) && <div className="flex gap-2"><Button type="button" variant="secondary" disabled={draftPage === 0} onClick={() => setDraftPage((page) => page - 1)}>Previous drafts</Button><Button type="button" variant="secondary" disabled={(drafts.data?.length ?? 0) <= 20} onClick={() => setDraftPage((page) => page + 1)}>Next drafts</Button></div>}
+      </section>
+      {draftToArchive && <ConfirmDialog open title="Archive draft?" description={`Archive ${draftToArchive.title || "this untitled document"}? You can restore it from Cleanup.`} confirmLabel="Archive draft" onOpenChange={(open) => { if (!open) setDraftToArchive(null); }} onConfirm={async () => { const ok = await draftAction.run(() => letterDraftsApi.archive(store.api, context, draftToArchive.id), ["letter-drafts"], "Draft archived."); if (!ok) throw new Error("The draft could not be archived."); setDraftToArchive(null); }} />}
       <ListHeader
         icon={<FileText />}
-        objectLabel="Letters"
-        title="Letter history"
+        objectLabel="Documents"
+        title="Saved documents"
         actions={
           <Button
             variant="secondary"
@@ -448,7 +477,7 @@ function History() {
       <DataTable<LetterRow>
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "letters.history" }}
         mode="client"
-        label="Letter history"
+        label="Saved documents"
         data={(q.data ?? []).filter((letter) => Boolean(letter.archived_at) === showArchived)}
         filters={<FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active letters</option><option value="archived">Archived letters</option></Select></FilterField>}
         getRowId={(r) => String(r.id)}
@@ -750,7 +779,6 @@ function Generator() {
     controller = useRef<AbortController | undefined>(undefined),
     printable = useRef<Employee[]>([]),
     workflow = useRef<LetterWorkflow | undefined>(undefined),
-    initialWorkers = useRef(false),
     submitted = useRef<LetterForm | undefined>(undefined);
   useEffect(() => {
     const token = { active: true };
@@ -764,19 +792,6 @@ function Generator() {
       workflow.current = undefined;
     };
   }, []);
-  useEffect(() => {
-    if (employees.data && !initialWorkers.current) {
-      initialWorkers.current = true;
-      // Auto-select by default for small rosters (<=25). For large enterprise rosters (e.g. 1000 employees),
-      // leave unselected so users can choose trades/teams without freezing the browser.
-      if (employees.data.length <= 25) {
-        form.setValue(
-          "worker_ids",
-          employees.data.map((e) => e.id),
-        );
-      }
-    }
-  }, [employees.data, form]);
   const defaultHrLayout =
     organization.default_pdf_template === "modern" ? "modern" : "letterhead";
   const documentStyle = useDocumentStyle();
@@ -1230,7 +1245,6 @@ function Generator() {
                     ...letterDefaults(organization.name),
                     undertaking_template: "inline_table",
                     pdf_layout: defaultHrLayout,
-                    worker_ids: employees.data?.map((e) => e.id) ?? [],
                   });
                   setStage("editing");
                   setReceipt(undefined);

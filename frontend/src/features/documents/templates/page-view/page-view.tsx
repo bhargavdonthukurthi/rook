@@ -685,7 +685,7 @@ export function PageView({
             tone="error"
             title="The pages could not be drawn"
             action={
-              <Button variant="secondary" size="sm" onClick={model.retry}>
+              <Button type="button" variant="secondary" size="sm" onClick={model.retry}>
                 Try again
               </Button>
             }

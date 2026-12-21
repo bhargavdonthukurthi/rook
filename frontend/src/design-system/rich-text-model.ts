@@ -12,6 +12,8 @@ export type RichTextEditorProps = {
   variables?: readonly RichTextVariable[];
   /** Extra keys the unknown-variable check accepts without offering them in the picker (older text may still use them). */
   knownVariables?: readonly RichTextVariable[];
+  /** Label for the optional field insertion control. */
+  variablePickerLabel?: string;
   readOnly?: boolean;
   placeholder?: string;
   /** The accessible name of the editing surface (there is no visible label of its own). */

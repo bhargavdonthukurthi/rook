@@ -436,6 +436,11 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/letters",
             get(letters::list_letters).post(letters::create_letter_handler),
         )
+        .route("/api/v1/organizations/{org_id}/letters/drafts", get(letters::list_drafts).post(letters::create_draft))
+        .route("/api/v1/organizations/{org_id}/letters/drafts/{draft_id}", get(letters::get_draft).put(letters::update_draft).delete(letters::delete_draft))
+        .route("/api/v1/organizations/{org_id}/letters/drafts/{draft_id}/complete", post(letters::complete_draft))
+        .route("/api/v1/organizations/{org_id}/letters/drafts/{draft_id}/archive", post(letters::archive_draft))
+        .route("/api/v1/organizations/{org_id}/letters/drafts/{draft_id}/restore", post(letters::restore_draft))
         .route(
             "/api/v1/organizations/{org_id}/letters/{letter_id}/pdf",
             get(letters::get_letter_pdf),

@@ -1,19 +1,9 @@
-/* The letter composer: the form on the left, the drawn PDF on the right; one pane at a time on a phone. */
+/* Give the document the full working area, with its PDF available in Preview. */
 .compose-grid {
   display: grid;
   gap: var(--space-16);
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-}
-@media (min-width: 840px) {
-  .compose-grid {
-    grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
-    gap: var(--space-24);
-  }
-  .compose-preview {
-    position: sticky;
-    top: calc(var(--header-height) + var(--space-16));
-  }
 }
 .compose-pane,
 .compose-preview {
@@ -35,10 +25,110 @@
   font-size: var(--font-h2);
   line-height: var(--line-h2);
 }
+.compose-writing {
+  padding: var(--space-24);
+  box-shadow: var(--shadow-overlay);
+}
+.compose-recipient-name {
+  margin: 0;
+  font-weight: 600;
+}
+.compose-document-header {
+  display: grid;
+  gap: var(--space-4);
+  padding-bottom: var(--space-12);
+  border-bottom: 1px solid var(--border);
+}
+.compose-document-header small {
+  color: var(--text-secondary);
+}
+.compose-canvas-link {
+  display: block;
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+.compose-canvas-link:hover,
+.compose-canvas-link:focus-visible {
+  background: var(--surface-subtle);
+}
+.compose-page-break {
+  padding: var(--space-8);
+  border-top: 1px dashed var(--border);
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: var(--font-small);
+}
+.compose-page-settings {
+  display: block;
+}
+.compose-page-settings summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.compose-page-settings[open] summary {
+  margin-bottom: var(--space-16);
+}
+@media (max-width: 768px) {
+  .compose-writing {
+    padding: var(--space-16);
+  }
+  .compose-status {
+    flex: 1 1 100%;
+    font-size: var(--font-small);
+  }
+}
 .compose-row {
   display: grid;
   gap: var(--space-12);
   grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-64) * 2), 1fr));
+}
+.compose-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.compose-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.compose-table th,
+.compose-table td {
+  min-width: calc(var(--space-64) * 2);
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+.compose-table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.compose-inline-table {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.compose-added-block {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.compose-callout {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+}
+.compose-inline-table-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
 }
 .compose-unfilled {
   margin: 0;
@@ -78,6 +168,38 @@ object.compose-frame > iframe {
 .compose-status {
   margin-inline-end: auto;
   font-weight: 600;
+}
+.compose-more {
+  position: relative;
+}
+.compose-more summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-target);
+  padding-inline: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  cursor: pointer;
+  list-style: none;
+}
+.compose-more summary::-webkit-details-marker {
+  display: none;
+}
+.compose-more-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(100% + var(--space-8));
+  z-index: 1;
+  display: grid;
+  gap: var(--space-8);
+  min-width: max-content;
+  padding: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
 }
 .compose-reason {
   margin: 0;

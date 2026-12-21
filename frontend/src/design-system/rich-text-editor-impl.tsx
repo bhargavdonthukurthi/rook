@@ -95,9 +95,11 @@ function readToolbar(editor: Editor): ToolbarState {
 function VariableSelect({
   editor,
   variables,
+  label,
 }: {
   editor: Editor;
   variables: readonly RichTextVariable[];
+  label: string;
 }) {
   const groups = useMemo(
     () => Array.from(new Set(variables.map((variable) => variable.group))),
@@ -106,7 +108,7 @@ function VariableSelect({
   return (
     <div className="rte-select rte-select-variable">
       <Select
-        aria-label="Insert variable"
+        aria-label={label}
         value=""
         onChange={(event) => {
           const key = event.target.value;
@@ -119,7 +121,7 @@ function VariableSelect({
               .run();
         }}
       >
-        <option value="">Insert variable...</option>
+        <option value="">{label}...</option>
         {groups.map((group) => (
           <optgroup key={group} label={group}>
             {variables
@@ -139,9 +141,11 @@ function VariableSelect({
 function Toolbar({
   editor,
   variables,
+  variablePickerLabel,
 }: {
   editor: Editor;
   variables?: readonly RichTextVariable[];
+  variablePickerLabel: string;
 }) {
   const state = useEditorState({ editor, selector: ({ editor: current }) => readToolbar(current) });
   const bar = useRef<HTMLDivElement>(null);
@@ -268,7 +272,7 @@ function Toolbar({
       </ButtonGroup>
       {history("Undo", state.canUndo, Undo2, () => editor.chain().focus().undo().run())}
       {history("Redo", state.canRedo, Redo2, () => editor.chain().focus().redo().run())}
-      {variables && variables.length > 0 && <VariableSelect editor={editor} variables={variables} />}
+      {variables && variables.length > 0 && <VariableSelect editor={editor} variables={variables} label={variablePickerLabel} />}
     </div>
   );
 }
@@ -278,6 +282,7 @@ export default function RichTextEditorImpl({
   onChange,
   variables,
   knownVariables,
+  variablePickerLabel = "Insert variable",
   readOnly = false,
   placeholder,
   ariaLabel,
@@ -371,7 +376,7 @@ export default function RichTextEditorImpl({
       className={cn("rte", readOnly && "rte-readonly")}
       style={minHeight ? ({ "--rte-min-height": minHeight } as CSSProperties) : undefined}
     >
-      {editor && !readOnly && <Toolbar editor={editor} variables={variables} />}
+      {editor && !readOnly && <Toolbar editor={editor} variables={variables} variablePickerLabel={variablePickerLabel} />}
       <EditorContent editor={editor} className="rte-content" />
       <div className="rte-notes" role="status" aria-live="polite">
         {unknown.map((key) => (

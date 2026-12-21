@@ -8,6 +8,20 @@ beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
+test("restores archived document drafts from Cleanup", async () => {
+  let restored = false;
+  server.use(
+    http.get(`${base}/organizations/:id/letters/drafts`, () => HttpResponse.json(restored ? [] : [{ id: 42, title: "My document", revision: 1, created_by: 7, updated_at: "2026-01-01" }])),
+    http.post(`${base}/organizations/:id/letters/drafts/42/restore`, () => { restored = true; return HttpResponse.json({ id: 42, archived: false }); }),
+  );
+  const { user } = await coreSetup("/org/21/settings/cleanup", "owner", ["letters"]);
+  await user.click(await screen.findByLabelText("Record type"));
+  await user.click(await screen.findByRole("option", { name: "Document drafts" }));
+  await user.click(await screen.findByRole("button", { name: "Restore My document" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Confirm restore" }));
+  await waitFor(() => expect(restored).toBe(true));
+});
+
 test("restores an archived milestone through the project archive endpoint", async () => {
   let restored = false;
   server.use(

@@ -17,11 +17,13 @@ export {
   type DocumentRow,
 } from "./model";
 export { documentPdfSpec } from "./pdf";
+export { DocumentPageLayout } from "./document-page-layout";
 export { getTemplateConfig } from "./template-customization";
 export { headerLeftOutOnCanvas } from "./templates/canvas/letterhead-in-effect";
 export { LAYOUT_SNAPSHOT_KEY, minimalLayout } from "./templates/document-design";
 export {
   LETTER_STARTERS,
+  ALL_LETTER_STARTERS,
   letterStarterById,
   letterStarterFor,
   type LetterStarter,
@@ -46,6 +48,9 @@ export {
 } from "./templates/template-introspection";
 export {
   defaultIdFor,
+  addTemplate,
+  createTemplate,
+  templateBody,
   designSchema,
   emptyLibrary,
   isDesignAllowed,
@@ -56,7 +61,14 @@ export {
   type TemplateLibrary,
 } from "./templates/template-model";
 export { LETTER_TYPE_CAPABILITIES } from "./templates/letter-starters";
+export { templateLayoutSchemaValidator } from "./templates/types/template-schema";
 export type {
+  CustomTableBlock,
+  CustomFieldDef,
+  PageConfig,
+  RosterTableBlock,
+  ImageBlock,
+  DividerBlock,
   CustomTableRow,
   DocumentTitleBlock,
   DynamicTableBlock,

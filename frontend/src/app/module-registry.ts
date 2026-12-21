@@ -51,7 +51,7 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   { id: "employees", label: "Employees", icon: Contact },
   { id: "timesheets", label: "Timesheets", icon: Clock },
   { id: "payroll", label: "Payroll", icon: Banknote },
-  { id: "letters", label: "Letters", icon: FileText },
+  { id: "letters", label: "Business Documents", icon: FileText },
   {
     id: "payment_applications",
     label: "Payment Applications",

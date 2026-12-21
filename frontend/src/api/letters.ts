@@ -55,6 +55,28 @@ export type LetterListParams = {
 };
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/letters${id === undefined ? "" : `/${id}`}`;
+const draftRoot = (c: RequestContext) => `${orgPath(c)}/letters/drafts`;
+const draftSummarySchema = z.object({ id: z.number().int(), title: z.string(), revision: z.number().int(), created_by: z.number().int(), updated_at: z.string() });
+const draftSchema = draftSummarySchema.extend({ document_json: z.record(z.string(), z.unknown()) });
+export type LetterDraft = z.infer<typeof draftSchema>;
+export const letterDraftsApi = {
+  list: (a: ApiClient, c: RequestContext, signal?: AbortSignal, archived = false, options: { q?: string; limit?: number; offset?: number } = {}) =>
+    a.request(draftRoot(c), { context: c, signal, query: { archived, q: options.q?.trim() || undefined, limit: options.limit, offset: options.offset }, schema: z.array(draftSummarySchema) }),
+  get: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>
+    a.request(`${draftRoot(c)}/${id}`, { context: c, signal, schema: draftSchema }),
+  create: (a: ApiClient, c: RequestContext, title: string, document: Record<string, unknown>, idempotencyKey: string = crypto.randomUUID()) =>
+    a.request(draftRoot(c), { context: c, method: "POST", idempotencyKey, body: { title, document }, schema: z.object({ id: z.number().int(), revision: z.number().int() }), refresh: false }),
+  update: (a: ApiClient, c: RequestContext, id: number, revision: number, title: string, document: Record<string, unknown>) =>
+    a.request(`${draftRoot(c)}/${id}`, { context: c, method: "PUT", body: { title, document, revision }, schema: z.object({ id: z.number().int(), revision: z.number().int() }), refresh: false }),
+  complete: (a: ApiClient, c: RequestContext, id: number, revision: number, letterId: number) =>
+    a.request(`${draftRoot(c)}/${id}/complete`, { context: c, method: "POST", body: { revision, letter_id: letterId }, schema: z.object({ id: z.number().int(), letter_id: z.number().int() }), refresh: false }),
+  archive: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${draftRoot(c)}/${id}/archive`, { context: c, method: "POST", schema: z.object({ id: z.number().int(), archived: z.boolean() }), refresh: false }),
+  restore: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${draftRoot(c)}/${id}/restore`, { context: c, method: "POST", schema: z.object({ id: z.number().int(), archived: z.boolean() }), refresh: false }),
+  remove: (a: ApiClient, c: RequestContext, id: number) =>
+    a.request(`${draftRoot(c)}/${id}`, { context: c, method: "DELETE", response: "void", refresh: false }),
+};
 const multipart = (metadata: LetterPayload, pdf?: Blob, filename?: string) => {
   const body = new FormData();
   body.append("metadata", JSON.stringify(metadata));
@@ -95,11 +117,12 @@ export const lettersApi = {
     metadata: LetterPayload,
     pdf: Blob,
     filename: string,
+    idempotencyKey: string = crypto.randomUUID(),
   ) =>
     a.request(path(c), {
       context: c,
       method: "POST",
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey,
       body: multipart(metadata, pdf, filename),
       schema: letterRowSchema,
       refresh: false,

@@ -454,7 +454,27 @@ function buildHseUndertakingSchema(): TemplateLayoutSchema {
 }
 
 /** Additional purpose-built letter starters (share a letter type category with `LETTER_STARTERS`). */
+function businessStarter(id: string, name: string, description: string, body: string, fields: NonNullable<TemplateLayoutSchema["customFields"]>): LetterStarter {
+  const create = () => {
+    const schema = build("other");
+    schema.customFields = fields.map((field) => ({ ...field }));
+    for (const row of schema.rows) for (const column of row.columns) {
+      const block = column.block;
+      if (block.type === "document_title") block.title = name;
+      if (block.type === "text" && block.id === "text_recipient") block.text = "{{client.name}}";
+      if (block.type === "rich_text_section" && block.id === "rich_text_salutation") block.contentHtml = "<p>Dear Sir/Madam,</p>";
+      if (block.type === "rich_text_section" && block.id === "rich_text_body") block.contentHtml = body;
+    }
+    return schema;
+  };
+  return { id, type: "other", category: "other", name, description, icon: "FileText", schemaKind: "noc_letter", build: create, get schema() { return create(); } };
+}
+
 export const EXTRA_LETTER_STARTERS: readonly LetterStarter[] = [
+  businessStarter("starter-letter-business", "Business letter", "A general letter to a customer or business contact.", paragraphs("{{custom.message}}"), [{ key: "message", label: "Message", type: "textarea" }]),
+  businessStarter("starter-letter-authorization", "Authorization letter", "Authorize a person to act on your behalf.", paragraphs("We authorize {{custom.authorized_person}} to {{custom.authorized_action}} on behalf of {{org.name}}.", "This authorization is valid until {{custom.valid_until}}."), [{ key: "authorized_person", label: "Authorized person", type: "text", required: true }, { key: "authorized_action", label: "Authorized action", type: "textarea", required: true }, { key: "valid_until", label: "Valid until", type: "date", required: true }]),
+  businessStarter("starter-letter-handover", "Handover document", "Record the handover of work, equipment or materials.", paragraphs("We confirm the handover of {{custom.handover_item}} to {{client.name}} on {{letter.date}}.", "{{custom.handover_details}}"), [{ key: "handover_item", label: "Item or work handed over", type: "text", required: true }, { key: "handover_details", label: "Handover details", type: "textarea" }]),
+  businessStarter("starter-letter-completion", "Work completion certificate", "Confirm work completed for a customer.", paragraphs("This is to confirm that {{custom.work_description}} has been completed for {{client.name}}.", "Completion date: {{custom.completion_date}}."), [{ key: "work_description", label: "Work completed", type: "textarea", required: true }, { key: "completion_date", label: "Completion date", type: "date", required: true }]),
   {
     id: "starter-letter-undertaking-hse",
     type: "undertaking",

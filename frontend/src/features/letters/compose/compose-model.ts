@@ -5,7 +5,7 @@ import { exponentForCurrency, toMinor, decimalMoney } from "../../../domain/mone
 import { calendarToday, newDocument } from "../../documents/public";
 import { LAYOUT_SNAPSHOT_KEY } from "../../documents/public";
 import {
-  LETTER_STARTERS,
+  ALL_LETTER_STARTERS,
   letterStarterById,
   letterStarterFor,
   type LetterStarter,
@@ -24,9 +24,10 @@ import {
   type TemplateItem,
   type TemplateLibrary,
 } from "../../documents/public";
-import type { CustomTableRow, TemplateLayoutSchema } from "../../documents/public";
+import type { CustomFieldDef, CustomTableBlock, CustomTableRow, DividerBlock, ImageBlock, PageConfig, RosterTableBlock, TemplateLayoutSchema } from "../../documents/public";
 import type { TemplateRuntimeData } from "../../documents/public";
 import { introspectTemplateInputs } from "../../documents/public";
+import { templateLayoutSchemaValidator } from "../../documents/public";
 import { resolveVariables } from "../../documents/public";
 import type { Employee } from "../../employees/public";
 import { workersToRosterData } from "../template-bridge";
@@ -77,6 +78,23 @@ export interface ComposeForm {
   workerIds: number[];
   salutationHtml: string;
   bodyHtml: string;
+  additionalWording: Record<string, string>;
+  textOverrides: Record<string, string>;
+  calloutOverrides: Record<string, { title: string; contentHtml: string }>;
+  addedTables: CustomTableBlock[];
+  addedRosters: RosterTableBlock[];
+  addedDecorations: (ImageBlock | DividerBlock)[];
+  addedSections: { id: string; html: string }[];
+  addedOrder: string[];
+  addedBefore: Record<string, string>;
+  rowOrder: string[];
+  hiddenRows: string[];
+  tableOverrides: Record<string, CustomTableBlock>;
+  rosterColumns: Record<string, Record<string, boolean>>;
+  addedFields: CustomFieldDef[];
+  pageSettings: Partial<Pick<PageConfig, "size" | "paperSize" | "orientation" | "pageNumbers" | "marginsMm">>;
+  pageBreaks: string[];
+  pageBreakOverrides: Record<string, boolean>;
 }
 
 /** A template the composer can write on, own or built in, with everything the PDF and the saved record need. */
@@ -209,7 +227,7 @@ export function templateChoices(
   }
   groups.push({
     label: "Built-in starters",
-    options: LETTER_STARTERS.filter((s) =>
+    options: ALL_LETTER_STARTERS.filter((s) =>
       isDesignAllowed(s, capabilityContext),
     ).map((s) => ({ value: starterKey(s.id), label: s.name })),
   });
@@ -274,12 +292,68 @@ export function effectiveSchema(
   template: ResolvedTemplate,
   form: ComposeForm,
 ): TemplateLayoutSchema {
-  return applyLetterOverrides(template.schema, {
+  const schema = applyLetterOverrides(template.schema, {
     salutationHtml: form.salutationHtml,
     bodyHtml: form.bodyHtml,
     subject: form.subject,
     reference: form.reference,
   });
+  const orderedIds = [...new Set([...form.rowOrder.filter((id) => template.schema.rows.some((row) => row.id === id)), ...template.schema.rows.map((row) => row.id)])];
+  const orderedRows = orderedIds.flatMap((id) => schema.rows.filter((row) => row.id === id));
+  let rowIndex = 0;
+  schema.rows = schema.rows.map((row) => orderedIds.includes(row.id) ? orderedRows[rowIndex++]! : row);
+  for (const row of schema.rows) if (form.hiddenRows.includes(row.id)) row.visible = false;
+  schema.customFields = [...(schema.customFields ?? []), ...form.addedFields];
+  schema.pageConfig = { ...schema.pageConfig, ...form.pageSettings };
+  for (const row of schema.rows) {
+    for (const column of row.columns) {
+      const block = column.block;
+      if (block.type === "custom_table" && form.tableOverrides[block.id]) {
+        column.block = structuredClone(form.tableOverrides[block.id]!);
+        continue;
+      }
+      if (block.type === "roster_table" && form.rosterColumns[block.id]) {
+        const selection = form.rosterColumns[block.id]!;
+        block.columns = block.columns.map((item) => ({ ...item, visible: selection[item.id] ?? item.visible }));
+      }
+      if (block.type === "text" && Object.hasOwn(form.textOverrides, block.id)) block.text = form.textOverrides[block.id]!;
+      if (block.type === "callout_box" && form.calloutOverrides[block.id]) {
+        const content = form.calloutOverrides[block.id]!;
+        block.title = content.title;
+        block.contentHtml = content.contentHtml;
+      }
+      if (block.type === "rich_text_section" && Object.hasOwn(form.additionalWording, block.id)) {
+        block.contentHtml = form.additionalWording[block.id]!;
+      }
+    }
+  }
+  const pageBreak = (id: string) => ({ id: `break_row_${id}`, visible: true, columns: [{ id: `break_col_${id}`, widthPct: 100, block: { type: "page_break" as const, id: `break_${id}` } }] });
+  schema.rows = schema.rows.flatMap((row) => {
+    const explicit = row.columns.find((column) => Object.hasOwn(form.pageBreakOverrides, column.block.id));
+    if (explicit) row.pageBreakBefore = form.pageBreakOverrides[explicit.block.id];
+    const target = row.columns.find((column) => form.pageBreaks.includes(column.block.id) && !Object.hasOwn(form.pageBreakOverrides, column.block.id));
+    return target ? [pageBreak(target.block.id), row] : [row];
+  });
+  const blocks = [
+    ...form.addedTables.map((block) => ({ id: block.id, block: structuredClone(block) })),
+    ...form.addedRosters.map((block) => ({ id: block.id, block: { ...structuredClone(block), columns: block.columns.map((column) => ({ ...column, visible: form.rosterColumns[block.id]?.[column.id] ?? column.visible })) } })),
+    ...form.addedDecorations.map((block) => ({ id: block.id, block: structuredClone(block) })),
+    ...form.addedSections.map((section) => ({ id: section.id, block: { type: "rich_text_section" as const, id: section.id, contentHtml: section.html } })),
+  ];
+  const order = [...form.addedOrder, ...blocks.map((item) => item.id).filter((id) => !form.addedOrder.includes(id))];
+  for (const id of order) {
+    const item = blocks.find((entry) => entry.id === id);
+    if (!item) continue;
+    const rows = [
+      ...(form.pageBreaks.includes(id) ? [pageBreak(id)] : []),
+      { id: `row_${id}`, visible: true, columns: [{ id: `col_${id}`, widthPct: 100, block: item.block }] },
+    ];
+    const target = form.addedBefore[id];
+    const before = target ? schema.rows.findIndex((row) => row.id === target && row.visible !== false) : -1;
+    const signature = schema.rows.findIndex((row) => row.columns.some((column) => column.block.type === "signature_matrix"));
+    schema.rows.splice(before >= 0 ? before : signature >= 0 ? signature : schema.rows.length, 0, ...rows);
+  }
+  return schema;
 }
 
 const VARIABLE = /\{\{\s*([\w.]+)\s*\}\}/g;
@@ -389,6 +463,17 @@ function initialCustomTables(
   return out;
 }
 
+function defaultRosterColumns(schema: TemplateLayoutSchema): ComposeForm["rosterColumns"] {
+  const selection: ComposeForm["rosterColumns"] = {};
+  for (const row of schema.rows) for (const column of row.columns) {
+    const block = column.block;
+    if (block.type !== "roster_table") continue;
+    const sensitive = block.columns.filter((item) => item.key === "document_id" || item.key === "eid_expiry");
+    if (sensitive.length) selection[block.id] = Object.fromEntries(sensitive.map((item) => [item.id, false]));
+  }
+  return selection;
+}
+
 export function emptyForm(
   templateKey: string,
   template: ResolvedTemplate,
@@ -398,7 +483,7 @@ export function emptyForm(
   const texts = templateTexts(template.schema);
   return {
     templateKey,
-    recipientKind: "employee",
+    recipientKind: template.type === "other" ? (introspectTemplateInputs(template.schema).needsClient ? "customer" : "other") : "employee",
     employeeId: "",
     clientId: "",
     recipientName: "",
@@ -409,7 +494,7 @@ export function emptyForm(
     exitDate: "",
     recipientAddress: "",
     letterDate: today,
-    subject: texts.subject,
+    subject: template.key === BLANK_STARTER_KEY ? "" : texts.subject,
     reference: "",
     signatoryName: "",
     signatoryTitle: "",
@@ -429,8 +514,25 @@ export function emptyForm(
     clientPoBox: "",
     clientAttn: "",
     workerIds: [],
-    salutationHtml: texts.salutationHtml,
+    salutationHtml: template.key === BLANK_STARTER_KEY ? "" : texts.salutationHtml,
     bodyHtml: texts.bodyHtml,
+    additionalWording: {},
+    textOverrides: {},
+    calloutOverrides: {},
+    addedTables: [],
+    addedRosters: [],
+    addedDecorations: [],
+    addedSections: [],
+    addedOrder: [],
+    addedBefore: {},
+    rowOrder: [],
+    hiddenRows: [],
+    tableOverrides: {},
+    rosterColumns: defaultRosterColumns(template.schema),
+    addedFields: [],
+    pageSettings: {},
+    pageBreaks: [],
+    pageBreakOverrides: {},
   };
 }
 
@@ -439,8 +541,9 @@ export function wordingEdited(form: ComposeForm, template: ResolvedTemplate): bo
   const texts = templateTexts(template.schema);
   return (
     form.bodyHtml !== texts.bodyHtml ||
-    form.salutationHtml !== texts.salutationHtml ||
-    form.subject !== texts.subject
+    form.salutationHtml !== (template.key === BLANK_STARTER_KEY ? "" : texts.salutationHtml) ||
+    form.subject !== (template.key === BLANK_STARTER_KEY ? "" : texts.subject) ||
+    Object.keys(form.additionalWording).length > 0 || Object.keys(form.textOverrides).length > 0 || Object.keys(form.calloutOverrides).length > 0 || form.addedTables.length > 0 || form.addedRosters.length > 0 || form.addedDecorations.length > 0 || form.addedSections.length > 0 || form.rowOrder.length > 0 || form.hiddenRows.length > 0 || Object.keys(form.tableOverrides).length > 0 || JSON.stringify(form.rosterColumns) !== JSON.stringify(defaultRosterColumns(template.schema)) || form.addedFields.length > 0 || Object.keys(form.pageSettings).length > 0 || form.pageBreaks.length > 0 || Object.keys(form.pageBreakOverrides).length > 0
   );
 }
 
@@ -455,6 +558,24 @@ export function withTemplate(
     ...form,
     templateKey,
     ...texts,
+    ...(template.key === BLANK_STARTER_KEY ? { salutationHtml: "", subject: "" } : {}),
+    additionalWording: {},
+    textOverrides: {},
+    calloutOverrides: {},
+    addedTables: [],
+    addedRosters: [],
+    addedDecorations: [],
+    addedSections: [],
+    addedOrder: [],
+    addedBefore: {},
+    rowOrder: [],
+    hiddenRows: [],
+    tableOverrides: {},
+    rosterColumns: defaultRosterColumns(template.schema),
+    addedFields: [],
+    pageSettings: {},
+    pageBreaks: [],
+    pageBreakOverrides: {},
     customValues: initialCustomValues(template.schema, form.customValues),
     customTables: initialCustomTables(template.schema, form.customTables),
   };
@@ -476,11 +597,29 @@ interface SavedCompose {
   client_po_box?: string;
   client_attn?: string;
   worker_ids?: number[];
+  additional_wording?: Record<string, string>;
+  text_overrides?: Record<string, string>;
+  callout_overrides?: ComposeForm["calloutOverrides"];
+  added_tables?: CustomTableBlock[];
+  added_rosters?: RosterTableBlock[];
+  added_decorations?: (ImageBlock | DividerBlock)[];
+  added_sections?: ComposeForm["addedSections"];
+  added_order?: string[];
+  added_before?: Record<string, string>;
+  row_order?: string[];
+  hidden_rows?: string[];
+  table_overrides?: Record<string, CustomTableBlock>;
+  roster_columns?: Record<string, Record<string, boolean>>;
+  added_fields?: CustomFieldDef[];
+  page_settings?: ComposeForm["pageSettings"];
+  page_breaks?: string[];
+  page_break_overrides?: Record<string, boolean>;
+  template_snapshot?: { schema: TemplateLayoutSchema; pdf_layout: string | null; type: string | null };
 }
 
 /** The size a body or the metadata may take, the backend's own limits (ARCHITECTURE.md 10.9). */
 export const BODY_LIMIT_BYTES = 64 * 1024;
-export const META_LIMIT_BYTES = 16 * 1024;
+export const META_LIMIT_BYTES = 256 * 1024;
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 
 export type PayloadResult =
@@ -494,7 +633,7 @@ export function buildPayload(
   org: Organization,
 ): PayloadResult {
   const name = form.recipientName.trim();
-  if (!name)
+  if (!name && form.recipientKind !== "other")
     return { ok: false, message: "Choose or type who the letter is for before saving." };
   const values = toLetterValues(form, org);
   const { documentId: _documentId, ...kept } = values;
@@ -514,6 +653,24 @@ export function buildPayload(
     },
     salutation_html: form.salutationHtml,
     template_key: form.templateKey,
+    ...(Object.keys(form.additionalWording).length ? { additional_wording: form.additionalWording } : {}),
+    ...(Object.keys(form.textOverrides).length ? { text_overrides: form.textOverrides } : {}),
+    ...(Object.keys(form.calloutOverrides).length ? { callout_overrides: form.calloutOverrides } : {}),
+    ...(form.addedTables.length ? { added_tables: form.addedTables } : {}),
+    ...(form.addedRosters.length ? { added_rosters: form.addedRosters } : {}),
+    ...(form.addedDecorations.length ? { added_decorations: form.addedDecorations } : {}),
+    ...(form.addedSections.length ? { added_sections: form.addedSections } : {}),
+    ...(form.addedOrder.length ? { added_order: form.addedOrder } : {}),
+    ...(Object.keys(form.addedBefore).length ? { added_before: form.addedBefore } : {}),
+    ...(form.rowOrder.length ? { row_order: form.rowOrder } : {}),
+    ...(form.hiddenRows.length ? { hidden_rows: form.hiddenRows } : {}),
+    ...(Object.keys(form.tableOverrides).length ? { table_overrides: form.tableOverrides } : {}),
+    ...(Object.keys(form.rosterColumns).length ? { roster_columns: form.rosterColumns } : {}),
+    ...(form.addedFields.length ? { added_fields: form.addedFields } : {}),
+    ...(Object.keys(form.pageSettings).length ? { page_settings: form.pageSettings } : {}),
+    ...(form.pageBreaks.length ? { page_breaks: form.pageBreaks } : {}),
+    ...(Object.keys(form.pageBreakOverrides).length ? { page_break_overrides: form.pageBreakOverrides } : {}),
+    template_snapshot: { schema: template.schema, pdf_layout: template.pdfLayout, type: template.type },
     ...(Object.keys(form.customValues).length > 0
       ? { custom_values: form.customValues }
       : {}),
@@ -606,13 +763,38 @@ export function formFromSaved(
     salaryNewAmountMinor: minor(values.salaryNewAmount),
     salaryEffectiveDate: values.salaryEffectiveDate ?? "",
     custom: [custom[0] ?? "", custom[1] ?? "", custom[2] ?? ""],
-    customValues: initialCustomValues(template.schema, saved?.custom_values),
-    customTables: initialCustomTables(template.schema, saved?.custom_tables),
+    customValues: {
+      ...initialCustomValues(template.schema, saved?.custom_values),
+      ...Object.fromEntries((saved?.added_fields ?? []).map((field) => [field.key, saved?.custom_values?.[field.key] ?? ""])),
+    },
+    customTables: {
+      ...initialCustomTables(template.schema, saved?.custom_tables),
+      ...Object.fromEntries((saved?.added_tables ?? []).map((table) => [
+        table.id, structuredClone(saved?.custom_tables?.[table.id] ?? table.rows),
+      ])),
+    },
     projectName: saved?.project_name ?? "",
     projectSite: saved?.project_site ?? "",
     clientPoBox: saved?.client_po_box ?? "",
     clientAttn: saved?.client_attn ?? "",
     workerIds: saved?.worker_ids ?? [],
+    additionalWording: saved?.additional_wording ?? {},
+    textOverrides: saved?.text_overrides ?? {},
+    calloutOverrides: saved?.callout_overrides ?? {},
+    addedTables: saved?.added_tables ?? [],
+    addedRosters: saved?.added_rosters ?? [],
+    addedDecorations: saved?.added_decorations ?? [],
+    addedSections: saved?.added_sections ?? [],
+    addedOrder: saved?.added_order ?? [],
+    addedBefore: saved?.added_before ?? {},
+    rowOrder: saved?.row_order ?? [],
+    hiddenRows: saved?.hidden_rows ?? [],
+    tableOverrides: saved?.table_overrides ?? {},
+    rosterColumns: saved?.roster_columns ?? {},
+    addedFields: saved?.added_fields ?? [],
+    pageSettings: saved?.page_settings ?? {},
+    pageBreaks: saved?.page_breaks ?? [],
+    pageBreakOverrides: saved?.page_break_overrides ?? {},
     salutationHtml: saved?.salutation_html ?? base.salutationHtml,
     bodyHtml: row.body_html ?? base.bodyHtml,
   };
@@ -625,6 +807,26 @@ export function savedTemplate(
   versions: ReadonlyMap<string, number>,
 ): { key: string; template: ResolvedTemplate; deleted: boolean } {
   const saved = readSaved(row);
+  const snapshot = saved?.template_snapshot;
+  const parsed = templateLayoutSchemaValidator.safeParse(snapshot?.schema);
+  if (snapshot && parsed.success && row.template_id) {
+    const key = saved?.template_key || (row.template_id.startsWith("starter-letter-")
+      ? starterKey(row.template_id) : ownKey(row.template_id));
+    return {
+      key,
+      template: {
+        key,
+        id: row.template_id,
+        name: row.template_name || "Saved template",
+        own: key.startsWith("t:"),
+        type: typeof snapshot.type === "string" ? snapshot.type : null,
+        version: row.template_version ?? null,
+        pdfLayout: typeof snapshot.pdf_layout === "string" ? snapshot.pdf_layout : null,
+        schema: parsed.data,
+      },
+      deleted: false,
+    };
+  }
   const candidates = [
     saved?.template_key,
     row.template_id
