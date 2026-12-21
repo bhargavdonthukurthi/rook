@@ -175,8 +175,6 @@ export default function DocumentsPage() {
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
   }
-  const clearFilters = () => changeFilters(emptyFilters);
-
   const path = `/org/${context.orgId}/${
     kind === "quote"
       ? "quotes"

@@ -185,9 +185,9 @@ export function reconcileListing(columns: ListingColumn[], raw: unknown): Listin
   const visibility: Record<string, unknown> = record(stored.columnVisibility) ? stored.columnVisibility : {};
   const ids = columns.map((col) => col.id);
   const known = new Set(ids);
-  const fixedStart = ids.filter((id) => id === "selection");
-  const fixedEnd = ids.filter((id) => id === "actions");
-  const fixed = new Set([...fixedStart, ...fixedEnd]);
+  const fixedStart = ids.filter((id): id is string => id === "selection");
+  const fixedEnd = ids.filter((id): id is string => id === "actions");
+  const fixed = new Set<string>([...fixedStart, ...fixedEnd]);
   const middleIds = ids.filter((id) => !fixed.has(id));
   const order = Array.isArray(stored.columnOrder)
     ? stored.columnOrder.filter(

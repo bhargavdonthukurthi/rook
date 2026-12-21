@@ -202,7 +202,9 @@ export function ColumnEditor({
     if (index < 0 || nextIndex < 0 || nextIndex >= businessOrder.length) return;
     const order = [...prefs.columnOrder];
     const from = order.indexOf(id);
-    const to = order.indexOf(businessOrder[nextIndex]);
+    const destination = businessOrder[nextIndex];
+    if (!destination) return;
+    const to = order.indexOf(destination);
     if (from < 0 || to < 0) return;
     order.splice(from, 1);
     order.splice(to, 0, id);
@@ -423,7 +425,7 @@ export function ColumnEditor({
                 <div className="listing-column-choice">
                   <Checkbox
                     label={col.label}
-                    checked={prefs.columnVisibility[id]}
+                    checked={prefs.columnVisibility[id] ?? col.visible}
                     disabled={col.required}
                     onCheckedChange={(checked) =>
                       setDraft({

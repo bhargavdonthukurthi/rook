@@ -698,7 +698,7 @@ export default function SupplierDetailPage() {
           },
         ]
       : []),
-    { label: "Phone", value: supplier.phone, omitWhenEmpty: true },
+    ...(supplier.phone ? [{ label: "Phone", value: supplier.phone }] : []),
     {
       label: "Email",
       value: supplier.email ? (
