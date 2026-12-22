@@ -652,7 +652,6 @@ export function SharePortalDialog({
           )}
         </div>
 
-        {linksQuery.isError && <InlineAlert tone="error" action={<Button size="sm" variant="secondary" onClick={() => void linksQuery.refetch()}>Retry</Button>}>Could not load issued links.</InlineAlert>}
         {(linksQuery.data?.length ?? 0) > 0 && (
           <div className="space-y-2 pt-2 border-t border-border">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
