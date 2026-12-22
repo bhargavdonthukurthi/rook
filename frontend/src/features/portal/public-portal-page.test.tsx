@@ -95,8 +95,9 @@ test("public portal renders UAE quote details and submits accept response", asyn
   expect(await screen.findByRole("heading", { name: "Acme UAE LLC" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "QUO-0012" })).toBeVisible();
 
+  await user.click(screen.getByRole("button", { name: "Accept Quote" }));
   await user.type(screen.getByPlaceholderText("Full name"), "Tariq");
-  await user.click(screen.getByRole("button", { name: "Accept quote" }));
+  await user.click(screen.getByRole("button", { name: "Confirm & Accept" }));
 
   expect(decisionSeen).toBe("accepted");
   expect(
@@ -493,16 +494,17 @@ test("public portal respects permissions, supports Request changes, and renders 
   renderPortal("perm-token-1234567890");
 
   expect(await screen.findByRole("heading", { name: "QUO-0015" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Accept quote" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Request changes" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Decline quote" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Accept Quote" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Request Changes" })).toBeVisible();
 
+  await user.click(screen.getByRole("button", { name: "Request Changes" }));
   await user.type(screen.getByPlaceholderText("Full name"), "Tariq");
   await user.type(
-    screen.getByPlaceholderText("PO number, requested revisions, or feedback..."),
+    screen.getByPlaceholderText("Describe the revisions you need..."),
     "Please split phase 2",
   );
-  await user.click(screen.getByRole("button", { name: "Request changes" }));
+  await user.click(screen.getByRole("button", { name: "Submit Change Request" }));
 
   expect(await screen.findByText(/ACK-2026-0001/)).toBeVisible();
   expect(decisionPayload).toMatchObject({
@@ -557,7 +559,7 @@ test("public portal renders approval confirmation receipt on approved quote", as
 
   renderPortal("approved-token-123456");
 
-  expect(await screen.findByText("Approval Confirmation")).toBeVisible();
+  expect(await screen.findByText("Acceptance confirmation")).toBeVisible();
   expect(screen.getAllByText(/ACK-2026-0099/)[0]).toBeVisible();
   expect(screen.getAllByText(/Tariq Al Mansoor/)[0]).toBeVisible();
 });

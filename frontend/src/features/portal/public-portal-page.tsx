@@ -17,6 +17,7 @@ import { communicationsApi } from "../../api/communications";
 import { ApiError, safeMessage } from "../../api/errors";
 import { PortalDocumentView } from "./portal-document-view";
 import { PortalHeader } from "./portal-header";
+import { PortalQuoteView } from "./portal-quote-view";
 import { numVal, strVal } from "./portal-helpers";
 import { PortalStatementView } from "./portal-statement-view";
 import "./portal.css";
@@ -396,10 +397,16 @@ export default function PublicPortalPage() {
     );
   }
 
+  const isQuotePortal = data.entity_type === "document" && displayedDocKind === "quote";
+
   return (
-    <main className="portal-shell">
-      <div className="portal-container">
-        <PortalHeader organization={data.organization} logoSrc={logoSrc} />
+    <main className={isQuotePortal ? "portal-shell portal-shell--quote" : "portal-shell"}>
+      <div className={isQuotePortal ? "portal-container--quote" : "portal-container"}>
+        <PortalHeader
+          organization={data.organization}
+          logoSrc={logoSrc}
+          variant={isQuotePortal ? "quote" : "default"}
+        />
 
         {paymentFeedback === "success" && (
           <InlineAlert tone="info">
@@ -479,20 +486,16 @@ export default function PublicPortalPage() {
             A newer version of this quotation is available. Your draft feedback is kept until you switch.
           </InlineAlert>
         )}
-        {actionError && <InlineAlert tone="error">{actionError}</InlineAlert>}
+        {!isQuotePortal && actionError && <InlineAlert tone="error">{actionError}</InlineAlert>}
         {actionSuccess && <InlineAlert tone="success">{actionSuccess}</InlineAlert>}
         {refreshWarning && <InlineAlert tone="warning">{refreshWarning}</InlineAlert>}
 
-        {data.entity_type === "document" && data.document && (
-          <PortalDocumentView
+        {isQuotePortal && data.document && (
+          <PortalQuoteView
             doc={data.document}
             organization={data.organization}
             clientTaxId={data.client_tax_id}
-            paidMinor={data.paid_minor}
-            creditedMinor={data.credited_minor}
-            payments={data.payments ?? []}
             quoteResponses={data.quote_responses ?? []}
-            allowPayment={data.allow_payment}
             portalPermissions={
               respondedDocId === displayedDocId
                 ? {
@@ -504,26 +507,16 @@ export default function PublicPortalPage() {
                 : data.portal_permissions
             }
             onDownloadServerPdf={
-              displayedDocKind === "quote"
-                ? data.document.has_issued_pdf
-                  ? () =>
-                      communicationsApi.downloadPublicPdf(
-                        store.api,
-                        token,
-                        otpSessionToken,
-                        displayedDocId,
-                      )
-                  : undefined
-                : data.document.has_issued_pdf || data.document.has_saved_pdf
-                  ? () =>
-                      communicationsApi.downloadPublicPdf(
-                        store.api,
-                        token,
-                        otpSessionToken,
-                      )
-                  : undefined
+              data.document.has_issued_pdf
+                ? () =>
+                    communicationsApi.downloadPublicPdf(
+                      store.api,
+                      token,
+                      otpSessionToken,
+                      displayedDocId,
+                    )
+                : undefined
             }
-            stripeEnabled={data.stripe_enabled}
             expiresAt={data.expires_at}
             responderName={responderName}
             setResponderName={setResponderName}
@@ -532,20 +525,21 @@ export default function PublicPortalPage() {
             reason={reason}
             setReason={setReason}
             submitting={submitting}
-            payBusy={payBusy}
+            actionError={actionError}
+            setActionError={setActionError}
             onRespond={async (decision) => {
-              if (respondedDocId === displayedDocId) return;
+              if (respondedDocId === displayedDocId) return false;
               if (!responderName.trim()) {
                 setActionError("Please enter your name before submitting your decision.");
-                return;
+                return false;
               }
               if (decision === "changes_requested" && !reason.trim()) {
                 setActionError("Please describe the requested changes before submitting.");
-                return;
+                return false;
               }
               if (displayedDocId <= 0) {
                 setActionError("Reload this quotation before submitting your response.");
-                return;
+                return false;
               }
               const fingerprint = JSON.stringify([
                 decision,
@@ -602,7 +596,7 @@ export default function PublicPortalPage() {
               } finally {
                 setSubmitting(false);
               }
-              if (!recorded) return;
+              if (!recorded) return false;
               try {
                 const refreshed = await communicationsApi.getPublicPortal(
                   store.api,
@@ -645,7 +639,52 @@ export default function PublicPortalPage() {
                   );
                 }
               }
+              return true;
             }}
+          />
+        )}
+
+        {!isQuotePortal && data.entity_type === "document" && data.document && (
+          <PortalDocumentView
+            doc={data.document}
+            organization={data.organization}
+            clientTaxId={data.client_tax_id}
+            paidMinor={data.paid_minor}
+            creditedMinor={data.credited_minor}
+            payments={data.payments ?? []}
+            quoteResponses={data.quote_responses ?? []}
+            allowPayment={data.allow_payment}
+            portalPermissions={
+              respondedDocId === displayedDocId
+                ? {
+                    can_accept: false,
+                    can_decline: false,
+                    can_request_changes: false,
+                    can_download_pdf: data.portal_permissions?.can_download_pdf ?? true,
+                  }
+                : data.portal_permissions
+            }
+            onDownloadServerPdf={
+              data.document.has_issued_pdf || data.document.has_saved_pdf
+                ? () =>
+                    communicationsApi.downloadPublicPdf(
+                      store.api,
+                      token,
+                      otpSessionToken,
+                    )
+                : undefined
+            }
+            stripeEnabled={data.stripe_enabled}
+            expiresAt={data.expires_at}
+            responderName={responderName}
+            setResponderName={setResponderName}
+            responderEmail={responderEmail}
+            setResponderEmail={setResponderEmail}
+            reason={reason}
+            setReason={setReason}
+            submitting={submitting}
+            payBusy={payBusy}
+            onRespond={async () => {}}
             onStartPay={async () => {
               setActionError(null);
               setPayBusy(true);
