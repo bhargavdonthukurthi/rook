@@ -927,13 +927,20 @@ function DocumentDetail({
         allowPaymentOption={kind === "invoice"}
         prepareMessage={kind === "quote" && !row.issued_at ? "The quotation is issued only when you create a link. Internal approval requirements still apply." : undefined}
         beforeCreate={kind === "quote" ? async () => {
-          if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the record again.");
+          if (!store.isCurrent(context)) throw new ApiError(409, "Workspace changed. Open the record again.");
           const fresh = await documentsApi.getAny(store.api, context, id);
-          if (fresh.kind !== "quote" || !fresh.is_latest_revision || fresh.archived_at || ["withdrawn", "superseded"].includes(fresh.status)) throw new Error("This quotation revision is not available to share.");
+          if (fresh.kind !== "quote" || fresh.archived_at || ["withdrawn", "superseded"].includes(fresh.status)) {
+            throw new ApiError(409, "This quotation revision is not available to share.");
+          }
+          // Issued revisions share a family link; the server resolves its published content.
+          // An earlier unissued draft must never be issued as a side effect of sharing.
+          if (!fresh.is_latest_revision && !fresh.issued_at) {
+            throw new ApiError(409, "Open the latest quotation revision to issue it and create a portal link.");
+          }
           if (!fresh.issued_at && ["draft", "pending_approval", "changes_requested"].includes(fresh.status)) {
             await prepareQuoteForDispatch(store.api, context, fresh, organization.currency);
           }
-          if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the record again.");
+          if (!store.isCurrent(context)) throw new ApiError(409, "Workspace changed. Open the record again.");
         } : undefined}
       />
       {kind === "quote" && (

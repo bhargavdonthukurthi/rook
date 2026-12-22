@@ -1,4 +1,5 @@
 import type { ApiClient, RequestContext } from "../../api/client";
+import { ApiError } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { effectiveCurrency, type AnyDocumentRow } from "./model";
 
@@ -12,7 +13,7 @@ export async function prepareQuoteForDispatch(
 ): Promise<AnyDocumentRow> {
   if (row.kind !== "quote" || row.issued_at) return row;
   if (row.archived_at || !row.is_latest_revision || !["draft", "open", "pending_approval", "changes_requested"].includes(row.status)) {
-    throw new Error("This quotation revision is not available to send or share.");
+    throw new ApiError(409, "This quotation revision is not available to send or share.");
   }
   const policy = await documentsApi.getApprovalPolicy(api, context);
   const required = policy.enabled && (
@@ -24,7 +25,7 @@ export async function prepareQuoteForDispatch(
     const approved = history.internal_approvals.some((entry) =>
       entry.document_id === row.id && entry.revision_number === row.revision_number && entry.decision === "approved",
     );
-    if (!approved) throw new Error("Submit this quotation for internal approval before sending or sharing.");
+    if (!approved) throw new ApiError(422, "Submit this quotation for internal approval before sending or sharing.");
   }
   return documentsApi.issueQuote(api, context, row.id, row.due_date?.trim() || undefined);
 }
