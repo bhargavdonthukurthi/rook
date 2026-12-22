@@ -116,6 +116,7 @@ export function RecordPage({
   tabs,
   aside,
   breadcrumbs,
+  className,
 }: {
   children: ReactNode;
   highlights: ReactNode;
@@ -123,11 +124,12 @@ export function RecordPage({
   tabs?: ReactNode;
   aside?: ReactNode;
   breadcrumbs: ReactNode;
+  className?: string;
 }) {
   return (
     <DetailPage
       title=""
-      className="page-record"
+      className={cn("page-record", className)}
       tabs={tabs}
       aside={aside}
       summary={

@@ -197,6 +197,7 @@ function Composer({
   const sendLock = useRef(false);
   const sendAttempt = useRef(crypto.randomUUID());
   const issuedDuringSend = useRef(false);
+  const [issuedForDispatch, setIssuedForDispatch] = useState(false);
   const documentVersion = useRef(row.updated_at);
   const [sender, setSender] = useState(initialPreview?.sender);
   const [sendConfirm, setSendConfirm] = useState(false);
@@ -253,10 +254,12 @@ function Composer({
       if (documentVersion.current && latest.updated_at !== documentVersion.current)
         throw new Error("The document changed. Reopen the email to load its current details before sending.");
       let current = await documentsApi.prepareReference(store.api, context, id);
+      if (current.kind === "quote" && current.issued_at) setIssuedForDispatch(true);
       documentVersion.current = current.updated_at;
       if (current.kind === "quote" && !current.issued_at && ["draft", "pending_approval", "changes_requested"].includes(current.status)) {
         current = await prepareQuoteForDispatch(store.api, context, current, organization.currency);
         issuedDuringSend.current = true;
+        setIssuedForDispatch(true);
         documentVersion.current = current.updated_at;
       }
       if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the composer again.");
@@ -355,6 +358,9 @@ function Composer({
 
   const showRevision = kind === "quote" && (row.revision_number > 1 || !row.is_latest_revision);
   const pdfName = row.reference ? `${row.reference}.pdf` : `${label}.pdf`;
+  const willIssueQuote = kind === "quote" && !row.issued_at && !issuedForDispatch &&
+    ["draft", "pending_approval", "changes_requested"].includes(row.status);
+  const sendLabel = willIssueQuote ? "Issue and send" : "Send";
   const missingSendDetails = !recipient.trim()
     ? "Enter a recipient email address to send."
     : !subject.trim() ? "Add a subject to send." : undefined;
@@ -375,7 +381,7 @@ function Composer({
         saveActions={
           <div className="flex w-full flex-wrap items-center gap-2">
             <Button type="submit" pending={sendMutation.isPending} disabled={!canSend || Boolean(missingSendDetails)} aria-describedby={missingSendDetails ? "email-send-hint" : undefined}>
-              Send
+              {sendLabel}
             </Button>
             <Button type="button" variant="secondary" disabled={sendMutation.isPending} onClick={() => navigate(backPath)}>
               Cancel
@@ -391,6 +397,9 @@ function Composer({
           <span>{ratesOnly ? "Rates only" : <MoneyText minor={total} currency={currency} />}</span>
           {!row.reference && <span>Reference assigned on send</span>}
         </div>
+        {willIssueQuote && (
+          <p className="text-xs text-secondary">Sending will issue this quotation first. Internal approval requirements still apply.</p>
+        )}
 
         {staleTemplate && (
           <InlineAlert
@@ -550,9 +559,13 @@ function Composer({
               {includePortal && (
                 <div className="email-compose-option-hint text-xs text-secondary">
                   <span>Uses existing sharing settings. New links are public.</span>
-                  <Button type="button" variant="ghost" size="xs" onClick={() => navigate(backPath, { state: { openShare: true } })}>
-                    Sharing settings
-                  </Button>
+                  {willIssueQuote ? (
+                    <span>Issue the quotation first to change sharing settings.</span>
+                  ) : (
+                    <Button type="button" variant="ghost" size="xs" onClick={() => navigate(backPath, { state: { openShare: true } })}>
+                      Sharing settings
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -607,9 +620,9 @@ function Composer({
       />
       <ConfirmDialog
         open={sendConfirm}
-        title={`Send ${label.toLowerCase()} email?`}
-        description={`${kind === "quote" && ["draft", "pending_approval"].includes(row.status) ? "The quotation will be issued using the current approval policy, then sent. " : ""}Send to ${recipient || "the selected recipient"}${cc.trim() || bcc.trim() ? " and the selected copy recipients" : ""}? Delivery options: ${attachPdf ? `PDF attached (${pdfName})` : "no PDF attached"}; ${includePortal ? "portal link included" : "no portal link"}. Successful sending means the provider accepted the message, not confirmed delivery.`}
-        confirmLabel="Send"
+        title={willIssueQuote ? "Issue quotation and send email?" : `Send ${label.toLowerCase()} email?`}
+        description={`${willIssueQuote ? "The quotation will be issued using the current approval policy, then sent. " : ""}Send to ${recipient || "the selected recipient"}${cc.trim() || bcc.trim() ? " and the selected copy recipients" : ""}? Delivery options: ${attachPdf ? `PDF attached (${pdfName})` : "no PDF attached"}; ${includePortal ? "portal link included" : "no portal link"}. Successful sending means the provider accepted the message, not confirmed delivery.`}
+        confirmLabel={sendLabel}
         onConfirm={() => {
           setSendConfirm(false);
           if (canSend && !sendLock.current && !sendMutation.isPending) sendMutation.mutate();

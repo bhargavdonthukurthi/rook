@@ -4,15 +4,12 @@
   color: var(--text-primary);
   min-width: 0;
 }
-/* Block flow with sibling margins (not grid gap): the zero-height save-strip anchor adds no extra gap. */
+/* The editor uses one linear form and the shared persistent FormPage action bar. */
 .document-editor-page > * + * {
-  margin-block-start: var(--space-24);
-}
-.document-editor-page > .document-editor-savestrip-anchor {
-  margin-block-start: 0;
+  margin-block-start: var(--space-16);
 }
 
-/* Static command bar (design-standard section 9, decision 2); the save strip below follows it on scroll. */
+/* The heading keeps document context and tools; saving belongs to the footer. */
 .document-editor-commandbar {
   display: flex;
   flex-wrap: wrap;
@@ -76,7 +73,7 @@
 .document-editor-workspace {
   display: flex;
   flex-direction: column;
-  gap: var(--space-24);
+  gap: var(--space-16);
   min-width: 0;
   width: 100%;
   max-width: none;
@@ -86,9 +83,9 @@
 .document-paper-sheet {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-card, 16px);
-  box-shadow: 0 4px 24px -2px rgb(15 23 42 / 0.06);
-  padding: var(--space-32);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+  padding: var(--space-24);
   display: flex;
   flex-direction: column;
   gap: var(--space-28);
@@ -701,7 +698,7 @@
 }
 .document-editor-linear-fields {
   display: grid;
-  gap: var(--space-24);
+  gap: var(--space-16);
   min-inline-size: 0;
   padding: 0;
   margin: 0;
@@ -804,36 +801,6 @@
     .document-editor-metadata-fields[data-kind="invoice"] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-}
-
-/* Save strip: compact total + save actions that follow the reader once the command bar scrolls away.
-   A zero-height sticky anchor keeps the strip out of flow, so showing or hiding it never shifts content. */
-.document-editor-savestrip-anchor {
-  position: sticky;
-  top: var(--header-height);
-  z-index: var(--z-sticky);
-  block-size: 0;
-}
-.document-editor-savestrip {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8) var(--space-16);
-  padding: var(--space-8) var(--space-16);
-  border-block-end: 1px solid var(--border);
-  background: var(--surface);
-}
-.document-editor-savestrip-summary,
-.document-editor-savestrip-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-  min-width: 0;
 }
 
 /* Document status control and the reason it can be disabled. */
@@ -1089,4 +1056,34 @@
   font-size: var(--font-h1);
   line-height: var(--line-h1);
   font-weight: 600;
+}
+
+/* Shared quote/invoice save bar and secondary appearance settings. */
+.document-editor-form > .form-page-body > .form-actions {
+  padding-inline: var(--space-16);
+}
+.document-editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+  width: 100%;
+  min-width: 0;
+}
+.document-editor-footer-total,
+.document-editor-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.document-editor-footer-total .document-editor-total-value {
+  overflow-wrap: anywhere;
+}
+.document-editor-appearance {
+  padding: var(--space-8) var(--space-16);
+  border: 1px solid var(--border);
+  background: var(--surface);
 }

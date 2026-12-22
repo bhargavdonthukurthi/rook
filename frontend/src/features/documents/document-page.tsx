@@ -277,7 +277,9 @@ function DocumentDetail({
   const canEdit = canEditNonRetail(role) && !row.archived_at;
   // Separate action eligibility instead of conflating dispatch, sharing, and PDF viewing.
   const canViewPdf = true;
-  const canManagePortalLink = canEditNonRetail(role);
+  const canManagePortalLink = kind === "credit_note" ? canEditNonRetail(role) : canEdit && (kind === "quote"
+    ? Boolean(row.issued_at) || Boolean(history.data?.responses.some((entry) => entry.document_id === id))
+    : !["draft", "open", "pending_approval", "void"].includes(row.status));
   const canEmailRevision =
     canEdit &&
     (kind !== "quote" ||
@@ -436,10 +438,10 @@ function DocumentDetail({
     label: "Reject internally", destructive: true, disabled: action.pending,
     onSelect: () => window.setTimeout(() => setInternalRejectOpen(true), 0),
   });
-  if (canIssueQuote) workflow.push({
+  const issueQuoteAction: RowActionItem | undefined = canIssueQuote && (!approvalRequired || alreadyApproved) ? {
     label: "Issue quote", disabled: action.pending, icon: <Send />,
     onSelect: () => void action.run(() => documentsApi.issueQuote(store.api, context, id), quoteKeys, "Quotation issued."),
-  });
+  } : undefined;
   if (canCreateRevision) workflow.push({
     label: "Revise", disabled: action.pending, icon: <GitBranch />,
     onSelect: () => void action.run(async () => {
@@ -462,7 +464,7 @@ function DocumentDetail({
       else if (canSubmitQuoteForApproval && transitions.data?.allowed.includes("pending_approval")) {
         primary = { label: "Submit for approval", disabled: action.pending, onSelect: () => setTarget("pending_approval") };
       } else if (canIssueQuote && (!approvalRequired || alreadyApproved)) {
-        primary = { label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` };
+        primary = { label: "Issue and send", icon: <Mail />, href: `${base}/${id}/compose-email` };
       } else if (row.status === "open" && canRecordCustomerDecision) {
         primary = { label: "Record decision", disabled: action.pending, onSelect: () => setManualDecisionOpen(true) };
       } else if (row.status === "open" && canEmailRevision) {
@@ -520,10 +522,11 @@ function DocumentDetail({
       onSelect: () => window.setTimeout(() => setTarget(move.target), 0),
     });
 
-  // Keep one contextual primary, promoted View PDF + Portal link, and the rest in overflow.
+  const canSendFromToolbar = canEmailInvoice || (kind === "quote" && canEmailRevision && Boolean(row.issued_at));
+  // Keep the next step primary and common document actions together in the toolbar.
   const headerOverflow: RowActionItem[] = [
     ...overflow,
-    ...(kind !== "invoice" && canEmailRevision && primary?.href !== `${base}/${id}/compose-email`
+    ...(kind === "credit_note" && canEmailRevision && primary?.href !== `${base}/${id}/compose-email`
       ? [{ label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` }]
       : []),
   ];
@@ -648,6 +651,80 @@ function DocumentDetail({
       }))),
   ];
 
+  const nextStep = row.archived_at
+    ? { title: "Archived", detail: "Restore this document before continuing its workflow." }
+    : kind === "quote"
+      ? row.status === "pending_approval"
+        ? { title: "Review internal approval", detail: "Complete the internal review before issuing this quotation." }
+        : ["draft", "changes_requested"].includes(row.status) && !row.issued_at
+          ? canSubmitQuoteForApproval
+            ? { title: "Submit for internal approval", detail: "This quotation requires approval before it can be issued or sent." }
+            : { title: "Review and issue", detail: "Issue and send by email, or issue the quotation first and share its portal link." }
+          : row.status === "open"
+            ? { title: "Record the customer’s decision", detail: "Record acceptance, a decline, or requested changes when the customer responds." }
+            : row.status === "changes_requested"
+              ? { title: "Review the requested changes", detail: "Use the customer’s feedback to prepare the next quotation revision." }
+              : row.status === "approved"
+                ? { title: "Quotation accepted", detail: conversionPrimary ? "Continue with the available project or invoice actions." : "The recorded customer decision is available in Activity." }
+                : { title: "Review quotation history", detail: "Use the available actions to continue from this stage." }
+      : ["draft", "open", "pending_approval"].includes(row.status)
+        ? { title: "Review and issue", detail: "Review the customer, dates and amounts. Issue the invoice before sending it or collecting payment." }
+        : row.status === "void"
+          ? { title: "Invoice voided", detail: "Review the document and its history in Activity." }
+          : row.status === "paid"
+            ? { title: "Payment complete", detail: "Review recorded payments and customer communication in Activity." }
+            : primary?.href === `${base}/${id}/compose-email`
+              ? { title: "Send the issued invoice", detail: "Send the invoice to the customer. Record payment when funds are received." }
+              : { title: row.status === "paid_retention" ? "Track retained funds" : "Follow up on payment", detail: "Keep Send available for customer communication and record payments as they arrive." };
+  const recordActions = (
+    <RecordActions
+      primary={primary ? (primary.href ? (
+        <Link className={buttonVariants({ size: "sm" })} to={primary.href}>
+          {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
+        </Link>
+      ) : (
+        <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
+          {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
+        </Button>
+      )) : conversionPrimary ? <DocumentBillingActions row={pdfRow} presentation="detail" /> : undefined}
+      secondary={<>
+        {editVisible && <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/edit`}><Pencil aria-hidden="true" /> Edit</Link>}
+        {issueQuoteAction && (
+          <Button variant="secondary" size="sm" disabled={issueQuoteAction.disabled} onClick={issueQuoteAction.onSelect}>
+            <Send aria-hidden="true" /> Issue quote
+          </Button>
+        )}
+        {canSendFromToolbar && primary?.href !== `${base}/${id}/compose-email` && (
+          <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/compose-email`}>
+            <Mail aria-hidden="true" /> Send
+          </Link>
+        )}
+        {canManagePortalLink && (
+          <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
+            <Link2 aria-hidden="true" /> Portal link
+          </Button>
+        )}
+        {canViewPdf && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={action.pending}
+            onClick={() => { void action.run(viewPdf, [], ""); }}
+          >
+            <FileText aria-hidden="true" /> View PDF
+          </Button>
+        )}
+        {kind === "invoice" && canRecordPayment && primary?.label !== "Record payment" && (
+          <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setPayment(true)}>
+            <Plus aria-hidden="true" /> Record payment
+          </Button>
+        )}
+        {!conversionPrimary && kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
+      </>}
+      overflow={<RowActions subject={identity} items={headerOverflow} />}
+    />
+  );
+
   return (
     // Radix Tabs needs one root around the tab list (page header slot) and the panels (body).
     <Tabs
@@ -658,7 +735,8 @@ function DocumentDetail({
       <UnsavedChangesGuard unsaved={commercialDirty} ignoreSearchChanges />
       <ConfirmDialog open={pendingTab !== null} title="Discard commercial edits?" description="Your unsaved commercial details will be lost when you change sections." confirmLabel="Discard edits" onOpenChange={(open) => { if (!open) setPendingTab(null); }} onConfirm={() => { if (pendingTab) { setCommercialDirty(false); setTab(pendingTab); setPendingTab(null); } }} />
       <RecordPage
-        breadcrumbs={
+        className={kind === "credit_note" ? undefined : "document-workspace"}
+        breadcrumbs={kind === "credit_note" ? (
           <Breadcrumbs
             bare
             items={[
@@ -666,7 +744,7 @@ function DocumentDetail({
               { label: identity },
             ]}
           />
-        }
+        ) : <Link to={base}>All {kindPlural(kind).toLowerCase()}</Link>}
         highlights={
           <HighlightsPanel
             icon={kind === "quote" ? <FileText /> : kind === "credit_note" ? <ReceiptText /> : <Receipt />}
@@ -687,60 +765,26 @@ function DocumentDetail({
               />
             }
             fields={fields}
-            actions={
-              <RecordActions
-                primary={primary ? (primary.href ? (
-                  <Link className={buttonVariants({ size: "sm" })} to={primary.href}>
-                    {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
-                  </Link>
-                ) : (
-                  <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
-                    {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
-                  </Button>
-                )) : conversionPrimary ? <DocumentBillingActions row={pdfRow} presentation="detail" /> : undefined}
-                secondary={<>
-                  {canEmailInvoice && primary?.href !== `${base}/${id}/compose-email` && (
-                    <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/compose-email`}>
-                      <Mail aria-hidden="true" /> Send
-                    </Link>
-                  )}
-                  {kind === "invoice" && canRecordPayment && primary?.label !== "Record payment" && (
-                    <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setPayment(true)}>
-                      <Plus aria-hidden="true" /> Record payment
-                    </Button>
-                  )}
-                  {canViewPdf && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={action.pending}
-                      onClick={() => { void action.run(viewPdf, [], ""); }}
-                    >
-                      <FileText aria-hidden="true" /> View PDF
-                    </Button>
-                  )}
-                  {canManagePortalLink && (
-                    <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
-                      <Link2 aria-hidden="true" /> Portal link
-                    </Button>
-                  )}
-                  {!conversionPrimary && kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
-                  {editVisible && <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/edit`}><Pencil aria-hidden="true" /> Edit</Link>}
-                </>}
-                overflow={<RowActions subject={identity} items={headerOverflow} />}
-              />
-            }
+            actions={kind === "credit_note" ? recordActions : undefined}
           />
         }
-        path={
-          path && (
-            <Path
-              steps={path.steps}
-              currentId={path.currentId}
-              label={`${noun} progress`}
-            />
-          )
-        }
+        path={kind === "credit_note" ? (
+          path && <Path steps={path.steps} currentId={path.currentId} label={`${noun} progress`} />
+        ) : (
+          <section className="document-action-bar" aria-label={`${noun} workflow`}>
+            <div className="document-next-step">
+              <span className="document-next-step-label">Next step</span>
+              <div><strong>{nextStep.title}</strong><p>{nextStep.detail}</p></div>
+            </div>
+            {recordActions}
+            {path && (
+              <details className="document-workflow-progress">
+                <summary>Workflow progress</summary>
+                <Path steps={path.steps} currentId={path.currentId} label={`${noun} progress`} />
+              </details>
+            )}
+          </section>
+        )}
         tabs={
           <TabsList label={`${noun} sections`}>
             <TabsTrigger value="details">Details</TabsTrigger>

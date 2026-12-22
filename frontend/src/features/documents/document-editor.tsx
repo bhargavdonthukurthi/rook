@@ -11,7 +11,6 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { queryKey } from "../../auth/session";
 import {
-  Badge,
   Button,
   IconButton,
   ConfirmDialog,
@@ -74,7 +73,6 @@ import { formatMoney } from "../../domain/money";
 import {
   Lock,
   ArrowLeft,
-  CircleDot,
   Eye,
   Copy,
   Check,
@@ -170,8 +168,6 @@ export function DocumentEditor({
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
-  const [barInView, setBarInView] = useState(true);
-  const commandBarRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<string | null>(null);
   const abort = useRef(new AbortController());
   const active = useCallback(
@@ -455,26 +451,6 @@ export function DocumentEditor({
   )));
   const unfinished = failure?.step === "status" || failure?.step === "pdf";
 
-  // The command bar stays static (documented decision); a compact save strip takes over once it scrolls
-  // out of view. Without IntersectionObserver (jsdom, very old browsers) the strip simply stays hidden.
-  useEffect(() => {
-    const bar = commandBarRef.current;
-    if (!bar || typeof IntersectionObserver === "undefined") return;
-    const header = Number.parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue(
-        "--header-height",
-      ),
-    );
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry) setBarInView(entry.isIntersecting);
-      },
-      { rootMargin: `-${Number.isFinite(header) ? header : 0}px 0px 0px 0px` },
-    );
-    observer.observe(bar);
-    return () => observer.disconnect();
-  }, []);
-
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
@@ -515,7 +491,12 @@ export function DocumentEditor({
       ? "Finish the failed step before changing the status."
       : "";
 
-  /** Save, finish and issue actions; rendered in the command bar and again in the save strip. */
+  const statusTargets = saved ? (transitions.data?.allowed ?? []).filter((target) =>
+    target !== saved.status && (base.kind !== "quote" || target !== "pending_approval" ||
+      (!saved.issued_at && ["draft", "changes_requested"].includes(saved.status) && Boolean(quoteApprovalRequired))),
+  ) : [];
+
+  /** One persistent footer owns saving, finishing and issuing. */
   const saveActions = (
     <>
       {!viewer && (
@@ -542,10 +523,6 @@ export function DocumentEditor({
           {finishAction.label}
         </Button>
       )}
-      {!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired && <Button
-        type="button" variant="secondary" size="sm" disabled={pending || unfinished || initialClientPending}
-        onClick={form.handleSubmit((v) => { void save(v, "share"); })}
-      >Share</Button>}
       {!viewer && pre && (
         <Button
           type="button"
@@ -559,8 +536,8 @@ export function DocumentEditor({
         >
           <Check aria-hidden="true" />
           <span>
-            {initial.kind === "quote" ? quoteApprovalRequired ? "Submit for approval" : "Send"
-              : canManage(role) ? "Save & issue" : "Submit for approval"}
+            {initial.kind === "quote" ? quoteApprovalRequired ? "Submit for approval" : saved?.issued_at ? "Save and send" : "Issue and send"
+              : canManage(role) ? "Save and issue" : "Submit for approval"}
           </span>
         </Button>
       )}
@@ -571,7 +548,21 @@ export function DocumentEditor({
     <FormPage
       title=""
       wide={true}
-      saveActions={null}
+      className="document-editor-form"
+      saveActions={
+        <div className="document-editor-footer">
+          <div className="document-editor-footer-total" aria-label="Document total">
+            <span className="document-editor-total-label">{ratesOnly ? "Pricing" : "Total"}</span>
+            <strong className="document-editor-total-value">{formattedTotal}</strong>
+          </div>
+          <div className="document-editor-footer-actions">
+            {saveActions}
+            <Button type="button" variant="ghost" size="sm" disabled={pending || finishAction?.pending} onClick={() => navigate(`/org/${context.orgId}/${base.kind === "quote" ? "quotes" : "invoices"}`)}>
+              {viewer ? "Back to list" : "Cancel"}
+            </Button>
+          </div>
+        </div>
+      }
       unsaved={dirty}
       onSubmit={form.handleSubmit((v) => { if (!initialClientPending) void save(v, pre ? "draft" : "changes"); })}
       actions={null}
@@ -579,8 +570,8 @@ export function DocumentEditor({
       {initial.kind === "quote" && approvalHistory.isError && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalHistory.refetch()}>Try again</Button>}>Could not load internal approval history. Save a draft or retry before continuing.</InlineAlert>}
       {initial.kind === "quote" && approvalPolicy.isError && <InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalPolicy.refetch()}>Try again</Button>}>Could not load quotation approval requirements. You can still save a draft.</InlineAlert>}
       <div className="document-editor-page">
-        {/* The command bar stays static (design-standard section 9, decision 2). */}
-        <div ref={commandBarRef} className="document-editor-commandbar">
+        {/* Document context and secondary tools stay above the linear form. */}
+        <div className="document-editor-commandbar">
           {/* Left: Back Link & Document Title */}
           <div className="document-editor-command-title">
             <Link
@@ -606,7 +597,7 @@ export function DocumentEditor({
             />
           </div>
 
-          {/* Right: Live total, Preview, More, Duplicate, Save and the primary action */}
+          {/* Live total and secondary tools; the footer owns save/issue actions. */}
           <div className="document-editor-command-actions">
             <div
               role="group"
@@ -642,11 +633,11 @@ export function DocumentEditor({
               <span>Preview PDF</span>
             </Button>
 
-            {((!draftSourceKey && !locked && !viewer) ||
+            {((!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired) ||
+              (!draftSourceKey && !locked && !viewer) ||
               (saved &&
                 canManage(role) &&
-                (transitions.data?.allowed.filter((v) => v !== saved.status)
-                  .length ?? 0) > 0)) && (
+                statusTargets.length > 0)) && (
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <IconButton
@@ -659,10 +650,14 @@ export function DocumentEditor({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired && (
+                    <DropdownMenuItem disabled={pending || unfinished || initialClientPending} onSelect={() => { void form.handleSubmit((v) => save(v, "share"))(); }}>
+                      Issue and share link
+                    </DropdownMenuItem>
+                  )}
                   {saved &&
                     canManage(role) &&
-                    (transitions.data?.allowed
-                      .filter((v) => v !== saved.status)
+                    (statusTargets
                       .map((s) => (
                         <DropdownMenuItem
                           key={s}
@@ -726,37 +721,7 @@ export function DocumentEditor({
               </IconButton>
             )}
 
-            {saveActions}
           </div>
-        </div>
-
-        {/* Zero-height sticky anchor: the save strip appears here once the command bar is out of view. */}
-        <div className="document-editor-savestrip-anchor">
-          {!barInView && (
-            <div
-              className="document-editor-savestrip"
-              role="region"
-              aria-label="Save strip"
-            >
-              <div className="document-editor-savestrip-summary">
-                <span className="document-editor-total-label">
-                  {ratesOnly ? "Pricing" : "Total"}
-                </span>
-                <span className="document-editor-total-value">
-                  {formattedTotal}
-                </span>
-                {dirty && (
-                  <Badge tone="warning">
-                    <CircleDot aria-hidden="true" />
-                    Unsaved changes
-                  </Badge>
-                )}
-              </div>
-              <div className="document-editor-savestrip-actions">
-                {saveActions}
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Locked Status Banner */}
@@ -950,23 +915,6 @@ export function DocumentEditor({
               }
             />
           </fieldset>
-          <details className="border border-border bg-surface px-4 py-2">
-            <summary className="cursor-pointer text-sm font-medium text-foreground">
-              Appearance
-              <span className="ml-2 text-xs font-normal text-muted-foreground">
-                Template &amp; printed layout
-              </span>
-            </summary>
-            <div className="pt-3">
-              <DocumentDesignRow
-                form={form}
-                kind={base.kind}
-                disabled={controlsDisabled}
-                readOnly={viewer}
-                followClient={saved ? undefined : clientDefaultDesign}
-              />
-            </div>
-          </details>
           <fieldset
             disabled={controlsDisabled}
             className="document-editor-linear-fields"
@@ -990,6 +938,23 @@ export function DocumentEditor({
               }
             />
           </fieldset>
+          <details className="document-editor-appearance">
+            <summary className="cursor-pointer text-sm font-medium text-foreground">
+              Appearance
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                Template &amp; printed layout
+              </span>
+            </summary>
+            <div className="pt-3">
+              <DocumentDesignRow
+                form={form}
+                kind={base.kind}
+                disabled={controlsDisabled}
+                readOnly={viewer}
+                followClient={saved ? undefined : clientDefaultDesign}
+              />
+            </div>
+          </details>
           {saved?.storage_key && (
             <p className="document-editor-save-receipt">
               <Check aria-hidden="true" />
