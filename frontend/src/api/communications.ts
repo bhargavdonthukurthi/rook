@@ -232,12 +232,13 @@ export const shareLinkSchema = z.object({
   entity_id: z.number().int(),
   entity_label: z.string().nullish(),
   allow_payment: z
-    .union([z.boolean(), z.number()])
+    .union([z.boolean(), z.number(), z.null()])
+    .optional()
     .transform((v) => v === true || v === 1),
   quote_family_id: z.number().int().nullish(),
   portal_permissions_json: z.string().nullish(),
   require_otp: z
-    .union([z.boolean(), z.number()])
+    .union([z.boolean(), z.number(), z.null()])
     .optional()
     .transform((v) => v === true || v === 1),
   allowed_email: z.string().nullish(),

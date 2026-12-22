@@ -264,22 +264,37 @@ export function PortalInvoiceView({
   const handlePdfAction = (mode: "view" | "download") => {
     setPdfError(null);
     setPdfPending(true);
+    const previewTab = mode === "view" ? window.open("", "_blank") : null;
     const run = async () => {
       if (onDownloadServerPdf) {
         const blob = await onDownloadServerPdf();
         const url = URL.createObjectURL(blob);
         if (mode === "view") {
-          window.open(url, "_blank", "noopener,noreferrer");
+          if (previewTab && !previewTab.closed) {
+            previewTab.opener = null;
+            previewTab.location.href = url;
+          } else {
+            const a = document.createElement("a");
+            a.href = url;
+            a.target = "_blank";
+            a.rel = "noopener noreferrer";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          }
           window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
         } else {
           const a = document.createElement("a");
           a.href = url;
           a.download = `${reference}.pdf`;
+          document.body.appendChild(a);
           a.click();
-          URL.revokeObjectURL(url);
+          document.body.removeChild(a);
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
         return;
       }
+      if (previewTab && !previewTab.closed) previewTab.close();
       await downloadPortalDocumentPdf({
         doc,
         organization,
@@ -288,7 +303,10 @@ export function PortalInvoiceView({
       });
     };
     void run()
-      .catch((err) => setPdfError(safeMessage(err)))
+      .catch((err) => {
+        if (previewTab && !previewTab.closed) previewTab.close();
+        setPdfError(safeMessage(err));
+      })
       .finally(() => setPdfPending(false));
   };
 
