@@ -4,12 +4,16 @@
   color: var(--text-primary);
   min-width: 0;
 }
-/* The editor uses one linear form and the shared persistent FormPage action bar. */
+/* The zero-height save-strip anchor adds no extra spacing to the linear form. */
 .document-editor-page > * + * {
   margin-block-start: var(--space-16);
 }
 
-/* The heading keeps document context and tools; saving belongs to the footer. */
+.document-editor-page > .document-editor-savestrip-anchor {
+  margin-block-start: 0;
+}
+
+/* Static command bar with a compact save strip on scroll (design-standard section 9). */
 .document-editor-commandbar {
   display: flex;
   flex-wrap: wrap;
@@ -803,6 +807,36 @@
   }
 }
 
+/* Save strip: compact total + save actions that follow the reader once the command bar scrolls away.
+   A zero-height sticky anchor keeps the strip out of flow, so showing or hiding it never shifts content. */
+.document-editor-savestrip-anchor {
+  position: sticky;
+  top: var(--header-height);
+  z-index: var(--z-sticky);
+  block-size: 0;
+}
+.document-editor-savestrip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8) var(--space-16);
+  padding: var(--space-8) var(--space-16);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+.document-editor-savestrip-summary,
+.document-editor-savestrip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
 /* Document status control and the reason it can be disabled. */
 .document-editor-status-field {
   display: inline-flex;
@@ -1058,30 +1092,7 @@
   font-weight: 600;
 }
 
-/* Shared quote/invoice save bar and secondary appearance settings. */
-.document-editor-form > .form-page-body > .form-actions {
-  padding-inline: var(--space-16);
-}
-.document-editor-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8) var(--space-16);
-  width: 100%;
-  min-width: 0;
-}
-.document-editor-footer-total,
-.document-editor-footer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-  min-width: 0;
-}
-.document-editor-footer-total .document-editor-total-value {
-  overflow-wrap: anywhere;
-}
+/* Secondary printed appearance settings. */
 .document-editor-appearance {
   padding: var(--space-8) var(--space-16);
   border: 1px solid var(--border);

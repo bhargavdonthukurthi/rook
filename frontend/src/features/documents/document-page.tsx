@@ -651,31 +651,6 @@ function DocumentDetail({
       }))),
   ];
 
-  const nextStep = row.archived_at
-    ? { title: "Archived", detail: "Restore this document before continuing its workflow." }
-    : kind === "quote"
-      ? row.status === "pending_approval"
-        ? { title: "Review internal approval", detail: "Complete the internal review before issuing this quotation." }
-        : ["draft", "changes_requested"].includes(row.status) && !row.issued_at
-          ? canSubmitQuoteForApproval
-            ? { title: "Submit for internal approval", detail: "This quotation requires approval before it can be issued or sent." }
-            : { title: "Review and issue", detail: "Issue and send by email, or issue the quotation first and share its portal link." }
-          : row.status === "open"
-            ? { title: "Record the customer’s decision", detail: "Record acceptance, a decline, or requested changes when the customer responds." }
-            : row.status === "changes_requested"
-              ? { title: "Review the requested changes", detail: "Use the customer’s feedback to prepare the next quotation revision." }
-              : row.status === "approved"
-                ? { title: "Quotation accepted", detail: conversionPrimary ? "Continue with the available project or invoice actions." : "The recorded customer decision is available in Activity." }
-                : { title: "Review quotation history", detail: "Use the available actions to continue from this stage." }
-      : ["draft", "open", "pending_approval"].includes(row.status)
-        ? { title: "Review and issue", detail: "Review the customer, dates and amounts. Issue the invoice before sending it or collecting payment." }
-        : row.status === "void"
-          ? { title: "Invoice voided", detail: "Review the document and its history in Activity." }
-          : row.status === "paid"
-            ? { title: "Payment complete", detail: "Review recorded payments and customer communication in Activity." }
-            : primary?.href === `${base}/${id}/compose-email`
-              ? { title: "Send the issued invoice", detail: "Send the invoice to the customer. Record payment when funds are received." }
-              : { title: row.status === "paid_retention" ? "Track retained funds" : "Follow up on payment", detail: "Keep Send available for customer communication and record payments as they arrive." };
   const recordActions = (
     <RecordActions
       primary={primary ? (primary.href ? (
@@ -735,8 +710,7 @@ function DocumentDetail({
       <UnsavedChangesGuard unsaved={commercialDirty} ignoreSearchChanges />
       <ConfirmDialog open={pendingTab !== null} title="Discard commercial edits?" description="Your unsaved commercial details will be lost when you change sections." confirmLabel="Discard edits" onOpenChange={(open) => { if (!open) setPendingTab(null); }} onConfirm={() => { if (pendingTab) { setCommercialDirty(false); setTab(pendingTab); setPendingTab(null); } }} />
       <RecordPage
-        className={kind === "credit_note" ? undefined : "document-workspace"}
-        breadcrumbs={kind === "credit_note" ? (
+        breadcrumbs={
           <Breadcrumbs
             bare
             items={[
@@ -744,7 +718,7 @@ function DocumentDetail({
               { label: identity },
             ]}
           />
-        ) : <Link to={base}>All {kindPlural(kind).toLowerCase()}</Link>}
+        }
         highlights={
           <HighlightsPanel
             icon={kind === "quote" ? <FileText /> : kind === "credit_note" ? <ReceiptText /> : <Receipt />}
@@ -765,26 +739,10 @@ function DocumentDetail({
               />
             }
             fields={fields}
-            actions={kind === "credit_note" ? recordActions : undefined}
+            actions={recordActions}
           />
         }
-        path={kind === "credit_note" ? (
-          path && <Path steps={path.steps} currentId={path.currentId} label={`${noun} progress`} />
-        ) : (
-          <section className="document-action-bar" aria-label={`${noun} workflow`}>
-            <div className="document-next-step">
-              <span className="document-next-step-label">Next step</span>
-              <div><strong>{nextStep.title}</strong><p>{nextStep.detail}</p></div>
-            </div>
-            {recordActions}
-            {path && (
-              <details className="document-workflow-progress">
-                <summary>Workflow progress</summary>
-                <Path steps={path.steps} currentId={path.currentId} label={`${noun} progress`} />
-              </details>
-            )}
-          </section>
-        )}
+        path={path && <Path steps={path.steps} currentId={path.currentId} label={`${noun} progress`} />}
         tabs={
           <TabsList label={`${noun} sections`}>
             <TabsTrigger value="details">Details</TabsTrigger>
