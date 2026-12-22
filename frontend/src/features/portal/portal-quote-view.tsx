@@ -215,7 +215,7 @@ export function PortalQuoteView({
   const termsPreview = useMemo(() => {
     const raw = paymentTerms || notes;
     if (!raw) return "";
-    const firstLine = raw.split(/\r?\n/)[0].trim();
+    const firstLine = (raw.split(/\r?\n/)[0] ?? "").trim();
     const prefix = paymentTerms ? "Payment terms: " : "";
     const combined = `${prefix}${firstLine}`;
     return combined.length > 56 ? `${combined.slice(0, 56)}…` : combined;
