@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
   Clock,
   Download,
   ExternalLink,
   FolderKanban,
+  MessageSquare,
+  X,
 } from "lucide-react";
 import {
   formatQuoteRevision,
@@ -333,9 +336,9 @@ export function PortalQuoteView({
           {!parsedLines.isCustomTable && parsedLines.standardLines.length > 0 && (
             <div className="overflow-x-auto">
               <table className="w-full text-sm border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    <th className="py-3 pl-5 pr-3 text-left font-semibold">Description</th>
+                <thead className="bg-slate-50/80">
+                  <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="bg-transparent py-3 pl-5 pr-3 text-left font-semibold text-slate-500">Description</th>
                     {showQty && (
                       <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Qty</th>
                     )}
@@ -643,62 +646,71 @@ export function PortalQuoteView({
         <div className="portal-no-print fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-slate-200/80 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] z-30">
           <div className="max-w-2xl mx-auto space-y-2.5">
             {effectiveEmail && (
-              <p className="text-center text-xs text-slate-500">
-                Accepting as <span className="font-medium text-slate-700">{effectiveEmail}</span>{" "}
+              <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    Accepting as <span className="font-medium text-slate-700">{effectiveEmail}</span>
+                  </span>
+                </span>
                 <button
                   type="button"
                   onClick={() => {
                     openSheet("accepted");
                     setOverrideEmail(true);
                   }}
-                  className="text-slate-900 underline underline-offset-2 hover:text-slate-700"
+                  className="text-slate-900 font-medium underline underline-offset-2 hover:text-slate-700 shrink-0"
                 >
                   Not you?
                 </button>
-              </p>
+              </div>
             )}
 
-            <div className="grid grid-cols-2 gap-2.5">
-              {portalPermissions.can_accept && (
-                <button
-                  type="button"
-                  onClick={() => openSheet("accepted")}
-                  className="bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-xl py-3 px-4 text-sm transition-colors"
-                >
-                  Accept Quote
-                </button>
-              )}
-              {portalPermissions.can_request_changes && (
-                <button
-                  type="button"
-                  onClick={() => openSheet("changes_requested")}
-                  className="bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium rounded-xl py-3 px-4 text-sm transition-colors"
-                >
-                  Request Changes
-                </button>
-              )}
-            </div>
+            {portalPermissions.can_accept && (
+              <button
+                type="button"
+                onClick={() => openSheet("accepted")}
+                className="w-full inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-xl py-3 px-4 text-sm transition-colors"
+              >
+                <Check className="h-4 w-4" aria-hidden="true" />
+                <span>Accept Quote</span>
+              </button>
+            )}
 
-            <div className="flex flex-col items-center gap-1">
-              {portalPermissions.can_decline && (
-                <button
-                  type="button"
-                  onClick={() => openSheet("rejected")}
-                  className="text-sm text-slate-500 hover:text-red-600 transition-colors"
-                >
-                  Decline quote
-                </button>
-              )}
-              <p className="text-[11px] text-slate-400">
-                Reference: {reference}
-                {expiresAt && (
-                  <>
-                    {" • Link expires "}
-                    <DateText value={expiresAt} />
-                  </>
+            {(portalPermissions.can_request_changes || portalPermissions.can_decline) && (
+              <div className="grid grid-cols-2 gap-2.5">
+                {portalPermissions.can_request_changes && (
+                  <button
+                    type="button"
+                    onClick={() => openSheet("changes_requested")}
+                    className="inline-flex items-center justify-center gap-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium rounded-xl py-2.5 px-3 text-sm transition-colors"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <span>Request Changes</span>
+                  </button>
                 )}
-              </p>
-            </div>
+                {portalPermissions.can_decline && (
+                  <button
+                    type="button"
+                    onClick={() => openSheet("rejected")}
+                    className="inline-flex items-center justify-center gap-1.5 bg-white border border-slate-200 hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-slate-600 font-medium rounded-xl py-2.5 px-3 text-sm transition-colors"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Decline quote</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <p className="text-center text-[11px] text-slate-400">
+              Reference: {reference}
+              {expiresAt && (
+                <>
+                  {" • Link expires "}
+                  <DateText value={expiresAt} />
+                </>
+              )}
+            </p>
           </div>
         </div>
       )}
