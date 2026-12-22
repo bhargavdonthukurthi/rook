@@ -1,24 +1,25 @@
 import {
-  Banknote,
+  BanknoteArrowDown,
   BarChart3,
+  BookUser,
   Boxes,
   Building2,
+  ClipboardCheck,
+  ClipboardList,
   Clock,
-  Contact,
-  FileSpreadsheet,
-  FileText,
   FolderKanban,
   HandCoins,
+  IdCard,
   LayoutDashboard,
   PackageOpen,
-  Receipt,
-  Stamp,
+  ReceiptText,
+  ScrollText,
   Settings,
+  ShieldCheck,
   ShoppingCart,
+  Stamp,
   Tags,
   Truck,
-  Users,
-  Wallet,
 } from "lucide-react";
 import type { Role } from "../api/contracts";
 import { can, canReadBackOffice } from "../auth/permissions";
@@ -59,21 +60,21 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   {
     id: "quotes",
     label: "Quotes",
-    icon: FileSpreadsheet,
+    icon: ClipboardList,
     searchLabel: "Search quotations",
     supportsPaletteScope: true,
   },
   {
     id: "invoices",
     label: "Invoices",
-    icon: Receipt,
+    icon: ReceiptText,
     searchLabel: "Search invoices",
     supportsPaletteScope: true,
   },
   {
     id: "payments",
     label: "Payments Received",
-    icon: Wallet,
+    icon: HandCoins,
     searchLabel: "Search payments",
   },
   {
@@ -86,7 +87,7 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   {
     id: "customer_accounts",
     label: "Customer accounts",
-    icon: HandCoins,
+    icon: BookUser,
     searchLabel: "Search customer accounts",
   },
   {
@@ -117,7 +118,7 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   {
     id: "employees",
     label: "Employees",
-    icon: Contact,
+    icon: IdCard,
     searchLabel: "Search employees",
     supportsPaletteScope: true,
   },
@@ -130,19 +131,19 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   {
     id: "payroll",
     label: "Payroll",
-    icon: Banknote,
+    icon: BanknoteArrowDown,
     searchLabel: "Search payroll",
   },
   {
     id: "letters",
     label: "Business Documents",
-    icon: FileText,
+    icon: ScrollText,
     searchLabel: "Search letters",
   },
   {
     id: "payment_applications",
     label: "Payment Applications",
-    icon: FileSpreadsheet,
+    icon: ClipboardCheck,
     route: "payment-applications",
     searchLabel: "Search payment applications",
   },
@@ -150,10 +151,13 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
   {
     id: "team",
     label: "Team & Accounts",
-    icon: Users,
+    icon: ShieldCheck,
     searchLabel: "Search team",
   },
 ];
+
+export const moduleIcons: Record<string, typeof LayoutDashboard> =
+  Object.fromEntries(moduleRegistry.map((item) => [item.id, item.icon]));
 
 /**
  * Resolves contextual search metadata for a pathname directly from `moduleRegistry`.

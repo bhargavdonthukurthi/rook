@@ -1,20 +1,6 @@
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Boxes,
-  Building2,
-  ClipboardList,
-  FileSpreadsheet,
-  FolderKanban,
-  HandCoins,
-  Plus,
-  Receipt,
-  ShoppingCart,
-  Stamp,
-  Tags,
-  Truck,
-  Wallet,
-} from "lucide-react";
+import { Plus } from "lucide-react";
 import type { Organization, Role } from "../api/contracts";
 import { canEditNonRetail, canEditRecords } from "../auth/permissions";
 import {
@@ -26,7 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../design-system";
-import { moduleVisible } from "./module-registry";
+import { moduleIcons, moduleVisible } from "./module-registry";
 
 type QuickAction = {
   id: string;
@@ -56,6 +42,7 @@ export function QuickCreateMenu({
     const canRetail = role ? canEditRecords(role) : false;
     const canBackOffice = role ? canEditNonRetail(role) : false;
     const has = (mod: string) => moduleVisible(mod, modules, role);
+    const iconFor = (mod: string) => moduleIcons[mod] ?? Plus;
 
     const retailItems: QuickAction[] = [];
     if (canRetail && (has("sales") || has("customer_accounts"))) {
@@ -64,7 +51,7 @@ export function QuickCreateMenu({
         label: "New POS Sale",
         description: "Open counter billing",
         to: `${base}/sales/new`,
-        icon: ShoppingCart,
+        icon: iconFor("sales"),
         group: "retail",
       });
     }
@@ -74,7 +61,7 @@ export function QuickCreateMenu({
         label: "Customer Account",
         description: "Record payment or credit sale",
         to: `${base}/customer_accounts`,
-        icon: HandCoins,
+        icon: iconFor("customer_accounts"),
         group: "retail",
       });
     }
@@ -84,7 +71,7 @@ export function QuickCreateMenu({
         label: "Price Book Item",
         description: "Add product or service",
         to: `${base}/price_book?new=1`,
-        icon: Tags,
+        icon: iconFor("price_book"),
         group: "retail",
       });
     }
@@ -94,7 +81,7 @@ export function QuickCreateMenu({
         label: "New Supplier",
         description: "Add vendor & record bills",
         to: `${base}/suppliers?new=1`,
-        icon: Truck,
+        icon: iconFor("suppliers"),
         group: "retail",
       });
     }
@@ -104,7 +91,7 @@ export function QuickCreateMenu({
         label: "Stock Adjustment",
         description: "Add or adjust stock levels",
         to: `${base}/inventory`,
-        icon: Boxes,
+        icon: iconFor("inventory"),
         group: "retail",
       });
     }
@@ -116,7 +103,7 @@ export function QuickCreateMenu({
         label: "New Quote",
         description: "Draft a client estimate",
         to: `${base}/quotes/new`,
-        icon: FileSpreadsheet,
+        icon: iconFor("quotes"),
         group: "subcontracting",
       });
     }
@@ -126,7 +113,7 @@ export function QuickCreateMenu({
         label: "New Invoice",
         description: "Bill a client or project",
         to: `${base}/invoices/new`,
-        icon: Receipt,
+        icon: iconFor("invoices"),
         group: "subcontracting",
       });
     }
@@ -136,7 +123,7 @@ export function QuickCreateMenu({
         label: "Payment Application",
         description: "Progress billing / IPC",
         to: `${base}/payment-applications/new`,
-        icon: ClipboardList,
+        icon: iconFor("payment_applications"),
         group: "subcontracting",
       });
     }
@@ -146,7 +133,7 @@ export function QuickCreateMenu({
         label: "New Project",
         description: "Create or manage jobs",
         to: `${base}/projects?new=1`,
-        icon: FolderKanban,
+        icon: iconFor("projects"),
         group: "subcontracting",
       });
     }
@@ -156,7 +143,7 @@ export function QuickCreateMenu({
         label: "New Client",
         description: "Add a client record",
         to: `${base}/clients?new=1`,
-        icon: Building2,
+        icon: iconFor("clients"),
         group: "subcontracting",
       });
     }
@@ -166,7 +153,7 @@ export function QuickCreateMenu({
         label: "Payments Received",
         description: "Log an invoice payment",
         to: `${base}/payments`,
-        icon: Wallet,
+        icon: iconFor("payments"),
         group: "subcontracting",
       });
     }
@@ -176,7 +163,7 @@ export function QuickCreateMenu({
         label: "Doc Stamper",
         description: "Apply official seal & stamp",
         to: `${base}/doc_stamper`,
-        icon: Stamp,
+        icon: iconFor("doc_stamper"),
         group: "subcontracting",
       });
     }

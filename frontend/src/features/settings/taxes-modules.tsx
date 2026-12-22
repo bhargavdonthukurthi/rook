@@ -6,25 +6,14 @@ import { useForm, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  LayoutDashboard,
   FolderKanban,
-  Users,
   FileSpreadsheet,
   Receipt,
-  DollarSign,
   HardHat,
-  Clock,
-  Calculator,
-  Mail,
   Stamp,
-  ShieldCheck,
   Laptop,
   Scale,
   ShoppingBag,
-  Tags,
-  HandCoins,
-  Boxes,
-  PackageOpen,
   ShoppingCart,
   Sparkles,
   Plus,
@@ -49,6 +38,7 @@ import {
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { orgHasFeature } from "../../app/capabilities";
+import { moduleIcons } from "../../app/module-registry";
 import { useAuth } from "../../auth/provider";
 import { useResourceAction, useTaxes } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
@@ -501,71 +491,6 @@ export function TaxesSection() {
 /* =========================================================================
    Modules & Features Section
    ========================================================================= */
-const MODULE_CONFIG: Record<
-  string,
-  {
-    icon: typeof LayoutDashboard;
-    isCore?: boolean;
-  }
-> = {
-  dashboard: {
-    icon: LayoutDashboard,
-    isCore: true,
-  },
-  projects: {
-    icon: FolderKanban,
-  },
-  clients: {
-    icon: Users,
-  },
-  quotes: {
-    icon: FileSpreadsheet,
-  },
-  invoices: {
-    icon: Receipt,
-  },
-  payments: {
-    icon: DollarSign,
-  },
-  employees: {
-    icon: HardHat,
-  },
-  timesheets: {
-    icon: Clock,
-  },
-  payroll: {
-    icon: Calculator,
-  },
-  letters: {
-    icon: Mail,
-  },
-  payment_applications: {
-    icon: FileSpreadsheet,
-  },
-  doc_stamper: {
-    icon: Stamp,
-  },
-  price_book: {
-    icon: Tags,
-  },
-  customer_accounts: {
-    icon: HandCoins,
-  },
-  sales: {
-    icon: ShoppingCart,
-  },
-  inventory: {
-    icon: Boxes,
-  },
-  goods_ledger: {
-    icon: PackageOpen,
-  },
-  team: {
-    icon: ShieldCheck,
-    isCore: true,
-  },
-};
-
 const PRESET_ICONS: Record<string, typeof HardHat> = {
   subcontractor: HardHat,
   agency: Laptop,
@@ -859,9 +784,8 @@ export function ModulesSection() {
   /** One module: its switch row with name, sentence, "Needs" chip, and any dependency notice that row caused. */
   function renderModule(id: string) {
     const label = moduleName(id);
-    const config = MODULE_CONFIG[id] ?? { icon: FolderKanban };
-    const Icon = config.icon;
-    const isCore = config.isCore || CORE_MODULES.includes(id);
+    const Icon = moduleIcons[id] ?? FolderKanban;
+    const isCore = CORE_MODULES.includes(id);
     const isEnabled = isOn(id);
     const hintId = `settings-module-${id}-hint`;
     const descriptionId = `settings-module-${id}-description`;
