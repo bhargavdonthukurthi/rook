@@ -236,7 +236,23 @@ export const shareLinkSchema = z.object({
     .optional()
     .transform((v) => v === true || v === 1),
   quote_family_id: z.number().int().nullish(),
-  portal_permissions_json: z.string().nullish(),
+  portal_permissions_json: z
+    .union([z.string(), z.record(z.string(), z.unknown())])
+    .nullish()
+    .transform((v): Record<string, unknown> | null => {
+      if (!v) return null;
+      if (typeof v === "string") {
+        try {
+          const parsed: unknown = JSON.parse(v);
+          return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : null;
+        } catch {
+          return null;
+        }
+      }
+      return v;
+    }),
   require_otp: z
     .union([z.boolean(), z.number(), z.null()])
     .optional()

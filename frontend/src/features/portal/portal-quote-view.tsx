@@ -285,8 +285,13 @@ export function PortalQuoteView({
             <h2 className="text-2xl font-semibold tracking-tight text-slate-900 portal-tabular">
               {reference}
             </h2>
-            <div className="pt-0.5">
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <QuoteStatusPill status={docStatus} />
+              {revisionNumber > 1 && (
+                <span className="inline-flex items-center rounded-full bg-slate-100 text-slate-700 border border-slate-200/80 px-2.5 py-0.5 text-xs font-medium">
+                  Revised · {formatQuoteRevision(revisionNumber)}
+                </span>
+              )}
             </div>
           </div>
 

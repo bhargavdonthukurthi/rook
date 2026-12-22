@@ -303,7 +303,17 @@ function Composer({
     },
     retry: false,
     onSuccess: async () => {
-      if (store.isCurrent(context)) await invalidateDocuments(context);
+      if (store.isCurrent(context)) {
+        await invalidateDocuments(context);
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: queryKey(context, "share-links", "document"),
+          }),
+          queryClient.invalidateQueries({
+            queryKey: queryKey(context, "doc-timeline", String(id)),
+          }),
+        ]);
+      }
     },
     onError: (err) => {
       if (store.isCurrent(context))

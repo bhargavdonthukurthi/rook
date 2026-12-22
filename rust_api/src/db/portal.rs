@@ -253,10 +253,14 @@ async fn insert_share_link(
                     "SELECT 1 FROM document_share_links \
                      WHERE org_id = ? AND entity_type = 'document' AND revoked_at IS NULL \
                        AND (expires_at IS NULL OR datetime(expires_at) > datetime('now')) \
-                       AND (entity_id = ? OR quote_family_id = ?) LIMIT 1",
+                       AND (entity_id = ? OR quote_family_id = ? \
+                            OR entity_id IN (SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' AND COALESCE(quote_family_id, id) = ?)) \
+                     LIMIT 1",
                     [
                         LibsqlValue::Integer(org_id),
                         LibsqlValue::Integer(payload.entity_id),
+                        LibsqlValue::Integer(fam_id),
+                        LibsqlValue::Integer(org_id),
                         LibsqlValue::Integer(fam_id),
                     ],
                 )
@@ -289,10 +293,13 @@ async fn insert_share_link(
             conn.execute(
                 "UPDATE document_share_links SET revoked_at = datetime('now') \
                  WHERE org_id = ? AND entity_type = 'document' AND revoked_at IS NULL \
-                   AND (entity_id = ? OR quote_family_id = ?)",
+                   AND (entity_id = ? OR quote_family_id = ? \
+                        OR entity_id IN (SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' AND COALESCE(quote_family_id, id) = ?))",
                 [
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(payload.entity_id),
+                    LibsqlValue::Integer(fam_id),
+                    LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(fam_id),
                 ],
             )
@@ -391,9 +398,18 @@ pub async fn email_share_link(
     let mut rows = conn.query(
         "SELECT id, token_hash, token_enc, require_otp, allowed_email, allow_payment, expires_at, portal_permissions_json \
          FROM document_share_links WHERE org_id = ? AND entity_type = ? \
-         AND (entity_id = ? OR (entity_type = 'document' AND quote_family_id = ?)) \
+         AND (entity_id = ? \
+              OR (entity_type = 'document' AND quote_family_id = ?) \
+              OR (entity_type = 'document' AND entity_id IN (SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' AND COALESCE(quote_family_id, id) = ?))) \
          AND revoked_at IS NULL AND (expires_at IS NULL OR julianday(expires_at) > julianday('now')) ORDER BY id DESC",
-        [LibsqlValue::Integer(org_id), LibsqlValue::Text(entity_type.into()), LibsqlValue::Integer(entity_id), LibsqlValue::Integer(family_id)],
+        [
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Text(entity_type.into()),
+            LibsqlValue::Integer(entity_id),
+            LibsqlValue::Integer(family_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(family_id),
+        ],
     ).await?;
     let Some(row) = rows.next().await? else { return Ok(None); };
     let id = row.get::<i64>(0)?;
@@ -526,18 +542,31 @@ pub async fn list_share_links(
             )
             .await?;
         if let Some(qr) = q_rows.next().await? {
-            quote_family_id = qr.get::<Option<i64>>(0).ok().flatten().filter(|&id| id > 0);
+            quote_family_id = Some(
+                qr.get::<Option<i64>>(0)
+                    .ok()
+                    .flatten()
+                    .filter(|&id| id > 0)
+                    .unwrap_or(entity_id),
+            );
         }
+        while q_rows.next().await?.is_some() {}
     }
     let mut rows = if let Some(fam_id) = quote_family_id {
         conn.query(
             "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at, \
              quote_family_id, portal_permissions_json, require_otp, allowed_email \
-             FROM document_share_links WHERE org_id = ? AND entity_type = ? AND (entity_id = ? OR quote_family_id = ?) ORDER BY id DESC LIMIT 50",
+             FROM document_share_links \
+             WHERE org_id = ? AND entity_type = ? \
+               AND (entity_id = ? OR quote_family_id = ? \
+                    OR entity_id IN (SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' AND COALESCE(quote_family_id, id) = ?)) \
+             ORDER BY id DESC LIMIT 50",
             [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Text(entity_type.to_string()),
                 LibsqlValue::Integer(entity_id),
+                LibsqlValue::Integer(fam_id),
+                LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(fam_id),
             ],
         )
@@ -1172,25 +1201,52 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
+    let link_id = r.get_value(0)?.as_integer().copied().unwrap_or(0);
+    let allow_payment = r.get_value(4)?.as_integer().copied().unwrap_or(0) != 0;
+    let expires_at = r
+        .get_value(5)?
+        .as_text()
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty());
+    drop(r);
+    while rows.next().await?.is_some() {}
+
     // Persistent quotation portal link: centralized customer-visible version resolution.
+    let mut resolved_family_id = quote_family_id;
+    if entity_type == "document" && resolved_family_id.is_none() {
+        let mut q_rows = conn
+            .query(
+                "SELECT kind, quote_family_id FROM documents WHERE org_id = ? AND id = ? LIMIT 1",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
+            )
+            .await?;
+        if let Some(qr) = q_rows.next().await?
+            && qr.get::<String>(0).ok().as_deref() == Some("quote")
+        {
+            resolved_family_id = Some(
+                qr.get::<Option<i64>>(1)
+                    .ok()
+                    .flatten()
+                    .filter(|&id| id > 0)
+                    .unwrap_or(entity_id),
+            );
+        }
+        while q_rows.next().await?.is_some() {}
+    }
     if entity_type == "document"
-        && let Some(fam_id) = quote_family_id
+        && let Some(fam_id) = resolved_family_id
     {
         entity_id = resolve_customer_visible_quote(conn, org_id, fam_id).await?;
     }
 
     Ok(ShareTarget {
-        link_id: r.get_value(0)?.as_integer().copied().unwrap_or(0),
+        link_id,
         org_id,
         entity_type,
         entity_id,
-        quote_family_id,
-        allow_payment: r.get_value(4)?.as_integer().copied().unwrap_or(0) != 0,
-        expires_at: r
-            .get_value(5)?
-            .as_text()
-            .map(|s| s.to_string())
-            .filter(|s| !s.is_empty()),
+        quote_family_id: resolved_family_id,
+        allow_payment,
+        expires_at,
         permissions,
         require_otp,
         allowed_email,

@@ -4593,11 +4593,14 @@ pub async fn issue_quote_revision(
     tx.execute(
         "UPDATE document_share_links SET quote_family_id = ? \
          WHERE org_id = ? AND entity_type = 'document' \
-           AND (entity_id = ? OR quote_family_id = ?)",
+           AND (entity_id = ? OR quote_family_id = ? \
+                OR entity_id IN (SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' AND COALESCE(quote_family_id, id) = ?))",
         [
             LibsqlValue::Integer(family_id),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(quote_id),
+            LibsqlValue::Integer(family_id),
+            LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(family_id),
         ],
     )
