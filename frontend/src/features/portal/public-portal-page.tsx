@@ -15,8 +15,8 @@ import {
 import { useAuth } from "../../auth/provider";
 import { communicationsApi } from "../../api/communications";
 import { ApiError, safeMessage } from "../../api/errors";
-import { PortalDocumentView } from "./portal-document-view";
 import { PortalHeader } from "./portal-header";
+import { PortalInvoiceView } from "./portal-invoice-view";
 import { PortalQuoteView } from "./portal-quote-view";
 import { numVal, strVal } from "./portal-helpers";
 import { PortalStatementView } from "./portal-statement-view";
@@ -398,14 +398,15 @@ export default function PublicPortalPage() {
   }
 
   const isQuotePortal = data.entity_type === "document" && displayedDocKind === "quote";
+  const isFintechPortal = data.entity_type === "document";
 
   return (
-    <main className={isQuotePortal ? "portal-shell portal-shell--quote" : "portal-shell"}>
-      <div className={isQuotePortal ? "portal-container--quote" : "portal-container"}>
+    <main className={isFintechPortal ? "portal-shell portal-shell--quote" : "portal-shell"}>
+      <div className={isFintechPortal ? "portal-container--quote" : "portal-container"}>
         <PortalHeader
           organization={data.organization}
           logoSrc={logoSrc}
-          variant={isQuotePortal ? "quote" : "default"}
+          variant={isFintechPortal ? "quote" : "default"}
         />
 
         {paymentFeedback === "success" && (
@@ -645,25 +646,15 @@ export default function PublicPortalPage() {
         )}
 
         {!isQuotePortal && data.entity_type === "document" && data.document && (
-          <PortalDocumentView
+          <PortalInvoiceView
             doc={data.document}
             organization={data.organization}
             clientTaxId={data.client_tax_id}
             paidMinor={data.paid_minor}
             creditedMinor={data.credited_minor}
             payments={data.payments ?? []}
-            quoteResponses={data.quote_responses ?? []}
             allowPayment={data.allow_payment}
-            portalPermissions={
-              respondedDocId === displayedDocId
-                ? {
-                    can_accept: false,
-                    can_decline: false,
-                    can_request_changes: false,
-                    can_download_pdf: data.portal_permissions?.can_download_pdf ?? true,
-                  }
-                : data.portal_permissions
-            }
+            portalPermissions={data.portal_permissions}
             onDownloadServerPdf={
               data.document.has_issued_pdf || data.document.has_saved_pdf
                 ? () =>
@@ -676,15 +667,7 @@ export default function PublicPortalPage() {
             }
             stripeEnabled={data.stripe_enabled}
             expiresAt={data.expires_at}
-            responderName={responderName}
-            setResponderName={setResponderName}
-            responderEmail={responderEmail}
-            setResponderEmail={setResponderEmail}
-            reason={reason}
-            setReason={setReason}
-            submitting={submitting}
             payBusy={payBusy}
-            onRespond={async () => {}}
             onStartPay={async () => {
               setActionError(null);
               setPayBusy(true);
