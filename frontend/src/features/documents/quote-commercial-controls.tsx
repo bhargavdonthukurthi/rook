@@ -18,7 +18,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { queryKey, queryScopeKey } from "../../auth/session";
 import { documentsApi } from "../../api/documents";
 import { teamApi } from "../../api/team";
-import { safeMessage } from "../../api/errors";
+import { ApiError, safeMessage } from "../../api/errors";
 import type { AnyDocumentRow } from "./model";
 
 const COMMERCIAL_STAGES = [
@@ -113,7 +113,12 @@ export function QuoteCommercialPanel({
       await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
       notify({ tone: "success", title: "Commercial details updated." });
     } catch (err) {
-      setError(safeMessage(err));
+      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
+        setError(`${safeMessage(err)} This quote has been refreshed with the latest status.`);
+      } else {
+        setError(safeMessage(err));
+      }
     } finally {
       setSaving(false);
     }
@@ -260,7 +265,12 @@ export function ManualDecisionDialog({
       });
       onOpenChange(false);
     } catch (err) {
-      setError(safeMessage(err));
+      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
+        setError(`${safeMessage(err)} This quote has been refreshed with the latest status.`);
+      } else {
+        setError(safeMessage(err));
+      }
     } finally {
       setBusy(false);
     }
@@ -402,7 +412,12 @@ export function WithdrawQuoteDialog({
       notify({ tone: "success", title: "Quotation withdrawn." });
       onOpenChange(false);
     } catch (err) {
-      setError(safeMessage(err));
+      if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
+        await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
+        setError(`${safeMessage(err)} This quote has been refreshed with the latest status.`);
+      } else {
+        setError(safeMessage(err));
+      }
     } finally {
       setBusy(false);
     }

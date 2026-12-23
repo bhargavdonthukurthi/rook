@@ -4,7 +4,7 @@ import { useOptionalToast } from "../design-system/toast";
 import { useAuth } from "../auth/provider";
 import { useWorkspace } from "../app/workspace-context";
 import { queryKey } from "../auth/session";
-import { isAbort, safeMessage } from "./errors";
+import { ApiError, isAbort, safeMessage } from "./errors";
 import { clientsApi } from "./clients";
 import { projectsApi } from "./projects";
 import { settingsApi } from "./settings";
@@ -104,7 +104,17 @@ export function useResourceAction(
       } catch (e) {
         if (store.isCurrent(context) && !isAbort(e)) {
           onError?.(e);
-          const failure = safeMessage(e);
+          const isConflict = e instanceof ApiError && e.status === 409;
+          if (isConflict && resources.length > 0) {
+            void Promise.all(
+              resources.map((resource) =>
+                cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
+              ),
+            ).catch(() => undefined);
+          }
+          const failure = isConflict
+            ? `${safeMessage(e)} This record has been refreshed with the latest status.`
+            : safeMessage(e);
           setError(failure);
           if (!readInline.current.error)
             toast?.notify({ tone: "error", title: failure });

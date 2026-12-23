@@ -187,10 +187,22 @@ function DocumentDetail({
     queryFn: ({ signal }) => documentsApi.getApprovalPolicy(store.api, context, signal),
     enabled: valid && kind === "quote" && canManage(role) && ["draft", "pending_approval", "changes_requested"].includes(query.data?.status ?? ""),
   });
-  const action = useResourceAction();
+  const refreshOnConflict = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 409) {
+      void transitions.refetch();
+      if (kind === "quote") void history.refetch();
+    }
+  };
+  const action = useResourceAction(refreshOnConflict);
   useBreadcrumbLabel(query.data?.kind === kind ? query.data.reference : null);
   const lifecycleError = useRef("");
-  const lifecycleAction = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
+  const lifecycleAction = useResourceAction((error) => {
+    refreshOnConflict(error);
+    lifecycleError.current =
+      error instanceof ApiError && error.status === 409
+        ? `${safeMessage(error)} This record has been refreshed with the latest status.`
+        : safeMessage(error);
+  });
   const [lifecycle, setLifecycle] = useState<"archive" | "restore" | "delete" | null>(null);
   const [tab, setTab] = useTabParam(DOCUMENT_TABS, "details");
   const [payment, setPayment] = useState(false);
@@ -924,7 +936,7 @@ function DocumentDetail({
         entityType="document"
         entityId={id}
         title={identity}
-        allowPaymentOption={kind === "invoice"}
+        allowPaymentOption={false}
         prepareMessage={kind === "quote" && !row.issued_at ? "The quotation is issued only when you create a link. Internal approval requirements still apply." : undefined}
         beforeCreate={kind === "quote" ? async () => {
           if (!store.isCurrent(context)) throw new ApiError(409, "Workspace changed. Open the record again.");

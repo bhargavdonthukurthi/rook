@@ -190,7 +190,6 @@ function Composer({
   const [message, setMessage] = useState(() => (typeof retry?.message === "string" ? retry.message : initialPreview?.editor_content?.message ?? ""));
   const [includePortal, setIncludePortal] = useState(false);
   const [attachPdf, setAttachPdf] = useState(true);
-  const [allowPayment, setAllowPayment] = useState(kind === "invoice");
   const [pendingTemplate, setPendingTemplate] = useState<string | null>(null);
   const [messageEdited, setMessageEdited] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -296,7 +295,7 @@ function Composer({
           expected_document_version: current.updated_at ?? undefined,
           include_portal_link: includePortal,
           attach_pdf: attachPdf,
-          allow_payment: kind === "invoice" ? allowPayment : false,
+          allow_payment: false,
         },
         sendAttempt.current,
       );
@@ -594,16 +593,6 @@ function Composer({
                   }}
                 />
               </FormField>
-              {kind === "invoice" && includePortal && (
-                <Checkbox
-                  checked={allowPayment}
-                  onCheckedChange={(value) => {
-                    setAllowPayment(value === true);
-                    markDirty();
-                  }}
-                  label="Allow online payment on new links"
-                />
-              )}
             </div>
           </details>
         </fieldset>

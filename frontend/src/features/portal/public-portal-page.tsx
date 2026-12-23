@@ -3,7 +3,6 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  DetailPanel,
   ErrorState,
   FormField,
   InlineAlert,
@@ -299,16 +298,25 @@ export default function PublicPortalPage() {
 
   if (data.otp_required && !data.otp_verified) {
     return (
-      <main className="portal-shell">
-        <div className="portal-container space-y-4">
-          <PortalHeader organization={data.organization} logoSrc={logoSrc} />
-          <DetailPanel title="Verify your email to view this document">
-            <p className="text-xs text-muted-foreground mb-3">
-              {data.allowed_email_hint
-                ? `Enter the authorized email (${data.allowed_email_hint}) to receive a 6-digit verification code.`
-                : "Enter your email address to receive a 6-digit verification code."}
-            </p>
-            <div className="space-y-4 max-w-md">
+      <main className="portal-shell portal-shell--quote">
+        <div className="portal-container--quote">
+          <PortalHeader
+            organization={data.organization}
+            logoSrc={logoSrc}
+            variant="quote"
+          />
+          <section className="portal-fintech-card p-6 sm:p-8 space-y-5">
+            <div className="space-y-1.5">
+              <h2 className="text-base sm:text-lg font-semibold text-foreground tracking-tight">
+                Verify your email to view this document
+              </h2>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                {data.allowed_email_hint
+                  ? `Enter the authorized email (${data.allowed_email_hint}) to receive a 6-digit verification code.`
+                  : "Enter your email address to receive a 6-digit verification code."}
+              </p>
+            </div>
+            <div className="space-y-4">
               {otpError && <InlineAlert tone="error">{otpError}</InlineAlert>}
               <FormField label="Email address" required>
                 <Input
@@ -322,7 +330,7 @@ export default function PublicPortalPage() {
               </FormField>
               <Button
                 type="button"
-                variant="secondary"
+                variant={otpSent ? "secondary" : "primary"}
                 pending={otpBusy && !otpSent}
                 disabled={otpBusy}
                 onClick={async () => {
@@ -350,7 +358,7 @@ export default function PublicPortalPage() {
               </Button>
 
               {otpSent && (
-                <div className="space-y-3 pt-2 border-t border-border">
+                <div className="space-y-4 pt-4 border-t border-border">
                   <InlineAlert tone="info">
                     A 6-digit verification code was sent to {otpEmail.trim()}.
                   </InlineAlert>
@@ -391,7 +399,7 @@ export default function PublicPortalPage() {
                 </div>
               )}
             </div>
-          </DetailPanel>
+          </section>
         </div>
       </main>
     );

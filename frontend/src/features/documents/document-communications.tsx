@@ -78,7 +78,6 @@ export function SendDocumentEmailDialog({
   const [subject, setSubject] = useState(defaultSubjectText);
   const [message, setMessage] = useState(defaultMessage);
   const [includePortal, setIncludePortal] = useState(false);
-  const [allowPay, setAllowPay] = useState(kind === "invoice");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [doneUrl, setDoneUrl] = useState<string | null>(null);
@@ -124,7 +123,7 @@ export function SendDocumentEmailDialog({
         subject: finalSubject.trim() || `${label} ${current.reference}`,
         message: finalMessage.trim(),
         include_portal_link: includePortal,
-        allow_payment: kind === "invoice" ? allowPay : false,
+        allow_payment: false,
       });
       await queryClient.invalidateQueries({
         queryKey: queryKey(context, "doc-timeline", String(documentId)),
@@ -191,14 +190,6 @@ export function SendDocumentEmailDialog({
             label="Include secure Customer Portal link in email"
             disabled={busy}
           />
-          {kind === "invoice" && includePortal && (
-            <Checkbox
-              checked={allowPay}
-              onCheckedChange={(v) => setAllowPay(v === true)}
-              label="Allow online payment on Customer Portal"
-              disabled={busy}
-            />
-          )}
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <Button
@@ -227,7 +218,6 @@ export function SharePortalDialog({
   entityType,
   entityId,
   title,
-  allowPaymentOption = false,
   beforeCreate,
   prepareMessage,
 }: {
@@ -246,7 +236,6 @@ export function SharePortalDialog({
   const invalidateDocuments = useInvalidateDocuments();
   const manage = canManage(role);
 
-  const [allowPayment, setAllowPayment] = useState(allowPaymentOption);
   const [canAccept, setCanAccept] = useState(true);
   const [canDecline, setCanDecline] = useState(true);
   const [canRequestChanges, setCanRequestChanges] = useState(true);
@@ -329,7 +318,6 @@ export function SharePortalDialog({
     }
     if (hydratedLinkIdRef.current === activeLink.id) return;
     hydratedLinkIdRef.current = activeLink.id;
-    setAllowPayment(allowPaymentOption ? Boolean(activeLink.allow_payment) : false);
     setRequireOtp(Boolean(activeLink.require_otp));
     setAllowedEmail(activeLink.allowed_email ?? "");
     // Default expiry dropdown to "keep" when managing an existing link so admins
@@ -342,7 +330,7 @@ export function SharePortalDialog({
       if (typeof perms.can_request_changes === "boolean") setCanRequestChanges(perms.can_request_changes);
       if (typeof perms.can_download_pdf === "boolean") setCanDownloadPdf(perms.can_download_pdf);
     }
-  }, [open, activeLink, allowPaymentOption]);
+  }, [open, activeLink]);
 
   async function saveLinkSettings() {
     if (busy || !activeLink) return;
@@ -362,7 +350,7 @@ export function SharePortalDialog({
     try {
       const days = expiresInDays === "keep" ? undefined : Number(expiresInDays) || 30;
       await communicationsApi.updateShareLink(store.api, context, activeLink.id, {
-        allow_payment: allowPaymentOption ? allowPayment : false,
+        allow_payment: false,
         ...(days ? { expires_in_days: days } : {}),
         ...(entityType === "document"
           ? {
@@ -415,7 +403,7 @@ export function SharePortalDialog({
       const created = await communicationsApi.createShareLink(store.api, context, {
         entity_type: entityType,
         entity_id: entityId,
-        allow_payment: allowPaymentOption ? allowPayment : false,
+        allow_payment: false,
         expires_in_days: days,
         ...(entityType === "document"
           ? {
@@ -675,17 +663,6 @@ export function SharePortalDialog({
             {/* Settings section (editable in place for admins, or for creating a new link) */}
             {(manage || !activeLink) && (
               <>
-                {allowPaymentOption && (
-                  <Checkbox
-                    checked={allowPayment}
-                    onCheckedChange={(v) => {
-                      setAllowPayment(v === true);
-                      setSaveMessage(null);
-                    }}
-                    label="Enable Pay Online button on this portal link"
-                    disabled={busy}
-                  />
-                )}
                 {entityType === "document" && (
                   <div className="space-y-3 border border-border p-3">
                     <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
