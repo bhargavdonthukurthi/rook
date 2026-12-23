@@ -56,7 +56,7 @@
 }
 :root {
   color-scheme: light;
-  --background: #f3f4f6;
+  --background: #f8fafc;
   --foreground: var(--text-primary);
   --primary: var(--brand);
   --primary-foreground: var(--on-brand);
@@ -72,24 +72,24 @@
   --card-foreground: var(--text-primary);
   --surface: #ffffff;
   --surface-raised: #ffffff;
-  --surface-subtle: #f3f4f6;
-  --text-primary: #172033;
+  --surface-subtle: #f1f5f9;
+  --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #566579;
-  --border: #d0d7e2;
-  --border-strong: #64748b;
-  --control-border: #7c899b;
+  --text-muted: #64748b;
+  --border: #e2e8f0;
+  --border-strong: #94a3b8;
+  --control-border: #cbd5e1;
   --input: var(--control-border);
   --ring: var(--focus-ring);
   --radius: var(--radius-control);
-  --shadow-control: 0 1px 2px rgb(15 23 42 / 6%);
-  --brand: #0b5cab;
-  --link: #0b5cab;
-  --brand-hover: #014486;
-  --brand-subtle: #e8f1fb;
+  --shadow-control: 0 1px 2px rgb(15 23 42 / 5%);
+  --brand: #2563eb;
+  --link: #2563eb;
+  --brand-hover: #1d4ed8;
+  --brand-subtle: #eff6ff;
   --on-brand: #ffffff;
   /* Shell identity stays separate from document branding and anonymous auth. */
-  --sidebar-surface: var(--surface);
+  --sidebar-surface: #f8fafc;
   --sidebar-text: var(--text-primary);
   --sidebar-muted: var(--text-secondary);
   --sidebar-divider: var(--border);
@@ -120,8 +120,8 @@
   --info-bg: #eff6ff;
   --info-border: #93c5fd;
   --overlay: rgb(15 23 42 / 60%);
-  --shadow-overlay: 0 2px 4px rgb(15 23 42 / 12%);
-  --shadow-dialog: 0 16px 40px rgb(15 23 42 / 24%);
+  --shadow-overlay: 0 4px 12px rgb(15 23 42 / 10%);
+  --shadow-dialog: 0 20px 50px rgb(15 23 42 / 20%);
   --space-0: 0px;
   --space-2: 2px;
   --space-4: 4px;
@@ -136,16 +136,16 @@
   --space-32: 32px;
   --space-48: 48px;
   --space-64: 64px;
-  --radius-control: 4px;
-  --radius-panel: 4px;
-  --radius-badge: 4px;
-  --radius-dialog: 8px;
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --radius-badge: 6px;
+  --radius-dialog: 14px;
   --control-xs: 24px;
   --control-sm: 28px;
   --control-md: 32px;
   --control-lg: 40px;
-  --row-height: 36px;
-  --row-height-comfortable: 44px;
+  --row-height: 40px;
+  --row-height-comfortable: 48px;
   --touch-target: 48px;
   --sidebar-width: 232px;
   --sidebar-collapsed: 64px;
@@ -191,11 +191,11 @@
 }
 [data-theme="dark"] {
   color-scheme: dark;
-  --background: #0f172a;
+  --background: #0b1120;
   --foreground: var(--text-primary);
   --brand: #60a5fa;
   --brand-hover: #93c5fd;
-  --on-brand: #0f172a;
+  --on-brand: #0b1120;
   --primary: var(--brand);
   --primary-foreground: var(--on-brand);
   --secondary: var(--surface-subtle);
@@ -205,22 +205,23 @@
   --accent: var(--surface-subtle);
   --accent-foreground: var(--text-primary);
   --destructive: var(--danger-fg);
-  --destructive-foreground: #0f172a;
+  --destructive-foreground: #0b1120;
   --card: var(--surface);
   --card-foreground: var(--text-primary);
-  --surface: #172033;
+  --surface: #111827;
   --surface-raised: #1e293b;
-  --surface-subtle: #253247;
+  --surface-subtle: #1e293b;
+  --sidebar-surface: #0f172a;
   --text-primary: #f1f5f9;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
-  --border: #475569;
-  --border-strong: #94a3b8;
-  --control-border: #7e8da3;
+  --border: #2b394f;
+  --border-strong: #64748b;
+  --control-border: #475569;
   --input: var(--control-border);
   --ring: var(--focus-ring);
   --radius: var(--radius-control);
-  --shadow-control: 0 1px 2px rgb(0 0 0 / 16%);
+  --shadow-control: 0 1px 2px rgb(0 0 0 / 24%);
   --link: #93c5fd;
   --focus-ring: #93c5fd;
   --success-fg: #86efac;
@@ -237,8 +238,8 @@
   --info-border: #4877ad;
   /* Light tint in light mode only; on dark surfaces near-white text needs a dark navy tint. */
   --brand-subtle: #182740;
-  --shadow-overlay: 0 2px 4px rgb(0 0 0 / 35%);
-  --shadow-dialog: 0 16px 40px rgb(0 0 0 / 45%);
+  --shadow-overlay: 0 4px 14px rgb(0 0 0 / 35%);
+  --shadow-dialog: 0 20px 50px rgb(0 0 0 / 50%);
 }
 * {
   box-sizing: border-box;
@@ -276,16 +277,19 @@ h1 {
   font-size: var(--font-h1);
   line-height: var(--line-h1);
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 h2 {
   font-size: var(--font-h2);
   line-height: var(--line-h2);
   font-weight: 600;
+  letter-spacing: -0.015em;
 }
 h3 {
   font-size: var(--font-h3);
   line-height: var(--line-h3);
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 a {
   color: var(--link);
