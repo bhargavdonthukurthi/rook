@@ -203,8 +203,14 @@ async fn projects_search_matches_business_meta_and_defined_text_select_custom_fi
         )
         .await
         .unwrap();
-        assert_eq!(res["total"], expected_total, "unexpected total for {needle}");
-        assert_eq!(res["data"][0]["id"], expected_id, "unexpected id for {needle}");
+        assert_eq!(
+            res["total"], expected_total,
+            "unexpected total for {needle}"
+        );
+        assert_eq!(
+            res["data"][0]["id"], expected_id,
+            "unexpected id for {needle}"
+        );
     }
 
     // Multiple matching projects return exact total and honor pagination without duplicates.
@@ -369,7 +375,10 @@ async fn projects_discrete_select_and_boolean_custom_field_filters() {
 
     // Repeated/conflicting boolean rejected; invalid boolean token rejected.
     for bad_bool in [
-        vec![("cf.hazmat".into(), "true".into()), ("cf.hazmat".into(), "false".into())],
+        vec![
+            ("cf.hazmat".into(), "true".into()),
+            ("cf.hazmat".into(), "false".into()),
+        ],
         vec![("cf.hazmat".into(), "yes".into())],
     ] {
         assert!(
@@ -535,19 +544,31 @@ async fn projects_number_and_date_custom_field_range_filters() {
         .collect();
     assert_eq!(matched_ids.len(), 4);
     for expected in [1, 2, 3, 15] {
-        assert!(matched_ids.contains(&expected), "missing valid date project {expected}");
+        assert!(
+            matched_ids.contains(&expected),
+            "missing valid date project {expected}"
+        );
     }
 
     // Invalid number/date inputs, duplicate boundaries, reversed ranges, and type/operator mismatches rejected.
     for bad in [
         vec![("cf_min.delta".into(), "NaN".into())],
         vec![("cf_min.delta".into(), "10abc".into())],
-        vec![("cf_min.delta".into(), "10".into()), ("cf_max.delta".into(), "5".into())],
-        vec![("cf_min.delta".into(), "1".into()), ("cf_min.delta".into(), "1".into())],
+        vec![
+            ("cf_min.delta".into(), "10".into()),
+            ("cf_max.delta".into(), "5".into()),
+        ],
+        vec![
+            ("cf_min.delta".into(), "1".into()),
+            ("cf_min.delta".into(), "1".into()),
+        ],
         vec![("cf_from.handover".into(), "0000-01-01".into())],
         vec![("cf_from.handover".into(), "2026-02-31".into())],
         vec![("cf_from.handover".into(), "2026-06-15T00:00:00Z".into())],
-        vec![("cf_from.handover".into(), "2026-12-31".into()), ("cf_to.handover".into(), "2026-01-01".into())],
+        vec![
+            ("cf_from.handover".into(), "2026-12-31".into()),
+            ("cf_to.handover".into(), "2026-01-01".into()),
+        ],
         vec![("cf_min.hazmat".into(), "1".into())],
         vec![("cf_from.delta".into(), "2026-01-01".into())],
     ] {

@@ -93,7 +93,9 @@ function useAccountListing(params: URLSearchParams) {
       ? sort
       : undefined;
   const sortParam = sorting
-    ? (`${sorting.id}_${sorting.desc ? "desc" : "asc"}` as const)
+    ? (`${sorting.id}_${sorting.desc ? "desc" : "asc"}` as NonNullable<
+        Parameters<typeof useAccountsList>[0]["sort"]
+      >)
     : undefined;
   const query = useAccountsList({
     q: search || undefined,

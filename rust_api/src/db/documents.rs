@@ -1829,8 +1829,7 @@ pub async fn list_by_org_and_kind_filtered(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_uppercase());
-    let has_total_range =
-        filters.total_min_minor.is_some() || filters.total_max_minor.is_some();
+    let has_total_range = filters.total_min_minor.is_some() || filters.total_max_minor.is_some();
     let has_balance_range =
         filters.balance_min_minor.is_some() || filters.balance_max_minor.is_some();
     if (has_total_range || has_balance_range) && currency.is_none() {
@@ -2012,11 +2011,7 @@ pub async fn list_by_org_and_kind_filtered(
     }
 
     let safe_meta = "CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END";
-    if let Some(cname) = filters
-        .client_name
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(cname) = filters.client_name.map(str::trim).filter(|s| !s.is_empty()) {
         where_sql.push_str(&format!(
             " AND (TRIM(COALESCE(recipient, '')) = ? \
              OR (CASE WHEN json_type({safe_meta}) = 'object' \
@@ -2100,7 +2095,9 @@ pub async fn list_by_org_and_kind_filtered(
         }
     }
 
-    let mut sql = format!("SELECT {cols} FROM documents WHERE {where_sql} ORDER BY {order_col} {dir}, id {dir}");
+    let mut sql = format!(
+        "SELECT {cols} FROM documents WHERE {where_sql} ORDER BY {order_col} {dir}, id {dir}"
+    );
     crate::db::append_pagination(&mut sql, &mut args, limit, offset);
 
     let stmt = db.prepare(&sql).await?;

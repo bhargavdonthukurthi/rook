@@ -533,7 +533,7 @@ export default function ProjectsPage() {
         {
           id: STATUS_PARAM,
           label: `Status: ${statusLabel("project", status)}`,
-          onRemove: () => writeUrl(tableState, ""),
+          onRemove: () => writeUrl(tableState, "", archivedRef.current),
         },
       ]
     : [];
@@ -731,12 +731,14 @@ export default function ProjectsPage() {
     >
       {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
       {hasInvalidCf && (
-        <InlineAlert tone="warning" className="mb-3">
-          {cfState.rangeErrors.length > 0
-            ? cfState.rangeErrors.join(" ")
-            : "One or more custom-field filters are unavailable."}{" "}
-          Correct or remove the highlighted filter chip to view matching projects.
-        </InlineAlert>
+        <div className="mb-3">
+          <InlineAlert tone="warning">
+            {cfState.rangeErrors.length > 0
+              ? cfState.rangeErrors.join(" ")
+              : "One or more custom-field filters are unavailable."}{" "}
+            Correct or remove the highlighted filter chip to view matching projects.
+          </InlineAlert>
+        </div>
       )}
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "projects.list" }}
@@ -976,29 +978,32 @@ export default function ProjectsPage() {
                     <legend className="text-xs font-medium text-muted">
                       {def.label}
                     </legend>
-                    {def.options.map((option) => {
-                      const selected =
-                        cfState.valid[def.field_key]?.includes(option) ?? false;
-                      return (
-                        <label
-                          key={option}
-                          className="flex items-center gap-2 text-sm"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selected}
-                            onChange={(event) => {
-                              const current = cfState.valid[def.field_key] ?? [];
-                              const next = event.target.checked
-                                ? [...current, option]
-                                : current.filter((item) => item !== option);
+                    <div className="flex flex-wrap gap-1.5">
+                      {def.options.map((option) => {
+                        const selected =
+                          cfState.valid[def.field_key]?.includes(option) ??
+                          false;
+                        return (
+                          <Button
+                            key={option}
+                            type="button"
+                            size="sm"
+                            variant={selected ? "primary" : "secondary"}
+                            aria-pressed={selected}
+                            onClick={() => {
+                              const current =
+                                cfState.valid[def.field_key] ?? [];
+                              const next = selected
+                                ? current.filter((item) => item !== option)
+                                : [...current, option];
                               setCustomFilter(def.field_key, next);
                             }}
-                          />
-                          <span>{option}</span>
-                        </label>
-                      );
-                    })}
+                          >
+                            {option}
+                          </Button>
+                        );
+                      })}
+                    </div>
                   </fieldset>
                 );
               })

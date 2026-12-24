@@ -127,7 +127,7 @@ pub async fn list_sales(
             "EXISTS ( \
                 SELECT 1 FROM json_each( \
                     CASE WHEN json_type( \
-                        CASE WHEN json_valid(e.items_json) THEN e.items_json ELSE '[]' END \
+                        CASE WHEN json_valid(e.items_json) THEN e.items_json ELSE '{{}}' END \
                     ) = 'array' THEN e.items_json ELSE '[]' END \
                 ) je \
                 WHERE ( \

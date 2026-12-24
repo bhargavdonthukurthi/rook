@@ -53,9 +53,7 @@ fn parse_cf_number(raw: &str, label: &str) -> Result<f64, AppError> {
         )));
     }
     let parsed = trimmed.parse::<f64>().map_err(|_| {
-        AppError::UnprocessableEntity(format!(
-            "Invalid number for custom-field filter '{label}'."
-        ))
+        AppError::UnprocessableEntity(format!("Invalid number for custom-field filter '{label}'."))
     })?;
     if !parsed.is_finite() {
         return Err(AppError::UnprocessableEntity(format!(
@@ -476,7 +474,8 @@ pub async fn page(
         }
         let mut eligible_custom_keys: Vec<String> = Vec::new();
         if kind == "projects" {
-            let safe_meta = "CASE WHEN json_valid(projects.meta_json) THEN projects.meta_json ELSE '{}' END";
+            let safe_meta =
+                "CASE WHEN json_valid(projects.meta_json) THEN projects.meta_json ELSE '{}' END";
             for key in ["po_number", "site_address"] {
                 where_sql.push_str(&format!(
                     " OR (CASE WHEN json_type({safe_meta}) = 'object' \

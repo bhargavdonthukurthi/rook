@@ -255,8 +255,15 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
     return updated;
   }
   function changeFilters(next: Partial<RegisterFilters>) {
-    latest.current = { ...latest.current, ...next };
-    const updated = withFilters(new URLSearchParams(params), latest.current);
+    const merged: RegisterFilters = {
+      status,
+      clientId,
+      dateFrom: dateFromState.raw,
+      dateTo: dateToState.raw,
+      paymentMethod: methodState.raw,
+      ...next,
+    };
+    const updated = withFilters(new URLSearchParams(params), merged);
     // A different filter starts on the first page.
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
@@ -522,10 +529,12 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div className="sales-table" onClick={openRow}>
       {hasInvalidFilters && (
-        <InlineAlert tone="warning" className="mb-3">
-          {invalidFilterReasons.join(" ")} Results are paused until the invalid
-          filter is corrected or removed.
-        </InlineAlert>
+        <div className="mb-3">
+          <InlineAlert tone="warning">
+            {invalidFilterReasons.join(" ")} Results are paused until the invalid
+            filter is corrected or removed.
+          </InlineAlert>
+        </div>
       )}
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "sales-register" }}

@@ -248,10 +248,12 @@ export default function PaymentsPage() {
       }
     >
       {hasInvalidDates && (
-        <InlineAlert tone="warning" className="mb-3">
-          {invalidDateReasons.join(" ")} Remove or fix the date filter to load
-          payments.
-        </InlineAlert>
+        <div className="mb-3">
+          <InlineAlert tone="warning">
+            {invalidDateReasons.join(" ")} Remove or fix the date filter to load
+            payments.
+          </InlineAlert>
+        </div>
       )}
       {mergedSource ? (
         <ReceivedPayments

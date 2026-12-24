@@ -1372,7 +1372,8 @@ pub async fn export_goods(
     let (_, stamp) = org_currency_and_stamp(conn, org_id).await?;
 
     let page =
-        goods_ledger::list_goods_ledger(conn, org_id, client_id, status, q, None, 100_001, 0).await?;
+        goods_ledger::list_goods_ledger(conn, org_id, client_id, status, q, None, 100_001, 0)
+            .await?;
 
     let header = [
         "Received",
