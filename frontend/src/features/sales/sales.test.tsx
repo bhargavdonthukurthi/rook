@@ -355,18 +355,16 @@ test("the status buttons map to the server's status, overdue and include_void pa
   expect(router.state.location.search).not.toContain("status=");
 });
 
-test("the customer filter searches on the server, sends client_id, and stays visible as a removable chip when closed", async () => {
+test("the customer filter searches on the server, sends client_id, and shows a removable chip", async () => {
   const { user, router, requests } = await setup();
   await registerRows();
-  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByRole("combobox", { name: "Customer" }), "Ravi Stores");
   await waitFor(() => expect(lastList(requests).get("client_id")).toBe("6"));
   expect(router.state.location.search).toContain("client=6");
   await waitFor(async () => expect(await registerRows()).toHaveLength(2));
   expect(screen.getByRole("combobox", { name: "Customer" })).toHaveValue("Ravi Stores");
-  await user.click(screen.getByRole("button", { name: "Done" }));
 
-  // Chip stays visible after closing Filters and removes only the customer filter.
+  // Chip stays visible and removes only the customer filter.
   const chip = await screen.findByRole("button", {
     name: /Remove filter Customer: Ravi Stores/,
   });
@@ -598,4 +596,138 @@ test("the navigation lists Sales right after Customer accounts when the module i
   const accounts = labels.indexOf("Customer accounts");
   expect(accounts).toBeGreaterThanOrEqual(0);
   expect(labels[accounts + 1]).toBe("Sales");
+});
+
+test("Filters exposes sale date range and all six payment methods while Status and Customer remain inline", async () => {
+  const { user, router, requests } = await setup();
+  await register();
+
+  // Status and Customer stay inline while Filters is closed.
+  expect(screen.getByRole("group", { name: "Status" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Customer" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.queryByText("Advanced")).toBeNull();
+
+  const methodSelect = await screen.findByLabelText("Payment method");
+  const optionValues = within(methodSelect)
+    .getAllByRole("option")
+    .map((option) => (option as HTMLOptionElement).value);
+  expect(optionValues).toEqual([
+    "",
+    "cash",
+    "upi",
+    "card",
+    "bank",
+    "cheque",
+    "other",
+  ]);
+  expect(screen.getByText("Cash sales only (not later credit allocations).")).toBeVisible();
+
+  const fromInput = screen.getByLabelText("Sale date from");
+  const toInput = screen.getByLabelText("Sale date to");
+  await user.clear(fromInput);
+  await user.type(fromInput, "2026-10-20");
+  await user.clear(toInput);
+  await user.type(toInput, "2026-10-30");
+  await user.selectOptions(methodSelect, "upi");
+
+  await waitFor(() => {
+    expect(lastList(requests).get("date_from")).toBe("2026-10-20");
+    expect(lastList(requests).get("date_to")).toBe("2026-10-30");
+    expect(lastList(requests).get("payment_method")).toBe("upi");
+  });
+  expect(router.state.location.search).toContain("date_from=2026-10-20");
+  expect(router.state.location.search).toContain("date_to=2026-10-30");
+  expect(router.state.location.search).toContain("method=upi");
+
+  // Close panel and confirm committed filter chips stay visible and individually removable.
+  await user.keyboard("{Escape}");
+  expect(await screen.findByText("From: 2026-10-20")).toBeVisible();
+  expect(screen.getByText("To: 2026-10-30")).toBeVisible();
+  expect(screen.getByText("Method: UPI")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Remove Method: UPI" }));
+  await waitFor(() =>
+    expect(lastList(requests).get("payment_method")).toBeNull(),
+  );
+  expect(router.state.location.search).toContain("date_from=2026-10-20");
+});
+
+test("bookmarked date_from, date_to and historical cheque method hydrate chips and request params", async () => {
+  const { user, router, requests } = await setup({
+    path: "/org/21/sales?date_from=2026-10-20&date_to=2026-10-28&method=cheque&table.page=2",
+  });
+  await register();
+
+  expect(lastList(requests).get("date_from")).toBe("2026-10-20");
+  expect(lastList(requests).get("date_to")).toBe("2026-10-28");
+  expect(lastList(requests).get("payment_method")).toBe("cheque");
+  expect(screen.getByText("From: 2026-10-20")).toBeVisible();
+  expect(screen.getByText("To: 2026-10-28")).toBeVisible();
+  expect(screen.getByText("Method: Cheque")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.getByLabelText("Sale date from")).toHaveValue("2026-10-20");
+  expect(screen.getByLabelText("Sale date to")).toHaveValue("2026-10-28");
+  expect(screen.getByLabelText("Payment method")).toHaveValue("cheque");
+
+  await user.click(screen.getByRole("button", { name: "Remove From: 2026-10-20" }));
+  await waitFor(() =>
+    expect(router.state.location.search).toContain("table.page=0"),
+  );
+});
+
+test("reversed sale date range pauses list requests and shows a recoverable alert", async () => {
+  const { user, requests } = await setup({
+    path: "/org/21/sales?date_from=2026-10-30&date_to=2026-10-20",
+  });
+  expect(
+    await screen.findByText(/End date cannot be before start date/),
+  ).toBeVisible();
+  expect(requests.list).toHaveLength(0);
+
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  expect(
+    await screen.findByText("End date cannot be before start date."),
+  ).toBeVisible();
+});
+
+test("malformed date and unknown payment method URL params stay visible and pause requests", async () => {
+  const { user, requests, router } = await setup({
+    path: "/org/21/sales?date_from=not-a-date&method=crypto",
+  });
+  expect(
+    await screen.findByText(/Sale date from "not-a-date" is not a valid date/),
+  ).toBeVisible();
+  expect(
+    screen.getByText(/Payment method "crypto" is not recognized/),
+  ).toBeVisible();
+  expect(requests.list).toHaveLength(0);
+
+  expect(screen.getByText("From: invalid (not-a-date)")).toBeVisible();
+  expect(screen.getByText("Method: invalid (crypto)")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Remove Method: invalid (crypto)" }));
+  await waitFor(() =>
+    expect(router.state.location.search).not.toContain("method="),
+  );
+  expect(router.state.location.search).toContain("date_from=not-a-date");
+  expect(requests.list).toHaveLength(0);
+});
+
+test("each date boundary works independently and Clear filters preserves sort and page size", async () => {
+  const { user, router, requests } = await setup({
+    path: "/org/21/sales?date_from=2026-10-25&table.sort=amount:desc&table.size=10",
+  });
+  await register();
+  expect(lastList(requests).get("date_from")).toBe("2026-10-25");
+  expect(lastList(requests).get("date_to")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  await waitFor(() => {
+    expect(router.state.location.search).not.toContain("date_from=");
+    expect(router.state.location.search).toContain("table.sort=amount%3Adesc");
+    expect(router.state.location.search).toContain("table.size=10");
+  });
 });

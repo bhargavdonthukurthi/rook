@@ -345,7 +345,7 @@ function StockRecords() {
         rowCount={query.data?.total ?? 0}
         state={tableState}
         onStateChange={filters.writeState}
-        filterPanel={
+        filters={
           !untrackedView || categoryOptions.length > 0 ? (
             <>
               {!untrackedView && (

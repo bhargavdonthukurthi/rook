@@ -19,6 +19,8 @@ use serde_json::Value;
 pub struct SupplierListQuery {
     #[serde(default)]
     pub search: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -62,7 +64,13 @@ pub async fn list(
     org_ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     let conn = state.db.connect()?;
     org_ctx.require_module(&conn, "suppliers").await?;
-    let data = list_suppliers(&conn, org_ctx.org_id, query.search.as_deref()).await?;
+    let data = list_suppliers(
+        &conn,
+        org_ctx.org_id,
+        query.search.as_deref(),
+        query.category.as_deref(),
+    )
+    .await?;
     Ok(Json(data))
 }
 

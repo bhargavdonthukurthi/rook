@@ -304,13 +304,12 @@ describe("PaymentApplicationsListPage", () => {
     expect(within(table).queryByText("APP-002")).not.toBeInTheDocument();
     expect(within(table).getByText("APP-003")).toBeInTheDocument();
 
-    // Filter to Invoiced via Filters -> Status
-    await user.click(screen.getByRole("button", { name: "Filters" }));
+    // Filter to Invoiced via the inline Status selector (no Filters panel needed)
     await user.selectOptions(screen.getByLabelText("Status"), "invoiced");
-    await user.click(screen.getByRole("button", { name: "Done" }));
     expect(
       screen.getByRole("button", { name: "Remove filter Status: Invoiced" }),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Filters" })).not.toBeInTheDocument();
 
     // Back to All
     await user.click(screen.getByRole("tab", { name: "All" }));
@@ -402,9 +401,7 @@ describe("PaymentApplicationsListPage", () => {
     const { user } = await renderWithProviders(<PaymentApplicationsListPage />);
 
     expect(await screen.findByText("APP-004")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Filters" }));
     await user.selectOptions(screen.getByLabelText("Status"), "void");
-    await user.click(screen.getByRole("button", { name: "Done" }));
     const table = screen.getByRole("table");
     expect(within(table).getByText("APP-004")).toBeInTheDocument();
     expect(within(table).queryByText("APP-001")).not.toBeInTheDocument();

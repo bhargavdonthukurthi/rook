@@ -199,6 +199,7 @@ pub async fn export_customers(
         100_001,
         0,
         false,
+        None,
     )
     .await?;
 
@@ -1371,7 +1372,7 @@ pub async fn export_goods(
     let (_, stamp) = org_currency_and_stamp(conn, org_id).await?;
 
     let page =
-        goods_ledger::list_goods_ledger(conn, org_id, client_id, status, q, 100_001, 0).await?;
+        goods_ledger::list_goods_ledger(conn, org_id, client_id, status, q, None, 100_001, 0).await?;
 
     let header = [
         "Received",
@@ -2322,7 +2323,7 @@ pub async fn export_suppliers(
 ) -> Result<ExportResult, AppError> {
     let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
-    let listed = suppliers::list_suppliers(conn, org_id, search).await?;
+    let listed = suppliers::list_suppliers(conn, org_id, search, None).await?;
     let list = listed
         .get("data")
         .and_then(|v| v.as_array())

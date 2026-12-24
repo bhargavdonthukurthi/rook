@@ -30,6 +30,7 @@ pub struct ListAccountsQuery {
     pub offset: i64,
     #[serde(default)]
     pub over_limit: bool,
+    pub sort: Option<String>,
 }
 
 fn default_page_limit() -> i64 {
@@ -95,6 +96,7 @@ pub async fn list_customer_accounts(
         query.limit.clamp(1, 200),
         query.offset.max(0),
         query.over_limit,
+        query.sort.as_deref(),
     )
     .await?;
     Ok(Json(res).into_response())

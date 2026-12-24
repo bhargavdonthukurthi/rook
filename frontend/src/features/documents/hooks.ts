@@ -21,13 +21,62 @@ export function useDocuments(
 export function useAnyDocuments(
   kind: "invoice" | "quote" | "credit_note",
   enabled = true,
+  filters?: {
+    q?: string;
+    po_number?: string;
+    currency?: string;
+    total_min_minor?: number;
+    total_max_minor?: number;
+    balance_min_minor?: number;
+    balance_max_minor?: number;
+    due_from?: string;
+    due_to?: string;
+    overdue_min_days?: number;
+    retention_status?: string;
+  },
 ) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
-    queryKey: queryKey(context, "documents", kind),
+    queryKey: queryKey(context, "documents", kind, filters ?? null),
     queryFn: ({ signal }) =>
-      documentsApi.listAny(store.api, context, kind, signal),
+      documentsApi.listAny(store.api, context, kind, signal, filters),
+    enabled,
+    retry: false,
+  });
+}
+export function useAnyDocumentsPaged(
+  kind: "invoice" | "quote" | "credit_note",
+  enabled = true,
+  filters?: {
+    q?: string;
+    po_number?: string;
+    currency?: string;
+    total_min_minor?: number;
+    total_max_minor?: number;
+    balance_min_minor?: number;
+    balance_max_minor?: number;
+    due_from?: string;
+    due_to?: string;
+    overdue_min_days?: number;
+    retention_status?: string;
+    archived?: boolean;
+    status?: string;
+    client_name?: string;
+    issue_from?: string;
+    issue_to?: string;
+    sort?: string;
+    desc?: boolean;
+    limit?: number;
+    offset?: number;
+  },
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "documents", kind, "paged", filters ?? null),
+    queryFn: ({ signal }) =>
+      documentsApi.listAnyPaged(store.api, context, kind, signal, filters),
     enabled,
     retry: false,
   });
@@ -63,13 +112,23 @@ export function useTransitions(id: number | null) {
     retry: false,
   });
 }
-export function usePayments(invoiceId?: number, enabled = true) {
+export function usePayments(
+  invoiceId?: number,
+  enabled = true,
+  dateRange?: { date_from?: string; date_to?: string },
+) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
-    queryKey: queryKey(context, "payments", invoiceId ?? "all"),
+    queryKey: queryKey(
+      context,
+      "payments",
+      invoiceId ?? "all",
+      invoiceId === undefined ? (dateRange?.date_from ?? "") : "",
+      invoiceId === undefined ? (dateRange?.date_to ?? "") : "",
+    ),
     queryFn: ({ signal }) =>
-      paymentsApi.list(store.api, context, signal, invoiceId),
+      paymentsApi.list(store.api, context, signal, invoiceId, dateRange),
     enabled,
     retry: false,
   });

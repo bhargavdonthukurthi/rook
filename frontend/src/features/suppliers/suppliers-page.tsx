@@ -54,7 +54,12 @@ function SupplierRecords() {
   const [editing, setEditing] = useState<Supplier | "new" | null>(null);
   useNewDeepLink(() => setEditing("new"));
 
-  const query = useSuppliers();
+  const [params, setParams] = useSearchParams();
+  const showArchived = params.get("show") === "archived";
+  const category = params.get("category") ?? "";
+  const tableState = readTableState(params);
+  const query = useSuppliers(tableState.globalFilter, category);
+  const allCategories = useSuppliers("", "");
   const queryClient = useQueryClient();
   const canCreate = canManage(role) || role === "member";
   const canDelete = canManage(role);
@@ -62,8 +67,6 @@ function SupplierRecords() {
   const taxLabel = shortTaxIdLabel(orgTaxJurisdiction(organization));
   const [removing, setRemoving] = useState<Supplier | null>(null);
   const [lifecycle, setLifecycle] = useState<{supplier: Supplier; kind: "archive" | "restore"} | null>(null);
-  const [params, setParams] = useSearchParams();
-  const showArchived = params.get("show") === "archived";
   function setShowArchived(archived: boolean) {
     const updated = new URLSearchParams(params);
     if (archived) updated.set("show", "archived");
@@ -71,6 +74,25 @@ function SupplierRecords() {
     updated.delete("table.page");
     setParams(updated, { replace: true });
   }
+  function setCategory(nextCategory: string) {
+    const updated = new URLSearchParams(params);
+    if (nextCategory) updated.set("category", nextCategory);
+    else updated.delete("category");
+    updated.delete("table.page");
+    setParams(updated, { replace: true });
+  }
+  const categories = useMemo(() => {
+    const values = new Set<string>();
+    for (const s of allCategories.data?.data ?? []) {
+      const cat =
+        typeof s.meta_json?.category === "string"
+          ? s.meta_json.category.trim()
+          : "";
+      if (cat) values.add(cat);
+    }
+    if (category) values.add(category);
+    return [...values].sort((a, b) => a.localeCompare(b));
+  }, [allCategories.data, category]);
 
   const rows = (query.data?.data ?? []).filter((supplier) => Boolean(supplier.archived_at) === showArchived);
 
@@ -248,15 +270,66 @@ function SupplierRecords() {
           operational={{ userId: context.userId, orgId: context.orgId, tableId: "suppliers" }}
           mode="client"
           label="Suppliers"
-          state={readTableState(params)}
+          state={tableState}
           onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
           itemLabel={["supplier", "suppliers"]}
-          filterChips={showArchived ? [{ id: "archived", label: "Archived suppliers", onRemove: () => setShowArchived(false) }] : []}
-          isFiltered={showArchived}
-          onClearAllFilters={(next) => { setShowArchived(false); setParams(writeTableState(params, next), { replace: true }); }}
+          filterChips={[
+            ...(showArchived
+              ? [
+                  {
+                    id: "archived",
+                    label: "Archived suppliers",
+                    onRemove: () => setShowArchived(false),
+                  },
+                ]
+              : []),
+            ...(category
+              ? [
+                  {
+                    id: "category",
+                    label: `Category: ${category}`,
+                    onRemove: () => setCategory(""),
+                  },
+                ]
+              : []),
+          ]}
+          isFiltered={showArchived || category !== ""}
+          onClearAllFilters={(next) => {
+            const updated = writeTableState(params, next);
+            updated.delete("show");
+            updated.delete("category");
+            setParams(updated, { replace: true });
+          }}
           columns={columns}
           data={rows}
-          filters={<FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => setShowArchived(event.target.value === "archived")}><option value="active">Active suppliers</option><option value="archived">Archived suppliers</option></Select></FilterField>}
+          filters={
+            <>
+              <FilterField label="Category">
+                <Select
+                  value={category}
+                  onChange={(event) => setCategory(event.target.value)}
+                >
+                  <option value="">All categories</option>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </Select>
+              </FilterField>
+              <FilterField label="View">
+                <Select
+                  value={showArchived ? "archived" : "active"}
+                  onChange={(event) =>
+                    setShowArchived(event.target.value === "archived")
+                  }
+                >
+                  <option value="active">Active suppliers</option>
+                  <option value="archived">Archived suppliers</option>
+                </Select>
+              </FilterField>
+            </>
+          }
           loading={query.isLoading}
           getRowId={(r) => String(r.id)}
           emptyAction={

@@ -32,7 +32,6 @@ import { goodsColumns } from "./goods-columns";
 import {
   OLD_HOLDING_DAYS,
   goodsStatusOptions,
-  isHeldLongerThan,
   readStatus,
   type GoodsStatusParam,
 } from "./model";
@@ -91,6 +90,7 @@ function GoodsRecords() {
     status,
     clientId: customer ? Number(customer) : undefined,
     q: search,
+    olderThanDays: older ? OLD_HOLDING_DAYS : undefined,
     limit: tableState.pagination.pageSize,
     offset: tableState.pagination.pageIndex * tableState.pagination.pageSize,
   });
@@ -145,20 +145,14 @@ function GoodsRecords() {
       ? [
           {
             id: OLDER_PARAM,
-            label: `Held over ${OLD_HOLDING_DAYS} days (this page)`,
+            label: `Held over ${OLD_HOLDING_DAYS} days`,
             onRemove: () => changeFilters({ older: false }),
           },
         ]
       : []),
   ];
   const filtered = status !== DEFAULT_STATUS || customer !== "" || older;
-  // The list API cannot filter by age, so this works on the rows that are loaded (the current page).
-  const rows = useMemo(() => {
-    const loaded = list.data?.data ?? [];
-    return older
-      ? loaded.filter((row) => isHeldLongerThan(row, OLD_HOLDING_DAYS, today))
-      : loaded;
-  }, [list.data, older, today]);
+  const rows = useMemo(() => list.data?.data ?? [], [list.data]);
 
   const columns = useMemo(
     () =>
@@ -218,7 +212,7 @@ function GoodsRecords() {
             },
           )
         }
-        filterPanel={
+        filters={
           <>
             <FilterField label="Customer">
               <div onFocusCapture={() => { if (!customerSearchOpen) setCustomerSearchOpen(true); }}>
@@ -258,7 +252,7 @@ function GoodsRecords() {
               aria-pressed={older}
               onClick={() => changeFilters({ older: !older })}
             >
-              Held over {OLD_HOLDING_DAYS} days (this page)
+              Held over {OLD_HOLDING_DAYS} days
             </Button>
           </>
         }

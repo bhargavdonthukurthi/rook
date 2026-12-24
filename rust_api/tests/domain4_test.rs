@@ -1919,3 +1919,146 @@ async fn archived_price_list_search_pages_only_archived_matches() {
     assert_eq!(next["total"], 2);
     assert_eq!(next["data"].as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn test_list_sales_search_metadata_items_malformed_and_settlement() {
+    let state = setup_domain4_test_db().await;
+    let conn = state.conn().unwrap();
+
+    // Org 1 client with phone and contact_name, plus Org 2 client for tenancy isolation.
+    conn.execute(
+        "INSERT INTO clients (id, org_id, name, phone, contact_name, status) VALUES \
+         (100, 1, 'Alpha Mart', '+971501234567', 'Tariq Manager', 'Active'), \
+         (200, 2, 'Foreign Mart', '+971509999999', 'Foreign Contact', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Rich sale with POS_META_KEYS, excluded keys, multi-line items, and literal % / _ text.
+    conn.execute(
+        "INSERT INTO account_entries \
+         (id, org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, reference_no, note, items_json, status, meta_json) \
+         VALUES (1001, 1, 100, 'SALE', 'DEBIT', 10000, 'AED', '2026-10-20', 'S-1001', \
+                 'Promo 10% off batch_7', \
+                 '[{\"description\":\"Widget Alpha\",\"sku\":\"SKU-W1\",\"quantity\":1,\"unit_price_minor\":5000,\"amount_minor\":5000},{\"description\":\"Widget Alpha Pro\",\"sku\":\"SKU-W2\",\"quantity\":1,\"unit_price_minor\":5000,\"amount_minor\":5000}]', \
+                 'active', \
+                 '{\"outlet\":\"Deira Branch\",\"salesperson\":\"Sana\",\"vehicle\":\"DXB-4421\",\"payment_reference\":\"UPI-9988\",\"bill_discount_value\":15,\"internal_secret\":\"TOPSECRET\",\"tax\":{\"inclusive\":true}}')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Later partial payment that does NOT match any search query on the sale.
+    conn.execute(
+        "INSERT INTO account_entries \
+         (id, org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, reference_no, method, status, meta_json) \
+         VALUES (1002, 1, 100, 'PAYMENT', 'CREDIT', 4000, 'AED', '2026-10-22', 'R-1002', 'cash', 'active', '{}')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Malformed / unexpected JSON rows in the same org must not break search.
+    conn.execute(
+        "INSERT INTO account_entries \
+         (id, org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, reference_no, note, items_json, status, meta_json) \
+         VALUES \
+         (1003, 1, 100, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD1', '', '{broken', 'active', '{broken'), \
+         (1004, 1, 100, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD2', '', '{}', 'active', '{\"outlet\":123,\"salesperson\":true,\"vehicle\":[\"a\"]}'), \
+         (1005, 1, 100, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD3', '', '[\"raw\",42,null,[\"nested\"],{\"description\":99,\"sku\":true}]', 'active', NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Org 2 sale with matching outlet must stay isolated.
+    conn.execute(
+        "INSERT INTO account_entries \
+         (id, org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, reference_no, note, items_json, status, meta_json) \
+         VALUES (2001, 2, 200, 'SALE', 'DEBIT', 5000, 'AED', '2026-10-20', 'S-2001', '', '[]', 'active', '{\"outlet\":\"Deira Branch\"}')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Matches note, phone, contact_name, allowlisted POS_META_KEYS, and items_json (description & sku) without duplicates.
+    for needle in [
+        "10% off",
+        "batch_7",
+        "501234567",
+        "tariq manager",
+        "deira branch",
+        "sana",
+        "dxb-4421",
+        "upi-9988",
+        "widget alpha",
+        "sku-w2",
+    ] {
+        let res = rust_api::db::sales::list_sales(
+            &conn,
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            Some(needle),
+            "date_desc",
+            true,
+            1,
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res["total"], 1, "expected 1 match for {needle:?}");
+        assert_eq!(res["data"][0]["id"], 1001, "wrong row for {needle:?}");
+        // Full-ledger settlement safeguard: payment R-1002 is still applied even though it does not match q.
+        assert_eq!(res["data"][0]["settled_minor"], 4000);
+        assert_eq!(res["data"][0]["remaining_minor"], 6000);
+        assert_eq!(res["data"][0]["status"], "partly_paid");
+    }
+
+    // Literal wildcard escaping: 'batchX7' must NOT match 'batch_7'.
+    let wildcard = rust_api::db::sales::list_sales(
+        &conn,
+        1,
+        None,
+        None,
+        None,
+        None,
+        None,
+        false,
+        Some("batchX7"),
+        "date_desc",
+        true,
+        50,
+        0,
+    )
+    .await
+    .unwrap();
+    assert_eq!(wildcard["total"], 0);
+
+    // Excluded metadata keys must NOT match.
+    for excluded in ["topsecret", "inclusive", "internal_secret"] {
+        let res = rust_api::db::sales::list_sales(
+            &conn,
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+            false,
+            Some(excluded),
+            "date_desc",
+            true,
+            50,
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(res["total"], 0, "excluded key matched: {excluded:?}");
+    }
+}

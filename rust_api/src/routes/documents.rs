@@ -45,6 +45,23 @@ pub struct DocumentQueryWithKind {
     pub q: Option<String>,
     #[serde(default)]
     pub po_number: Option<String>,
+    pub currency: Option<String>,
+    pub total_min_minor: Option<i64>,
+    pub total_max_minor: Option<i64>,
+    pub balance_min_minor: Option<i64>,
+    pub balance_max_minor: Option<i64>,
+    pub due_from: Option<String>,
+    pub due_to: Option<String>,
+    pub overdue_min_days: Option<i64>,
+    pub retention_status: Option<String>,
+    pub archived: Option<bool>,
+    pub status: Option<String>,
+    pub client_name: Option<String>,
+    pub issue_from: Option<String>,
+    pub issue_to: Option<String>,
+    pub sort: Option<String>,
+    pub desc: Option<bool>,
+    pub paged: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
     pub summary: Option<bool>,
@@ -179,7 +196,8 @@ pub async fn list_documents(
     State(state): State<AppState>,
     ctx: OrgContext,
     Query(query): Query<DocumentQueryWithKind>,
-) -> Result<Json<Vec<Value>>, AppError> {
+) -> Result<axum::response::Response, AppError> {
+    use axum::response::IntoResponse;
     let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
@@ -196,6 +214,40 @@ pub async fn list_documents(
 
     ctx.require_module(&conn, document_module(kind)).await?;
 
+    let filters = crate::db::documents::DocumentAdvancedFilters {
+        currency: query.currency.as_deref(),
+        total_min_minor: query.total_min_minor,
+        total_max_minor: query.total_max_minor,
+        balance_min_minor: query.balance_min_minor,
+        balance_max_minor: query.balance_max_minor,
+        due_from: query.due_from.as_deref(),
+        due_to: query.due_to.as_deref(),
+        overdue_min_days: query.overdue_min_days,
+        retention_status: query.retention_status.as_deref(),
+        archived: query.archived,
+        status: query.status.as_deref(),
+        client_name: query.client_name.as_deref(),
+        issue_from: query.issue_from.as_deref(),
+        issue_to: query.issue_to.as_deref(),
+        sort: query.sort.as_deref(),
+        desc: query.desc,
+    };
+    if query.paged.unwrap_or(false) {
+        let page = crate::db::documents::list_by_org_and_kind_paged(
+            &conn,
+            ctx.org_id,
+            kind,
+            query.client_id,
+            query.q.as_deref(),
+            query.po_number.as_deref(),
+            filters,
+            query.limit.unwrap_or(50),
+            query.offset.unwrap_or(0),
+            query.summary.unwrap_or(false),
+        )
+        .await?;
+        return Ok(Json(page).into_response());
+    }
     let documents = list_by_org_and_kind_filtered(
         &conn,
         ctx.org_id,
@@ -203,12 +255,13 @@ pub async fn list_documents(
         query.client_id,
         query.q.as_deref(),
         query.po_number.as_deref(),
+        filters,
         query.limit,
         query.offset,
         query.summary.unwrap_or(false),
     )
     .await?;
-    Ok(Json(documents))
+    Ok(Json(documents).into_response())
 }
 
 pub async fn get_document(

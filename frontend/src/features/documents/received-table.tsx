@@ -6,6 +6,7 @@ import {
   Button,
   CurrencyAmount,
   DataTable,
+  DateField,
   DateText,
   FilterField,
   InlineAlert,
@@ -47,11 +48,19 @@ export function ReceivedPayments({
   source,
   method,
   onMethodChange,
+  dateFrom = "",
+  dateTo = "",
+  onDateChange,
+  invalidDates = false,
   report = false,
 }: {
   source: Exclude<ReceivedSource, "invoices">;
   method: string;
   onMethodChange: (method: string) => void;
+  dateFrom?: string;
+  dateTo?: string;
+  onDateChange?: (next: { dateFrom?: string; dateTo?: string }) => void;
+  invalidDates?: boolean;
   report?: boolean;
 }) {
   const { context, organization } = useWorkspace();
@@ -59,10 +68,17 @@ export function ReceivedPayments({
   const accountCode = method === ALL_METHODS ? undefined : accountMethodCode(method);
   // Check and Other only exist on invoice payments: asking the server for them would only return an empty list.
   const withAccounts = method === ALL_METHODS || accountCode !== null;
-  const invoices = usePayments(undefined, withInvoices);
+  const dateRange =
+    !invalidDates && (dateFrom || dateTo)
+      ? { date_from: dateFrom || undefined, date_to: dateTo || undefined }
+      : undefined;
+  const invoices = usePayments(undefined, withInvoices && !invalidDates, dateRange);
   const accounts = useAccountPayments(
-    accountCode ? { method: accountCode } : {},
-    withAccounts,
+    {
+      ...(accountCode ? { method: accountCode } : {}),
+      ...(dateRange ?? {}),
+    },
+    withAccounts && !invalidDates,
   );
 
   const invoiceRows = useMemo(
@@ -255,7 +271,7 @@ export function ReceivedPayments({
             Go to Customer accounts
           </Link>
         }
-        filterPanel={
+        filters={
           <FilterField label="Method">
             <Select value={method} onChange={(e) => onMethodChange(e.target.value)}>
               {[ALL_METHODS, ...receivedMethods].map((m) => (
@@ -265,6 +281,24 @@ export function ReceivedPayments({
               ))}
             </Select>
           </FilterField>
+        }
+        filterPanel={
+          onDateChange ? (
+            <>
+              <FilterField label="Payment date from">
+                <DateField
+                  value={dateFrom}
+                  onValueChange={(value) => onDateChange({ dateFrom: value })}
+                />
+              </FilterField>
+              <FilterField label="Payment date to">
+                <DateField
+                  value={dateTo}
+                  onValueChange={(value) => onDateChange({ dateTo: value })}
+                />
+              </FilterField>
+            </>
+          ) : undefined
         }
       />
       {hasMore && (

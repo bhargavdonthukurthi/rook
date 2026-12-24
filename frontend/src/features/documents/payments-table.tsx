@@ -7,6 +7,7 @@ import {
   ConfirmDialog,
   CurrencyAmount,
   DataTable,
+  DateField,
   DateText,
   EmptyState,
   ErrorState,
@@ -103,16 +104,31 @@ export function PaymentsTable({
   currency,
   method = ALL_METHODS,
   onMethodChange,
+  dateFrom = "",
+  dateTo = "",
+  onDateChange,
+  invalidDates = false,
 }: {
   invoiceId?: number;
   currency?: string;
   /** Payment-method filter owned by the list page; ignored when embedded in an invoice. */
   method?: string;
   onMethodChange?: (method: string) => void;
+  dateFrom?: string;
+  dateTo?: string;
+  onDateChange?: (next: { dateFrom?: string; dateTo?: string }) => void;
+  invalidDates?: boolean;
 }) {
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
-  const query = usePayments(invoiceId);
+  const listMode = invoiceId === undefined;
+  const query = usePayments(
+    invoiceId,
+    !invalidDates,
+    listMode && !invalidDates
+      ? { date_from: dateFrom || undefined, date_to: dateTo || undefined }
+      : undefined,
+  );
   // Failures are re-thrown into ConfirmDialog so it shows the server message; success becomes a notice.
   const failure = useRef<unknown>(null);
   const action = useResourceAction((error) => {
@@ -120,8 +136,8 @@ export function PaymentsTable({
   });
   const invalidate = useInvalidateDocuments();
   const [removal, setRemoval] = useState<PaymentRow | null>(null);
-  const listMode = invoiceId === undefined;
-  const filtered = listMode && method !== ALL_METHODS;
+  const filtered =
+    listMode && (method !== ALL_METHODS || dateFrom !== "" || dateTo !== "");
   const columns = useMemo<ColumnDef<PaymentRow>[]>(
     () => [
       tableTokenColumn(
@@ -261,8 +277,8 @@ export function PaymentsTable({
             </Link>
           ) : undefined
         }
-        filterPanel={
-          listMode && invoiceId === undefined && onMethodChange ? (
+        filters={
+          listMode && onMethodChange ? (
             <FilterField label="Method">
               <Select
                 value={method}
@@ -275,6 +291,24 @@ export function PaymentsTable({
                 ))}
               </Select>
             </FilterField>
+          ) : undefined
+        }
+        filterPanel={
+          listMode && onDateChange ? (
+            <>
+              <FilterField label="Payment date from">
+                <DateField
+                  value={dateFrom}
+                  onValueChange={(value) => onDateChange({ dateFrom: value })}
+                />
+              </FilterField>
+              <FilterField label="Payment date to">
+                <DateField
+                  value={dateTo}
+                  onValueChange={(value) => onDateChange({ dateTo: value })}
+                />
+              </FilterField>
+            </>
           ) : undefined
         }
       />

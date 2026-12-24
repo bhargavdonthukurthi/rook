@@ -19,6 +19,7 @@ import {
   type RowSelectionState,
   type OnChangeFn,
 } from "@tanstack/react-table";
+import { Columns3, Funnel } from "lucide-react";
 import { Button, SearchBar, FilterBar } from "./controls";
 import { Select } from "./select";
 import { EmptyState, ErrorState, LoadingState } from "./display";
@@ -570,7 +571,11 @@ function TableView<T>({
           )}
           {filters}
           {hasFiltersPanel && listing && (
-            <ListingPanel title="Filters" mobile={listing.mobile}>
+            <ListingPanel
+              title="Filters"
+              triggerIcon={<Funnel aria-hidden="true" />}
+              mobile={listing.mobile}
+            >
               {(close) => (
                 <div className="listing-filter-editor">
                   {filterPanel && (
@@ -602,6 +607,7 @@ function TableView<T>({
               key={listing.boundary}
               title="Table options"
               triggerLabel="Table options"
+              triggerIcon={<Columns3 aria-hidden="true" />}
               triggerVariant="ghost"
               triggerClassName="listing-table-options-trigger"
               description={

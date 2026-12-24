@@ -151,7 +151,6 @@ test("the method filter is sent to the account list and applied to invoice payme
   );
   const { user } = await coreSetup("/org/21/payments", "owner", modules);
   await screen.findByRole("link", { name: "Invoice INV-6" });
-  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByRole("combobox", { name: "Method" }), "Cash");
   // UPI payments are not cash: the account list is asked for cash only (the mock answers every request the same way).
   await waitFor(() => expect(served.account.at(-1)!.searchParams.get("method")).toBe("cash"));
@@ -162,7 +161,6 @@ test("the method filter is sent to the account list and applied to invoice payme
   // "Check" exists on invoice payments only: no account request is needed for it.
   const before = served.account.length;
   await chooseOption(user, screen.getByRole("combobox", { name: "Method" }), "Check");
-  await user.click(screen.getByRole("button", { name: "Done" }));
   expect(await screen.findByText("No matching results")).toBeVisible();
   expect(served.account.length).toBe(before);
 });

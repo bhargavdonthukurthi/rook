@@ -67,6 +67,7 @@ export function AdvancedFilterSection({
 export function ListingPanel({
   title,
   triggerLabel,
+  triggerIcon,
   triggerVariant = "secondary",
   triggerClassName,
   description,
@@ -75,6 +76,7 @@ export function ListingPanel({
 }: {
   title: string;
   triggerLabel?: string;
+  triggerIcon?: ReactNode;
   triggerVariant?: "secondary" | "ghost";
   triggerClassName?: string;
   description?: string;
@@ -113,6 +115,7 @@ export function ListingPanel({
         onOpenChange={setOpen}
         trigger={
           <Button variant={triggerVariant} className={triggerClassName}>
+            {triggerIcon}
             {label}
           </Button>
         }
@@ -136,6 +139,7 @@ export function ListingPanel({
             aria-controls={open ? panelId : undefined}
             onClick={() => setOpen(!open)}
           >
+            {triggerIcon}
             {label}
           </Button>
         </span>

@@ -405,7 +405,7 @@ export function PaymentApplicationsListPage() {
           data={filteredData}
           columns={columns}
           getRowId={(r) => String(r.id)}
-          filterPanel={
+          filters={
             <FilterField label="Status">
               <Select
                 value={statusFilter}

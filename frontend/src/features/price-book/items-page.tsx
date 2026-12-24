@@ -495,7 +495,7 @@ function ItemRecords() {
             },
           )
         }
-        filterPanel={
+        filters={
           <>
             <FilterField label="Type">
               <Select
@@ -528,7 +528,7 @@ function ItemRecords() {
             </FilterField>
           </>
         }
-        advancedFilters={
+        filterPanel={
           <FilterField label="Show">
             <Select
               value={archived ? "archived" : "active"}
@@ -541,7 +541,6 @@ function ItemRecords() {
             </Select>
           </FilterField>
         }
-        advancedFiltersActive={archived}
         isFiltered={filtered || search !== ""}
         onResetFilters={() =>
           changeFilters({ category: "", archived: false, itemType: "" })

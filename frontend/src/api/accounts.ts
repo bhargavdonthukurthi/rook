@@ -494,6 +494,15 @@ export type AccountsListParams = {
   overdue?: boolean;
   include_walk_in?: boolean;
   over_limit?: boolean;
+  sort?:
+    | "name_asc"
+    | "name_desc"
+    | "balance_asc"
+    | "balance_desc"
+    | "overdue_asc"
+    | "overdue_desc"
+    | "last_payment_asc"
+    | "last_payment_desc";
   limit?: number;
   offset?: number;
 };

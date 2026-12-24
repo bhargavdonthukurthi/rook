@@ -154,9 +154,13 @@ export const suppliersApi = {
       schema: z.array(z.object({ id: z.number().int(), name: z.string() })),
     });
   },
-  list(api: ApiClient, context: RequestContext, search = "") {
+  list(api: ApiClient, context: RequestContext, search = "", category = "") {
+    const query: Record<string, string | undefined> = {
+      search: search.trim() || undefined,
+      category: category.trim() || undefined,
+    };
     return api.request(`${orgPath(context)}/suppliers`, {
-      query: search.trim() ? { search: search.trim() } : undefined,
+      query: query.search || query.category ? query : undefined,
       context,
       schema: suppliersListSchema,
     });
@@ -315,12 +319,12 @@ export const suppliersApi = {
   },
 };
 
-export function useSuppliers(search = "") {
+export function useSuppliers(search = "", category = "") {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
-    queryKey: queryKey(context, "suppliers", "list", search),
-    queryFn: () => suppliersApi.list(store.api, context, search),
+    queryKey: queryKey(context, "suppliers", "list", search, category),
+    queryFn: () => suppliersApi.list(store.api, context, search, category),
     placeholderData: keepPreviousWithin([context.orgId]),
   });
 }

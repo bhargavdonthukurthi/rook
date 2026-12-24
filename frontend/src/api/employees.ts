@@ -42,8 +42,13 @@ export const employeesApi = {
     }),
   archived: (a: ApiClient, c: RequestContext, q: string, offset: number) =>
     a.request(`${path(c)}/archived`, { context: c, query: { q: q.trim() || undefined, offset }, schema: z.array(z.object({ id: z.number().int(), name: z.string() })) }),
-  list: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
-    a.request(path(c), { context: c, signal, schema: z.array(employeeSchema) }),
+  list: (a: ApiClient, c: RequestContext, signal?: AbortSignal, q?: string) =>
+    a.request(path(c), {
+      context: c,
+      signal,
+      query: q?.trim() ? { q: q.trim() } : undefined,
+      schema: z.array(employeeSchema),
+    }),
   get: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>
     a.request(path(c, id), { context: c, signal, schema: employeeSchema }),
   /** Audited reveal is deliberately a direct request, never a Query or Mutation. */

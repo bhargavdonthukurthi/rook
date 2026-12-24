@@ -36,11 +36,9 @@ test("the Low stock and Negative stock tiles are filter toggles that use the sam
   expect(low).toHaveAttribute("aria-pressed", "true");
   expect(negative).toHaveAttribute("aria-pressed", "false");
   // The dropdown and the filter chip show the same state.
-  await user.click(screen.getByRole("button", { name: "Filters" }));
   expect(
     (screen.getByLabelText("Stock level") as HTMLInputElement).value,
   ).toBe("Low stock");
-  await user.click(screen.getByRole("button", { name: "Done" }));
 
   await user.click(negative);
   await waitFor(() => expect(lastList(requests).get("stock")).toBe("negative"));

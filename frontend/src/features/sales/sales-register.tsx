@@ -10,10 +10,13 @@ import {
   Combobox,
   CurrencyAmount,
   DataTable,
+  DateField,
   DateText,
   FilterField,
   IconButton,
+  InlineAlert,
   RowActions,
+  Select,
   StatusBadge,
   readTableState,
   tableAmountColumn,
@@ -21,6 +24,7 @@ import {
   tableTokenColumn,
   writeTableState,
   type ComboboxOption,
+  type FilterChip,
   type RowActionItem,
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
@@ -45,6 +49,9 @@ import {
 } from "../customer-accounts/public";
 import {
   CLIENT_PARAM,
+  PAYMENT_METHOD_PARAM,
+  SALE_DATE_FROM_PARAM,
+  SALE_DATE_TO_PARAM,
   STATUS_PARAM,
   extractNoteTag,
   hasReceipt,
@@ -52,8 +59,13 @@ import {
   isVoidSale,
   listParams,
   readClientId,
+  readPaymentMethodParam,
+  readSaleDateParam,
   readStatusFilter,
+  saleDateRangeIsReversed,
   saleEntry,
+  salePaymentMethodLabel,
+  salePaymentMethods,
   statusFilterLabels,
   statusFilters,
   type StatusFilter,
@@ -144,6 +156,23 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
   if (!params.has("table.size")) table.pagination.pageSize = SALES_PAGE_SIZE;
   const status = readStatusFilter(params);
   const clientId = readClientId(params);
+  const dateFromState = readSaleDateParam(params, SALE_DATE_FROM_PARAM);
+  const dateToState = readSaleDateParam(params, SALE_DATE_TO_PARAM);
+  const methodState = readPaymentMethodParam(params);
+  const dateFrom = dateFromState.value;
+  const dateTo = dateToState.value;
+  const paymentMethod = methodState.value;
+  const reversedDates = saleDateRangeIsReversed(dateFrom, dateTo);
+  const invalidFilterReasons: string[] = [];
+  if (dateFromState.invalid)
+    invalidFilterReasons.push(`Sale date from "${dateFromState.raw}" is not a valid date.`);
+  if (dateToState.invalid)
+    invalidFilterReasons.push(`Sale date to "${dateToState.raw}" is not a valid date.`);
+  if (reversedDates)
+    invalidFilterReasons.push("End date cannot be before start date.");
+  if (methodState.invalid)
+    invalidFilterReasons.push(`Payment method "${methodState.raw}" is not recognized.`);
+  const hasInvalidFilters = invalidFilterReasons.length > 0;
   // Single-record lookup shares the cache key with `useClientSearch` inside `CustomerFilter`
   // so bookmarked `?client=<id>` resolves without eagerly fetching the 50-row customer list.
   const selectedCustomer = useQuery({
@@ -171,40 +200,117 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
     listParams({
       status,
       clientId,
+      dateFrom,
+      dateTo,
+      paymentMethod,
       q: search,
       sorting: table.sorting,
       limit: pageSize,
       offset: pageIndex * pageSize,
     }),
+    !hasInvalidFilters,
   );
-  const rows = useMemo(() => query.data?.data ?? [], [query.data]);
+  const rows = useMemo(
+    () => (hasInvalidFilters ? [] : (query.data?.data ?? [])),
+    [hasInvalidFilters, query.data],
+  );
 
   // "Clear filters" resets the search and our own filters in one click; both write the URL from this render's params,
   // so the newest filter values are kept here and re-applied to every table-state write.
-  const latest = useRef({ status, clientId });
+  type RegisterFilters = {
+    status: StatusFilter;
+    clientId: number | null;
+    dateFrom: string;
+    dateTo: string;
+    paymentMethod: string;
+  };
+  const latest = useRef<RegisterFilters>({
+    status,
+    clientId,
+    dateFrom: dateFromState.raw,
+    dateTo: dateToState.raw,
+    paymentMethod: methodState.raw,
+  });
   useEffect(() => {
-    latest.current = { status, clientId };
-  }, [status, clientId]);
-  function withFilters(
-    updated: URLSearchParams,
-    next: { status: StatusFilter; clientId: number | null },
-  ) {
+    latest.current = {
+      status,
+      clientId,
+      dateFrom: dateFromState.raw,
+      dateTo: dateToState.raw,
+      paymentMethod: methodState.raw,
+    };
+  }, [status, clientId, dateFromState.raw, dateToState.raw, methodState.raw]);
+  function withFilters(updated: URLSearchParams, next: RegisterFilters) {
     if (next.status !== "all") updated.set(STATUS_PARAM, next.status);
     else updated.delete(STATUS_PARAM);
     if (next.clientId !== null) updated.set(CLIENT_PARAM, String(next.clientId));
     else updated.delete(CLIENT_PARAM);
+    if (next.dateFrom) updated.set(SALE_DATE_FROM_PARAM, next.dateFrom);
+    else updated.delete(SALE_DATE_FROM_PARAM);
+    if (next.dateTo) updated.set(SALE_DATE_TO_PARAM, next.dateTo);
+    else updated.delete(SALE_DATE_TO_PARAM);
+    if (next.paymentMethod)
+      updated.set(PAYMENT_METHOD_PARAM, next.paymentMethod);
+    else updated.delete(PAYMENT_METHOD_PARAM);
     return updated;
   }
-  function changeFilters(
-    next: Partial<{ status: StatusFilter; clientId: number | null }>,
-  ) {
+  function changeFilters(next: Partial<RegisterFilters>) {
     latest.current = { ...latest.current, ...next };
     const updated = withFilters(new URLSearchParams(params), latest.current);
     // A different filter starts on the first page.
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
   }
-  const filtered = status !== "all" || clientId !== null || search !== "";
+  const filtered =
+    status !== "all" ||
+    clientId !== null ||
+    dateFromState.raw !== "" ||
+    dateToState.raw !== "" ||
+    methodState.raw !== "" ||
+    search !== "";
+  const filterChips: FilterChip[] = [];
+  if (clientId !== null)
+    filterChips.push({
+      id: CLIENT_PARAM,
+      label: selectedCustomerChipLabel,
+      onRemove: () => changeFilters({ clientId: null }),
+    });
+  if (dateFrom)
+    filterChips.push({
+      id: SALE_DATE_FROM_PARAM,
+      label: `From: ${dateFrom}`,
+      onRemove: () => changeFilters({ dateFrom: "" }),
+    });
+  else if (dateFromState.invalid)
+    filterChips.push({
+      id: SALE_DATE_FROM_PARAM,
+      label: `From: invalid (${dateFromState.raw})`,
+      onRemove: () => changeFilters({ dateFrom: "" }),
+    });
+  if (dateTo)
+    filterChips.push({
+      id: SALE_DATE_TO_PARAM,
+      label: `To: ${dateTo}`,
+      onRemove: () => changeFilters({ dateTo: "" }),
+    });
+  else if (dateToState.invalid)
+    filterChips.push({
+      id: SALE_DATE_TO_PARAM,
+      label: `To: invalid (${dateToState.raw})`,
+      onRemove: () => changeFilters({ dateTo: "" }),
+    });
+  if (paymentMethod)
+    filterChips.push({
+      id: PAYMENT_METHOD_PARAM,
+      label: `Method: ${salePaymentMethodLabel(paymentMethod)}`,
+      onRemove: () => changeFilters({ paymentMethod: "" }),
+    });
+  else if (methodState.invalid)
+    filterChips.push({
+      id: PAYMENT_METHOD_PARAM,
+      label: `Method: invalid (${methodState.raw})`,
+      onRemove: () => changeFilters({ paymentMethod: "" }),
+    });
 
   // Not memoized: the row actions close over the receipt hook and the current role.
   const columns: ColumnDef<SaleRow>[] = [
@@ -415,13 +521,19 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
     // The row click is a mouse convenience only: every row has the bill-number link and a View action for the keyboard.
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div className="sales-table" onClick={openRow}>
+      {hasInvalidFilters && (
+        <InlineAlert tone="warning" className="mb-3">
+          {invalidFilterReasons.join(" ")} Results are paused until the invalid
+          filter is corrected or removed.
+        </InlineAlert>
+      )}
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "sales-register" }}
         mode="server"
         label="Sales"
         itemLabel={["sale", "sales"]}
         data={rows}
-        rowCount={query.data?.total ?? 0}
+        rowCount={hasInvalidFilters ? 0 : (query.data?.total ?? 0)}
         columns={columns}
         getRowId={(sale) => String(sale.id)}
         state={table}
@@ -432,56 +544,99 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
           )
         }
         filters={
-          <ButtonGroup label="Status" className="sales-filter-status">
-            {statusFilters.map((key) => (
-              <Button
-                key={key}
-                variant="secondary"
-                size="sm"
-                aria-pressed={status === key}
-                onClick={() => changeFilters({ status: key })}
-              >
-                {statusFilterLabels[key]}
-              </Button>
-            ))}
-          </ButtonGroup>
+          <>
+            <ButtonGroup label="Status" className="sales-filter-status">
+              {statusFilters.map((key) => (
+                <Button
+                  key={key}
+                  variant="secondary"
+                  size="sm"
+                  aria-pressed={status === key}
+                  onClick={() => changeFilters({ status: key })}
+                >
+                  {statusFilterLabels[key]}
+                </Button>
+              ))}
+            </ButtonGroup>
+            <CustomerFilter
+              clientId={clientId}
+              onChange={(id) => changeFilters({ clientId: id })}
+            />
+          </>
         }
         filterPanel={
-          <CustomerFilter
-            clientId={clientId}
-            onChange={(id) => changeFilters({ clientId: id })}
-          />
+          <>
+            <FilterField label="Sale date from">
+              <DateField
+                value={dateFrom}
+                max={dateTo || undefined}
+                onValueChange={(value) => changeFilters({ dateFrom: value })}
+              />
+            </FilterField>
+            <FilterField label="Sale date to">
+              <DateField
+                value={dateTo}
+                min={dateFrom || undefined}
+                onValueChange={(value) => changeFilters({ dateTo: value })}
+              />
+            </FilterField>
+            {reversedDates && (
+              <p role="alert" className="sales-range-error">
+                End date cannot be before start date.
+              </p>
+            )}
+            <FilterField label="Payment method">
+              <Select
+                aria-label="Payment method"
+                value={paymentMethod ?? ""}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  changeFilters({ paymentMethod: value });
+                }}
+              >
+                <option value="">All methods</option>
+                {salePaymentMethods.map((method) => (
+                  <option key={method} value={method}>
+                    {salePaymentMethodLabel(method)}
+                  </option>
+                ))}
+              </Select>
+              <span className="text-xs text-muted">
+                Cash sales only (not later credit allocations).
+              </span>
+            </FilterField>
+          </>
         }
-        filterChips={
-          clientId !== null
-            ? [
-                {
-                  id: CLIENT_PARAM,
-                  label: selectedCustomerChipLabel,
-                  onRemove: () => changeFilters({ clientId: null }),
-                },
-              ]
-            : undefined
-        }
+        filterChips={filterChips.length > 0 ? filterChips : undefined}
         isFiltered={filtered}
-        onResetFilters={() => changeFilters({ status: "all", clientId: null })}
+        onResetFilters={() =>
+          changeFilters({
+            status: "all",
+            clientId: null,
+            dateFrom: "",
+            dateTo: "",
+            paymentMethod: "",
+          })
+        }
         resultCount
-        emptyTitle="No sales yet"
+        emptyTitle={hasInvalidFilters ? "Fix invalid filter to view sales" : "No sales yet"}
         emptyDescription={
-          newSaleHref
-            ? "Record a sale and it will show up here with its status and balance."
-            : "Sales will appear here when they are recorded."
+          hasInvalidFilters
+            ? "Correct or remove the highlighted filter above to load matching sales."
+            : newSaleHref
+              ? "Record a sale and it will show up here with its status and balance."
+              : "Sales will appear here when they are recorded."
         }
         emptyAction={
-          newSaleHref ? (
+          hasInvalidFilters ? undefined : newSaleHref ? (
             <Link to={newSaleHref} className={buttonVariants()}>
               <Plus aria-hidden="true" />
               Record your first sale
             </Link>
           ) : undefined
         }
-        loading={query.isPending}
-        error={query.isError ? safeMessage(query.error) : undefined}
+        loading={!hasInvalidFilters && query.isPending}
+        error={!hasInvalidFilters && query.isError ? safeMessage(query.error) : undefined}
         onRetry={() => void query.refetch()}
       />
       {receipt.view}

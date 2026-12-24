@@ -88,6 +88,7 @@ export type GoodsListParams = {
   clientId?: number;
   status?: GoodsStatusFilter;
   q?: string;
+  olderThanDays?: number;
   limit?: number;
   offset?: number;
 };
@@ -130,6 +131,7 @@ export const goodsApi = {
         client_id: params.clientId,
         status: params.status,
         q: params.q || undefined,
+        older_than_days: params.olderThanDays,
         limit: params.limit,
         offset: params.offset,
       },

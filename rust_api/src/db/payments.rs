@@ -68,11 +68,60 @@ async fn get_payment_columns(db: &Connection) -> Result<HashSet<String>, AppErro
     crate::db::table_columns(db, "invoice_payments").await
 }
 
+fn parse_payment_date(raw: &str, name: &str) -> Result<String, AppError> {
+    use chrono::Datelike;
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let format_ok = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    let parsed = if format_ok {
+        chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok()
+    } else {
+        None
+    };
+    let Some(date) = parsed else {
+        return Err(AppError::UnprocessableEntity(format!(
+            "{name} must be a valid YYYY-MM-DD date."
+        )));
+    };
+    if !(1..=9999).contains(&date.year()) {
+        return Err(AppError::UnprocessableEntity(format!(
+            "{name} must be between 0001-01-01 and 9999-12-31."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
 pub async fn list_payments(
     db: &Connection,
     org_id: i64,
     invoice_id: Option<i64>,
+    date_from: Option<&str>,
+    date_to: Option<&str>,
 ) -> Result<Vec<Value>, AppError> {
+    let from = date_from
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_payment_date(s, "date_from"))
+        .transpose()?;
+    let to = date_to
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_payment_date(s, "date_to"))
+        .transpose()?;
+    if let (Some(f), Some(t)) = (&from, &to)
+        && f > t
+    {
+        return Err(AppError::UnprocessableEntity(
+            "date_from cannot be after date_to.".to_string(),
+        ));
+    }
+
     if let Some(iid) = invoice_id {
         let inv = find_by_id(db, org_id, iid).await?;
         if inv.is_none() {
@@ -96,16 +145,30 @@ pub async fn list_payments(
         } else {
             ""
         };
+        let mut where_clauses = vec![
+            "p.org_id = ?".to_string(),
+            "p.archived_at IS NULL".to_string(),
+        ];
+        let mut args = vec![LibsqlValue::Integer(org_id)];
+        if let Some(f) = from {
+            where_clauses.push("SUBSTR(p.payment_date, 1, 10) >= ?".to_string());
+            args.push(LibsqlValue::Text(f));
+        }
+        if let Some(t) = to {
+            where_clauses.push("SUBSTR(p.payment_date, 1, 10) <= ?".to_string());
+            args.push(LibsqlValue::Text(t));
+        }
         let sql = format!(
             "SELECT p.id, p.org_id, p.invoice_id, p.amount, p.amount_minor, p.payment_date, p.method, p.notes{extra_cols}, \
                 d.currency, d.reference AS invoice_ref, d.recipient AS client_name \
             FROM invoice_payments p \
-            JOIN documents d ON d.id = p.invoice_id \
-            WHERE p.org_id = ? AND p.archived_at IS NULL \
-            ORDER BY p.payment_date DESC, p.id DESC"
+            JOIN documents d ON d.id = p.invoice_id AND d.org_id = p.org_id \
+            WHERE {} \
+            ORDER BY p.payment_date DESC, p.id DESC",
+            where_clauses.join(" AND ")
         );
         let stmt = db.prepare(&sql).await?;
-        let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
+        let mut rows = stmt.query(args).await?;
         let mut out = Vec::new();
         while let Some(row) = rows.next().await? {
             out.push(row_to_json(&row)?);

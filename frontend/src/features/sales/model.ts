@@ -101,9 +101,33 @@ export function rangeNoun(key: RangeKey): string {
   return rangePhrase[key];
 }
 
-/* ---- Register filters (URL: ?status=&client=) ---- */
+/* ---- Register filters (URL: ?status=&client=&date_from=&date_to=&method=) ---- */
 export const STATUS_PARAM = "status";
 export const CLIENT_PARAM = "client";
+export const SALE_DATE_FROM_PARAM = "date_from";
+export const SALE_DATE_TO_PARAM = "date_to";
+export const PAYMENT_METHOD_PARAM = "method";
+/** All payment methods the backend `ALLOWED_SALE_METHODS` accepts for sale filtering, including historical cheque/other. */
+export const salePaymentMethods = [
+  "cash",
+  "upi",
+  "card",
+  "bank",
+  "cheque",
+  "other",
+] as const;
+export type SalePaymentMethod = (typeof salePaymentMethods)[number];
+export const salePaymentMethodLabels: Record<SalePaymentMethod, string> = {
+  cash: "Cash",
+  upi: "UPI",
+  card: "Card",
+  bank: "Bank transfer",
+  cheque: "Cheque",
+  other: "Other",
+};
+export function salePaymentMethodLabel(method: SalePaymentMethod): string {
+  return salePaymentMethodLabels[method];
+}
 export const statusFilters = [
   "all",
   "paid",
@@ -132,6 +156,56 @@ export function readClientId(params: URLSearchParams): number | null {
   const id = raw !== null && /^\d{1,15}$/.test(raw) ? Number(raw) : 0;
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
+/** Parsed URL filter value that keeps invalid raw bookmark input visible instead of silently discarding it. */
+export type ParsedFilterParam<T> = {
+  raw: string;
+  value: T;
+  invalid: boolean;
+};
+
+/** A valid `YYYY-MM-DD` register date filter from the URL, flagging malformed raw values. */
+export function readSaleDateParam(
+  params: URLSearchParams,
+  name: string,
+): ParsedFilterParam<string> {
+  const raw = (params.get(name) ?? "").trim();
+  if (!raw) return { raw: "", value: "", invalid: false };
+  try {
+    return { raw, value: dateOnly(raw), invalid: false };
+  } catch {
+    return { raw, value: "", invalid: true };
+  }
+}
+/** A valid `YYYY-MM-DD` register date filter from the URL, or empty string. */
+export function readSaleDate(params: URLSearchParams, name: string): string {
+  return readSaleDateParam(params, name).value;
+}
+/** A valid backend-supported sale payment method from the URL, flagging unknown raw values. */
+export function readPaymentMethodParam(
+  params: URLSearchParams,
+): ParsedFilterParam<SalePaymentMethod | null> {
+  const raw = (params.get(PAYMENT_METHOD_PARAM) ?? "").trim();
+  if (!raw) return { raw: "", value: null, invalid: false };
+  const match =
+    salePaymentMethods.find((candidate) => candidate === raw.toLowerCase()) ??
+    null;
+  return match
+    ? { raw, value: match, invalid: false }
+    : { raw, value: null, invalid: true };
+}
+/** A valid backend-supported sale payment method from the URL, or null. */
+export function readPaymentMethod(
+  params: URLSearchParams,
+): SalePaymentMethod | null {
+  return readPaymentMethodParam(params).value;
+}
+/** True when both register dates are set and the end date precedes the start date. */
+export function saleDateRangeIsReversed(
+  dateFrom: string,
+  dateTo: string,
+): boolean {
+  return dateFrom !== "" && dateTo !== "" && dateFrom > dateTo;
+}
 
 /**
  * Query for one register page. "All" also lists voided sales (struck through, badge "Void") so the register is complete;
@@ -140,6 +214,9 @@ export function readClientId(params: URLSearchParams): number | null {
 export function listParams(input: {
   status: StatusFilter;
   clientId: number | null;
+  dateFrom?: string;
+  dateTo?: string;
+  paymentMethod?: SalePaymentMethod | null;
   q: string;
   sorting: SortingState;
   limit: number;
@@ -154,6 +231,13 @@ export function listParams(input: {
   else if (input.status === "overdue") params.overdue = true;
   else params.status = input.status;
   if (input.clientId !== null) params.client_id = input.clientId;
+  const from = input.dateFrom ?? "";
+  const to = input.dateTo ?? "";
+  if (!saleDateRangeIsReversed(from, to)) {
+    if (from) params.date_from = from;
+    if (to) params.date_to = to;
+  }
+  if (input.paymentMethod) params.payment_method = input.paymentMethod;
   const q = input.q.trim();
   if (q) params.q = q;
   return params;

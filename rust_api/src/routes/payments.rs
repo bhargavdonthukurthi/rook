@@ -1,10 +1,17 @@
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::Response,
 };
+use serde::Deserialize;
 use serde_json::Value;
+
+#[derive(Debug, Default, Deserialize)]
+pub struct PaymentsListQuery {
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+}
 
 use crate::{
     audit::AuditContext,
@@ -29,7 +36,7 @@ pub async fn list_invoice_payments(
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    let payments = db_list_payments(&conn, ctx.org_id, Some(invoice_id)).await?;
+    let payments = db_list_payments(&conn, ctx.org_id, Some(invoice_id), None, None).await?;
     Ok(Json(payments))
 }
 
@@ -64,11 +71,19 @@ pub async fn remove_payment(
 pub async fn list_all_payments(
     State(state): State<AppState>,
     ctx: OrgContext,
+    Query(query): Query<PaymentsListQuery>,
 ) -> Result<Json<Vec<Value>>, AppError> {
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
-    let payments = db_list_payments(&conn, ctx.org_id, None).await?;
+    let payments = db_list_payments(
+        &conn,
+        ctx.org_id,
+        None,
+        query.date_from.as_deref(),
+        query.date_to.as_deref(),
+    )
+    .await?;
     Ok(Json(payments))
 }
 

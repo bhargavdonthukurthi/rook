@@ -57,7 +57,8 @@ export default function ClientsPage() {
   const [editing, setEditing] = useState<Client | "new" | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
   const [lifecycle, setLifecycle] = useState<{client: Client; kind: "archive" | "restore"} | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
+  const ARCHIVED_PARAM = "archived";
+  const showArchived = params.get(ARCHIVED_PARAM) === "1";
   useNewDeepLink(() => setEditing("new"));
   const base = `/org/${context.orgId}`;
   const status = params.get(STATUS_PARAM) ?? "";
@@ -85,21 +86,43 @@ export default function ClientsPage() {
     if (status && !values.includes(status)) values.push(status);
     return values;
   }, [clients, status]);
-  // DataTable resets its search and our status in one click ("Clear filters"); both write the
-  // URL from this render's params, so the newest status is kept here and re-applied to each write.
+  // DataTable resets its search and our filters in one click ("Clear filters"); both write the
+  // URL from this render's params, so the newest values are kept here and re-applied to each write.
   const latestStatus = useRef(status);
+  const latestArchived = useRef(showArchived);
   useEffect(() => {
     latestStatus.current = status;
-  }, [status]);
-  function withStatus(updated: URLSearchParams, value: string) {
-    if (value) updated.set(STATUS_PARAM, value);
+    latestArchived.current = showArchived;
+  }, [status, showArchived]);
+  function withFilters(
+    updated: URLSearchParams,
+    nextStatus: string,
+    nextArchived: boolean,
+  ) {
+    if (nextStatus) updated.set(STATUS_PARAM, nextStatus);
     else updated.delete(STATUS_PARAM);
+    if (nextArchived) updated.set(ARCHIVED_PARAM, "1");
+    else updated.delete(ARCHIVED_PARAM);
     return updated;
   }
   function changeStatus(next: string) {
     latestStatus.current = next;
-    const updated = withStatus(new URLSearchParams(params), next);
+    const updated = withFilters(
+      new URLSearchParams(params),
+      next,
+      latestArchived.current,
+    );
     // A different filter starts on the first page.
+    if (updated.has("table.page")) updated.set("table.page", "0");
+    setParams(updated, { replace: true });
+  }
+  function changeArchived(next: boolean) {
+    latestArchived.current = next;
+    const updated = withFilters(
+      new URLSearchParams(params),
+      latestStatus.current,
+      next,
+    );
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
   }
@@ -224,7 +247,18 @@ export default function ClientsPage() {
     >
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "clients.list" }}
-        filterChips={[...chips, ...(showArchived ? [{ id: "archived", label: "Archived records", onRemove: () => setShowArchived(false) }] : [])]}
+        filterChips={[
+          ...chips,
+          ...(showArchived
+            ? [
+                {
+                  id: "archived",
+                  label: "Archived records",
+                  onRemove: () => changeArchived(false),
+                },
+              ]
+            : []),
+        ]}
         mode="server"
         rowCount={query.data?.total ?? 0}
         label="Clients"
@@ -235,11 +269,15 @@ export default function ClientsPage() {
         state={tableState}
         onStateChange={(state) =>
           setParams(
-            withStatus(writeTableState(params, state), latestStatus.current),
+            withFilters(
+              writeTableState(params, state),
+              latestStatus.current,
+              latestArchived.current,
+            ),
             { replace: true },
           )
         }
-        filterPanel={
+        filters={
           <FilterField label="Status">
             <Select
               value={status}
@@ -254,28 +292,26 @@ export default function ClientsPage() {
             </Select>
           </FilterField>
         }
-        advancedFilters={
+        filterPanel={
           <FilterField label="View">
             <Select
               value={showArchived ? "archived" : "active"}
-              onChange={(event) => {
-                setShowArchived(event.target.value === "archived");
-                const next = new URLSearchParams(params);
-                next.set("table.page", "0");
-                setParams(next, { replace: true });
-              }}
+              onChange={(event) =>
+                changeArchived(event.target.value === "archived")
+              }
             >
               <option value="active">Active clients</option>
               <option value="archived">Archived clients</option>
             </Select>
           </FilterField>
         }
-        advancedFiltersActive={showArchived}
         isFiltered={status !== "" || showArchived}
         onClearAllFilters={(next) => {
-          setShowArchived(false);
           latestStatus.current = "";
-          setParams(withStatus(writeTableState(params, next), ""), { replace: true });
+          latestArchived.current = false;
+          setParams(withFilters(writeTableState(params, next), "", false), {
+            replace: true,
+          });
         }}
         resultCount
         emptyTitle="No clients yet"

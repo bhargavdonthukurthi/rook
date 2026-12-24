@@ -26,6 +26,7 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct EmployeeListQuery {
     pub status: Option<String>,
+    pub q: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -138,8 +139,14 @@ pub async fn list_employees(
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "employees").await?;
     let can_view_comp = matches!(ctx.role.as_str(), "owner" | "admin");
-    let employees =
-        db_list_employees(&conn, ctx.org_id, query.status.as_deref(), can_view_comp).await?;
+    let employees = db_list_employees(
+        &conn,
+        ctx.org_id,
+        query.status.as_deref(),
+        query.q.as_deref(),
+        can_view_comp,
+    )
+    .await?;
     Ok(Json(employees))
 }
 

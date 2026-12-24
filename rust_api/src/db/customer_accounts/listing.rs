@@ -347,6 +347,7 @@ async fn refresh_dirty_summaries(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn list_customer_accounts(
     db: &Connection,
     org_id: i64,
@@ -357,7 +358,31 @@ pub async fn list_customer_accounts(
     limit: i64,
     offset: i64,
     over_limit: bool,
+    sort: Option<&str>,
 ) -> Result<Value, AppError> {
+    let order_by = match sort.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("balance_desc") => "balance_minor DESC, name_lower ASC, client_id ASC",
+        Some("balance_asc") => "balance_minor ASC, name_lower ASC, client_id ASC",
+        Some("name_asc") => "name_lower ASC, client_id ASC",
+        Some("name_desc") => "name_lower DESC, name_lower ASC, client_id ASC",
+        Some("overdue_desc") => "overdue_minor DESC, name_lower ASC, client_id ASC",
+        Some("overdue_asc") => "overdue_minor ASC, name_lower ASC, client_id ASC",
+        Some("last_payment_desc") => {
+            "CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN 0 ELSE 1 END ASC, \
+             CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN json_extract(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') ELSE NULL END DESC, \
+             name_lower ASC, client_id ASC"
+        }
+        Some("last_payment_asc") => {
+            "CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN 0 ELSE 1 END ASC, \
+             CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN json_extract(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') ELSE NULL END ASC, \
+             name_lower ASC, client_id ASC"
+        }
+        Some(_) => {
+            return Err(AppError::UnprocessableEntity(
+                "sort must be one of: name_asc, name_desc, balance_asc, balance_desc, overdue_asc, overdue_desc, last_payment_asc, last_payment_desc".to_string(),
+            ));
+        }
+    };
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -420,7 +445,7 @@ pub async fn list_customer_accounts(
     page_params.push(LibsqlValue::Integer(offset.max(0)));
     let mut rows = tx
         .query(
-            &format!("SELECT data_json FROM customer_account_summary WHERE {condition} ORDER BY balance_minor DESC, name_lower, client_id LIMIT ? OFFSET ?"),
+            &format!("SELECT data_json FROM customer_account_summary WHERE {condition} ORDER BY {order_by} LIMIT ? OFFSET ?"),
             page_params,
         )
         .await?;
@@ -742,7 +767,7 @@ pub async fn get_customer_accounts_overview_scoped(
     let next_month_start = format!("{}-01", next_ym);
 
     let list_res =
-        list_customer_accounts(db, org_id, None, false, false, true, 5, 0, false).await?;
+        list_customer_accounts(db, org_id, None, false, false, true, 5, 0, false, None).await?;
 
     let trend_fut = async {
         if operational {
@@ -959,7 +984,7 @@ mod summary_cache_tests {
             .await
             .unwrap();
             let actual = list_customer_accounts(
-                conn, 1, q, owing, overdue, walk_in, limit, offset, over_limit,
+                conn, 1, q, owing, overdue, walk_in, limit, offset, over_limit, None,
             )
             .await
             .unwrap();

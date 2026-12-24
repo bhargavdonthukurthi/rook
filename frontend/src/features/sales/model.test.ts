@@ -10,9 +10,13 @@ import {
   rangeIsReversed,
   rangeParams,
   readClientId,
+  readPaymentMethod,
   readRange,
+  readSaleDate,
   readStatusFilter,
+  saleDateRangeIsReversed,
   saleEntry,
+  salePaymentMethods,
   sharePercent,
   sortParam,
 } from "./model";
@@ -274,5 +278,70 @@ describe("receipt adapters", () => {
         saleDetailSchema.parse({ ...cashSaleDetail, linked_payment: null }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("register date and payment-method filters", () => {
+  const base = {
+    status: "all" as const,
+    clientId: null,
+    q: "",
+    sorting: [],
+    limit: 50,
+    offset: 0,
+  };
+
+  it("reads valid dates and rejects malformed ones", () => {
+    expect(
+      readSaleDate(new URLSearchParams("date_from=2026-10-20"), "date_from"),
+    ).toBe("2026-10-20");
+    expect(
+      readSaleDate(new URLSearchParams("date_from=2026-02-31"), "date_from"),
+    ).toBe("");
+    expect(
+      readSaleDate(new URLSearchParams("date_from=bad-date"), "date_from"),
+    ).toBe("");
+  });
+
+  it("accepts all six backend-supported payment methods case-insensitively", () => {
+    expect(salePaymentMethods).toEqual([
+      "cash",
+      "upi",
+      "card",
+      "bank",
+      "cheque",
+      "other",
+    ]);
+    for (const method of salePaymentMethods) {
+      expect(
+        readPaymentMethod(new URLSearchParams(`method=${method.toUpperCase()}`)),
+      ).toBe(method);
+    }
+    expect(readPaymentMethod(new URLSearchParams("method=crypto"))).toBeNull();
+  });
+
+  it("sends valid date ranges and payment_method, and omits reversed ranges", () => {
+    expect(
+      listParams({
+        ...base,
+        dateFrom: "2026-10-20",
+        dateTo: "2026-10-28",
+        paymentMethod: "cheque",
+      }),
+    ).toMatchObject({
+      date_from: "2026-10-20",
+      date_to: "2026-10-28",
+      payment_method: "cheque",
+    });
+
+    expect(saleDateRangeIsReversed("2026-10-29", "2026-10-20")).toBe(true);
+    expect(saleDateRangeIsReversed("2026-10-20", "2026-10-20")).toBe(false);
+    const reversed = listParams({
+      ...base,
+      dateFrom: "2026-10-29",
+      dateTo: "2026-10-20",
+    });
+    expect(reversed).not.toHaveProperty("date_from");
+    expect(reversed).not.toHaveProperty("date_to");
   });
 });

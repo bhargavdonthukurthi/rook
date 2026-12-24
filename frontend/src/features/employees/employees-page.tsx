@@ -33,7 +33,6 @@ import {
   FilterChips,
   FilterField,
   ListHeader,
-  ListingPanel,
   MoneyText,
   RowActions,
   SearchBar,
@@ -161,7 +160,16 @@ export default function EmployeesPage() {
     enabled: !report && canManage(role) && attentionOpen,
     retry: false,
   });
-  const query = useEmployees();
+  const tableState = readTableState(params);
+  const [debouncedSearch, setDebouncedSearch] = useState(tableState.globalFilter);
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedSearch(tableState.globalFilter),
+      250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [tableState.globalFilter]);
+  const query = useEmployees(true, debouncedSearch);
   const navigate = useNavigate();
   const [adding, setAdding] = useState<"quick" | "full" | null>(null);
   const actions = useEmployeeActions();
@@ -188,7 +196,6 @@ export default function EmployeesPage() {
     ? workerParam
     : "";
   const view = params.get("view") === "cards" ? "cards" : "table";
-  const tableState = readTableState(params);
   const search = tableState.globalFilter;
 
   const setFilter = (key: string, value: string) =>
@@ -539,20 +546,6 @@ export default function EmployeesPage() {
         ]
       : []),
   ];
-  const sharedFiltersPanel = (
-    <ListingPanel title="Filters">
-      {(close) => (
-        <div className="listing-filter-editor">
-          <div className="listing-filter-fields">{filterControls}</div>
-          <div className="listing-filter-footer">
-            <Button variant="secondary" onClick={close}>
-              Done
-            </Button>
-          </div>
-        </div>
-      )}
-    </ListingPanel>
-  );
   return (
     <ListPage
       operational
@@ -689,7 +682,7 @@ export default function EmployeesPage() {
           itemLabel={["worker", "workers"]}
           filters={
             <>
-              {sharedFiltersPanel}
+              {filterControls}
               {renderViewToggle(false)}
             </>
           }
@@ -706,7 +699,7 @@ export default function EmployeesPage() {
                 onValueChange={setSearch}
               />
             )}
-            {sharedFiltersPanel}
+            {filterControls}
             {renderViewToggle(true)}
             <span className="toolbar-count" aria-live="polite">
               {cardRows.length} {cardRows.length === 1 ? "worker" : "workers"}

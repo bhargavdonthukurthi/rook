@@ -9,6 +9,20 @@ use crate::error::AppError;
 
 pub const SORTS: &[&str] = &["date_desc", "date_asc", "amount_desc", "amount_asc"];
 pub const STATUSES: &[&str] = &["paid", "partly_paid", "unpaid", "void"];
+/// Server-derived allowlist of free-text `POS_META_KEYS` eligible for `GET /sales?q=...`.
+/// Numeric/boolean flags (`bill_discount_*`, `is_interstate`) and nested objects (`tax`) are excluded.
+pub const SEARCHABLE_POS_TEXT_KEYS: &[&str] =
+    &["outlet", "salesperson", "vehicle", "payment_reference"];
+
+fn like_pattern(needle: &str) -> String {
+    let escaped = needle
+        .trim()
+        .to_lowercase()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    format!("%{escaped}%")
+}
 
 #[allow(clippy::too_many_arguments)]
 pub async fn list_sales(
@@ -83,10 +97,53 @@ pub async fn list_sales(
     if let Some(needle) = q
         && !needle.trim().is_empty()
     {
-        let pat = format!("%{}%", needle.trim().to_lowercase());
-        where_clauses.push("(LOWER(c.name) LIKE ? OR LOWER(e.reference_no) LIKE ?)".to_string());
+        let pat = like_pattern(needle);
+        let mut search_parts = vec![
+            "LOWER(c.name) LIKE ? ESCAPE '\\'".to_string(),
+            "LOWER(e.reference_no) LIKE ? ESCAPE '\\'".to_string(),
+            "LOWER(e.note) LIKE ? ESCAPE '\\'".to_string(),
+            "LOWER(c.phone) LIKE ? ESCAPE '\\'".to_string(),
+            "LOWER(c.contact_name) LIKE ? ESCAPE '\\'".to_string(),
+        ];
+        params.push(LibsqlValue::Text(pat.clone()));
+        params.push(LibsqlValue::Text(pat.clone()));
+        params.push(LibsqlValue::Text(pat.clone()));
+        params.push(LibsqlValue::Text(pat.clone()));
+        params.push(LibsqlValue::Text(pat.clone()));
+
+        let safe_meta = "CASE WHEN json_valid(e.meta_json) THEN e.meta_json ELSE '{}' END";
+        for key in SEARCHABLE_POS_TEXT_KEYS {
+            search_parts.push(format!(
+                "CASE WHEN json_type({safe_meta}) = 'object' \
+                 AND json_type({safe_meta}, '$.{key}') = 'text' \
+                 THEN LOWER(json_extract({safe_meta}, '$.{key}')) \
+                 ELSE NULL END LIKE ? ESCAPE '\\'"
+            ));
+            params.push(LibsqlValue::Text(pat.clone()));
+        }
+
+        let safe_item = "CASE WHEN je.type = 'object' THEN je.value ELSE '{}' END";
+        search_parts.push(format!(
+            "EXISTS ( \
+                SELECT 1 FROM json_each( \
+                    CASE WHEN json_type( \
+                        CASE WHEN json_valid(e.items_json) THEN e.items_json ELSE '[]' END \
+                    ) = 'array' THEN e.items_json ELSE '[]' END \
+                ) je \
+                WHERE ( \
+                    CASE WHEN json_type({safe_item}, '$.description') = 'text' \
+                         THEN LOWER(json_extract({safe_item}, '$.description')) \
+                         ELSE NULL END LIKE ? ESCAPE '\\' \
+                    OR CASE WHEN json_type({safe_item}, '$.sku') = 'text' \
+                            THEN LOWER(json_extract({safe_item}, '$.sku')) \
+                            ELSE NULL END LIKE ? ESCAPE '\\' \
+                ) \
+            )"
+        ));
         params.push(LibsqlValue::Text(pat.clone()));
         params.push(LibsqlValue::Text(pat));
+
+        where_clauses.push(format!("({})", search_parts.join(" OR ")));
     }
 
     let link_sql = "p.org_id = e.org_id AND p.entry_type = 'PAYMENT' AND p.related_entry_id = e.id AND p.client_id = e.client_id AND p.currency = e.currency AND p.status = e.status";

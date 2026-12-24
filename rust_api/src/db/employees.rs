@@ -504,6 +504,7 @@ pub async fn list_employees(
     db: &Connection,
     org_id: i64,
     status: Option<&str>,
+    q: Option<&str>,
     can_view_compensation: bool,
 ) -> Result<Vec<Value>, AppError> {
     let mut where_clause = "WHERE e.org_id = ?".to_string();
@@ -513,6 +514,26 @@ pub async fn list_employees(
         if s != "All" && !s.is_empty() {
             where_clause.push_str(" AND e.status = ?");
             params.push(LibsqlValue::Text(s.to_string()));
+        }
+    }
+    // Ordinary non-PII, non-compensation visible fields only. Excludes pii_enc, bank details,
+    // national_id, passport_number, salary, and compensation. Literal matching via ESCAPE '\'.
+    if let Some(term) = q.map(str::trim).filter(|s| !s.is_empty()) {
+        let escaped = term
+            .to_lowercase()
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pat = format!("%{escaped}%");
+        where_clause.push_str(
+            " AND (LOWER(COALESCE(e.name, '')) LIKE ? ESCAPE '\\' \
+              OR LOWER(COALESCE(e.role, '')) LIKE ? ESCAPE '\\' \
+              OR LOWER(COALESCE(e.department, '')) LIKE ? ESCAPE '\\' \
+              OR LOWER(COALESCE(e.email, '')) LIKE ? ESCAPE '\\' \
+              OR LOWER(COALESCE(e.employee_code, '')) LIKE ? ESCAPE '\\')",
+        );
+        for _ in 0..5 {
+            params.push(LibsqlValue::Text(pat.clone()));
         }
     }
 

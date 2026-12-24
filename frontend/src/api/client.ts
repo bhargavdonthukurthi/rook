@@ -19,7 +19,9 @@ export type RequestOptions<T> = {
   body?: unknown;
   schema?: z.ZodType<T>;
   response?: "json" | "blob" | "void";
-  query?: Readonly<Record<string, string | number | boolean | undefined>>;
+  query?: Readonly<
+    Record<string, string | number | boolean | readonly string[] | undefined>
+  >;
   signal?: AbortSignal;
   bearer?: string;
   refresh?: boolean;
@@ -36,7 +38,9 @@ export type SseFrame = {
 };
 export type StreamOptions = {
   context?: RequestContext;
-  query?: Readonly<Record<string, string | number | boolean | undefined>>;
+  query?: Readonly<
+    Record<string, string | number | boolean | readonly string[] | undefined>
+  >;
   signal?: AbortSignal;
   bearer?: string;
   refresh?: boolean;
@@ -127,8 +131,14 @@ export class ApiClient {
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     const url = new URL(this.baseUrl + path);
-    for (const [key, value] of Object.entries(query ?? {}))
-      if (value !== undefined) url.searchParams.set(key, String(value));
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value === undefined) continue;
+      if (Array.isArray(value)) {
+        for (const item of value) url.searchParams.append(key, item);
+      } else {
+        url.searchParams.set(key, String(value));
+      }
+    }
     const assertActive = () => {
       if (controller.signal.aborted || !active()) throw staleRequest();
     };

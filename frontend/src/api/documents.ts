@@ -38,12 +38,70 @@ export const documentsApi = {
     context: RequestContext,
     kind: "quote" | "invoice" | "credit_note",
     signal?: AbortSignal,
+    filters?: {
+      q?: string;
+      po_number?: string;
+      currency?: string;
+      total_min_minor?: number;
+      total_max_minor?: number;
+      balance_min_minor?: number;
+      balance_max_minor?: number;
+      due_from?: string;
+      due_to?: string;
+      overdue_min_days?: number;
+      retention_status?: string;
+      archived?: boolean;
+      status?: string;
+      issue_from?: string;
+      issue_to?: string;
+      sort?: string;
+      desc?: boolean;
+    },
   ) =>
     api.request(`${orgPath(context)}/documents`, {
       context,
-      query: { kind, summary: true },
+      query: { kind, summary: true, ...filters },
       signal,
       schema: z.array(anyDocumentRowSchema),
+    }),
+  listAnyPaged: (
+    api: ApiClient,
+    context: RequestContext,
+    kind: "quote" | "invoice" | "credit_note",
+    signal?: AbortSignal,
+    filters?: {
+      q?: string;
+      po_number?: string;
+      currency?: string;
+      total_min_minor?: number;
+      total_max_minor?: number;
+      balance_min_minor?: number;
+      balance_max_minor?: number;
+      due_from?: string;
+      due_to?: string;
+      overdue_min_days?: number;
+      retention_status?: string;
+      archived?: boolean;
+      status?: string;
+      client_name?: string;
+      issue_from?: string;
+      issue_to?: string;
+      sort?: string;
+      desc?: boolean;
+      limit?: number;
+      offset?: number;
+    },
+  ) =>
+    api.request(`${orgPath(context)}/documents`, {
+      context,
+      query: { kind, summary: true, paged: true, ...filters },
+      signal,
+      schema: z.object({
+        data: z.array(anyDocumentRowSchema),
+        total: z.number().int(),
+        limit: z.number().int(),
+        offset: z.number().int(),
+      }),
     }),
   getAny: (
     api: ApiClient,
@@ -485,10 +543,22 @@ export const paymentsApi = {
     context: RequestContext,
     signal?: AbortSignal,
     invoiceId?: number,
+    dateRange?: { date_from?: string; date_to?: string },
   ) =>
     api.request(
       `${orgPath(context)}${invoiceId === undefined ? "/payments" : `/invoices/${invoiceId}/payments`}`,
-      { context, signal, schema: z.array(paymentRowSchema) },
+      {
+        context,
+        signal,
+        query:
+          invoiceId === undefined && dateRange
+            ? {
+                date_from: dateRange.date_from || undefined,
+                date_to: dateRange.date_to || undefined,
+              }
+            : undefined,
+        schema: z.array(paymentRowSchema),
+      },
     ),
   save: (
     api: ApiClient,

@@ -24,6 +24,7 @@ pub struct GoodsQuery {
     pub client_id: Option<i64>,
     pub status: Option<String>,
     pub q: Option<String>,
+    pub older_than_days: Option<i64>,
     #[serde(default = "default_limit")]
     pub limit: i64,
     #[serde(default)]
@@ -47,6 +48,7 @@ pub async fn list_goods_ledger(
         query.client_id,
         query.status.as_deref(),
         query.q.as_deref(),
+        query.older_than_days,
         query.limit.clamp(1, 200),
         query.offset.max(0),
     )

@@ -1726,7 +1726,8 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, \
     round_off, currency, total, total_minor, balance_due, balance_due_minor, subtotal_minor, \
     discount_amount_minor, tax_amount_minor, revision_number, is_latest_revision, \
-    quote_family_id, supersedes_document_id, meta_json, archived_at, created_at, updated_at";
+    quote_family_id, supersedes_document_id, commercial_stage, next_follow_up_at, \
+    quote_expires_at, meta_json, archived_at, created_at, updated_at";
 
 pub async fn list_by_org_and_kind(
     db: &Connection,
@@ -1747,9 +1748,67 @@ pub async fn list_by_org_and_kind_paginated(
     summary: bool,
 ) -> Result<Vec<Value>, AppError> {
     list_by_org_and_kind_filtered(
-        db, org_id, kind, client_id, None, None, limit, offset, summary,
+        db,
+        org_id,
+        kind,
+        client_id,
+        None,
+        None,
+        DocumentAdvancedFilters::default(),
+        limit,
+        offset,
+        summary,
     )
     .await
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct DocumentAdvancedFilters<'a> {
+    pub currency: Option<&'a str>,
+    pub total_min_minor: Option<i64>,
+    pub total_max_minor: Option<i64>,
+    pub balance_min_minor: Option<i64>,
+    pub balance_max_minor: Option<i64>,
+    pub due_from: Option<&'a str>,
+    pub due_to: Option<&'a str>,
+    pub overdue_min_days: Option<i64>,
+    pub retention_status: Option<&'a str>,
+    pub archived: Option<bool>,
+    pub status: Option<&'a str>,
+    pub client_name: Option<&'a str>,
+    pub issue_from: Option<&'a str>,
+    pub issue_to: Option<&'a str>,
+    pub sort: Option<&'a str>,
+    pub desc: Option<bool>,
+}
+
+fn parse_doc_date(raw: &str, name: &str) -> Result<String, AppError> {
+    use chrono::Datelike;
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    let format_ok = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+    let parsed = if format_ok {
+        chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok()
+    } else {
+        None
+    };
+    let Some(date) = parsed else {
+        return Err(AppError::UnprocessableEntity(format!(
+            "{name} must be a valid YYYY-MM-DD date."
+        )));
+    };
+    if !(1..=9999).contains(&date.year()) {
+        return Err(AppError::UnprocessableEntity(format!(
+            "{name} must be between 0001-01-01 and 9999-12-31."
+        )));
+    }
+    Ok(trimmed.to_string())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1760,51 +1819,288 @@ pub async fn list_by_org_and_kind_filtered(
     client_id: Option<i64>,
     q: Option<&str>,
     po_number: Option<&str>,
+    filters: DocumentAdvancedFilters<'_>,
     limit: Option<i64>,
     offset: Option<i64>,
     summary: bool,
 ) -> Result<Vec<Value>, AppError> {
+    let currency = filters
+        .currency
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_uppercase());
+    let has_total_range =
+        filters.total_min_minor.is_some() || filters.total_max_minor.is_some();
+    let has_balance_range =
+        filters.balance_min_minor.is_some() || filters.balance_max_minor.is_some();
+    if (has_total_range || has_balance_range) && currency.is_none() {
+        return Err(AppError::UnprocessableEntity(
+            "currency is required when filtering by amount or balance range.".to_string(),
+        ));
+    }
+    if let (Some(lo), Some(hi)) = (filters.total_min_minor, filters.total_max_minor)
+        && lo > hi
+    {
+        return Err(AppError::UnprocessableEntity(
+            "total_min_minor cannot exceed total_max_minor.".to_string(),
+        ));
+    }
+    if has_balance_range && kind != "invoice" {
+        return Err(AppError::UnprocessableEntity(
+            "Balance filters apply to invoices only.".to_string(),
+        ));
+    }
+    if let (Some(lo), Some(hi)) = (filters.balance_min_minor, filters.balance_max_minor)
+        && lo > hi
+    {
+        return Err(AppError::UnprocessableEntity(
+            "balance_min_minor cannot exceed balance_max_minor.".to_string(),
+        ));
+    }
+    let due_from = filters
+        .due_from
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_doc_date(s, "due_from"))
+        .transpose()?;
+    let due_to = filters
+        .due_to
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_doc_date(s, "due_to"))
+        .transpose()?;
+    if (due_from.is_some() || due_to.is_some()) && kind != "invoice" {
+        return Err(AppError::UnprocessableEntity(
+            "Due-date filters apply to invoices only.".to_string(),
+        ));
+    }
+    if let (Some(f), Some(t)) = (&due_from, &due_to)
+        && f > t
+    {
+        return Err(AppError::UnprocessableEntity(
+            "due_from cannot be after due_to.".to_string(),
+        ));
+    }
+    let retention_status = filters
+        .retention_status
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if retention_status.is_some() && kind != "invoice" {
+        return Err(AppError::UnprocessableEntity(
+            "Retention filters apply to invoices only.".to_string(),
+        ));
+    }
+    if let Some(days) = filters.overdue_min_days {
+        if kind != "invoice" {
+            return Err(AppError::UnprocessableEntity(
+                "Overdue-age filters apply to invoices only.".to_string(),
+            ));
+        }
+        if !(1..=3650).contains(&days) {
+            return Err(AppError::UnprocessableEntity(
+                "overdue_min_days must be between 1 and 3650.".to_string(),
+            ));
+        }
+    }
+    let issue_from = filters
+        .issue_from
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_doc_date(s, "issue_from"))
+        .transpose()?;
+    let issue_to = filters
+        .issue_to
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| parse_doc_date(s, "issue_to"))
+        .transpose()?;
+    if let (Some(f), Some(t)) = (&issue_from, &issue_to)
+        && f > t
+    {
+        return Err(AppError::UnprocessableEntity(
+            "issue_from cannot be after issue_to.".to_string(),
+        ));
+    }
+
+    let order_col = match filters.sort.map(str::trim) {
+        None | Some("") | Some("created_at") => "created_at",
+        Some("reference") => "reference COLLATE NOCASE",
+        Some("issue_date") => "issue_date",
+        Some("due_date") => "due_date",
+        Some("total") => "total_minor",
+        Some("balance_due") => "balance_due_minor",
+        Some("status") => "status COLLATE NOCASE",
+        Some(_) => {
+            return Err(AppError::UnprocessableEntity(
+                "sort must be one of: created_at, reference, issue_date, due_date, total, balance_due, status".to_string(),
+            ));
+        }
+    };
+    let dir = match filters.desc {
+        Some(false) => "ASC",
+        _ => "DESC",
+    };
+
     let cols = if summary {
         DOCUMENT_LIST_SUMMARY_COLUMNS
     } else {
         "*"
     };
-    let mut sql = format!(
-        "SELECT {} FROM documents WHERE org_id = ? AND kind = ?",
-        cols
-    );
+    let mut where_sql = String::from("org_id = ? AND kind = ?");
     let mut args = vec![
         LibsqlValue::Integer(org_id),
         LibsqlValue::Text(kind.to_string()),
     ];
 
+    if let Some(archived) = filters.archived {
+        where_sql.push_str(if archived {
+            " AND archived_at IS NOT NULL"
+        } else {
+            " AND archived_at IS NULL"
+        });
+    }
+    if let Some(f) = issue_from {
+        where_sql.push_str(" AND SUBSTR(COALESCE(issue_date, ''), 1, 10) >= ?");
+        args.push(LibsqlValue::Text(f));
+    }
+    if let Some(t) = issue_to {
+        where_sql.push_str(" AND issue_date IS NOT NULL AND SUBSTR(issue_date, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(t));
+    }
+    if let Some(st) = filters
+        .status
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
+        match (kind, st) {
+            ("quote", "pending") => {
+                where_sql.push_str(" AND status IN ('open', 'pending_approval')");
+            }
+            ("quote", "approved") => {
+                where_sql.push_str(" AND status IN ('approved', 'paid')");
+            }
+            ("invoice", "unpaid") => {
+                where_sql.push_str(" AND balance_due_minor > 0 AND status != 'draft'");
+            }
+            ("invoice", "paid") => {
+                where_sql.push_str(" AND status = 'paid'");
+            }
+            ("invoice", "overdue") => {
+                let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+                where_sql.push_str(
+                    " AND status IN ('approved', 'overdue', 'partially_paid') \
+                      AND balance_due_minor > 0 \
+                      AND due_date IS NOT NULL \
+                      AND SUBSTR(due_date, 1, 10) < ?",
+                );
+                args.push(LibsqlValue::Text(today));
+            }
+            _ => {
+                where_sql.push_str(" AND status = ?");
+                args.push(LibsqlValue::Text(st.to_string()));
+            }
+        }
+    }
+
     if let Some(cid) = client_id {
-        sql.push_str(
-            " AND (client_id = ? OR project_id IN (SELECT id FROM projects WHERE client_id = ?))",
+        where_sql.push_str(
+            " AND (client_id = ? OR project_id IN (SELECT id FROM projects WHERE client_id = ? AND org_id = ?))",
         );
         args.push(LibsqlValue::Integer(cid));
         args.push(LibsqlValue::Integer(cid));
+        args.push(LibsqlValue::Integer(org_id));
     }
 
+    let safe_meta = "CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END";
+    if let Some(cname) = filters
+        .client_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        where_sql.push_str(&format!(
+            " AND (TRIM(COALESCE(recipient, '')) = ? \
+             OR (CASE WHEN json_type({safe_meta}) = 'object' \
+                  AND json_type({safe_meta}, '$.client_display_name') = 'text' \
+                  THEN TRIM(json_extract({safe_meta}, '$.client_display_name')) \
+                  ELSE NULL END) = ?)"
+        ));
+        args.push(LibsqlValue::Text(cname.to_string()));
+        args.push(LibsqlValue::Text(cname.to_string()));
+    }
     if let Some(po) = po_number.map(str::trim).filter(|s| !s.is_empty()) {
-        sql.push_str(" AND json_extract(meta_json, '$.po_number') = ?");
+        where_sql.push_str(&format!(
+            " AND (CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' \
+              THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END) = ?"
+        ));
         args.push(LibsqlValue::Text(po.to_string()));
+    }
+    if let Some(cur) = currency {
+        where_sql.push_str(" AND UPPER(currency) = ?");
+        args.push(LibsqlValue::Text(cur));
+    }
+    if let Some(lo) = filters.total_min_minor {
+        where_sql.push_str(" AND total_minor >= ?");
+        args.push(LibsqlValue::Integer(lo));
+    }
+    if let Some(hi) = filters.total_max_minor {
+        where_sql.push_str(" AND total_minor <= ?");
+        args.push(LibsqlValue::Integer(hi));
+    }
+    if let Some(lo) = filters.balance_min_minor {
+        where_sql.push_str(" AND balance_due_minor >= ?");
+        args.push(LibsqlValue::Integer(lo));
+    }
+    if let Some(hi) = filters.balance_max_minor {
+        where_sql.push_str(" AND balance_due_minor <= ?");
+        args.push(LibsqlValue::Integer(hi));
+    }
+    if let Some(f) = due_from {
+        where_sql.push_str(" AND SUBSTR(COALESCE(due_date, ''), 1, 10) >= ?");
+        args.push(LibsqlValue::Text(f));
+    }
+    if let Some(t) = due_to {
+        where_sql.push_str(" AND due_date IS NOT NULL AND SUBSTR(due_date, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(t));
+    }
+    if let Some(rs) = retention_status {
+        where_sql.push_str(" AND retention_percent > 0 AND retention_status = ?");
+        args.push(LibsqlValue::Text(rs.to_string()));
+    }
+    if let Some(days) = filters.overdue_min_days {
+        // Matches established invoice overdue eligibility; org_today currently returns UTC calendar day.
+        let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+        let cutoff = crate::db::customer_accounts::add_days(&today, -days);
+        where_sql.push_str(
+            " AND archived_at IS NULL \
+              AND status IN ('approved', 'overdue', 'partially_paid') \
+              AND balance_due_minor > 0 \
+              AND due_date IS NOT NULL \
+              AND length(SUBSTR(due_date, 1, 10)) = 10 \
+              AND SUBSTR(due_date, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' \
+              AND SUBSTR(due_date, 1, 10) <= ?",
+        );
+        args.push(LibsqlValue::Text(cutoff));
     }
 
     if let Some(search) = q.map(str::trim).filter(|s| !s.is_empty()) {
-        let like = format!("%{}%", search.to_lowercase());
-        sql.push_str(
-            " AND (LOWER(COALESCE(reference, '')) LIKE ? \
-             OR LOWER(COALESCE(recipient, '')) LIKE ? \
-             OR LOWER(COALESCE(project, '')) LIKE ? \
-             OR LOWER(COALESCE(json_extract(meta_json, '$.po_number'), '')) LIKE ?)",
-        );
+        let escaped = search
+            .to_lowercase()
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let like = format!("%{escaped}%");
+        where_sql.push_str(&format!(
+            " AND (LOWER(COALESCE(reference, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(recipient, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(project, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END, '')) LIKE ? ESCAPE '\\')"
+        ));
         for _ in 0..4 {
             args.push(LibsqlValue::Text(like.clone()));
         }
     }
 
-    sql.push_str(" ORDER BY created_at DESC, id DESC");
+    let mut sql = format!("SELECT {cols} FROM documents WHERE {where_sql} ORDER BY {order_col} {dir}, id {dir}");
     crate::db::append_pagination(&mut sql, &mut args, limit, offset);
 
     let stmt = db.prepare(&sql).await?;
@@ -1823,6 +2119,36 @@ pub async fn list_by_org_and_kind_filtered(
     }
 
     Ok(documents)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn list_by_org_and_kind_paged(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    client_id: Option<i64>,
+    q: Option<&str>,
+    po_number: Option<&str>,
+    filters: DocumentAdvancedFilters<'_>,
+    limit: i64,
+    offset: i64,
+    summary: bool,
+) -> Result<Value, AppError> {
+    let safe_limit = limit.clamp(1, 200);
+    let safe_offset = offset.max(0);
+    let all = list_by_org_and_kind_filtered(
+        db, org_id, kind, client_id, q, po_number, filters, None, None, summary,
+    )
+    .await?;
+    let total = all.len() as i64;
+    let start = (safe_offset as usize).min(all.len());
+    let end = start.saturating_add(safe_limit as usize).min(all.len());
+    Ok(json!({
+        "data": all[start..end].to_vec(),
+        "total": total,
+        "limit": safe_limit,
+        "offset": safe_offset,
+    }))
 }
 
 pub async fn find_by_id(
