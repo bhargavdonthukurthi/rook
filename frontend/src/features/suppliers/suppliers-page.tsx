@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Trash2, Truck, Upload, Wallet, AlertTriangle } from "lucide-react";
+import { Pencil, Plus, Trash2, Truck, Wallet, AlertTriangle } from "lucide-react";
 import {
   Badge,
   Button,
@@ -40,11 +40,6 @@ import {
 } from "../../api/suppliers";
 import { ListPage } from "../../layouts";
 import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
-import { ExportButton } from "../exports/public";
-import {
-  SpreadsheetImportDialog,
-  SUPPLIERS_IMPORT_CONFIG,
-} from "../imports/public";
 import { SupplierDialog } from "./supplier-dialog";
 
 export default function SuppliersPage() {
@@ -57,7 +52,6 @@ function SupplierRecords() {
   const { context, organization, role } = useWorkspace();
   const toast = useOptionalToast();
   const [editing, setEditing] = useState<Supplier | "new" | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
   useNewDeepLink(() => setEditing("new"));
 
   const query = useSuppliers();
@@ -230,36 +224,6 @@ function SupplierRecords() {
           icon={<Truck />}
           objectLabel="Suppliers"
           title="Vendors"
-          actions={
-            <>
-              {canCreate && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setImportOpen(true)}
-                >
-                  <Upload size={16} aria-hidden="true" />
-                  Import
-                </Button>
-              )}
-              <ExportButton
-                label="Export"
-                spec={{ route: "suppliers/export", name: "suppliers" }}
-                variants={[
-                  {
-                    id: "suppliers",
-                    label: "Supplier directory (CSV)",
-                    spec: { route: "suppliers/export", name: "suppliers" },
-                  },
-                  {
-                    id: "purchases",
-                    label: "Purchases & AP ledger (CSV)",
-                    spec: { route: "purchases/export", name: "purchases" },
-                  },
-                ]}
-              />
-            </>
-          }
           primaryAction={
             canCreate && !showArchived ? (
               <Button
@@ -318,11 +282,6 @@ function SupplierRecords() {
       )}
 
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} supplier`} description={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.supplier.name}? Existing records remain available.`} confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { try { await suppliersApi[lifecycle.kind](store.api, context, lifecycle.supplier.id); await Promise.all(supplierResources.map((resource) => queryClient.invalidateQueries({ queryKey: queryKey(context, resource) }))); setLifecycle(null); } catch (err) { throw new Error(safeMessage(err), { cause: err }); } }} />}
-      <SpreadsheetImportDialog
-        config={SUPPLIERS_IMPORT_CONFIG}
-        open={importOpen}
-        onOpenChange={setImportOpen}
-      />
       {removing && (
         <ConfirmDialog
           open

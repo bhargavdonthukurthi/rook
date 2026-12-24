@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Link,
   useNavigate,
@@ -12,7 +12,6 @@ import {
   Pencil,
   Percent,
   Trash2,
-  Upload,
 } from "lucide-react";
 import {
   Breadcrumbs,
@@ -58,14 +57,7 @@ import { PriceGridProvider, usePriceGridColumns } from "./price-grid";
 import { PriceListDialog } from "./price-list-dialog";
 import { updateRows, withEdit, type PriceEdit } from "./price-model";
 import { useDebounced } from "./use-debounced";
-import { ExportButton } from "../exports/public";
 import "./price-lists.css";
-
-const PriceImportDialog = lazy(() =>
-  import("./price-import-dialog").then((module) => ({
-    default: module.PriceImportDialog,
-  })),
-);
 
 const CATEGORY_PARAM = "category";
 const SHOW_PARAM = "show";
@@ -333,27 +325,10 @@ function PriceListScreen({ id }: { id: number }) {
           fields={fields}
           actions={
             <>
-              <ExportButton
-                spec={{
-                  route: `price-lists/${id}/export`,
-                  name: `price-list-${current.name}`,
-                  query: {
-                    q: search,
-                    category,
-                    only_overridden: onlyPriced,
-                  },
-                }}
-              />
               {editable && (
                 <Button variant="secondary" onClick={() => setDialog("fill")}>
                   <Percent aria-hidden="true" />
                   Fill from base price
-                </Button>
-              )}
-              {editable && (
-                <Button variant="secondary" onClick={() => setDialog("import")}>
-                  <Upload aria-hidden="true" />
-                  Import prices
                 </Button>
               )}
               {manager && !archived && (
@@ -546,16 +521,6 @@ function PriceListScreen({ id }: { id: number }) {
           close={() => setDialog(null)}
           onApply={applyFill}
         />
-      )}
-      {dialog === "import" && (
-        <Suspense fallback={null}>
-          <PriceImportDialog
-            listId={id}
-            listName={current.name}
-            currency={currency}
-            close={() => setDialog(null)}
-          />
-        </Suspense>
       )}
       {dialog === "delete" && (
         <ConfirmDialog

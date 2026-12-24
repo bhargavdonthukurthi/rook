@@ -52,6 +52,12 @@ export default function ReportDirectory() {
       (module !== "payments" || capabilities.invoicePayments || capabilities.counterAccounts),
     ),
   })).filter(({ entries }) => entries.length > 0);
+  if (role !== "cashier" && role !== "employee") {
+    available.push({
+      title: "Data exports",
+      entries: [["dashboard", "Export data", "reports/export"]],
+    });
+  }
   const filtered = available.map((section) => ({
     ...section,
     entries: section.entries.filter(([, label]) => !needle || `${section.title} ${label}`.toLocaleLowerCase().includes(needle)),

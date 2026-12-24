@@ -48,17 +48,11 @@ import {
   Pencil,
   Trash2,
   Lock,
-  Upload,
   FileSignature,
   ShieldCheck,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
 import { ModuleReportLink } from "../../layouts/module-report";
-import { ExportButton } from "../exports/public";
-import {
-  SpreadsheetImportDialog,
-  TIMESHEETS_IMPORT_CONFIG,
-} from "../imports/public";
 import { PeriodNav } from "./period-nav";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -295,7 +289,6 @@ function Timesheets({
     setParams((current) => patchParams(current, { [VIEW_PARAM]: "weekly", [key]: value || null, "table.page": null }), { replace: true });
   const [notice, setNotice] = useState(""),
     [layout, setLayout] = useState<"worker" | "day">("worker"),
-    [importOpen, setImportOpen] = useState(false),
     [leaveEditor, setLeaveEditor] = useState<{ employee?: number }>(),
     [dayIndex, setDayIndex] = useState<number>(),
     [editor, setEditor] = useState<{ employee?: number; project?: number } | undefined>(
@@ -487,25 +480,6 @@ function Timesheets({
         actions={
           <>
             <ModuleReportLink />
-            {role !== "viewer" && (
-              <Button variant="secondary" onClick={() => setImportOpen(true)}>
-                <Upload aria-hidden="true" />
-                Import
-              </Button>
-            )}
-            <ExportButton
-              spec={{
-                route: "timesheets/export",
-                query: {
-                  employee_id: employee ? Number(employee) : undefined,
-                  project_id: project ? Number(project) : undefined,
-                  start_date: week,
-                  end_date: weekDates(week, orgStandards)[6],
-                  status: status || undefined,
-                },
-                name: `timesheets-${week}`,
-              }}
-            />
             {canManage(role) && modules.includes("employees") && (
               <Button variant="secondary" onClick={() => setLeaveEditor({})}>
                 <CalendarDays aria-hidden="true" />
@@ -1141,12 +1115,6 @@ function Timesheets({
             close={() => setLeaveEditor(undefined)}
           />
         )}
-
-        <SpreadsheetImportDialog
-          config={TIMESHEETS_IMPORT_CONFIG}
-          open={importOpen}
-          onOpenChange={setImportOpen}
-        />
 
         {deleteReceipts.length > 0 && (
           <section aria-label="Weekly archive receipts" className="timesheets-receipts">

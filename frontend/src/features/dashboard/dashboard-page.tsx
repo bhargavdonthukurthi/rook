@@ -201,18 +201,20 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
 
   const actions = (
     <>
-      <ButtonGroup label="Dashboard period">
-        {PERIODS.map((key) => (
-          <Button
-            key={key}
-            variant="secondary"
-            aria-pressed={period === key}
-            onClick={() => setPeriod(key)}
-          >
-            {PERIOD_LABELS[key]}
-          </Button>
-        ))}
-      </ButtonGroup>
+      {report && (
+        <ButtonGroup label="Dashboard period">
+          {PERIODS.map((key) => (
+            <Button
+              key={key}
+              variant="secondary"
+              aria-pressed={period === key}
+              onClick={() => setPeriod(key)}
+            >
+              {PERIOD_LABELS[key]}
+            </Button>
+          ))}
+        </ButtonGroup>
+      )}
       {!report && query.dataUpdatedAt > 0 && (
         <span className="dashboard-updated">
           Updated {timeOfDay.format(new Date(query.dataUpdatedAt))}
@@ -340,11 +342,11 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   const today = localCalendarDate(now);
   const phrase = PERIOD_PHRASE[period];
 
-  // The server returns the five newest documents; the period narrows those, it never re-queries.
+  // The server returns the five newest documents; in report mode the period narrows those, never re-queries.
   const recent = data.recent_documents
     .filter((r) => modules.includes(r.kind === "quote" ? "quotes" : "invoices"))
     .filter((r) => recentFilter === "all" || r.kind === recentFilter)
-    .filter((r) => inPeriod(r.issue_date, period, today))
+    .filter((r) => !report || inPeriod(r.issue_date, period, today))
     .slice(0, 5);
 
   const matured = invoicesEnabled
@@ -706,11 +708,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
               <RelatedList
                 title="Recent activity"
                 state={recent.length === 0 ? "empty" : "ready"}
-                emptyText={
-                  period === "all"
-                    ? "No recent documents. Create an invoice or quote to see activity here."
-                    : `None of the latest documents were issued ${phrase}.`
-                }
+                emptyText="No recent documents. Create an invoice or quote to see activity here."
                 viewAllTo={`${base}/${recentFilter === "quote" || !invoicesEnabled ? "quotes" : "invoices"}`}
                 viewAllLabel={
                   recentFilter === "quote" || !invoicesEnabled

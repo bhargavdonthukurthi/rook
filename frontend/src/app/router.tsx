@@ -245,12 +245,24 @@ export function createAppRoutes(): RouteObject[] {
                     {
                       path: "reports",
                       element: <BackOfficeBoundary />,
-                      children: [{
-                        index: true,
-                        lazy: async () => ({
-                          Component: (await import("../features/reports/report-directory")).default,
-                        }),
-                      }],
+                      children: [
+                        {
+                          index: true,
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/reports/report-directory")
+                            ).default,
+                          }),
+                        },
+                        {
+                          path: "export",
+                          lazy: async () => ({
+                            Component: (
+                              await import("../features/reports/export-data-page")
+                            ).default,
+                          }),
+                        },
+                      ],
                     },
                     {
                       path: "dashboard",

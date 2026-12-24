@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQuery } from "@tanstack/react-query";
 import { queryKey } from "../../auth/session";
-import { Building2, FilePlus, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Building2, FilePlus, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
@@ -35,11 +35,6 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { ClientDialog } from "./client-dialog";
-import { ExportButton } from "../exports/public";
-import {
-  CLIENTS_IMPORT_CONFIG,
-  SpreadsheetImportDialog,
-} from "../imports/public";
 import { clientDisplayName, clientStatuses } from "./schemas";
 /** URL parameter that carries the status filter next to the shared `table.*` state. */
 const STATUS_PARAM = "status";
@@ -63,7 +58,6 @@ export default function ClientsPage() {
   const [deleting, setDeleting] = useState<Client | null>(null);
   const [lifecycle, setLifecycle] = useState<{client: Client; kind: "archive" | "restore"} | null>(null);
   const [showArchived, setShowArchived] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
   useNewDeepLink(() => setEditing("new"));
   const base = `/org/${context.orgId}`;
   const status = params.get(STATUS_PARAM) ?? "";
@@ -224,23 +218,6 @@ export default function ClientsPage() {
           icon={<Building2 />}
           objectLabel="Clients"
           title="All clients"
-          actions={
-            <>
-              {canEdit && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setImportOpen(true)}
-                >
-                  <Upload aria-hidden="true" />
-                  Import
-                </Button>
-              )}
-              <ExportButton
-                spec={{ route: "clients/export", name: "clients" }}
-              />
-            </>
-          }
           primaryAction={addClient}
         />
       }
@@ -305,11 +282,6 @@ export default function ClientsPage() {
         />
       )}
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} client`} description={lifecycle.kind === "archive" ? `Archive ${clientDisplayName(lifecycle.client)}? Existing records remain available.` : `Restore ${clientDisplayName(lifecycle.client)}?`} confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { const ok = await action.run(() => clientsApi[lifecycle.kind](store.api, context, lifecycle.client.id), ["clients"], "Client updated."); if (!ok) throw new Error(failure.current || "Client could not be updated."); setLifecycle(null); }} />}
-      <SpreadsheetImportDialog
-        config={CLIENTS_IMPORT_CONFIG}
-        open={importOpen}
-        onOpenChange={setImportOpen}
-      />
       {deleting && (
         <ConfirmDialog
           open

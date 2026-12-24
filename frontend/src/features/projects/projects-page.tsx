@@ -46,7 +46,6 @@ import { formatNumber } from "../../domain/number-format";
 import { savedMinor } from "../clients/public";
 import { clientDisplayName } from "../clients/public";
 import { ProjectDialog } from "./project-dialog";
-import { ExportButton } from "../exports/public";
 import { formatProjectScope } from "./schemas";
 const STATUS_PARAM = "status";
 export default function ProjectsPage() {
@@ -367,9 +366,6 @@ export default function ProjectsPage() {
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <ModuleReportLink />
-              <ExportButton
-                spec={{ route: "projects/export", name: "projects" }}
-              />
             </div>
           }
           primaryAction={newProject}

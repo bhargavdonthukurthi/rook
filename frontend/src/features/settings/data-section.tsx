@@ -2,7 +2,7 @@ import { SettingsSection } from "../../layouts";
 import { ApiError, safeMessage } from "../../api/errors";
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Archive, Download, ExternalLink, Trash2, Upload } from "lucide-react";
+import { Archive, Download, ExternalLink, Trash2 } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
@@ -16,14 +16,6 @@ import { useAuth } from "../../auth/provider";
 import { useResourceAction } from "../../api/resource-hooks";
 import { settingsApi } from "../../api/settings";
 import { saveBlob } from "../../api/exports";
-import {
-  CLIENTS_IMPORT_CONFIG,
-  EMPLOYEES_IMPORT_CONFIG,
-  SUPPLIERS_IMPORT_CONFIG,
-  TIMESHEETS_IMPORT_CONFIG,
-  SpreadsheetImportDialog,
-  type SpreadsheetImportConfig,
-} from "../imports/public";
 
 const BUNDLE_DATASETS: { id: string; label: string; moduleId?: string }[] = [
   { id: "clients", label: "Clients", moduleId: "clients" },
@@ -59,8 +51,6 @@ export function DataSection() {
   const [includeZipFiles, setIncludeZipFiles] = useState(true);
   const [files, setFiles] = useState(false);
   const [offboard, setOffboard] = useState(false);
-  const [activeImport, setActiveImport] =
-    useState<SpreadsheetImportConfig | null>(null);
 
   const isOwner = role === "owner";
   const allSelected = selectedDatasets.length === 0;
@@ -120,30 +110,6 @@ export function DataSection() {
     );
     if (!done && lastError.current) throw new Error(lastError.current);
   }
-
-  const importCards: {
-    label: string;
-    moduleId: string;
-    config: SpreadsheetImportConfig;
-  }[] = [
-    { label: "Import Clients", moduleId: "clients", config: CLIENTS_IMPORT_CONFIG },
-    {
-      label: "Import Suppliers",
-      moduleId: "suppliers",
-      config: SUPPLIERS_IMPORT_CONFIG,
-    },
-    {
-      label: "Import Employees",
-      moduleId: "employees",
-      config: EMPLOYEES_IMPORT_CONFIG,
-    },
-    {
-      label: "Import Timesheets",
-      moduleId: "timesheets",
-      config: TIMESHEETS_IMPORT_CONFIG,
-    },
-  ];
-  const visibleImports = importCards.filter((c) => modules.includes(c.moduleId));
 
   return (
     <div className="settings-section-stack">
@@ -260,27 +226,6 @@ export function DataSection() {
         </div>
       </SettingsSection>
 
-      {visibleImports.length > 0 && (
-        <SettingsSection
-          title="Bulk spreadsheet imports"
-          description="Import or update master records and work logs from CSV or Excel with dry-run validation."
-        >
-          <div className="flex flex-wrap gap-2">
-            {visibleImports.map((item) => (
-              <Button
-                key={item.config.id}
-                type="button"
-                variant="secondary"
-                onClick={() => setActiveImport(item.config)}
-              >
-                <Upload aria-hidden="true" />
-                {item.label}
-              </Button>
-            ))}
-          </div>
-        </SettingsSection>
-      )}
-
       <SettingsSection
         title="Export workspace data"
         description="Download a single raw JSON snapshot of this organization."
@@ -374,16 +319,6 @@ export function DataSection() {
             if (!open && !action.pending) setOffboard(false);
           }}
           onConfirm={handleOffboard}
-        />
-      )}
-
-      {activeImport && (
-        <SpreadsheetImportDialog
-          config={activeImport}
-          open
-          onOpenChange={(open) => {
-            if (!open) setActiveImport(null);
-          }}
         />
       )}
     </div>

@@ -318,10 +318,23 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     keywords: "archive restore delete cleanup records",
   },
   {
+    id: "imports",
+    label: "Import data",
+    subtitle:
+      "Bulk CSV/Excel imports, customer/catalog uploads, and document draft imports",
+    icon: FileSpreadsheet,
+    scope: "common",
+    group: "workspace",
+    groupTitle: "Workspace",
+    allowed: (role) => role === "owner" || role === "admin" || role === "member",
+    keywords:
+      "import csv excel bulk upload clients suppliers employees timesheets items price list customers draft quote invoice",
+  },
+  {
     id: "data",
     label: "Data & Export",
     subtitle:
-      "Modular ZIP backup archive, bulk spreadsheet imports & organization lifecycle",
+      "Modular ZIP backup archive, JSON snapshot & organization lifecycle",
     icon: Database,
     scope: "common",
     group: "workspace",

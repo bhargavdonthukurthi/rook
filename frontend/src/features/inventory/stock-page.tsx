@@ -44,7 +44,6 @@ import { formatQuantity } from "../../domain/quantity";
 import { stockStatus, stockValueMinor } from "../../domain/stock";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
 import { useUrlFilters } from "./url-filters";
-import { ExportButton } from "../exports/public";
 
 const FILTER_KEYS = ["stock", "category", "view"] as const;
 const STOCK_FILTERS = ["low", "negative"] as const;
@@ -295,19 +294,6 @@ function StockRecords() {
       actions={
         <>
           <ModuleReportLink />
-          {!untrackedView && (
-            <ExportButton
-              spec={{
-                route: "stock/export",
-                name: "stock",
-                query: {
-                  q: tableState.globalFilter.trim(),
-                  category,
-                  stock,
-                },
-              }}
-            />
-          )}
           {canRecord ? (
             <Button onClick={() => setDialog({ item: null })}>
               <Plus aria-hidden="true" />

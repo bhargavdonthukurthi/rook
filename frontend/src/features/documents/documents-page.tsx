@@ -7,7 +7,7 @@ import { QuoteKanbanBoard } from "./quote-kanban-board";
 import { useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ChevronDown, Copy, Pencil, Plus, Upload } from "lucide-react";
+import { ChevronDown, Copy, Pencil, Plus } from "lucide-react";
 import {
   Badge,
   Button,
@@ -61,9 +61,7 @@ import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
-import { ExportButton } from "../exports/public";
 import { documentReportRoutes } from "../reports/public";
-import { DraftImportDialog } from "./draft-import-dialog";
 
 /** URL parameters that carry the list filters next to the shared `table.*` state. */
 const STATUS_PARAM = "status";
@@ -157,7 +155,6 @@ export default function DocumentsPage() {
   const action = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
   const [lifecycle, setLifecycle] = useState<{doc: AnyDocumentRow; kind: "archive" | "restore" | "delete"} | null>(null);
   const capabilities = useWorkspaceCapabilities();
-  const [importOpen, setImportOpen] = useState(false);
   const query = useAnyDocuments(kind);
   const [params, setParams] = useSearchParams();
   const filters: Filters = {
@@ -456,17 +453,6 @@ export default function DocumentsPage() {
       : []),
   ];
 
-  const exportQuery = {
-    status: status === ALL || status === "unpaid" || status === "pending" ? undefined : status,
-    date_from: from || undefined,
-    date_to: to || undefined,
-  };
-  const exportUnavailableReason = client
-    ? "Clear the client filter to export this document list."
-    : status === "unpaid" || status === "pending"
-      ? "Select All or a specific server status to export."
-      : undefined;
-
   const newDocument =
     kind === "credit_note" ? (
       <Link
@@ -506,14 +492,6 @@ export default function DocumentsPage() {
             )}
           </DropdownMenuContent>
         </DropdownMenu>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => setImportOpen(true)}
-        >
-          <Upload aria-hidden="true" />
-          Import draft
-        </Button>
         <Link to={`${path}/new`} className={buttonVariants()}>
           <Plus aria-hidden="true" />
           New {noun}
@@ -618,60 +596,6 @@ export default function DocumentsPage() {
             >
               View reports
             </Link>
-            {
-                kind === "invoice" ? (
-                  <ExportButton
-                    unavailableReason={exportUnavailableReason}
-                    spec={{
-                      route: "invoices/export",
-                      name: "invoices",
-                      query: exportQuery,
-                    }}
-                    variants={[
-                      {
-                        id: "xero",
-                        label: "Xero Invoices CSV",
-                        description: "Line-item import format for Xero",
-                        spec: {
-                          route: "exports/accounting/xero",
-                          name: "xero-invoices",
-                          query: { date_from: from || undefined, date_to: to || undefined },
-                        },
-                      },
-                      {
-                        id: "quickbooks",
-                        label: "QuickBooks Online CSV",
-                        description: "Invoice & credit memo import format",
-                        spec: {
-                          route: "exports/accounting/quickbooks",
-                          name: "quickbooks-invoices",
-                          query: { date_from: from || undefined, date_to: to || undefined },
-                        },
-                      },
-                      {
-                        id: "tally",
-                        label: "Accounting Voucher XML",
-                        description: "Tally Prime / B2B XML vouchers",
-                        spec: {
-                          route: "exports/accounting/tally",
-                          name: "accounting-b2b-vouchers",
-                          extension: "xml",
-                          query: { date_from: from || undefined, date_to: to || undefined },
-                        },
-                      },
-                    ]}
-                  />
-                ) : (
-                  <ExportButton
-                    unavailableReason={exportUnavailableReason}
-                    spec={{
-                      route: kind === "quote" ? "quotes/export" : "credit-notes/export",
-                      name: kind === "quote" ? "quotes" : "credit-notes",
-                      query: exportQuery,
-                    }}
-                  />
-                )
-              }
             {newDocument}
           </>
         }
@@ -791,12 +715,6 @@ export default function DocumentsPage() {
           )}
         </TabsContent>
       </ListPage>
-      {importOpen && kind !== "credit_note" && (
-        <DraftImportDialog
-          kind={kind}
-          onClose={() => setImportOpen(false)}
-        />
-      )}
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "delete" ? "Delete" : lifecycle.kind === "archive" ? "Archive" : "Restore"} ${noun}?`} description={lifecycle.kind === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.doc.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle.kind === "delete" ? "Confirm deletion" : lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await action.run(() => lifecycle.kind === "delete" ? documentsApi.remove(store.api, context, lifecycle.doc.id) : documentsApi[lifecycle.kind](store.api, context, lifecycle.doc.id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); setLifecycle(null); }} />}
     </Tabs>
   );

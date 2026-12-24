@@ -37,7 +37,6 @@ import {
   type GoodsStatusParam,
 } from "./model";
 import { useDebouncedValue } from "./use-debounced";
-import { ExportButton } from "../exports/public";
 import { useGoodsDialogs } from "./use-goods-dialogs";
 
 /** URL parameters that carry the filters next to the shared `table.*` state. */
@@ -195,25 +194,6 @@ function GoodsRecords() {
           objectLabel="Goods held"
           title="All holdings"
           primaryAction={takeInGoods}
-          actions={
-            <ExportButton
-              // "Held over 30 days" is applied in the browser; the export route cannot reproduce it.
-              unavailableReason={
-                older
-                  ? `Clear the Held over ${OLD_HOLDING_DAYS} days filter to export`
-                  : undefined
-              }
-              spec={{
-                route: "goods-ledger/export",
-                name: "goods-held",
-                query: {
-                  status,
-                  client_id: customer ? Number(customer) : undefined,
-                  q: search,
-                },
-              }}
-            />
-          }
           chips={chips}
           onClearChips={() =>
             changeFilters({ status: DEFAULT_STATUS, customer: "", older: false })

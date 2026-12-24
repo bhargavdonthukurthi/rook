@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -12,7 +12,6 @@ import {
   Tags,
   TriangleAlert,
   Trash2,
-  Upload,
 } from "lucide-react";
 import {
   Badge,
@@ -61,13 +60,6 @@ import { ItemDialog } from "./item-dialog";
 import { EditItemPriceDialog } from "./item-price-dialog";
 import { PriceBookTabs } from "./price-book-tabs";
 import { useDebounced } from "./use-debounced";
-import { ExportButton } from "../exports/public";
-
-const ItemImportDialog = lazy(() =>
-  import("./item-import-dialog").then((module) => ({
-    default: module.ItemImportDialog,
-  })),
-);
 
 const CATEGORY_PARAM = "category";
 const ARCHIVED_PARAM = "archived";
@@ -103,7 +95,6 @@ function ItemRecords() {
   const [editing, setEditing] = useState<Item | "new" | null>(null);
   useNewDeepLink(() => setEditing("new"));
   const [editingPrice, setEditingPrice] = useState<Item | null>(null);
-  const [importing, setImporting] = useState(false);
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [deleting, setDeleting] = useState<Item | null>(null);
   const [archiving, setArchiving] = useState<Item | null>(null);
@@ -455,13 +446,6 @@ function ItemRecords() {
       Add item
     </Button>
   ) : undefined;
-  const importItems = canEdit ? (
-    <Button variant="secondary" onClick={() => setImporting(true)}>
-      <Upload aria-hidden="true" />
-      Import
-    </Button>
-  ) : undefined;
-
   return (
     <ListPage
       operational
@@ -476,26 +460,16 @@ function ItemRecords() {
           title={archived ? "Archived items" : "All items"}
           primaryAction={addItem}
           actions={
-            <>
-              {rows.length > 0 && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setLabelsOpen(true)}
-                >
-                  <Printer size={16} aria-hidden="true" />
-                  Labels
-                </Button>
-              )}
-              {importItems}
-              <ExportButton
-                spec={{
-                  route: "items/export",
-                  name: "items",
-                  query: { q: search, category, archived },
-                }}
-              />
-            </>
+            rows.length > 0 ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setLabelsOpen(true)}
+              >
+                <Printer size={16} aria-hidden="true" />
+                Labels
+              </Button>
+            ) : undefined
           }
           chips={chips}
           onClearChips={() =>
@@ -574,16 +548,11 @@ function ItemRecords() {
           archived
             ? "Items you archive are kept here so they can be restored."
             : canEdit
-              ? "Add the things you sell, or import them from a spreadsheet."
+              ? "Add the things you sell."
               : "Items will appear here when they are added."
         }
         emptyAction={
-          canEdit && !archived ? (
-            <>
-              {addItem}
-              {importItems}
-            </>
-          ) : undefined
+          canEdit && !archived ? addItem : undefined
         }
         loading={query.isPending}
         error={query.isError ? safeMessage(query.error) : undefined}
@@ -603,11 +572,6 @@ function ItemRecords() {
           item={editingPrice}
           close={() => setEditingPrice(null)}
         />
-      )}
-      {importing && (
-        <Suspense fallback={null}>
-          <ItemImportDialog close={() => setImporting(false)} />
-        </Suspense>
       )}
       {labelsOpen && (
         <BarcodeLabelsDialog

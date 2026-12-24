@@ -20,7 +20,6 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useAccountPayments } from "../../api/account-payments";
 import { safeMessage } from "../../api/errors";
-import { ExportButton } from "../exports/public";
 import { usePayments } from "./hooks";
 import { ALL_METHODS } from "./payments-table";
 import {
@@ -267,17 +266,6 @@ export function ReceivedPayments({
                 ))}
               </Select>
             </FilterField>
-            {/* Only the customer-account payments export (invoice payments have no export); not offered for a method they do not have. */}
-            {withAccounts && (
-              <ExportButton
-                label={withInvoices ? "Export customer payments" : "Export"}
-                spec={{
-                  route: "customer-accounts/payments/export",
-                  name: "payments-received",
-                  query: { method: accountCode },
-                }}
-              />
-            )}
           </>
         }
       />

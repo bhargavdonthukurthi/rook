@@ -31,10 +31,8 @@ import {
   type SaleRow,
 } from "../../api/sales";
 import { canManage } from "../../auth/permissions";
-import { ExportButton } from "../exports/public";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatMoney } from "../../domain/money";
-import { orgTaxJurisdiction } from "../../domain/sales-tax";
 import {
   customerName,
   methodLabel,
@@ -426,69 +424,6 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
               clientId={clientId}
               onChange={(id) => changeFilters({ clientId: id })}
             />
-            {(() => {
-              const exportQuery = {
-                ...listParams({
-                  status,
-                  clientId,
-                  q: search,
-                  sorting: table.sorting,
-                  limit: 1,
-                  offset: 0,
-                }),
-                limit: undefined,
-                offset: undefined,
-              };
-              const standardSpec = {
-                route: "sales/export",
-                name: "sales",
-                query: exportQuery,
-              };
-              return (
-                <ExportButton
-                  label="Export"
-                  spec={standardSpec}
-                  variants={[
-                    {
-                      id: "standard",
-                      label: "Sales register (CSV)",
-                      description: "Standard sales ledger with items & totals",
-                      spec: standardSpec,
-                    },
-                    {
-                      id: "daybook",
-                      label:
-                        orgTaxJurisdiction(organization) === "uae"
-                          ? "Daybook & VAT report (CSV)"
-                          : "Daybook & GST report (CSV)",
-                      description:
-                        orgTaxJurisdiction(organization) === "uae"
-                          ? "Includes VAT breakdown, outlet & salesperson"
-                          : "Includes GST splits, outlet & salesperson",
-                      spec: {
-                        route: "sales/export/daybook",
-                        name: "daybook",
-                        query: exportQuery,
-                      },
-                    },
-                    {
-                      id: "tally",
-                      label:
-                        orgTaxJurisdiction(organization) === "uae"
-                          ? "Accounting Voucher XML (Import file)"
-                          : "Tally Prime XML (Import file)",
-                      description: "Direct sales voucher XML for accounting import",
-                      spec: {
-                        route: "sales/export/tally",
-                        name: "tally-sales",
-                        extension: "xml",
-                        query: exportQuery,
-                      },
-                    },
-                  ]}
-                />
-              );
-            })()}
           </>
         }
         isFiltered={filtered}

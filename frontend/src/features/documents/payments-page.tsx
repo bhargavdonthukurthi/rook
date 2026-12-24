@@ -14,7 +14,6 @@ import { ListPage } from "../../layouts";
 import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { ExportButton } from "../exports/public";
 import { paymentMethods } from "./model";
 import { ALL_METHODS, PaymentSummary, PaymentsTable } from "./payments-table";
 import { ReceivedPayments } from "./received-table";
@@ -155,14 +154,6 @@ export default function PaymentsPage() {
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <ModuleReportLink />
-              {!mergedSource && hasInvoicePayments && (
-                <ExportButton
-                  spec={{
-                    route: "payments/export",
-                    name: "invoice-payments",
-                  }}
-                />
-              )}
               {availableSources.length > 1 && (
                 <ButtonGroup label="Payment source">
                   {availableSources.map((key) => (

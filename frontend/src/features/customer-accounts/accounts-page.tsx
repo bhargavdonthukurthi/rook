@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -7,7 +7,6 @@ import {
   HandCoins,
   Plus,
   ReceiptText,
-  Upload,
   UsersRound,
 } from "lucide-react";
 import {
@@ -39,7 +38,7 @@ import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report"
 import { useAccountsList, type AccountRow } from "../../api/accounts";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
-import { can, canEditRecords, canUseCounter } from "../../auth/permissions";
+import { canEditRecords, canUseCounter } from "../../auth/permissions";
 import { ChooseCustomerDialog } from "./choose-customer-dialog";
 import { accountSortIds, sortAccounts } from "./model";
 import { openFromMenu } from "./menu-focus";
@@ -47,14 +46,6 @@ import { PaymentDialog } from "./payment-dialog";
 import { saleNewPath } from "./public";
 import { useReceiptOffer } from "./receipt-flow";
 import { useDebounced } from "./use-debounced";
-import { ExportButton } from "../exports/public";
-
-// The import needs the spreadsheet reader: loaded only when the dialog opens.
-const CustomerImportDialog = lazy(() =>
-  import("./customer-import-dialog").then((module) => ({
-    default: module.CustomerImportDialog,
-  })),
-);
 
 /** URL parameter for the balance filter, next to the shared `table.*` state. */
 const SHOW_PARAM = "show";
@@ -119,7 +110,6 @@ function AccountRecords() {
   const currency = organization.currency;
   const canEdit = canUseCounter(role);
   const canAddCustomer = canEditRecords(role);
-  const canImport = can(role, "importCustomers");
   const base = `/org/${context.orgId}/customer_accounts`;
   const clientsHref = `/org/${context.orgId}/clients`;
   const [params, setParams] = useSearchParams();
@@ -141,7 +131,7 @@ function AccountRecords() {
     setParams(updated, { replace: true });
   }, [wanted, canEdit, params, setParams]);
 
-  const { table, show, search, pageSize, pageIndex, sorting, query } = useAccountListing(params);
+  const { table, show, pageSize, pageIndex, sorting, query } = useAccountListing(params);
   const loaded = useMemo(() => query.data?.data ?? [], [query.data]);
   // Sorted here (the server orders by balance only): the loaded customers are sorted, then paged.
   const rows = useMemo(
@@ -317,12 +307,6 @@ function AccountRecords() {
     [base, context.orgId, currency, canEdit],
   );
 
-  const importCustomers = canImport ? (
-    <Button variant="secondary" onClick={() => setDialog({ kind: "import" })}>
-      <Upload aria-hidden="true" />
-      Import customers
-    </Button>
-  ) : undefined;
   const recordSale = canEdit ? (
     <>
       <Link to={saleNewPath(context.orgId!)} className={buttonVariants()}>
@@ -336,7 +320,6 @@ function AccountRecords() {
         <Banknote aria-hidden="true" />
         Record payment
       </Button>
-      {importCustomers}
     </>
   ) : undefined;
   // With no customers at all the one thing to do is add one; sales and payments need somebody to record them for.
@@ -363,25 +346,6 @@ function AccountRecords() {
           objectLabel="Customer accounts"
           title="All customers"
           primaryAction={recordSale}
-          actions={
-            <ExportButton
-              // The export route has no over-limit filter: the file would list every customer, not the ones on screen.
-              unavailableReason={
-                show === "over_limit"
-                  ? "Clear the over credit limit filter to export"
-                  : undefined
-              }
-              spec={{
-                route: "customer-accounts/export",
-                name: "customers",
-                query: {
-                  q: search,
-                  only_owing: show === "owing",
-                  overdue: show === "overdue",
-                },
-              }}
-            />
-          }
           chips={chips}
           onClearChips={() => changeShow("")}
         />
@@ -460,11 +424,6 @@ function AccountRecords() {
             receipts.announcePayment(entry, name, dialog.row.phone)
           }
         />
-      )}
-      {dialog?.kind === "import" && (
-        <Suspense fallback={null}>
-          <CustomerImportDialog close={() => setDialog(null)} />
-        </Suspense>
       )}
       {receipts.view}
     </ListPage>

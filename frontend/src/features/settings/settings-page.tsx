@@ -30,6 +30,7 @@ import { SecuritySection } from "./activity-sections";
 import { AccountSecuritySection } from "./account-security-section";
 import { ComplianceSection } from "./compliance-section";
 import { DataSection } from "./data-section";
+import { ImportsSection } from "./imports-section";
 import { WorkforceSettingsSection } from "./workforce-settings-section";
 import { CleanupSection } from "./cleanup-section";
 import {
@@ -47,6 +48,8 @@ const sectionAliases: Readonly<Record<string, string>> = {
   org_profile: "profile",
   integrations: "api",
   data_export: "data",
+  import: "imports",
+  import_data: "imports",
   preferences: "general",
   email_settings: "email",
   email_templates: "email_templates",
@@ -380,6 +383,8 @@ export default function SettingsPage() {
               <ComplianceSection />
             ) : section === "cleanup" ? (
               <CleanupSection />
+            ) : section === "imports" ? (
+              <ImportsSection />
             ) : section === "data" ? (
               <DataSection />
             ) : (
