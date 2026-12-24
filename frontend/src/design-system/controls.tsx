@@ -123,9 +123,15 @@ export type IconButtonProps = Omit<ButtonProps, "children" | "aria-label"> & {
  */
 export function TextTooltip({
   text,
+  side,
+  align,
+  sideOffset = 4,
   children,
 }: {
   text: string;
+  side?: "top" | "right" | "bottom" | "left";
+  align?: "start" | "center" | "end";
+  sideOffset?: number;
   children: ReactElement;
 }) {
   return (
@@ -133,7 +139,12 @@ export function TextTooltip({
       <Tooltip.Root>
         <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
         <Tooltip.Portal>
-          <Tooltip.Content className="tooltip" sideOffset={4}>
+          <Tooltip.Content
+            className="tooltip"
+            side={side}
+            align={align}
+            sideOffset={sideOffset}
+          >
             {text}
             <Tooltip.Arrow />
           </Tooltip.Content>

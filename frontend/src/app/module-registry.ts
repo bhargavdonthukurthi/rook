@@ -1,14 +1,12 @@
 import {
-  BanknoteArrowDown,
+  Banknote,
   BarChart3,
   BookUser,
   Boxes,
-  Building2,
   ClipboardCheck,
-  ClipboardList,
   Clock,
+  FileText,
   FolderKanban,
-  HandCoins,
   IdCard,
   LayoutDashboard,
   PackageOpen,
@@ -20,6 +18,8 @@ import {
   Stamp,
   Tags,
   Truck,
+  Users,
+  Wallet,
 } from "lucide-react";
 import type { Role } from "../api/contracts";
 import { can, canReadBackOffice } from "../auth/permissions";
@@ -28,12 +28,13 @@ import {
   normalizeModuleId,
 } from "../features/organizations/module-rules";
 import { moduleLabels } from "../features/organizations/presets";
-import type { NavigationItem } from "../layouts/app-shell";
+import type { NavigationGroup, NavigationItem } from "../layouts/app-shell";
 import type { SearchContextMeta } from "../layouts/command-palette";
 export interface ModuleRegistryItem {
   id: string;
   label: string;
   icon: typeof LayoutDashboard;
+  group?: NavigationGroup;
   /** Route segment when URL differs from canonical module ID (e.g. `payment-applications`). */
   route?: string;
   /** Contextual search placeholder/label (omitted for modules without contextual search). */
@@ -42,25 +43,28 @@ export interface ModuleRegistryItem {
   supportsPaletteScope?: boolean;
 }
 export const moduleRegistry: readonly ModuleRegistryItem[] = [
-  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, group: "overview" },
   {
     id: "projects",
     label: "Projects",
     icon: FolderKanban,
+    group: "work",
     searchLabel: "Search projects",
     supportsPaletteScope: true,
   },
   {
     id: "clients",
     label: "Clients",
-    icon: Building2,
+    icon: Users,
+    group: "work",
     searchLabel: "Search clients",
     supportsPaletteScope: true,
   },
   {
     id: "quotes",
     label: "Quotes",
-    icon: ClipboardList,
+    icon: FileText,
+    group: "work",
     searchLabel: "Search quotations",
     supportsPaletteScope: true,
   },
@@ -68,19 +72,22 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
     id: "invoices",
     label: "Invoices",
     icon: ReceiptText,
+    group: "work",
     searchLabel: "Search invoices",
     supportsPaletteScope: true,
   },
   {
     id: "payments",
     label: "Payments Received",
-    icon: HandCoins,
+    icon: Wallet,
+    group: "work",
     searchLabel: "Search payments",
   },
   {
     id: "price_book",
     label: "Price book",
     icon: Tags,
+    group: "retail",
     searchLabel: "Search items",
     supportsPaletteScope: true,
   },
@@ -88,12 +95,14 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
     id: "customer_accounts",
     label: "Customer accounts",
     icon: BookUser,
+    group: "retail",
     searchLabel: "Search customer accounts",
   },
   {
     id: "sales",
     label: "Sales",
     icon: ShoppingCart,
+    group: "retail",
     searchLabel: "Search sales",
     supportsPaletteScope: true,
   },
@@ -101,24 +110,28 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
     id: "inventory",
     label: "Inventory",
     icon: Boxes,
+    group: "retail",
     searchLabel: "Search inventory",
   },
   {
     id: "goods_ledger",
     label: "Goods held",
     icon: PackageOpen,
+    group: "retail",
     searchLabel: "Search goods held",
   },
   {
     id: "suppliers",
     label: "Suppliers",
     icon: Truck,
+    group: "retail",
     searchLabel: "Search suppliers",
   },
   {
     id: "employees",
     label: "Employees",
     icon: IdCard,
+    group: "people",
     searchLabel: "Search employees",
     supportsPaletteScope: true,
   },
@@ -126,32 +139,37 @@ export const moduleRegistry: readonly ModuleRegistryItem[] = [
     id: "timesheets",
     label: "Timesheets",
     icon: Clock,
+    group: "people",
     searchLabel: "Search timesheets",
   },
   {
     id: "payroll",
     label: "Payroll",
-    icon: BanknoteArrowDown,
+    icon: Banknote,
+    group: "people",
     searchLabel: "Search payroll",
   },
   {
     id: "letters",
     label: "Business Documents",
     icon: ScrollText,
+    group: "documents",
     searchLabel: "Search letters",
   },
   {
     id: "payment_applications",
     label: "Payment Applications",
     icon: ClipboardCheck,
+    group: "documents",
     route: "payment-applications",
     searchLabel: "Search payment applications",
   },
-  { id: "doc_stamper", label: "Doc Stamper", icon: Stamp },
+  { id: "doc_stamper", label: "Doc Stamper", icon: Stamp, group: "documents" },
   {
     id: "team",
     label: "Team & Accounts",
     icon: ShieldCheck,
+    group: "admin",
     searchLabel: "Search team",
   },
 ];
@@ -264,6 +282,7 @@ export function navigation(
     showReports && (pathname === reportsHref || pathname.startsWith(`${reportsHref}/`) ||
       pathname === retailReports || pathname.startsWith(`${retailReports}/`) ||
       new URLSearchParams(search).get("section") === "report");
+  const settingsHref = `/org/${orgId}/settings`;
   return [
     ...moduleRegistry
       .filter((module) => moduleVisible(module.id, enabled, role))
@@ -273,19 +292,33 @@ export function navigation(
           label: module.label,
           icon: module.icon,
           href,
+          group: module.group,
           current:
             (pathname === href || pathname.startsWith(`${href}/`)) &&
             !onReports,
         };
       }),
-    ...(showReports ? [{ label: "Reports", icon: BarChart3, href: reportsHref, current: onReports }] : []),
+    ...(showReports
+      ? [
+          {
+            label: "Reports",
+            icon: BarChart3,
+            href: reportsHref,
+            group: "insights" as const,
+            current: onReports,
+          },
+        ]
+      : []),
     ...(settingsAllowedFor(role)
       ? [
           {
             label: "Settings",
             icon: Settings,
-            href: `/org/${orgId}/settings`,
-            current: pathname.startsWith(`/org/${orgId}/settings`),
+            href: settingsHref,
+            group: "utility" as const,
+            current:
+              pathname === settingsHref ||
+              pathname.startsWith(`${settingsHref}/`),
           },
         ]
       : []),

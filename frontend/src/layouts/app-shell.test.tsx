@@ -9,8 +9,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { LayoutDashboard, Users } from "lucide-react";
-import { AppShell } from "./app-shell";
+import { LayoutDashboard, Settings, Users } from "lucide-react";
+import { AppShell, type NavigationItem } from "./app-shell";
 import { FormField, Select, ThemeProvider } from "../design-system";
 import { chooseOption, shownOption } from "../test/select";
 afterEach(() => vi.restoreAllMocks());
@@ -380,3 +380,113 @@ test.each([false, true])(
     expect(rail()).toHaveClass("sidebar-collapsed");
   },
 );
+
+test("sidebar defaults to expanded when no saved preference exists", () => {
+  localStorage.clear();
+  const view = render(
+    <MemoryRouter>
+      <AppShell navigation={items} workspace="Alpha">
+        <p>Main content</p>
+      </AppShell>
+    </MemoryRouter>,
+  );
+  expect(view.container.querySelector(".app-shell")).not.toHaveClass(
+    "sidebar-collapsed",
+  );
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  expect(within(nav).getByRole("link", { name: "Command Center" })).not.toHaveAttribute(
+    "title",
+  );
+});
+
+test("collapsed sidebar shows design-system tooltip on focus without duplicate title attributes and closes on Escape", async () => {
+  localStorage.setItem("solohq_sidebar_collapsed", "true");
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={["/dashboard"]}>
+      <AppShell navigation={items} workspace="Alpha">
+        <p>Main content</p>
+      </AppShell>
+    </MemoryRouter>,
+  );
+
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  const link = within(nav).getByRole("link", { name: "Clients" });
+  expect(link).not.toHaveAttribute("title");
+
+  await user.tab(); // skip link or expand button
+  link.focus();
+  const tooltip = await screen.findByRole("tooltip");
+  expect(tooltip).toHaveTextContent("Clients");
+  expect(tooltip.closest("[data-side]")).toHaveAttribute("data-side", "right");
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+
+  const expandBtn = screen.getAllByRole("button", {
+    name: "Expand sidebar",
+  })[0]!;
+  expect(expandBtn).not.toHaveAttribute("title");
+});
+
+test("navigation renders separators only between non-empty groups and pins utility items separately", () => {
+  const grouped: NavigationItem[] = [
+    {
+      label: "Dashboard",
+      href: "/dashboard",
+      icon: LayoutDashboard,
+      group: "overview",
+    },
+    {
+      label: "Clients",
+      href: "/clients",
+      icon: Users,
+      group: "work",
+    },
+    {
+      label: "Settings",
+      href: "/settings",
+      icon: Settings,
+      group: "utility",
+    },
+  ];
+  const { container } = render(
+    <MemoryRouter initialEntries={["/dashboard"]}>
+      <AppShell navigation={grouped} workspace="Alpha">
+        <p>Content</p>
+      </AppShell>
+    </MemoryRouter>,
+  );
+
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  expect(within(nav).getByRole("link", { name: "Settings" })).toBeVisible();
+  // Only one separator between overview and work (empty middle groups produce none).
+  expect(container.querySelectorAll(".sidebar-nav-separator")).toHaveLength(1);
+  // Settings is isolated in the bottom utility container inside the nav landmark.
+  const utility = nav.querySelector(".sidebar-utility");
+  expect(utility).not.toBeNull();
+  expect(
+    within(utility as HTMLElement).getByRole("link", { name: "Settings" }),
+  ).toBeVisible();
+});
+
+test("collapsed sidebar positions tooltips on the left in RTL", async () => {
+  localStorage.setItem("solohq_sidebar_collapsed", "true");
+  document.documentElement.setAttribute("dir", "rtl");
+  try {
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <AppShell navigation={items} workspace="Alpha">
+          <p>Content</p>
+        </AppShell>
+      </MemoryRouter>,
+    );
+    const nav = screen.getByRole("navigation", { name: "Workspace" });
+    const link = within(nav).getByRole("link", { name: "Clients" });
+    link.focus();
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip.closest("[data-side]")).toHaveAttribute("data-side", "left");
+  } finally {
+    document.documentElement.removeAttribute("dir");
+  }
+});

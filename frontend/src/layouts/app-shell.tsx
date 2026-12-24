@@ -24,6 +24,7 @@ import {
   Dialog,
   IconButton,
   ListingSearchProvider,
+  TextTooltip,
   cn,
   useListingSearch,
 } from "../design-system";
@@ -41,11 +42,22 @@ import {
   type WorkspaceSearch,
 } from "./command-palette";
 import "./shell.css";
+export type NavigationGroup =
+  | "overview"
+  | "work"
+  | "retail"
+  | "people"
+  | "documents"
+  | "admin"
+  | "insights"
+  | "utility";
+
 export type NavigationItem = {
   label: string;
   href: string;
   icon: LucideIcon;
   current?: boolean;
+  group?: NavigationGroup;
 };
 export type SidebarProps = {
   items: NavigationItem[];
@@ -55,22 +67,125 @@ export type SidebarProps = {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 };
-function Navigation({ items }: { items: NavigationItem[] }) {
+
+const tabletCompactQuery = "(max-width: 1099px) and (min-width: 840px)";
+function subscribeTabletCompact(onChange: () => void) {
+  const media = window.matchMedia(tabletCompactQuery);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+function isTabletCompact() {
   return (
-    <nav aria-label="Workspace">
-      {items.map((item) => (
-        <Link
-          key={item.href}
-          className="nav-link"
-          to={item.href}
-          title={item.label}
-          aria-label={item.label}
-          aria-current={item.current ? "page" : undefined}
-        >
-          <item.icon aria-hidden="true" />
-          <span className="nav-label">{item.label}</span>
-        </Link>
-      ))}
+    typeof window !== "undefined" &&
+    window.matchMedia(tabletCompactQuery).matches
+  );
+}
+
+function subscribeDocumentDir(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["dir"],
+  });
+  return () => observer.disconnect();
+}
+function isDocumentRtl() {
+  return (
+    typeof document !== "undefined" &&
+    (document.documentElement.dir === "rtl" ||
+      getComputedStyle(document.documentElement).direction === "rtl")
+  );
+}
+
+function groupNavigationItems(items: NavigationItem[]) {
+  const groups: Array<{ key: string; items: NavigationItem[] }> = [];
+  for (const item of items) {
+    const groupKey = item.group ?? "default";
+    const last = groups[groups.length - 1];
+    if (last && last.key === groupKey) {
+      last.items.push(item);
+    } else {
+      groups.push({ key: groupKey, items: [item] });
+    }
+  }
+  return groups;
+}
+
+function NavDestination({
+  item,
+  showTooltip,
+  tooltipSide,
+}: {
+  item: NavigationItem;
+  showTooltip: boolean;
+  tooltipSide: "left" | "right";
+}) {
+  const link = (
+    <Link
+      className="nav-link"
+      to={item.href}
+      aria-label={item.label}
+      aria-current={item.current ? "page" : undefined}
+    >
+      <item.icon aria-hidden="true" />
+      <span className="nav-label">{item.label}</span>
+    </Link>
+  );
+  if (!showTooltip) return link;
+  return (
+    <TextTooltip text={item.label} side={tooltipSide} sideOffset={8}>
+      {link}
+    </TextTooltip>
+  );
+}
+
+function Navigation({
+  items,
+  showTooltips,
+  tooltipSide,
+}: {
+  items: NavigationItem[];
+  showTooltips: boolean;
+  tooltipSide: "left" | "right";
+}) {
+  const mainItems = items.filter((item) => item.group !== "utility");
+  const utilityItems = items.filter((item) => item.group === "utility");
+  const groups = groupNavigationItems(mainItems);
+  return (
+    <nav aria-label="Workspace" className="sidebar-nav">
+      <div className="sidebar-navigation">
+        {groups.map((group, index) => (
+          <div key={`${group.key}-${index}`} className="sidebar-nav-section">
+            {index > 0 && (
+              <div className="sidebar-nav-separator" aria-hidden="true" />
+            )}
+            <div className="sidebar-nav-group">
+              {group.items.map((item) => (
+                <NavDestination
+                  key={item.href}
+                  item={item}
+                  showTooltip={showTooltips}
+                  tooltipSide={tooltipSide}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {utilityItems.length > 0 && (
+        <div className="sidebar-utility">
+          <div className="sidebar-nav-group">
+            {utilityItems.map((item) => (
+              <NavDestination
+                key={item.href}
+                item={item}
+                showTooltip={showTooltips}
+                tooltipSide={tooltipSide}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </nav>
   );
 }
@@ -82,21 +197,38 @@ export function Sidebar({
   collapsed = false,
   onToggleCollapse,
 }: SidebarProps) {
+  const isRtl = useSyncExternalStore(
+    subscribeDocumentDir,
+    isDocumentRtl,
+    () => false,
+  );
+  const tooltipSide = isRtl ? "left" : "right";
+  const tabletCompact = useSyncExternalStore(
+    subscribeTabletCompact,
+    isTabletCompact,
+    () => false,
+  );
+  const showTooltips = collapsed || tabletCompact;
   return (
     <aside className={cn("sidebar", collapsed && "sidebar-collapsed")}>
-      <div className="flex items-center justify-between min-h-10">
+      <div className="flex items-center justify-between min-h-10 sidebar-header-row">
         {collapsed ? (
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            title="Expand sidebar"
-            aria-label="Expand sidebar"
-            className="sidebar-brand cursor-pointer hover:opacity-85 transition-opacity"
+          <TextTooltip
+            text="Expand sidebar"
+            side={tooltipSide}
+            sideOffset={8}
           >
-            <span className="sidebar-mark" aria-hidden="true">
-              S
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label="Expand sidebar"
+              className="sidebar-brand cursor-pointer hover:opacity-85 transition-opacity"
+            >
+              <span className="sidebar-mark" aria-hidden="true">
+                S
+              </span>
+            </button>
+          </TextTooltip>
         ) : (
           <div className="sidebar-brand">
             <span className="sidebar-mark" aria-hidden="true">
@@ -117,9 +249,11 @@ export function Sidebar({
         )}
       </div>
       {workspace && <div className="sidebar-workspace">{workspace}</div>}
-      <div className="sidebar-navigation">
-        <Navigation items={items} />
-      </div>
+      <Navigation
+        items={items}
+        showTooltips={showTooltips}
+        tooltipSide={tooltipSide}
+      />
       {footer}
     </aside>
   );
