@@ -25,7 +25,9 @@ test("projects list shows the client column, filters by status in the URL and of
     within(row).getByRole("link", { name: "Short Client" }),
   ).toHaveAttribute("href", "/org/21/clients/4");
   expect(screen.getByRole("columnheader", { name: /Client/ })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByLabelText("Status"), "Paused");
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await screen.findByText("No matching results");
   expect(router.state.location.search).toContain("status=Paused");
   expect(

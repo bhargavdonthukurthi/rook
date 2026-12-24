@@ -52,6 +52,7 @@ test("the stock list asks the server for tracked items and passes filters, searc
   expect(last().get("limit")).toBe("20");
   expect(last().get("offset")).toBe("0");
   expect(last().has("stock")).toBe(false);
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByLabelText("Stock level"), "Low stock");
   await waitFor(() => expect(last().get("stock")).toBe("low"));
   await chooseOption(user, screen.getByLabelText("Category"), "Dairy");
@@ -59,6 +60,7 @@ test("the stock list asks the server for tracked items and passes filters, searc
   expect(last().get("stock")).toBe("low");
   await chooseOption(user, screen.getByLabelText("Stock level"), "Negative stock");
   await waitFor(() => expect(last().get("stock")).toBe("negative"));
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await user.type(
     screen.getByRole("searchbox", { name: "Search Stock" }),
     "ri",

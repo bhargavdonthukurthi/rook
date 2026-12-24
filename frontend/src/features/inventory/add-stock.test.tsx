@@ -412,7 +412,9 @@ test("the untracked view keeps the category filter and goes back to tracked item
     await screen.findByRole("button", { name: "Not tracked yet (2)" }),
   );
   await screen.findByRole("link", { name: "Salt" });
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByLabelText("Category"), "Dairy");
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(lastList().get("category")).toBe("Dairy"));
   expect(lastList().get("track_stock")).toBe("false");
   await user.click(screen.getByRole("button", { name: "Tracked items" }));

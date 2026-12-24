@@ -150,6 +150,141 @@ export function TabsContent({
   );
 }
 
+export type QuickViewItem = {
+  value: string;
+  label: ReactNode;
+};
+
+function quickViewTabId(panelId: string, value: string) {
+  return `${panelId}-tab-${value}`;
+}
+
+/**
+ * Horizontal quick-view tablist backed by a single always-mounted content panel (`QuickViewPanel`).
+ * Use when tabs filter one shared view and additional non-quick values may leave no tab selected,
+ * without dangling `aria-controls`/`aria-labelledby` references or remounting the content subtree.
+ */
+export function QuickViewTabs({
+  label,
+  items,
+  value,
+  panelId,
+  onValueChange,
+  className,
+}: {
+  label: string;
+  items: readonly QuickViewItem[];
+  /** Active quick-view value, or `""` when a non-quick filter is active. */
+  value: string;
+  panelId: string;
+  onValueChange: (value: string) => void;
+  className?: string;
+}) {
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const activeIndex = items.findIndex((item) => item.value === value);
+
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className={cn("tabs-list tabs-list-status", className)}
+    >
+      {items.map((item, index) => {
+        const isSelected = activeIndex === index;
+        const isTabStop = isSelected || (activeIndex === -1 && index === 0);
+        return (
+          <button
+            key={item.value}
+            ref={(node) => {
+              tabRefs.current[index] = node;
+            }}
+            type="button"
+            role="tab"
+            id={quickViewTabId(panelId, item.value)}
+            aria-selected={isSelected}
+            aria-controls={panelId}
+            data-state={isSelected ? "active" : "inactive"}
+            tabIndex={isTabStop ? 0 : -1}
+            className="tabs-trigger"
+            onClick={() => onValueChange(item.value)}
+            onKeyDown={(event) => {
+              const last = items.length - 1;
+              if (last < 0) return;
+              const explicitDir = event.currentTarget
+                .closest("[dir]")
+                ?.getAttribute("dir")
+                ?.toLowerCase();
+              const isRtl =
+                explicitDir === "rtl"
+                  ? true
+                  : explicitDir === "ltr"
+                    ? false
+                    : window.getComputedStyle(event.currentTarget).direction ===
+                      "rtl";
+              let nextIndex: number | null = null;
+              if (event.key === "ArrowRight") {
+                const delta = isRtl ? -1 : 1;
+                nextIndex = (index + delta + items.length) % items.length;
+              } else if (event.key === "ArrowLeft") {
+                const delta = isRtl ? 1 : -1;
+                nextIndex = (index + delta + items.length) % items.length;
+              } else if (event.key === "Home") {
+                nextIndex = 0;
+              } else if (event.key === "End") {
+                nextIndex = last;
+              }
+              if (nextIndex === null) return;
+              event.preventDefault();
+              const nextItem = items[nextIndex];
+              if (nextItem) {
+                tabRefs.current[nextIndex]?.focus();
+                onValueChange(nextItem.value);
+              }
+            }}
+          >
+            {item.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Stable content container paired with `QuickViewTabs`. Renders as a `tabpanel` linked to the
+ * selected quick-view tab, or as a labeled `region` when no quick-view tab is active.
+ */
+export function QuickViewPanel({
+  id,
+  activeValue,
+  label,
+  className,
+  children,
+}: {
+  id: string;
+  /** Active quick-view value, or `""` when no quick-view tab is selected. */
+  activeValue: string;
+  /** Accessible name used when no quick-view tab is selected. */
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const hasActiveTab = Boolean(activeValue);
+  return (
+    <div
+      id={id}
+      className={cn("tabs-content", className)}
+      role={hasActiveTab ? "tabpanel" : "region"}
+      aria-labelledby={
+        hasActiveTab ? quickViewTabId(id, activeValue) : undefined
+      }
+      aria-label={hasActiveTab ? undefined : label}
+    >
+      {children}
+    </div>
+  );
+}
+
 /**
  * Keep the active tab in the URL (`?tab=`). Unknown or missing values resolve
  * to `fallback`; the fallback is represented by an absent param so default

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Ban, MessageCircle, Plus, Printer, Truck, UserRound } from "lucide-react";
 import {
@@ -24,7 +25,10 @@ import {
 } from "../../design-system";
 import { safeMessage } from "../../api/errors";
 import { useCustomerSearch } from "../../api/accounts";
+import { clientsApi } from "../../api/clients";
 import { useClientSearch } from "../../api/record-search";
+import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import {
   SALES_PAGE_SIZE,
   useSales,
@@ -127,6 +131,7 @@ function CustomerFilter({
  */
 export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
   const { context, organization, role } = useWorkspace();
+  const { store } = useAuth();
   const navigate = useNavigate();
   const manager = canManage(role);
   const base = `/org/${context.orgId}`;
@@ -139,6 +144,27 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
   if (!params.has("table.size")) table.pagination.pageSize = SALES_PAGE_SIZE;
   const status = readStatusFilter(params);
   const clientId = readClientId(params);
+  // Single-record lookup shares the cache key with `useClientSearch` inside `CustomerFilter`
+  // so bookmarked `?client=<id>` resolves without eagerly fetching the 50-row customer list.
+  const selectedCustomer = useQuery({
+    queryKey: queryKey(context, "clients", "search-selected", clientId ?? undefined),
+    queryFn: ({ signal }) =>
+      clientsApi.search(
+        store.api,
+        context,
+        { id: clientId!, limit: 1, include_archived: true },
+        signal,
+      ),
+    enabled: clientId !== null,
+    retry: false,
+  });
+  const selectedCustomerRow =
+    clientId !== null ? selectedCustomer.data?.data[0] : undefined;
+  const selectedCustomerChipLabel = selectedCustomerRow
+    ? `Customer: ${customerName(selectedCustomerRow)}`
+    : selectedCustomer.isPending
+      ? "Customer: Loading…"
+      : "Customer: Unavailable";
   const search = useDebounced(table.globalFilter, SEARCH_DELAY_MS);
   const { pageSize, pageIndex } = table.pagination;
   const query = useSales(
@@ -425,6 +451,17 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
             clientId={clientId}
             onChange={(id) => changeFilters({ clientId: id })}
           />
+        }
+        filterChips={
+          clientId !== null
+            ? [
+                {
+                  id: CLIENT_PARAM,
+                  label: selectedCustomerChipLabel,
+                  onRemove: () => changeFilters({ clientId: null }),
+                },
+              ]
+            : undefined
         }
         isFiltered={filtered}
         onResetFilters={() => changeFilters({ status: "all", clientId: null })}

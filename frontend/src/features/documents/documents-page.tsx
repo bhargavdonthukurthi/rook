@@ -4,7 +4,7 @@ import {
   formatQuoteRevisionBadge,
 } from "../../domain/quote-revision";
 import { QuoteKanbanBoard } from "./quote-kanban-board";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChevronDown, Copy, Pencil, Plus } from "lucide-react";
@@ -32,11 +32,9 @@ import {
   StatusBadge,
   Select,
   InlineAlert,
+  QuickViewPanel,
+  QuickViewTabs,
   RowActions,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
   readTableState,
   statusLabel,
   tableAmountColumn,
@@ -425,6 +423,20 @@ export default function DocumentsPage() {
   const quickTabValues: readonly string[] = QUICK_STATUS_TABS[kind];
   const activeTabValue = quickTabValues.includes(status) ? status : "";
   const hasAdvancedFilterActive = showArchived || Boolean(from) || Boolean(to);
+  const panelId = useId();
+  const pageTitle =
+    kind === "quote"
+      ? "Quotes"
+      : kind === "credit_note"
+        ? "Credit notes"
+        : "Invoices";
+  const statusGroupLabel = `${
+    kind === "quote"
+      ? "Quote"
+      : kind === "credit_note"
+        ? "Credit note"
+        : "Invoice"
+  } status`;
   const clients = useMemo(() => {
     const names = new Set(rows.map(clientName).filter(Boolean));
     if (client) names.add(client);
@@ -667,101 +679,82 @@ export default function DocumentsPage() {
     ) : null;
 
   return (
-    // Radix Tabs needs one root around the tab list (filters slot) and the panel (table).
-    <Tabs
-      value={activeTabValue}
-      onValueChange={(next) => {
-        if (next) changeFilters({ status: next });
-      }}
-      style={{ display: "contents" }}
+    <ListPage
+      operational
+      title={pageTitle}
+      actions={newDocument}
+      filters={
+        <QuickViewTabs
+          label={statusGroupLabel}
+          panelId={panelId}
+          value={activeTabValue}
+          items={quickTabValues.map((value) => ({
+            value,
+            label: tabLabel(kind, value),
+          }))}
+          onValueChange={(next) => changeFilters({ status: next })}
+        />
+      }
     >
-      <ListPage
-        operational
-        title={
-          kind === "quote"
-            ? "Quotes"
-            : kind === "credit_note"
-              ? "Credit notes"
-              : "Invoices"
-        }
-        actions={newDocument}
-        filters={
-          <>
-            <TabsList
-              variant="status"
-              label={`${
-                kind === "quote"
-                  ? "Quote"
-                  : kind === "credit_note"
-                    ? "Credit note"
-                    : "Invoice"
-              } status`}
-            >
-              {quickTabValues.map((value) => (
-                <TabsTrigger key={value} value={value}>
-                  {tabLabel(kind, value)}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </>
-        }
+      {rows.some(currencyConflict) && (
+        <InlineAlert tone="warning">
+          Stored document currency is used. Metadata contains a different
+          currency; no conversion has been made.
+        </InlineAlert>
+      )}
+      <QuickViewPanel
+        id={panelId}
+        activeValue={activeTabValue}
+        label={`${pageTitle} list`}
       >
-        {rows.some(currencyConflict) && (
-          <InlineAlert tone="warning">
-            Stored document currency is used. Metadata contains a different
-            currency; no conversion has been made.
-          </InlineAlert>
+        {isKanban && context.orgId !== null ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              {viewSwitcher}
+              {sharedQuoteFilterTrigger}
+            </div>
+            <FilterChips chips={kanbanChips} onClearAll={clearKanbanFilters} />
+            {query.isPending ? <LoadingState label="Loading quotes" /> :
+              query.isError ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
+              !kanbanData.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered || Boolean(kanbanNeedle)} onClear={clearKanbanFilters} title={isFiltered || kanbanNeedle ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered || kanbanNeedle ? undefined : newDocument} /> :
+              <QuoteKanbanBoard rows={kanbanData} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
+          </>
+        ) : (
+        <DataTable
+          label={pageTitle}
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: `documents.${kind}` }}
+          itemLabel={[noun, `${noun}s`]}
+          defaultColumnVisibility={{ next_follow_up_at: false, retention_amount: false }}
+          mode="client"
+          state={readTableState(params)}
+          onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
+          onClearAllFilters={(state) => setParams(applyFilters(writeTableState(params, state), emptyFilters), { replace: true })}
+          data={data}
+          columns={columns}
+          getRowId={(r) => String(r.id)}
+          filters={viewSwitcher || undefined}
+          filterPanel={commonFiltersPanel}
+          filterChips={chips}
+          advancedFilters={advancedFiltersFields}
+          advancedFiltersActive={hasAdvancedFilterActive}
+          isFiltered={isFiltered}
+          resultCount
+          emptyTitle={`No ${noun}s yet`}
+          emptyDescription={
+            kind === "credit_note" ? "Credit notes will appear here when issued against invoices." : canEdit
+              ? kind === "quote"
+                ? "Create a quote to send a proposal or estimate to a client."
+                : "Create an invoice to bill a client and track what is outstanding."
+              : `${kind === "quote" ? "Quotes" : "Invoices"} will appear here when they are created.`
+          }
+          emptyAction={newDocument}
+          loading={query.isPending}
+          error={query.isError ? safeMessage(query.error) : undefined}
+          onRetry={() => void query.refetch()}
+        />
         )}
-        <TabsContent value={activeTabValue}>
-          {isKanban && context.orgId !== null ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                {viewSwitcher}
-                {sharedQuoteFilterTrigger}
-              </div>
-              <FilterChips chips={kanbanChips} onClearAll={clearKanbanFilters} />
-              {query.isPending ? <LoadingState label="Loading quotes" /> :
-                query.isError ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
-                !kanbanData.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered || Boolean(kanbanNeedle)} onClear={clearKanbanFilters} title={isFiltered || kanbanNeedle ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered || kanbanNeedle ? undefined : newDocument} /> :
-                <QuoteKanbanBoard rows={kanbanData} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
-            </>
-          ) : (
-          <DataTable
-            label={kind === "quote" ? "Quotes" : kind === "credit_note" ? "Credit notes" : "Invoices"}
-            operational={{ userId: context.userId, orgId: context.orgId, tableId: `documents.${kind}` }}
-            itemLabel={[noun, `${noun}s`]}
-            defaultColumnVisibility={{ next_follow_up_at: false, retention_amount: false }}
-            mode="client"
-            state={readTableState(params)}
-            onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
-            onClearAllFilters={(state) => setParams(applyFilters(writeTableState(params, state), emptyFilters), { replace: true })}
-            data={data}
-            columns={columns}
-            getRowId={(r) => String(r.id)}
-            filters={viewSwitcher || undefined}
-            filterPanel={commonFiltersPanel}
-            filterChips={chips}
-            advancedFilters={advancedFiltersFields}
-            advancedFiltersActive={hasAdvancedFilterActive}
-            isFiltered={isFiltered}
-            resultCount
-            emptyTitle={`No ${noun}s yet`}
-            emptyDescription={
-              kind === "credit_note" ? "Credit notes will appear here when issued against invoices." : canEdit
-                ? kind === "quote"
-                  ? "Create a quote to send a proposal or estimate to a client."
-                  : "Create an invoice to bill a client and track what is outstanding."
-                : `${kind === "quote" ? "Quotes" : "Invoices"} will appear here when they are created.`
-            }
-            emptyAction={newDocument}
-            loading={query.isPending}
-            error={query.isError ? safeMessage(query.error) : undefined}
-            onRetry={() => void query.refetch()}
-          />
-          )}
-        </TabsContent>
-      </ListPage>
+      </QuickViewPanel>
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "delete" ? "Delete" : lifecycle.kind === "archive" ? "Archive" : "Restore"} ${noun}?`} description={lifecycle.kind === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.doc.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle.kind === "delete" ? "Confirm deletion" : lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await action.run(() => lifecycle.kind === "delete" ? documentsApi.remove(store.api, context, lifecycle.doc.id) : documentsApi[lifecycle.kind](store.api, context, lifecycle.doc.id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); setLifecycle(null); }} />}
-    </Tabs>
+    </ListPage>
   );
 }

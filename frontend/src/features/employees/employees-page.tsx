@@ -290,8 +290,8 @@ export default function EmployeesPage() {
     </>
   );
 
-  const viewToggle = (
-    <ButtonGroup label="Employee view" className="toolbar-end">
+  const renderViewToggle = (trailing: boolean) => (
+    <ButtonGroup label="Employee view" className={trailing ? "ms-auto" : undefined}>
       <Button
         variant="secondary"
         aria-pressed={view === "table"}
@@ -690,7 +690,7 @@ export default function EmployeesPage() {
           filters={
             <>
               {sharedFiltersPanel}
-              {viewToggle}
+              {renderViewToggle(false)}
             </>
           }
         />
@@ -707,7 +707,7 @@ export default function EmployeesPage() {
               />
             )}
             {sharedFiltersPanel}
-            {viewToggle}
+            {renderViewToggle(true)}
             <span className="toolbar-count" aria-live="polite">
               {cardRows.length} {cardRows.length === 1 ? "worker" : "workers"}
             </span>

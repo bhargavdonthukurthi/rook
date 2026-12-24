@@ -158,10 +158,10 @@
   font-size: var(--font-small);
   font-weight: 600;
   color: var(--text-secondary);
+  display: list-item;
   list-style-position: inside;
   min-height: var(--control-md);
-  display: flex;
-  align-items: center;
+  line-height: var(--control-md);
 }
 .listing-filter-advanced > summary:hover {
   color: var(--text-primary);

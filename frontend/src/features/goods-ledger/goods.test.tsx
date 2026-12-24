@@ -242,6 +242,7 @@ test("status, customer and search filters are sent to the server and fully relea
   const { user } = await coreSetup("/org/21/goods_ledger", "owner", MODULES);
   await screen.findByText("Two suitcases");
 
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByLabelText("Status"), "Fully released");
   await screen.findByText("Old bag");
   expect(lastList(log).search.status).toBe("released");
@@ -260,6 +261,7 @@ test("status, customer and search filters are sent to the server and fully relea
 
   await chooseOption(user, screen.getByLabelText("Customer"), "Short Client");
   await waitFor(() => expect(lastList(log).search.client_id).toBe("4"));
+  await user.click(screen.getByRole("button", { name: "Done" }));
 
   // Search is debounced and sent as `q`, and a new search starts on the first page.
   await user.type(screen.getByRole("searchbox"), "cloth");

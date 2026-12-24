@@ -123,12 +123,13 @@ test("archive failure keeps the confirmation open and surfaces the server messag
 test("status filter lives in the URL, shows a chip and the filtered-empty state offers Clear filters", async () => {
   const { user, router } = await coreSetup("/org/21/clients");
   await screen.findByRole("link", { name: "Short Client" });
-  // The filter is a FilterField: its visible label "Status" is the accessible name.
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Status" }),
     "Inactive",
   );
+  await user.click(screen.getByRole("button", { name: "Done" }));
   expect(router.state.location.search).toContain("status=Inactive");
   expect(await screen.findByText("No matching results")).toBeVisible();
   expect(screen.queryByText("No clients yet")).toBeNull();
@@ -159,10 +160,11 @@ test("a status chip removes only its own filter and the list restores from the U
   );
   await screen.findByRole("link", { name: "Dormant Ltd" });
   expect(screen.queryByRole("link", { name: "Short Client" })).toBeNull();
-  // The filter is a FilterField: its visible label "Status" is the accessible name.
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   expect(
     screen.getByRole("combobox", { name: "Status" }),
   ).toHaveValue("Inactive");
+  await user.click(screen.getByRole("button", { name: "Done" }));
   // No invoices module: New invoice is not offered.
   await user.click(
     screen.getByRole("button", { name: "Actions for Dormant Ltd" }),

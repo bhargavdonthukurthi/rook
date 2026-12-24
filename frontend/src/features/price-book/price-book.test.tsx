@@ -114,7 +114,9 @@ test("search, category and archived filters go to the server; filtered-empty off
   await waitFor(() => expect(requests.at(-1)?.get("q")).toBe("rice"));
   await waitFor(() => expect(screen.queryByText(bag.name)).toBeNull());
 
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByLabelText("Category"), "Supplies");
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await waitFor(() =>
     expect(requests.at(-1)?.get("category")).toBe("Supplies"),
   );
@@ -124,7 +126,10 @@ test("search, category and archived filters go to the server; filtered-empty off
   await screen.findByText(rice.name);
   expect(requests.at(-1)?.get("category")).toBeNull();
 
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  await user.click(screen.getByText("Advanced"));
   await chooseOption(user, screen.getByLabelText("Show"), "Archived items");
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await screen.findByText("Old bag");
   expect(requests.at(-1)?.get("archived")).toBe("true");
   expect(

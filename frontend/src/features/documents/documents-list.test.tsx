@@ -77,84 +77,103 @@ async function open(
 }
 const tab = (name: RegExp) => screen.getByRole("tab", { name });
 
-test("status tabs show counts from the loaded list, use registry labels and persist in the URL", async () => {
+test("status tabs omit counts, use registry labels and persist in the URL", async () => {
   const { user, router } = await open();
-  await screen.findByRole("tab", { name: "All 4" });
-  expect(tab(/^Unpaid/)).toHaveAccessibleName("Unpaid 2");
-  expect(tab(/^Draft/)).toHaveAccessibleName("Draft 1");
-  // approved invoices read "Issued" and statuses are never shown as raw keys.
-  expect(tab(/^Issued/)).toHaveAccessibleName("Issued 2");
-  expect(tab(/^Pending approval/)).toHaveAccessibleName("Pending approval 0");
+  await screen.findByRole("tab", { name: "All" });
+  expect(tab(/^Unpaid$/)).toBeVisible();
+  expect(tab(/^Overdue$/)).toBeVisible();
+  expect(tab(/^Draft$/)).toBeVisible();
+  expect(screen.queryByRole("tab", { name: /^Issued/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: /^Pending approval/ })).toBeNull();
   expect(screen.queryByRole("tab", { name: /^Retention held/ })).toBeNull();
   expect(screen.queryByText("pending_approval")).toBeNull();
   expect(screen.queryByText(/pending approval$/)).toBeNull();
-  expect(tab(/^All/)).toHaveAttribute("aria-selected", "true");
+  expect(tab(/^All$/)).toHaveAttribute("aria-selected", "true");
+  const activeTab = tab(/^All$/);
+  const panelId = activeTab.getAttribute("aria-controls");
+  expect(panelId).toBeTruthy();
+  const panel = document.getElementById(panelId!);
+  expect(panel).toHaveAttribute("role", "tabpanel");
+  expect(panel).toHaveAttribute("aria-labelledby", activeTab.id);
 
-  await user.click(tab(/^Draft/));
+  await user.click(tab(/^Draft$/));
   expect(router.state.location.search).toContain("status=draft");
   const table = screen.getByRole("table");
   expect(within(table).getByText("INV-1")).toBeVisible();
   expect(within(table).queryByText("INV-2")).toBeNull();
-  expect(tab(/^Draft/)).toHaveAttribute("aria-selected", "true");
+  expect(tab(/^Draft$/)).toHaveAttribute("aria-selected", "true");
   // The status also shows as a removable chip.
   expect(
     screen.getByRole("button", { name: "Remove filter Status: Draft" }),
   ).toBeVisible();
 
-  await user.click(tab(/^All/));
+  await user.click(tab(/^All$/));
   expect(router.state.location.search).not.toContain("status=");
   expect(within(screen.getByRole("table")).getByText("INV-2")).toBeVisible();
 });
 
-test("a status in the URL is restored after reload and tab counts follow the client and issue-date filters", async () => {
+test("a non-quick status in the URL keeps records visible with valid ARIA and filters work inside Filters", async () => {
   const { user, router } = await open("/org/21/invoices?status=approved");
-  await screen.findByRole("tab", { name: "All 4" });
-  expect(tab(/^Issued/)).toHaveAttribute("aria-selected", "true");
+  await screen.findByRole("tab", { name: "All" });
+  // No quick tab is falsely selected; panel switches to a labeled region with no dangling aria-labelledby.
+  for (const t of screen.getAllByRole("tab")) {
+    expect(t).toHaveAttribute("aria-selected", "false");
+    const targetId = t.getAttribute("aria-controls");
+    expect(targetId && document.getElementById(targetId)).toBeTruthy();
+  }
+  const region = screen.getByRole("region", { name: "Invoices list" });
+  expect(region).not.toHaveAttribute("aria-labelledby");
   expect(within(screen.getByRole("table")).queryByText("INV-1")).toBeNull();
+  expect(within(screen.getByRole("table")).getByText("INV-2")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Remove filter Status: Issued" }),
+  ).toBeVisible();
 
-  // The client filter is a FilterField: its visible label "Client" is the accessible name.
+  // Open Filters to access Client, full Status selector, and Advanced date range.
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("approved");
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Client" }),
     "Beta Ltd",
   );
   expect(router.state.location.search).toContain("client=Beta+Ltd");
-  expect(tab(/^All/)).toHaveAccessibleName("All 1");
-  expect(tab(/^Issued/)).toHaveAccessibleName("Issued 1");
 
-  await user.click(
-    screen.getByRole("button", { name: "Remove filter Client: Beta Ltd" }),
-  );
-  expect(tab(/^All/)).toHaveAccessibleName("All 4");
-
-  // Issue-date range (client-side only).
+  // Expand Advanced for Issued from / Issued to.
+  await user.click(screen.getByText("Advanced"));
   fireEvent.change(screen.getByLabelText("Issued from"), {
     target: { value: "2026-03-01" },
   });
   expect(router.state.location.search).toContain("from=2026-03-01");
-  expect(tab(/^All/)).toHaveAccessibleName("All 3");
   fireEvent.change(screen.getByLabelText("Issued to"), {
     target: { value: "2026-06-30" },
   });
-  expect(tab(/^All/)).toHaveAccessibleName("All 2");
+  expect(router.state.location.search).toContain("to=2026-06-30");
+  await user.click(screen.getByRole("button", { name: "Done" }));
+
+  await user.click(
+    screen.getByRole("button", { name: "Remove filter Client: Beta Ltd" }),
+  );
+  expect(router.state.location.search).not.toContain("client=");
 });
 
 test("filters that match nothing show the filtered-empty state and Clear filters restores the list", async () => {
   const { user, router } = await open();
-  await screen.findByRole("tab", { name: "All 4" });
-  // The client filter is a FilterField: its visible label "Client" is the accessible name.
+  await screen.findByRole("tab", { name: "All" });
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Client" }),
     "Beta Ltd",
   );
-  await user.click(tab(/^Draft/));
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  await user.click(tab(/^Draft$/));
   expect(screen.getByText("No matching results")).toBeVisible();
   expect(screen.queryByText("No invoices yet")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(router.state.location.search).not.toMatch(/status=|client=/);
   expect(within(screen.getByRole("table")).getByText("INV-1")).toBeVisible();
-  expect(tab(/^All/)).toHaveAttribute("aria-selected", "true");
+  expect(tab(/^All$/)).toHaveAttribute("aria-selected", "true");
 });
 
 test("first use shows an empty state with a New invoice call to action", async () => {
@@ -169,7 +188,7 @@ test("first use shows an empty state with a New invoice call to action", async (
 
 test("row actions name the record: inline View plus a kebab with Edit and Duplicate as draft", async () => {
   const { user } = await open();
-  await screen.findByRole("tab", { name: "All 4" });
+  await screen.findByRole("tab", { name: "All" });
   expect(screen.getByRole("link", { name: "View INV-1" })).toHaveAttribute(
     "href",
     "/org/21/invoices/1",
@@ -189,7 +208,7 @@ test("row actions name the record: inline View plus a kebab with Edit and Duplic
 
 test("viewers can view rows but get no create or edit entry points", async () => {
   await open("/org/21/invoices", "viewer");
-  await screen.findByRole("tab", { name: "All 4" });
+  await screen.findByRole("tab", { name: "All" });
   expect(screen.getByRole("link", { name: "View INV-1" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Actions for INV-1" })).toBeNull();
   expect(screen.queryByRole("link", { name: "New invoice" })).toBeNull();
@@ -222,21 +241,25 @@ test("quotes use the quote status groups with a New quote action", async () => {
     quote(3, "pending_approval"),
     quote(4, "approved"),
   ]);
-  await screen.findByRole("tab", { name: "All 4" });
-  expect(tab(/^Draft/)).toHaveAccessibleName("Draft 1");
-  // The quote "Pending" group keeps its existing meaning: open plus pending approval.
-  expect(tab(/^Pending/)).toHaveAccessibleName("Pending 2");
-  expect(tab(/^Approved/)).toHaveAccessibleName("Approved 1");
-  expect(tab(/^Declined/)).toHaveAccessibleName("Declined 0");
+  await screen.findByRole("tab", { name: "All" });
+  expect(tab(/^Draft$/)).toBeVisible();
+  expect(tab(/^Open$/)).toBeVisible();
+  expect(tab(/^Approved$/)).toBeVisible();
+  expect(screen.queryByRole("tab", { name: /^Pending approval/ })).toBeNull();
   expect(screen.queryByRole("tab", { name: /^Unpaid/ })).toBeNull();
   expect(screen.getByRole("link", { name: "New quote" })).toHaveAttribute(
     "href",
     "/org/21/quotes/new",
   );
-  await user.click(tab(/^Pending/));
-  expect(router.state.location.search).toContain("status=pending");
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  await chooseOption(
+    user,
+    screen.getByRole("combobox", { name: "Status" }),
+    "Pending approval",
+  );
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(router.state.location.search).toContain("status=pending_approval");
   const table = screen.getByRole("table");
-  expect(within(table).getByText("Q-2")).toBeVisible();
   expect(within(table).getByText("Q-3")).toBeVisible();
   expect(within(table).queryByText("Q-1")).toBeNull();
 });
@@ -261,4 +284,68 @@ test("quotes Kanban pipeline renders columns and invokes backend issue command",
 
   await user.click(within(board).getByRole("button", { name: "Issue" }));
   await waitFor(() => expect(issuedId).toBe(1));
+});
+
+test("quick-view tabs support LTR arrow keys, Home/End, and keep the content node stable across quick and non-quick statuses", async () => {
+  const { user } = await open();
+  const allTab = await screen.findByRole("tab", { name: "All" });
+  const unpaidTab = tab(/^Unpaid$/);
+  const draftTab = tab(/^Draft$/);
+  const panelNode = document.getElementById(allTab.getAttribute("aria-controls")!)!;
+
+  allTab.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(unpaidTab).toHaveFocus();
+  expect(unpaidTab).toHaveAttribute("aria-selected", "true");
+  expect(unpaidTab).toHaveAttribute("tabindex", "0");
+  expect(allTab).toHaveAttribute("tabindex", "-1");
+
+  await user.keyboard("{End}");
+  expect(draftTab).toHaveFocus();
+  expect(draftTab).toHaveAttribute("aria-selected", "true");
+
+  // Wrapping past the end returns to All.
+  await user.keyboard("{ArrowRight}");
+  expect(allTab).toHaveFocus();
+  expect(allTab).toHaveAttribute("aria-selected", "true");
+
+  await user.keyboard("{Home}");
+  expect(allTab).toHaveFocus();
+
+  // Switching to a non-quick status via Filters keeps the exact same DOM node mounted.
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  await chooseOption(user, screen.getByRole("combobox", { name: "Status" }), "Issued");
+  await user.click(screen.getByRole("button", { name: "Done" }));
+  expect(panelNode).toHaveAttribute("role", "region");
+  expect(panelNode).not.toHaveAttribute("aria-labelledby");
+  expect(document.getElementById(allTab.getAttribute("aria-controls")!)).toBe(panelNode);
+  expect(allTab).toHaveAttribute("tabindex", "0");
+  for (const t of screen.getAllByRole("tab")) {
+    expect(t).toHaveAttribute("aria-selected", "false");
+  }
+});
+
+test("quick-view tabs reverse horizontal arrow navigation in RTL", async () => {
+  document.documentElement.setAttribute("dir", "rtl");
+  try {
+    const { user } = await open();
+    const allTab = await screen.findByRole("tab", { name: "All" });
+    const unpaidTab = tab(/^Unpaid$/);
+    const draftTab = tab(/^Draft$/);
+
+    allTab.focus();
+    // In RTL, ArrowLeft advances visually to the next item (Unpaid).
+    await user.keyboard("{ArrowLeft}");
+    expect(unpaidTab).toHaveFocus();
+    expect(unpaidTab).toHaveAttribute("aria-selected", "true");
+
+    // ArrowRight moves back to All, then wraps to Draft.
+    await user.keyboard("{ArrowRight}");
+    expect(allTab).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(draftTab).toHaveFocus();
+    expect(draftTab).toHaveAttribute("aria-selected", "true");
+  } finally {
+    document.documentElement.removeAttribute("dir");
+  }
 });

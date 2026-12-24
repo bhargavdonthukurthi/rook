@@ -266,7 +266,7 @@ describe("PaymentApplicationsListPage", () => {
     expect(screen.getByText("Civic Center")).toBeInTheDocument();
   });
 
-  test("filters rows when switching status tabs (All, Draft, Submitted, Certified, Invoiced)", async () => {
+  test("filters rows when switching quick status tabs and Filters status select", async () => {
     server.use(
       http.get(`${base}/organizations/:org/payment-applications`, () =>
         HttpResponse.json(mockApplications),
@@ -278,34 +278,42 @@ describe("PaymentApplicationsListPage", () => {
     // Wait for data to load
     expect(await screen.findByText("APP-001")).toBeInTheDocument();
 
-    // Verify tabs exist
-    expect(screen.getByRole("tab", { name: /^All/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Draft/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Submitted/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Certified/i })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Invoiced/i })).toBeInTheDocument();
+    // Verify quick tabs exist without counts and Invoiced lives inside Filters
+    expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Draft" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Submitted" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Certified" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /^Invoiced/i })).not.toBeInTheDocument();
 
     // Filter to Draft
-    await user.click(screen.getByRole("tab", { name: /^Draft/i }));
+    await user.click(screen.getByRole("tab", { name: "Draft" }));
     const table = screen.getByRole("table");
     expect(within(table).getByText("APP-001")).toBeInTheDocument();
     expect(within(table).queryByText("APP-002")).not.toBeInTheDocument();
     expect(within(table).queryByText("APP-003")).not.toBeInTheDocument();
 
     // Filter to Submitted
-    await user.click(screen.getByRole("tab", { name: /^Submitted/i }));
+    await user.click(screen.getByRole("tab", { name: "Submitted" }));
     expect(within(table).queryByText("APP-001")).not.toBeInTheDocument();
     expect(within(table).getByText("APP-002")).toBeInTheDocument();
     expect(within(table).queryByText("APP-003")).not.toBeInTheDocument();
 
     // Filter to Certified
-    await user.click(screen.getByRole("tab", { name: /^Certified/i }));
+    await user.click(screen.getByRole("tab", { name: "Certified" }));
     expect(within(table).queryByText("APP-001")).not.toBeInTheDocument();
     expect(within(table).queryByText("APP-002")).not.toBeInTheDocument();
     expect(within(table).getByText("APP-003")).toBeInTheDocument();
 
+    // Filter to Invoiced via Filters -> Status
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.selectOptions(screen.getByLabelText("Status"), "invoiced");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(
+      screen.getByRole("button", { name: "Remove filter Status: Invoiced" }),
+    ).toBeInTheDocument();
+
     // Back to All
-    await user.click(screen.getByRole("tab", { name: /^All/i }));
+    await user.click(screen.getByRole("tab", { name: "All" }));
     expect(within(table).getByText("APP-001")).toBeInTheDocument();
     expect(within(table).getByText("APP-002")).toBeInTheDocument();
     expect(within(table).getByText("APP-003")).toBeInTheDocument();
@@ -374,7 +382,7 @@ describe("PaymentApplicationsListPage", () => {
     await user.click(closeBtn);
   });
 
-  test("filters voided payment applications via the Void tab", async () => {
+  test("filters voided payment applications via Filters status select and removable chip", async () => {
     const withVoid: PaymentApplicationRecord[] = [
       ...mockApplications,
       {
@@ -394,9 +402,15 @@ describe("PaymentApplicationsListPage", () => {
     const { user } = await renderWithProviders(<PaymentApplicationsListPage />);
 
     expect(await screen.findByText("APP-004")).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: /^Void/i }));
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.selectOptions(screen.getByLabelText("Status"), "void");
+    await user.click(screen.getByRole("button", { name: "Done" }));
     const table = screen.getByRole("table");
     expect(within(table).getByText("APP-004")).toBeInTheDocument();
     expect(within(table).queryByText("APP-001")).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Remove filter Status: Void" }),
+    );
+    expect(within(table).getByText("APP-001")).toBeInTheDocument();
   });
 });

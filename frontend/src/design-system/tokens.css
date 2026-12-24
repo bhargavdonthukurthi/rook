@@ -1804,13 +1804,6 @@ object.document-preview > iframe {
     padding-inline: var(--space-4);
   }
 }
-@media (max-width: 639px), (pointer: coarse) {
-  .app-shell .header-actions .button.header-quick-create::after {
-    content: "";
-    position: absolute;
-    inset: -6px;
-  }
-}
 .app-shell .header-actions {
   min-width: 0;
   flex-wrap: wrap;

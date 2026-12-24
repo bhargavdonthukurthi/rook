@@ -355,16 +355,36 @@ test("the status buttons map to the server's status, overdue and include_void pa
   expect(router.state.location.search).not.toContain("status=");
 });
 
-test("the customer filter searches on the server and sends client_id", async () => {
+test("the customer filter searches on the server, sends client_id, and stays visible as a removable chip when closed", async () => {
   const { user, router, requests } = await setup();
   await registerRows();
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByRole("combobox", { name: "Customer" }), "Ravi Stores");
   await waitFor(() => expect(lastList(requests).get("client_id")).toBe("6"));
   expect(router.state.location.search).toContain("client=6");
   await waitFor(async () => expect(await registerRows()).toHaveLength(2));
   expect(screen.getByRole("combobox", { name: "Customer" })).toHaveValue("Ravi Stores");
+  await user.click(screen.getByRole("button", { name: "Done" }));
 
-  await user.click(screen.getByRole("button", { name: "Show all customers" }));
+  // Chip stays visible after closing Filters and removes only the customer filter.
+  const chip = await screen.findByRole("button", {
+    name: /Remove filter Customer: Ravi Stores/,
+  });
+  await user.click(chip);
+  await waitFor(() => expect(lastList(requests).get("client_id")).toBeNull());
+  expect(router.state.location.search).not.toContain("client=");
+});
+
+test("a bookmarked client URL resolves the customer chip without opening Filters", async () => {
+  const { user, router, requests } = await setup({
+    path: "/org/21/sales?client=6",
+  });
+  await registerRows();
+  const chip = await screen.findByRole("button", {
+    name: /Remove filter Customer: Ravi Stores/,
+  });
+  expect(chip).toBeVisible();
+  await user.click(chip);
   await waitFor(() => expect(lastList(requests).get("client_id")).toBeNull());
   expect(router.state.location.search).not.toContain("client=");
 });
