@@ -30,8 +30,10 @@ import {
   EmptyState,
   ErrorState,
   FilterBar,
+  FilterChips,
   FilterField,
   ListHeader,
+  ListingPanel,
   MoneyText,
   RowActions,
   SearchBar,
@@ -50,7 +52,7 @@ import {
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspace } from "../../app/workspace-context";
 import { moduleVisible } from "../../app/module-registry";
 import { canEditNonRetail } from "../../auth/permissions";
@@ -506,6 +508,51 @@ export default function EmployeesPage() {
       </ModuleReportPage>
     );
   }
+  const filterChips = [
+    ...(department
+      ? [
+          {
+            id: "department",
+            label: `Department: ${department}`,
+            onRemove: () => setFilter("department", ""),
+          },
+        ]
+      : []),
+    ...(status
+      ? [
+          {
+            id: "status",
+            label: `Status: ${statusLabel("employee", status)}`,
+            onRemove: () => setFilter("status", ""),
+          },
+        ]
+      : []),
+    ...(worker
+      ? [
+          {
+            id: "worker",
+            label: `Worker type: ${
+              worker === "employee" ? "Direct staff" : "Contractors"
+            }`,
+            onRemove: () => setFilter("worker", ""),
+          },
+        ]
+      : []),
+  ];
+  const sharedFiltersPanel = (
+    <ListingPanel title="Filters">
+      {(close) => (
+        <div className="listing-filter-editor">
+          <div className="listing-filter-fields">{filterControls}</div>
+          <div className="listing-filter-footer">
+            <Button variant="secondary" onClick={close}>
+              Done
+            </Button>
+          </div>
+        </div>
+      )}
+    </ListingPanel>
+  );
   return (
     <ListPage
       operational
@@ -520,7 +567,6 @@ export default function EmployeesPage() {
           primaryAction={addButton}
           actions={
             <>
-              <ModuleReportLink />
               {moduleVisible("payroll", modules, role) && (
                 <Link
                   to={`/org/${context.orgId}/payroll`}
@@ -635,6 +681,7 @@ export default function EmployeesPage() {
           onRetry={() => void query.refetch()}
           isFiltered={filtered}
           onResetFilters={resetFilters}
+          filterChips={filterChips}
           emptyTitle="No employees yet"
           emptyDescription="Add your first employee to track roles, pay and compliance documents."
           emptyAction={addButton}
@@ -642,7 +689,7 @@ export default function EmployeesPage() {
           itemLabel={["worker", "workers"]}
           filters={
             <>
-              {filterControls}
+              {sharedFiltersPanel}
               {viewToggle}
             </>
           }
@@ -659,12 +706,13 @@ export default function EmployeesPage() {
                 onValueChange={setSearch}
               />
             )}
-            {filterControls}
+            {sharedFiltersPanel}
             {viewToggle}
             <span className="toolbar-count" aria-live="polite">
               {cardRows.length} {cardRows.length === 1 ? "worker" : "workers"}
             </span>
           </FilterBar>
+          <FilterChips chips={filterChips} onClearAll={clearAll} />
 
           {cardRows.length === 0 ? (
             filtered || search ? (

@@ -11,6 +11,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  TextTooltip,
 } from "../design-system";
 import { moduleIcons, moduleVisible } from "./module-registry";
 
@@ -185,19 +186,19 @@ export function QuickCreateMenu({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          variant="primary"
-          size="md"
-          className="header-quick-create w-9 px-0 md:w-auto md:px-3"
-          aria-label="Quick create"
-          title="Quick create"
-        >
-          <Plus size={16} strokeWidth={2.25} aria-hidden="true" />
-          <span className="hidden md:inline">New</span>
-        </Button>
-      </DropdownMenuTrigger>
+      <TextTooltip text="Create new" side="bottom" sideOffset={6}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            className="header-quick-create"
+            aria-label="Create new"
+          >
+            <Plus size={18} strokeWidth={2} aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+      </TextTooltip>
       <DropdownMenuContent align="end" className="w-64">
         {primary.items.length > 0 && (
           <>

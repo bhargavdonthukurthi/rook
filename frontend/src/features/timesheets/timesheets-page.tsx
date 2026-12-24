@@ -52,7 +52,6 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink } from "../../layouts/module-report";
 import { PeriodNav } from "./period-nav";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
@@ -479,7 +478,6 @@ function Timesheets({
         }
         actions={
           <>
-            <ModuleReportLink />
             {canManage(role) && modules.includes("employees") && (
               <Button variant="secondary" onClick={() => setLeaveEditor({})}>
                 <CalendarDays aria-hidden="true" />

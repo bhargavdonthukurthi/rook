@@ -141,7 +141,33 @@
 }
 .data-table-operational .filter-bar {
   gap: var(--space-8);
-  padding: var(--space-4) var(--space-12);
+  padding: var(--space-6) var(--space-12);
+}
+.data-table-operational .filter-bar:empty {
+  display: none;
+}
+.listing-table-options-trigger {
+  margin-inline-start: auto;
+}
+.listing-filter-advanced {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-8);
+}
+.listing-filter-advanced > summary {
+  cursor: pointer;
+  font-size: var(--font-small);
+  font-weight: 600;
+  color: var(--text-secondary);
+  list-style-position: inside;
+  min-height: var(--control-md);
+  display: flex;
+  align-items: center;
+}
+.listing-filter-advanced > summary:hover {
+  color: var(--text-primary);
+}
+.listing-filter-advanced > .listing-filter-fields {
+  padding-top: var(--space-8);
 }
 .data-table-operational .filter-bar .input,
 .data-table-operational .filter-bar .button {
@@ -220,7 +246,19 @@
 .data-table-operational td.data-table-col-text {
   min-width: 0;
 }
+/* Operational page spacing uses direct-child combinators so embedded tables are untouched. */
+.page.page-operational > .page-header {
+  gap: var(--space-12);
+}
+.page.page-operational > .page-content {
+  gap: var(--space-12);
+}
+.page.page-operational > .tabs-list-status {
+  margin-top: calc(-1 * var(--space-4));
+}
 .data-table-operational td.data-table-col-text {
+  white-space: normal;
+  overflow-wrap: break-word;
   max-width: none;
 }
 .data-table-operational .row-actions {

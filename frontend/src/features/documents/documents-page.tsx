@@ -9,6 +9,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChevronDown, Copy, Pencil, Plus } from "lucide-react";
 import {
+  AdvancedFilterSection,
   Badge,
   Button,
   ButtonGroup,
@@ -25,6 +26,7 @@ import {
   EmptyState,
   ErrorState,
   FilterChips,
+  ListingPanel,
   LoadingState,
   DateText,
   StatusBadge,
@@ -61,7 +63,6 @@ import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
-import { documentReportRoutes } from "../reports/public";
 
 /** URL parameters that carry the list filters next to the shared `table.*` state. */
 const STATUS_PARAM = "status";
@@ -100,6 +101,12 @@ const STATUS_TABS = {
     "void",
   ],
   credit_note: [ALL, "draft", "pending_approval", "approved", "void"],
+} as const;
+
+const QUICK_STATUS_TABS = {
+  quote: [ALL, "draft", "open", "approved"],
+  invoice: [ALL, "unpaid", "overdue", "draft"],
+  credit_note: [ALL, "draft", "approved", "void"],
 } as const;
 
 function tabLabel(kind: "quote" | "invoice" | "credit_note", value: string) {
@@ -406,15 +413,18 @@ export default function DocumentsPage() {
       ),
     [rows],
   );
-  const tabValues: string[] = [...STATUS_TABS[kind]].filter(
+  const statusOptions: string[] = [...STATUS_TABS[kind]].filter(
     (tab) =>
       tab !== "paid_retention" ||
       capabilities.progressiveInvoices ||
       hasRetentionHistory ||
       status === "paid_retention",
   );
-  // A status from an old link that has no tab still gets one so the active filter stays visible.
-  if (!tabValues.includes(status)) tabValues.push(status);
+  // Preserve any bookmarked/unknown status so it remains selectable and visible.
+  if (!statusOptions.includes(status)) statusOptions.push(status);
+  const quickTabValues: readonly string[] = QUICK_STATUS_TABS[kind];
+  const activeTabValue = quickTabValues.includes(status) ? status : "";
+  const hasAdvancedFilterActive = showArchived || Boolean(from) || Boolean(to);
   const clients = useMemo(() => {
     const names = new Set(rows.map(clientName).filter(Boolean));
     if (client) names.add(client);
@@ -463,35 +473,40 @@ export default function DocumentsPage() {
       </Link>
     ) : canEdit ? (
       <div className="flex flex-wrap items-center gap-2">
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button variant="secondary">
-              Manage
-              <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem asChild>
-              <Link to={`/org/${context.orgId}/documents/templates?kind=${kind}`}>
-                Templates
-              </Link>
-            </DropdownMenuItem>
-            {kind === "invoice" && (
-              <>
-                <DropdownMenuItem asChild>
-                  <Link to={`/org/${context.orgId}/credit-notes`}>
-                    Credit notes
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link to={`${path}/recurring`}>
-                    Recurring invoices
-                  </Link>
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {kind === "invoice" ? (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="secondary">
+                Manage
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem asChild>
+                <Link to={`/org/${context.orgId}/documents/templates?kind=${kind}`}>
+                  Templates
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to={`/org/${context.orgId}/credit-notes`}>
+                  Credit notes
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to={`${path}/recurring`}>
+                  Recurring invoices
+                </Link>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Link
+            to={`/org/${context.orgId}/documents/templates?kind=${kind}`}
+            className={buttonVariants({ variant: "secondary" })}
+          >
+            Templates
+          </Link>
+        )}
         <Link to={`${path}/new`} className={buttonVariants()}>
           <Plus aria-hidden="true" />
           New {noun}
@@ -572,11 +587,92 @@ export default function DocumentsPage() {
     </ButtonGroup>
   );
 
+  const commonFiltersPanel = (
+    <>
+      <FilterField label="Status">
+        <Select
+          value={status}
+          onChange={(event) => changeFilters({ status: event.target.value })}
+        >
+          {statusOptions.map((value) => (
+            <option key={value} value={value}>
+              {tabLabel(kind, value)}
+            </option>
+          ))}
+        </Select>
+      </FilterField>
+      <FilterField label="Client">
+        <Select
+          value={client}
+          onChange={(event) => changeFilters({ client: event.target.value })}
+        >
+          <option value="">All clients</option>
+          {clients.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </Select>
+      </FilterField>
+    </>
+  );
+  const advancedFiltersFields = (
+    <>
+      <FilterField label="View">
+        <Select
+          value={showArchived ? "archived" : "active"}
+          onChange={(event) =>
+            changeFilters({
+              archived: event.target.value === "archived" ? "1" : "",
+            })
+          }
+        >
+          <option value="active">Active {noun}s</option>
+          <option value="archived">Archived {noun}s</option>
+        </Select>
+      </FilterField>
+      <FilterField label="Issued from">
+        <DateField
+          value={from}
+          max={to || undefined}
+          onValueChange={(value) => changeFilters({ from: value })}
+        />
+      </FilterField>
+      <FilterField label="Issued to">
+        <DateField
+          value={to}
+          min={from || undefined}
+          onValueChange={(value) => changeFilters({ to: value })}
+        />
+      </FilterField>
+    </>
+  );
+  const sharedQuoteFilterTrigger =
+    kind === "quote" && isKanban ? (
+      <ListingPanel title="Filters">
+        {(close) => (
+          <div className="listing-filter-editor">
+            <div className="listing-filter-fields">{commonFiltersPanel}</div>
+            <AdvancedFilterSection initiallyOpen={hasAdvancedFilterActive}>
+              {advancedFiltersFields}
+            </AdvancedFilterSection>
+            <div className="listing-filter-footer">
+              <Button variant="secondary" onClick={close}>
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
+      </ListingPanel>
+    ) : null;
+
   return (
     // Radix Tabs needs one root around the tab list (filters slot) and the panel (table).
     <Tabs
-      value={status}
-      onValueChange={(next) => changeFilters({ status: next })}
+      value={activeTabValue}
+      onValueChange={(next) => {
+        if (next) changeFilters({ status: next });
+      }}
       style={{ display: "contents" }}
     >
       <ListPage
@@ -588,17 +684,7 @@ export default function DocumentsPage() {
               ? "Credit notes"
               : "Invoices"
         }
-        actions={
-          <>
-            <Link
-              to={`/org/${context.orgId}/${documentReportRoutes[kind]}`}
-              className={buttonVariants({ variant: "ghost", size: "sm" })}
-            >
-              View reports
-            </Link>
-            {newDocument}
-          </>
-        }
+        actions={newDocument}
         filters={
           <>
             <TabsList
@@ -611,16 +697,8 @@ export default function DocumentsPage() {
                     : "Invoice"
               } status`}
             >
-              {tabValues.map((value) => (
-                <TabsTrigger
-                  key={value}
-                  value={value}
-                  count={
-                    query.isSuccess
-                      ? filterDocuments(scoped, kind, value).length
-                      : undefined
-                  }
-                >
+              {quickTabValues.map((value) => (
+                <TabsTrigger key={value} value={value}>
                   {tabLabel(kind, value)}
                 </TabsTrigger>
               ))}
@@ -634,10 +712,13 @@ export default function DocumentsPage() {
             currency; no conversion has been made.
           </InlineAlert>
         )}
-        <TabsContent value={status}>
+        <TabsContent value={activeTabValue}>
           {isKanban && context.orgId !== null ? (
             <>
-              {viewSwitcher}
+              <div className="flex flex-wrap items-center gap-2">
+                {viewSwitcher}
+                {sharedQuoteFilterTrigger}
+              </div>
               <FilterChips chips={kanbanChips} onClearAll={clearKanbanFilters} />
               {query.isPending ? <LoadingState label="Loading quotes" /> :
                 query.isError ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
@@ -657,46 +738,11 @@ export default function DocumentsPage() {
             data={data}
             columns={columns}
             getRowId={(r) => String(r.id)}
-            filters={
-              <>
-                <FilterField label="Client">
-                  <Select
-                    value={client}
-                    onChange={(event) =>
-                      changeFilters({ client: event.target.value })
-                    }
-                  >
-                    <option value="">All clients</option>
-                    {clients.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </Select>
-                </FilterField>
-                {viewSwitcher}
-              </>
-            }
+            filters={viewSwitcher || undefined}
+            filterPanel={commonFiltersPanel}
             filterChips={chips}
-            advancedFilters={
-              <>
-                <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => changeFilters({ archived: event.target.value === "archived" ? "1" : "" })}><option value="active">Active {noun}s</option><option value="archived">Archived {noun}s</option></Select></FilterField>
-                <FilterField label="Issued from">
-                  <DateField
-                    value={from}
-                    max={to || undefined}
-                    onValueChange={(value) => changeFilters({ from: value })}
-                  />
-                </FilterField>
-                <FilterField label="Issued to">
-                  <DateField
-                    value={to}
-                    min={from || undefined}
-                    onValueChange={(value) => changeFilters({ to: value })}
-                  />
-                </FilterField>
-              </>
-            }
+            advancedFilters={advancedFiltersFields}
+            advancedFiltersActive={hasAdvancedFilterActive}
             isFiltered={isFiltered}
             resultCount
             emptyTitle={`No ${noun}s yet`}

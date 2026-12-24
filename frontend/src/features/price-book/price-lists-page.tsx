@@ -31,7 +31,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { safeMessage } from "../../api/errors";
 import {
   useArchivePriceList,
@@ -225,7 +225,6 @@ function PriceListRecords({ showCustomers }: { showCustomers: boolean }) {
       operational
       title="Price book"
       description="Items, prices and categories you sell."
-      actions={<ModuleReportLink />}
       metrics={<PriceBookTabs active="lists" />}
       filters={
         <ListHeader

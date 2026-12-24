@@ -11,7 +11,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { paymentMethods } from "./model";
@@ -152,9 +152,8 @@ export default function PaymentsPage() {
             ) : undefined
           }
           actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <ModuleReportLink />
-              {availableSources.length > 1 && (
+            availableSources.length > 1 ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <ButtonGroup label="Payment source">
                   {availableSources.map((key) => (
                     <Button
@@ -167,8 +166,8 @@ export default function PaymentsPage() {
                     </Button>
                   ))}
                 </ButtonGroup>
-              )}
-            </div>
+              </div>
+            ) : undefined
           }
         />
       }

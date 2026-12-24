@@ -239,9 +239,7 @@ export default function ClientsPage() {
             { replace: true },
           )
         }
-        filters={
-          <>
-          <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => { setShowArchived(event.target.value === "archived"); const next = new URLSearchParams(params); next.set("table.page", "0"); setParams(next, { replace: true }); }}><option value="active">Active clients</option><option value="archived">Archived clients</option></Select></FilterField>
+        filterPanel={
           <FilterField label="Status">
             <Select
               value={status}
@@ -255,8 +253,24 @@ export default function ClientsPage() {
               ))}
             </Select>
           </FilterField>
-          </>
         }
+        advancedFilters={
+          <FilterField label="View">
+            <Select
+              value={showArchived ? "archived" : "active"}
+              onChange={(event) => {
+                setShowArchived(event.target.value === "archived");
+                const next = new URLSearchParams(params);
+                next.set("table.page", "0");
+                setParams(next, { replace: true });
+              }}
+            >
+              <option value="active">Active clients</option>
+              <option value="archived">Archived clients</option>
+            </Select>
+          </FilterField>
+        }
+        advancedFiltersActive={showArchived}
         isFiltered={status !== "" || showArchived}
         onClearAllFilters={(next) => {
           setShowArchived(false);

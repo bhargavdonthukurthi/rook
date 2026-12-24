@@ -34,7 +34,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useItemCategories, useItems } from "../../api/items";
 import { useStockSummary, type StockItem } from "../../api/stock";
 import { safeMessage } from "../../api/errors";
@@ -292,15 +292,12 @@ function StockRecords() {
       title="Inventory"
       description={`Stock on hand for the items you track, with reorder alerts and a movement history per item.${canRecord ? "" : " You can view stock but not change it."}`}
       actions={
-        <>
-          <ModuleReportLink />
-          {canRecord ? (
-            <Button onClick={() => setDialog({ item: null })}>
-              <Plus aria-hidden="true" />
-              Add stock
-            </Button>
-          ) : undefined}
-        </>
+        canRecord ? (
+          <Button onClick={() => setDialog({ item: null })}>
+            <Plus aria-hidden="true" />
+            Add stock
+          </Button>
+        ) : undefined
       }
       filters={
         <ListHeader
@@ -348,43 +345,45 @@ function StockRecords() {
         rowCount={query.data?.total ?? 0}
         state={tableState}
         onStateChange={filters.writeState}
-        filters={
-          <>
-            {!untrackedView && (
-              <FilterField label="Stock level">
-                <Select
-                  value={stock}
-                  onChange={(event) =>
-                    filters.change({ stock: event.target.value })
-                  }
-                >
-                  <option value="">All levels</option>
-                  {STOCK_FILTERS.map((value) => (
-                    <option key={value} value={value}>
-                      {stockFilterLabels[value]}
-                    </option>
-                  ))}
-                </Select>
-              </FilterField>
-            )}
-            {categoryOptions.length > 0 && (
-              <FilterField label="Category">
-                <Select
-                  value={category}
-                  onChange={(event) =>
-                    filters.change({ category: event.target.value })
-                  }
-                >
-                  <option value="">All categories</option>
-                  {categoryOptions.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </Select>
-              </FilterField>
-            )}
-          </>
+        filterPanel={
+          !untrackedView || categoryOptions.length > 0 ? (
+            <>
+              {!untrackedView && (
+                <FilterField label="Stock level">
+                  <Select
+                    value={stock}
+                    onChange={(event) =>
+                      filters.change({ stock: event.target.value })
+                    }
+                  >
+                    <option value="">All levels</option>
+                    {STOCK_FILTERS.map((value) => (
+                      <option key={value} value={value}>
+                        {stockFilterLabels[value]}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterField>
+              )}
+              {categoryOptions.length > 0 && (
+                <FilterField label="Category">
+                  <Select
+                    value={category}
+                    onChange={(event) =>
+                      filters.change({ category: event.target.value })
+                    }
+                  >
+                    <option value="">All categories</option>
+                    {categoryOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterField>
+              )}
+            </>
+          ) : undefined
         }
         isFiltered={isFiltered || searching}
         onResetFilters={filters.clear}

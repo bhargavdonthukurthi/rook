@@ -29,6 +29,7 @@ import { InlineAlert } from "./inline-alert";
 import { useRegisterListingSearch } from "./listing-search";
 import { CompactRowActionsContext } from "./row-actions";
 import {
+  AdvancedFilterSection,
   ColumnEditor,
   ListingPanel,
   type CustomFieldEditorConfig,
@@ -76,8 +77,12 @@ type SharedProps<T> = {
    * This presentation state is independent of controlled sorting, filters, pagination and selection.
    */
   operational?: OperationalTableScope;
-  /** Additional operational filters. Their state belongs to the caller, outside the panel. */
+  /** Common operational filters rendered first inside the `Filters` panel. */
+  filterPanel?: ReactNode;
+  /** Additional operational filters. With `filterPanel`, rendered inside a collapsible `Advanced` section. */
   advancedFilters?: ReactNode;
+  /** Initial open seed for the `Advanced` section when `Filters` opens (user can freely toggle afterward). */
+  advancedFiltersActive?: boolean;
   /** Optional custom-field creation config inside Customize columns (only for entities with backend support). */
   customFields?: CustomFieldEditorConfig;
   filterChips?: readonly FilterChip[];
@@ -246,7 +251,9 @@ function TableView<T>({
   emptyAction,
   filters,
   listing,
+  filterPanel,
   advancedFilters,
+  advancedFiltersActive = false,
   customFields,
   filterChips = [],
   onClearAllFilters,
@@ -474,8 +481,6 @@ function TableView<T>({
   );
   const pageCount = Math.max(1, Math.ceil(total / state.pagination.pageSize));
   const showPager = !embedded || pageCount > 1;
-  const showToolbar =
-    !!listing || !embedded || !!filters || showDensityToggle || onResetFilters !== undefined;
   const selectedIds = Object.keys(rowSelection).filter(
     (id) => rowSelection[id],
   );
@@ -491,6 +496,25 @@ function TableView<T>({
   if (listing && state.globalFilter) chips.push({
     id: "__table-search", label: `Search: ${state.globalFilter}`, onRemove: () => filter(""),
   });
+  const hasConfigurableColumns =
+    Boolean(prefs) &&
+    (available.some((col) => !col.internal && !col.required) ||
+      Boolean(customFields?.canCreate));
+  const hasTableOptions = Boolean(listing) && (hasConfigurableColumns || showDensityToggle);
+  const hasFiltersPanel = Boolean(listing) && (Boolean(filterPanel) || Boolean(advancedFilters));
+  const hasSearch = !embedded && !headerSearchConnected;
+  const hasResetButton = !(
+    (listing && chips.length > 0) ||
+    (embedded && !filters) ||
+    !filtered
+  );
+  const showToolbar =
+    hasSearch ||
+    Boolean(filters) ||
+    hasFiltersPanel ||
+    hasTableOptions ||
+    (!listing && showDensityToggle) ||
+    hasResetButton;
   const sortSummary = (listing ? state.sorting : state.sorting.slice(0, 1)).flatMap((sort) => {
     const column = table.getAllFlatColumns().find((candidate) => candidate.id === sort.id);
     return column ? [`${columnTitle(column)}${column.getIsVisible() ? "" : " (hidden column)"} (${sort.desc ? "descending" : "ascending"})`] : [];
@@ -545,35 +569,93 @@ function TableView<T>({
             />
           )}
           {filters}
-          {listing && advancedFilters && (
+          {hasFiltersPanel && listing && (
             <ListingPanel title="Filters" mobile={listing.mobile}>
               {(close) => (
                 <div className="listing-filter-editor">
-                  <div className="listing-filter-fields">{advancedFilters}</div>
+                  {filterPanel && (
+                    <div className="listing-filter-fields">{filterPanel}</div>
+                  )}
+                  {advancedFilters &&
+                    (filterPanel ? (
+                      <AdvancedFilterSection
+                        initiallyOpen={advancedFiltersActive}
+                      >
+                        {advancedFilters}
+                      </AdvancedFilterSection>
+                    ) : (
+                      <div className="listing-filter-fields">
+                        {advancedFilters}
+                      </div>
+                    ))}
                   <div className="listing-filter-footer">
-                    <Button variant="secondary" onClick={close}>Done</Button>
+                    <Button variant="secondary" onClick={close}>
+                      Done
+                    </Button>
                   </div>
                 </div>
               )}
             </ListingPanel>
           )}
-          {listing && prefs && (
-            <ListingPanel key={listing.boundary} title="Customize columns" mobile={listing.mobile}>
+          {hasTableOptions && listing && (
+            <ListingPanel
+              key={listing.boundary}
+              title="Table options"
+              triggerLabel="Table options"
+              triggerVariant="ghost"
+              triggerClassName="listing-table-options-trigger"
+              description={
+                hasConfigurableColumns
+                  ? "Choose display options, visible columns, and field order."
+                  : "Adjust table display options."
+              }
+              mobile={listing.mobile}
+            >
               {(close) => (
-                <ColumnEditor
-                  columns={available}
-                  current={prefs}
-                  customFields={customFields}
-                  onApply={(value) => {
-                    const defaults = reconcileListing(available, null);
-                    listing.apply(JSON.stringify(defaults) === JSON.stringify(value) ? null : value);
-                  }}
-                  close={close}
-                />
+                <div className="listing-column-editor">
+                  {showDensityToggle && (
+                    <Button
+                      variant="secondary"
+                      aria-pressed={activeDensity === "comfortable"}
+                      onClick={() =>
+                        chooseDensity(
+                          activeDensity === "comfortable"
+                            ? "compact"
+                            : "comfortable",
+                        )
+                      }
+                    >
+                      Comfortable rows
+                    </Button>
+                  )}
+                  {hasConfigurableColumns && prefs && (
+                    <ColumnEditor
+                      columns={available}
+                      current={prefs}
+                      customFields={customFields}
+                      onApply={(value) => {
+                        const defaults = reconcileListing(available, null);
+                        listing.apply(
+                          JSON.stringify(defaults) === JSON.stringify(value)
+                            ? null
+                            : value,
+                        );
+                      }}
+                      close={close}
+                    />
+                  )}
+                  {!hasConfigurableColumns && (
+                    <div className="listing-filter-footer">
+                      <Button variant="secondary" onClick={close}>
+                        Done
+                      </Button>
+                    </div>
+                  )}
+                </div>
               )}
             </ListingPanel>
           )}
-          {showDensityToggle && (
+          {!listing && showDensityToggle && (
             <Button
               variant="secondary"
               aria-pressed={activeDensity === "comfortable"}

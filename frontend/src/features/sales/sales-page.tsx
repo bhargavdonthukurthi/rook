@@ -3,7 +3,7 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Plus, Receipt } from "lucide-react";
 import { buttonVariants, ListHeader } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { safeMessage } from "../../api/errors";
 import { useSalesSummary } from "../../api/sales";
 import { useWorkspace } from "../../app/workspace-context";
@@ -73,7 +73,6 @@ export default function SalesPage() {
       operational
       title="Sales"
       description="Every sale in one place, with what was paid and what is still owed."
-      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<Receipt />}

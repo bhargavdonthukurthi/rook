@@ -16,7 +16,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useGoodsList, useGoodsSummary } from "../../api/goods";
 import { useClientSearch } from "../../api/record-search";
 import { safeMessage } from "../../api/errors";
@@ -187,7 +187,6 @@ function GoodsRecords() {
       operational
       title="Goods held"
       description={`Goods you hold for customers. Each receipt stays on the list until it is released.${counter ? "" : " You can view goods held but not change it."}`}
-      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<Package />}
@@ -219,7 +218,7 @@ function GoodsRecords() {
             },
           )
         }
-        filters={
+        filterPanel={
           <>
             <FilterField label="Customer">
               <div onFocusCapture={() => { if (!customerSearchOpen) setCustomerSearchOpen(true); }}>

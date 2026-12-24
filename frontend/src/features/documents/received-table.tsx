@@ -255,18 +255,16 @@ export function ReceivedPayments({
             Go to Customer accounts
           </Link>
         }
-        filters={
-          <>
-            <FilterField label="Method">
-              <Select value={method} onChange={(e) => onMethodChange(e.target.value)}>
-                {[ALL_METHODS, ...receivedMethods].map((m) => (
-                  <option key={m} value={m}>
-                    {m === ALL_METHODS ? "All methods" : m}
-                  </option>
-                ))}
-              </Select>
-            </FilterField>
-          </>
+        filterPanel={
+          <FilterField label="Method">
+            <Select value={method} onChange={(e) => onMethodChange(e.target.value)}>
+              {[ALL_METHODS, ...receivedMethods].map((m) => (
+                <option key={m} value={m}>
+                  {m === ALL_METHODS ? "All methods" : m}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
         }
       />
       {hasMore && (

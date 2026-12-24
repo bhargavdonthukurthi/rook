@@ -17,8 +17,10 @@ import {
   DataTable,
   DateText,
   ErrorState,
+  FilterField,
   ListHeader,
   MoneyText,
+  Select,
   StatusBadge,
   SummaryStrip,
   SummaryTile,
@@ -35,7 +37,7 @@ import {
   useOptionalToast,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
@@ -331,10 +333,39 @@ export function PaymentApplicationsListPage() {
       </ModuleReportPage>
     );
   }
+  const quickStatusTabs = ["all", "draft", "submitted", "certified"] as const;
+  const allStatusOptions = [
+    { value: "all", label: "All" },
+    { value: "draft", label: "Draft" },
+    { value: "submitted", label: "Submitted" },
+    { value: "certified", label: "Certified" },
+    { value: "invoiced", label: "Invoiced" },
+    { value: "void", label: "Void" },
+  ] as const;
+  const activeQuickTab = quickStatusTabs.includes(
+    statusFilter as (typeof quickStatusTabs)[number],
+  )
+    ? statusFilter
+    : "";
+  const statusChips =
+    statusFilter !== "all"
+      ? [
+          {
+            id: "status",
+            label: `Status: ${
+              allStatusOptions.find((opt) => opt.value === statusFilter)?.label ??
+              statusFilter
+            }`,
+            onRemove: () => handleTabChange("all"),
+          },
+        ]
+      : [];
   return (
     <Tabs
-      value={statusFilter}
-      onValueChange={handleTabChange}
+      value={activeQuickTab}
+      onValueChange={(next) => {
+        if (next) handleTabChange(next);
+      }}
       className="payment-apps-contents"
     >
       <ListPage
@@ -348,7 +379,6 @@ export function PaymentApplicationsListPage() {
               objectLabel="Payment applications"
               title="All payment applications"
               primaryAction={newButton}
-              actions={<ModuleReportLink />}
               resultCount={
                 query.isPending || query.isError
                   ? undefined
@@ -356,40 +386,12 @@ export function PaymentApplicationsListPage() {
               }
             />
             <TabsList variant="status" label="Payment application status">
-            <TabsTrigger value="all" count={allApps.length}>
-              All
-            </TabsTrigger>
-            <TabsTrigger
-              value="draft"
-              count={allApps.filter((a) => a.status === "draft").length}
-            >
-              Draft
-            </TabsTrigger>
-            <TabsTrigger
-              value="submitted"
-              count={allApps.filter((a) => a.status === "submitted").length}
-            >
-              Submitted
-            </TabsTrigger>
-            <TabsTrigger
-              value="certified"
-              count={allApps.filter((a) => a.status === "certified").length}
-            >
-              Certified
-            </TabsTrigger>
-            <TabsTrigger
-              value="invoiced"
-              count={allApps.filter((a) => a.status === "invoiced").length}
-            >
-              Invoiced
-            </TabsTrigger>
-            <TabsTrigger
-              value="void"
-              count={allApps.filter((a) => a.status === "void").length}
-            >
-              Void
-            </TabsTrigger>
-          </TabsList>
+              {quickStatusTabs.map((tab) => (
+                <TabsTrigger key={tab} value={tab}>
+                  {allStatusOptions.find((opt) => opt.value === tab)?.label ?? tab}
+                </TabsTrigger>
+              ))}
+            </TabsList>
           </>
         }
       >
@@ -403,6 +405,21 @@ export function PaymentApplicationsListPage() {
           data={filteredData}
           columns={columns}
           getRowId={(r) => String(r.id)}
+          filterPanel={
+            <FilterField label="Status">
+              <Select
+                value={statusFilter}
+                onChange={(event) => handleTabChange(event.target.value)}
+              >
+                {allStatusOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </FilterField>
+          }
+          filterChips={statusChips}
           loading={query.isPending}
           error={query.isError ? safeMessage(query.error) : undefined}
           onRetry={() => void query.refetch()}

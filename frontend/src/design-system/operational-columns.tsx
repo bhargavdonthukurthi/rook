@@ -14,6 +14,7 @@ import { Popover } from "./popover";
 import { Dialog } from "./dialogs";
 import {
   reconcileListing,
+  useListingMobile,
   type ListingColumn,
   type ListingPreferences,
 } from "./operational-table-preferences";
@@ -37,45 +38,82 @@ export type CustomFieldEditorConfig = {
   }>;
 };
 
+/**
+ * User-controlled expandable Advanced filter section.
+ * Popover and Dialog both unmount their body on close, so local `expanded` state is seeded
+ * once per open session from `initiallyOpen` and never reset by unrelated rerenders or edits.
+ */
+export function AdvancedFilterSection({
+  initiallyOpen,
+  children,
+}: {
+  initiallyOpen: boolean;
+  children: ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(initiallyOpen);
+  return (
+    <details
+      className="listing-filter-advanced"
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
+      <summary>Advanced</summary>
+      <div className="listing-filter-fields">{children}</div>
+    </details>
+  );
+}
+
 /** Mount the body only while open, so Escape/outside dismissal discards unapplied choices. */
 export function ListingPanel({
   title,
+  triggerLabel,
+  triggerVariant = "secondary",
+  triggerClassName,
+  description,
   mobile,
   children,
 }: {
   title: string;
-  mobile: boolean;
+  triggerLabel?: string;
+  triggerVariant?: "secondary" | "ghost";
+  triggerClassName?: string;
+  description?: string;
+  mobile?: boolean;
   children: (close: () => void) => ReactNode;
 }) {
+  const detectedMobile = useListingMobile();
+  const isMobile = mobile ?? detectedMobile;
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLSpanElement>(null);
   const panelId = useId();
-  const isColumns = title === "Customize columns";
+  const isColumns = title === "Customize columns" || title === "Table options";
+  const label = triggerLabel ?? (title === "Customize columns" ? "Table options" : title);
   const wasOpen = useRef(false);
   useEffect(() => {
-    if (wasOpen.current && !open && !mobile && !isColumns) {
+    if (wasOpen.current && !open && !isMobile && !isColumns) {
       trigger.current?.querySelector("button")?.focus();
     }
     wasOpen.current = open;
-  }, [open, mobile, isColumns]);
+  }, [open, isMobile, isColumns]);
   const close = () => {
     setOpen(false);
   };
-  if (mobile || isColumns) {
+  if (isMobile || isColumns) {
     return (
       <Dialog
         title={title}
         size={isColumns ? "md" : "sm"}
         description={
-          isColumns
-            ? "Choose which fields appear in this table and adjust their order."
-            : "Refine the records shown."
+          description ??
+          (isColumns
+            ? "Choose table display options and visible columns."
+            : "Refine the records shown.")
         }
         open={open}
         onOpenChange={setOpen}
         trigger={
-          <Button variant="secondary">
-            {isColumns ? "Columns" : title}
+          <Button variant={triggerVariant} className={triggerClassName}>
+            {label}
           </Button>
         }
       >
@@ -91,14 +129,14 @@ export function ListingPanel({
       constrainHeight
       className="listing-popover"
       trigger={
-        <span ref={trigger}>
+        <span ref={trigger} className={triggerClassName}>
           <Button
-            variant="secondary"
+            variant={triggerVariant}
             aria-expanded={open}
             aria-controls={open ? panelId : undefined}
             onClick={() => setOpen(!open)}
           >
-            {title}
+            {label}
           </Button>
         </span>
       }

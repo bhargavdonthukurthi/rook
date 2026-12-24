@@ -147,7 +147,7 @@
   --row-height: 40px;
   --row-height-comfortable: 48px;
   --touch-target: 48px;
-  --sidebar-width: 232px;
+  --sidebar-width: 208px;
   --sidebar-collapsed: 64px;
   --header-height: 52px;
   --workspace-switcher-max: 200px;
@@ -1623,6 +1623,46 @@ object.document-preview > iframe {
 .sidebar .nav-link[aria-current="page"] svg {
   color: var(--sidebar-accent);
 }
+/* Compact expanded desktop rail: keeps 208px width token, 48px targets and 20px icons while reducing nested padding. */
+@media (min-width: 1100px) {
+  .app-shell:not(.sidebar-collapsed) > .sidebar {
+    padding: var(--space-8);
+    gap: var(--space-8);
+  }
+  .app-shell:not(.sidebar-collapsed) > .sidebar .sidebar-brand {
+    padding: var(--space-4);
+    min-width: 0;
+  }
+  .app-shell:not(.sidebar-collapsed) > .sidebar .sidebar-workspace .input {
+    padding-block: var(--space-4);
+    padding-inline-start: var(--space-8);
+  }
+  .app-shell:not(.sidebar-collapsed)
+    > .sidebar
+    .sidebar-workspace
+    .combobox-input {
+    padding-inline-end: var(--space-32);
+  }
+  .app-shell:not(.sidebar-collapsed) > .sidebar .sidebar-nav {
+    gap: var(--space-4);
+  }
+  .app-shell:not(.sidebar-collapsed) > .sidebar .sidebar-nav-separator {
+    margin-block: var(--space-4);
+    margin-inline: var(--space-4);
+  }
+  .app-shell:not(.sidebar-collapsed) > .sidebar .sidebar-utility {
+    padding-top: var(--space-4);
+  }
+  .app-shell:not(.sidebar-collapsed) > .sidebar .nav-link {
+    padding-inline: var(--space-8);
+    gap: var(--space-8);
+  }
+  .app-shell:not(.sidebar-collapsed) > .sidebar .nav-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+}
 .sidebar .sidebar-account {
   display: grid;
   gap: var(--space-4);
@@ -1739,19 +1779,12 @@ object.document-preview > iframe {
 }
 .app-shell .header-actions .button.header-quick-create {
   position: relative;
-  width: 36px;
-  min-width: 36px;
-  min-height: 36px;
-  height: 36px;
+  width: var(--touch-target);
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  height: var(--touch-target);
   padding: 0;
-}
-@media (min-width: 768px) {
-  .app-shell .header-actions .button.header-quick-create {
-    width: auto;
-    min-width: max-content;
-    flex-shrink: 0;
-    padding-inline: var(--space-12);
-  }
+  flex-shrink: 0;
 }
 @media (min-width: 768px) and (pointer: fine) {
   .app-shell .header-actions .button,

@@ -261,8 +261,8 @@ export function PaymentsTable({
             </Link>
           ) : undefined
         }
-        filters={
-          listMode && onMethodChange ? (
+        filterPanel={
+          listMode && invoiceId === undefined && onMethodChange ? (
             <FilterField label="Method">
               <Select
                 value={method}

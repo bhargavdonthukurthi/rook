@@ -406,25 +406,25 @@ export function SalesRegister({ newSaleHref }: { newSaleHref?: string }) {
           )
         }
         filters={
-          <>
-            <ButtonGroup label="Status" className="sales-filter-status">
-              {statusFilters.map((key) => (
-                <Button
-                  key={key}
-                  variant="secondary"
-                  size="sm"
-                  aria-pressed={status === key}
-                  onClick={() => changeFilters({ status: key })}
-                >
-                  {statusFilterLabels[key]}
-                </Button>
-              ))}
-            </ButtonGroup>
-            <CustomerFilter
-              clientId={clientId}
-              onChange={(id) => changeFilters({ clientId: id })}
-            />
-          </>
+          <ButtonGroup label="Status" className="sales-filter-status">
+            {statusFilters.map((key) => (
+              <Button
+                key={key}
+                variant="secondary"
+                size="sm"
+                aria-pressed={status === key}
+                onClick={() => changeFilters({ status: key })}
+              >
+                {statusFilterLabels[key]}
+              </Button>
+            ))}
+          </ButtonGroup>
+        }
+        filterPanel={
+          <CustomerFilter
+            clientId={clientId}
+            onChange={(id) => changeFilters({ clientId: id })}
+          />
         }
         isFiltered={filtered}
         onResetFilters={() => changeFilters({ status: "all", clientId: null })}

@@ -37,7 +37,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { ApiError, safeMessage } from "../../api/errors";
 import {
   itemsApi,
@@ -451,7 +451,6 @@ function ItemRecords() {
       operational
       title="Price book"
       description="Items, prices and categories you sell."
-      actions={<ModuleReportLink />}
       metrics={<PriceBookTabs active="items" />}
       filters={
         <ListHeader
@@ -496,7 +495,7 @@ function ItemRecords() {
             },
           )
         }
-        filters={
+        filterPanel={
           <>
             <FilterField label="Type">
               <Select
@@ -527,21 +526,26 @@ function ItemRecords() {
                 ))}
               </Select>
             </FilterField>
-            <FilterField label="Show">
-              <Select
-                value={archived ? "archived" : "active"}
-                onChange={(event) =>
-                  changeFilters({ archived: event.target.value === "archived" })
-                }
-              >
-                <option value="active">Active items</option>
-                <option value="archived">Archived items</option>
-              </Select>
-            </FilterField>
           </>
         }
+        advancedFilters={
+          <FilterField label="Show">
+            <Select
+              value={archived ? "archived" : "active"}
+              onChange={(event) =>
+                changeFilters({ archived: event.target.value === "archived" })
+              }
+            >
+              <option value="active">Active items</option>
+              <option value="archived">Archived items</option>
+            </Select>
+          </FilterField>
+        }
+        advancedFiltersActive={archived}
         isFiltered={filtered || search !== ""}
-        onResetFilters={() => changeFilters({ category: "", archived: false })}
+        onResetFilters={() =>
+          changeFilters({ category: "", archived: false, itemType: "" })
+        }
         resultCount
         emptyTitle={archived ? "No archived items" : "No items yet"}
         emptyDescription={

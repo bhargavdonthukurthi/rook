@@ -39,7 +39,7 @@ import {
   type Supplier,
 } from "../../api/suppliers";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { SupplierDialog } from "./supplier-dialog";
 
 export default function SuppliersPage() {
@@ -218,7 +218,6 @@ function SupplierRecords() {
       operational
       title="Suppliers & Payables"
       description="Track vendors, record purchase bills that restock inventory, and settle supplier balances."
-      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<Truck />}

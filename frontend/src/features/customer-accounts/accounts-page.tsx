@@ -34,7 +34,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useAccountsList, type AccountRow } from "../../api/accounts";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
@@ -339,7 +339,6 @@ function AccountRecords() {
       operational
       title="Customer accounts"
       description="What each customer owes, what is overdue, and their statements."
-      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<HandCoins />}

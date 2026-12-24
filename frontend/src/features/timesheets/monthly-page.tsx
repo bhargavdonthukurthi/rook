@@ -37,7 +37,7 @@ import {
   Timer,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { PeriodNav } from "./period-nav";
 import { formatHours } from "../../domain/number-format";
 import { useWorkspace } from "../../app/workspace-context";
@@ -270,7 +270,6 @@ export function MonthlyTimesheets({
         }
         actions={
           <>
-            <ModuleReportLink />
             <Button
               variant="secondary"
               onClick={() => {

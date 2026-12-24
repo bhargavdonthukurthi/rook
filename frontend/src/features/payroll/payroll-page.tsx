@@ -30,7 +30,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWriteRecovery } from "../../api/write-recovery";
@@ -120,7 +120,6 @@ function PayrollOperationalList() {
           primaryAction={newRun}
           actions={
             <div className="flex flex-wrap items-center gap-2">
-              <ModuleReportLink />
               <Button
                 variant="secondary"
                 onClick={() => setRulesOpen(true)}

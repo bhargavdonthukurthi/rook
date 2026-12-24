@@ -28,7 +28,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import {
   useResourceAction,
 } from "../../api/resource-hooks";
@@ -203,11 +203,7 @@ export default function ProjectsPage() {
         header: "Scope",
         cell: ({ row }) => {
           const scope = formatProjectScope(row.original.tagline);
-          return (
-            <span className="data-table-truncate" title={scope}>
-              {scope}
-            </span>
-          );
+          return <span>{scope}</span>;
         },
       }),
       tableTokenColumn({
@@ -279,11 +275,7 @@ export default function ProjectsPage() {
               return <DateText value={raw} />;
             }
             const text = String(raw);
-            return (
-              <span className="data-table-truncate" title={text}>
-                {text}
-              </span>
-            );
+            return <span>{text}</span>;
           },
         });
       }),
@@ -363,11 +355,6 @@ export default function ProjectsPage() {
           icon={<FolderKanban />}
           objectLabel="Contracts and sites"
           title="All projects"
-          actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <ModuleReportLink />
-            </div>
-          }
           primaryAction={newProject}
         />
       }
@@ -412,14 +399,7 @@ export default function ProjectsPage() {
         emptyTitle={showArchived ? "No archived projects" : "No projects yet"}
         emptyDescription={showArchived ? "Archived projects will appear here." : "Create a project to track its contract, milestones and expenses."}
         emptyAction={showArchived ? undefined : newProject}
-        filters={
-          <>
-          <FilterField label="View">
-            <Select value={showArchived ? "archived" : "active"} onChange={(event) => { setShowArchived(event.target.value === "archived"); writeUrl({ ...tableState, pagination: { ...tableState.pagination, pageIndex: 0 } }, status); }}>
-              <option value="active">Active projects</option>
-              <option value="archived">Archived projects</option>
-            </Select>
-          </FilterField>
+        filterPanel={
           <FilterField label="Status">
             <Select
               value={status}
@@ -441,8 +421,28 @@ export default function ProjectsPage() {
               ))}
             </Select>
           </FilterField>
-          </>
         }
+        advancedFilters={
+          <FilterField label="View">
+            <Select
+              value={showArchived ? "archived" : "active"}
+              onChange={(event) => {
+                setShowArchived(event.target.value === "archived");
+                writeUrl(
+                  {
+                    ...tableState,
+                    pagination: { ...tableState.pagination, pageIndex: 0 },
+                  },
+                  status,
+                );
+              }}
+            >
+              <option value="active">Active projects</option>
+              <option value="archived">Archived projects</option>
+            </Select>
+          </FilterField>
+        }
+        advancedFiltersActive={showArchived}
       />
       {editing && (
         <ProjectDialog
