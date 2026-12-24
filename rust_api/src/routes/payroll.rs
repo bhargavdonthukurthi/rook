@@ -13,9 +13,10 @@ use crate::{
     db::payroll::{
         approve_payroll_run_with_audit as approve_payroll_run, calculate_payroll_run,
         cancel_payroll_run, delete_pay_group, delete_pay_rate_rule, delete_payroll_run,
-        get_pay_group, get_payroll_run, get_payslip, list_pay_groups, list_pay_rate_rules,
-        list_payroll_runs_paginated, list_payslips, pay_payroll_run, reverse_payroll_payment,
-        save_pay_group, save_pay_rate_rule, save_payroll_run, update_payslip,
+        get_pay_group, get_payroll_run, get_payroll_runs_summary, get_payslip, list_pay_groups,
+        list_pay_rate_rules, list_payroll_runs_paginated, list_payslips, pay_payroll_run,
+        reverse_payroll_payment, save_pay_group, save_pay_rate_rule, save_payroll_run,
+        update_payslip,
     },
     error::AppError,
     state::AppState,
@@ -57,6 +58,30 @@ pub async fn get_payroll_capabilities_handler(
 // -------------------------------------------------------------------------
 // Payroll Runs
 // -------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize, Default)]
+pub struct PayrollSummaryQuery {
+    pub year: Option<i32>,
+}
+
+pub async fn get_payroll_runs_summary_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<PayrollSummaryQuery>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_payroll(&conn).await?;
+    if let Some(y) = query.year
+        && !(2000..=2100).contains(&y)
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Year must be between 2000 and 2100.".to_string(),
+        ));
+    }
+    let summary = get_payroll_runs_summary(&conn, ctx.org_id, query.year).await?;
+    Ok(Json(summary))
+}
 
 pub async fn list_payroll_runs_handler(
     State(state): State<AppState>,

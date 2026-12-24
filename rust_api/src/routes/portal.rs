@@ -66,7 +66,14 @@ pub async fn create_org_share_link(
     State(state): State<AppState>,
     ctx: OrgContext,
     Json(payload): Json<CreateShareLinkPayload>,
-) -> Result<(StatusCode, [(header::HeaderName, String); 1], Json<JsonValue>), AppError> {
+) -> Result<
+    (
+        StatusCode,
+        [(header::HeaderName, String); 1],
+        Json<JsonValue>,
+    ),
+    AppError,
+> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member"])?;
     if payload.entity_type == "document" {
@@ -81,7 +88,10 @@ pub async fn create_org_share_link(
     } else {
         ctx.require_module(&conn, "clients").await?;
     }
-    let app_url = state.config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?;
+    let app_url = state
+        .config
+        .validated_public_app_url()
+        .map_err(AppError::UnprocessableEntity)?;
     let can_replace = ctx.can_manage();
     let created = create_share_link_with_policy(
         &conn,

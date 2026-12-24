@@ -51,6 +51,12 @@ export const timesheetSchema = z.object({
   currency: rowText,
   meta_json: metadataSchema,
 });
+export const timesheetCurrencyGroupSchema = z.object({
+  currency: z.string(),
+  minor: minor.nullable(),
+  overflow: z.boolean(),
+  count: minor,
+});
 export const timesheetSummarySchema = z.preprocess(
   (raw) => {
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -66,17 +72,63 @@ export const timesheetSummarySchema = z.preprocess(
     return raw;
   },
   z.object({
+    history_policy: z
+      .enum(["processed_and_active", "active_only", "all"])
+      .optional(),
     entries_count: minor,
-    total_hours: rowNumber,
-    regular_hours: rowNumber,
-    overtime_hours: rowNumber,
-    billable_hours: rowNumber,
-    non_billable_hours: rowNumber,
-    billable_amount_minor: minor,
+    distinct_workers_count: minor.optional(),
+    total_hours: rowNumber.nullable(),
+    regular_hours: rowNumber.nullable(),
+    overtime_hours: rowNumber.nullable(),
+    billable_hours: rowNumber.nullable(),
+    non_billable_hours: rowNumber.nullable(),
+    total_hours_milli: minor.nullish(),
+    regular_hours_milli: minor.nullish(),
+    overtime_hours_milli: minor.nullish(),
+    billable_hours_milli: minor.nullish(),
+    non_billable_hours_milli: minor.nullish(),
+    billable_amount_minor: minor.nullable(),
+    billable_by_currency: z.array(timesheetCurrencyGroupSchema).default([]),
+    billable_entries_count: minor.optional(),
+    billable_completeness: z
+      .enum(["empty", "complete", "partial", "unavailable"])
+      .optional(),
+    billable_missing_currency_count: minor.default(0),
+    billable_invalid_currency_count: minor.default(0),
+    missing_currency_count: minor.default(0),
+    invalid_currency_count: minor.default(0),
     cost_amount_minor: minor.nullish(),
+    cost_by_currency: z.array(timesheetCurrencyGroupSchema).optional(),
+    cost_completeness: z
+      .enum(["empty", "complete", "partial", "unavailable"])
+      .optional(),
+    cost_missing_currency_count: minor.optional(),
+    cost_invalid_currency_count: minor.optional(),
     status_breakdown: z.record(z.string(), minor),
+    daily_totals: z
+      .array(
+        z.object({
+          work_date: z.string(),
+          entries_count: minor,
+          total_hours_milli: minor.nullish(),
+          regular_hours_milli: minor.nullish(),
+          overtime_hours_milli: minor.nullish(),
+          total_hours: rowNumber.nullable(),
+          regular_hours: rowNumber.nullable(),
+          overtime_hours: rowNumber.nullable(),
+        }),
+      )
+      .optional(),
+    overflow: z
+      .object({
+        hours: z.boolean(),
+        billable: z.boolean(),
+        cost: z.boolean(),
+      })
+      .optional(),
   }),
 );
+export type TimesheetSummary = z.infer<typeof timesheetSummarySchema>;
 export type Timesheet = z.infer<typeof timesheetSchema>;
 export type Standards = {
   daily: number;

@@ -3,7 +3,7 @@ import { idSchema, type Role } from "../../api/contracts";
 import { metadataSchema, rowText } from "../../api/resource-schemas";
 import { dateOnlySchema, localCalendarDate } from "../../domain/dates";
 import { canManage } from "../../auth/permissions";
-import { sumMinor } from "../../domain/money";
+import { normalizeCurrency, sumMinor } from "../../domain/money";
 import { formatHours, formatNumber } from "../../domain/number-format";
 const money = z.number().int().safe();
 export const exceptionSchema = z
@@ -269,8 +269,9 @@ export function disbursedNetForYear(
   const byCurrency = new Map<string, number[]>();
   for (const run of runs) {
     if (run.status !== "PAID" || disbursementYear(run) !== year) continue;
-    byCurrency.set(run.currency, [
-      ...(byCurrency.get(run.currency) ?? []),
+    const currency = normalizeCurrency(run.currency) || run.currency;
+    byCurrency.set(currency, [
+      ...(byCurrency.get(currency) ?? []),
       run.total_net_minor,
     ]);
   }

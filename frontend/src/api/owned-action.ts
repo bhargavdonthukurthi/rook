@@ -4,6 +4,10 @@ import { useAuth } from "../auth/provider";
 import { useWorkspace } from "../app/workspace-context";
 import { queryKey } from "../auth/session";
 import { safeMessage, isAbort } from "./errors";
+import {
+  isUncertainWriteError,
+  markReportsStaleForResources,
+} from "./report-revisions";
 
 /** A record/workflow lifetime guard; direct writes never enter mutation caches. */
 export function useOwnedAction(
@@ -34,8 +38,13 @@ export function useOwnedAction(
     busy.current = true;
     setPending(true);
     setError("");
+    let writeCompleted = false;
     try {
       const value = await perform();
+      writeCompleted = true;
+      // Mark reports stale immediately after the write succeeds so a failing
+      // onSaved callback or post-write refetch never hides changed data.
+      markReportsStaleForResources(cache, context, resources);
       if (
         owner.active &&
         lifetime.current === owner &&
@@ -51,6 +60,9 @@ export function useOwnedAction(
         owner.active && lifetime.current === owner && store.isCurrent(context)
       );
     } catch (e) {
+      if (writeCompleted || isUncertainWriteError(e)) {
+        markReportsStaleForResources(cache, context, resources);
+      }
       if (
         owner.active &&
         lifetime.current === owner &&

@@ -741,10 +741,11 @@ describe("retail dashboard, money received and SKU wire format", () => {
     const overview = await ok("accounts-overview", () => accountsApi.getOverview(api, context, 30));
     if (!RECORD) {
       expect(overview.trend).toHaveLength(30);
-      expect(overview.totals.owed_minor).toBeGreaterThan(0);
+      expect(overview.totals).not.toBeNull();
+      expect(overview.totals!.owed_minor).toBeGreaterThan(0);
       // "Today" is pinned to 2026-03-01 by the generator and the scenario's sales are dated in February.
       expect(overview.as_of).toBe("2026-03-01");
-      expect(overview.totals.customers_owing).toBeGreaterThan(0);
+      expect(overview.totals!.customers_owing).toBeGreaterThan(0);
       expect(overview.top_debtors[0]?.name).toBe("Ravi");
       expect(overview.recent.length).toBeGreaterThan(0);
     }

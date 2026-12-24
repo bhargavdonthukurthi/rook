@@ -19,6 +19,10 @@ import {
   type BulkImportReport,
 } from "../../api/bulk-import";
 import { isAbort, safeMessage } from "../../api/errors";
+import {
+  isUncertainWriteError,
+  markReportsStaleForResources,
+} from "../../api/report-revisions";
 import { saveBlob } from "../../api/exports";
 import { useBatchKeys } from "../../api/idempotency";
 import { useAuth } from "../../auth/provider";
@@ -362,23 +366,27 @@ export function SpreadsheetImportDialog({
     }
     setPhase("importing");
     setError("");
+    let anyCommitted = false;
     try {
       const batches = chunkList(preparedRows.map((r) => r.payload));
       const parts: BulkImportReport[] = [];
       for (let i = 0; i < batches.length; i++) {
-        parts.push(
-          await bulkImportApi.run(
-            store.api,
-            context,
-            config.endpoint,
-            {
-              rows: batches[i]!,
-              dry_run: false,
-              duplicates,
-            },
-            batchKeys.keyFor(i),
-          ),
+        const batchResult = await bulkImportApi.run(
+          store.api,
+          context,
+          config.endpoint,
+          {
+            rows: batches[i]!,
+            dry_run: false,
+            duplicates,
+          },
+          batchKeys.keyFor(i),
         );
+        parts.push(batchResult);
+        if (batchResult.created > 0 || batchResult.updated > 0) {
+          anyCommitted = true;
+          markReportsStaleForResources(queryClient, context, config.resourceKeys);
+        }
       }
       const merged = mergeReports(parts);
       setReport(merged);
@@ -387,8 +395,14 @@ export function SpreadsheetImportDialog({
           queryClient.invalidateQueries({ queryKey: queryKey(context, res) }),
         ),
       );
+      if (anyCommitted || merged.created > 0 || merged.updated > 0) {
+        markReportsStaleForResources(queryClient, context, config.resourceKeys);
+      }
       setPhase(merged.errors.length === 0 ? "done" : "idle");
     } catch (err) {
+      if (anyCommitted || isUncertainWriteError(err)) {
+        markReportsStaleForResources(queryClient, context, config.resourceKeys);
+      }
       setError(safeMessage(err));
       setPhase("idle");
     }

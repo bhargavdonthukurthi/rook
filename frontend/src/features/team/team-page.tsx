@@ -28,7 +28,12 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { assignableRoleSchema, roleSchema, type Member, type Role } from "../../api/contracts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
-import { canManage, canManageMember, lastOwner } from "../../auth/permissions";
+import {
+  canManage,
+  canManageMember,
+  lastOwner,
+  supportsCashierRole,
+} from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import {
   AddMemberDialog,
@@ -52,7 +57,7 @@ function roleFilterFrom(search: URLSearchParams): Role | null {
 
 export default function TeamPage() {
   const { store } = useAuth();
-  const { context, role } = useWorkspace();
+  const { context, role, modules } = useWorkspace();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [add, setAdd] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -221,6 +226,14 @@ export default function TeamPage() {
           people.
         </InlineAlert>
       )}
+      {!supportsCashierRole(modules) &&
+        (query.data ?? []).some((m) => m.role === "cashier") && (
+          <InlineAlert tone="warning">
+            One or more members hold the cashier role, but counter workflows
+            (Sales, Customer Accounts, or Goods Ledger) are disabled in this
+            workspace. Move them to a valid role or re-enable a counter module.
+          </InlineAlert>
+        )}
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "team.members" }}
         mode="client"

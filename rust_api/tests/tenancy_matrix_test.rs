@@ -111,7 +111,12 @@ async fn letter_drafts_are_isolated_and_reject_stale_updates() {
         use http_body_util::BodyExt;
         response.into_body().collect().await.unwrap().to_bytes()
     };
-    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&bytes));
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&bytes)
+    );
     let finalized: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let body = serde_json::json!({ "letter_id": finalized["id"], "revision": 2 }).to_string();
     // The legacy endpoint now only confirms an already-established association.

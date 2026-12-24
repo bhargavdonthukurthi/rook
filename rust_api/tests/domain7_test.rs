@@ -128,7 +128,10 @@ async fn test_schema_migrations_runner_and_idempotence() {
         .as_integer()
         .copied()
         .unwrap();
-    assert_eq!(count2, count, "Idempotent rerun must preserve migration count");
+    assert_eq!(
+        count2, count,
+        "Idempotent rerun must preserve migration count"
+    );
 
     // Verify key tables exist
     let tables = [

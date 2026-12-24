@@ -141,8 +141,15 @@ pub async fn create_share_link_with_policy(
     payload: CreateShareLinkPayload,
     can_replace_existing: bool,
 ) -> Result<CreatedShareLink, AppError> {
-    create_share_link_inner(conn, Some(config), org_id, user_id, payload, can_replace_existing)
-        .await
+    create_share_link_inner(
+        conn,
+        Some(config),
+        org_id,
+        user_id,
+        payload,
+        can_replace_existing,
+    )
+    .await
 }
 
 async fn create_share_link_inner(
@@ -156,9 +163,16 @@ async fn create_share_link_inner(
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let created =
-        insert_share_link(&tx, config, org_id, user_id, payload, None, can_replace_existing)
-            .await?;
+    let created = insert_share_link(
+        &tx,
+        config,
+        org_id,
+        user_id,
+        payload,
+        None,
+        can_replace_existing,
+    )
+    .await?;
     tx.commit().await?;
     Ok(created)
 }
@@ -227,12 +241,18 @@ async fn insert_share_link(
 
     let mut raw = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut raw);
-    let token = reserved.map(|(token, _)| token.to_string()).unwrap_or_else(|| general_purpose::URL_SAFE_NO_PAD.encode(raw));
+    let token = reserved
+        .map(|(token, _)| token.to_string())
+        .unwrap_or_else(|| general_purpose::URL_SAFE_NO_PAD.encode(raw));
     let token_hash = hash_share_token(&token);
-    let token_enc = config.map(|config| crate::email::seal_secret(config, &token)).transpose()?;
+    let token_enc = config
+        .map(|config| crate::email::seal_secret(config, &token))
+        .transpose()?;
 
     let days = payload.expires_in_days.unwrap_or(30).clamp(1, 365);
-    let expires_at = reserved.map(|(_, expires)| expires.to_string()).unwrap_or_else(|| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339());
+    let expires_at = reserved
+        .map(|(_, expires)| expires.to_string())
+        .unwrap_or_else(|| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339());
     let perms = payload.permissions.unwrap_or_default();
     let perms_json = serde_json::to_string(&perms).unwrap_or_else(|_| "{}".to_string());
     let clean_allowed_email = payload
@@ -385,15 +405,25 @@ pub async fn email_share_link(
     existing_url: Option<&str>,
 ) -> Result<Option<EmailShareLink>, AppError> {
     let family_id = if entity_type == "document" {
-        let document = find_by_id(conn, org_id, entity_id).await?.ok_or(AppError::ResourceNotFound)?;
+        let document = find_by_id(conn, org_id, entity_id)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
         if document.get("kind").and_then(JsonValue::as_str) == Some("quote") {
-            document.get("quote_family_id").and_then(JsonValue::as_i64).filter(|id| *id > 0).unwrap_or(entity_id)
-        } else { -1 }
+            document
+                .get("quote_family_id")
+                .and_then(JsonValue::as_i64)
+                .filter(|id| *id > 0)
+                .unwrap_or(entity_id)
+        } else {
+            -1
+        }
     } else if entity_type == "statement" {
         crate::db::verify_child(conn, org_id, "clients", entity_id).await?;
         entity_id
     } else {
-        return Err(AppError::UnprocessableEntity("Unsupported share-link entity".into()));
+        return Err(AppError::UnprocessableEntity(
+            "Unsupported share-link entity".into(),
+        ));
     };
     let mut rows = conn.query(
         "SELECT id, token_hash, token_enc, require_otp, allowed_email, allow_payment, expires_at, portal_permissions_json \
@@ -411,7 +441,9 @@ pub async fn email_share_link(
             LibsqlValue::Integer(family_id),
         ],
     ).await?;
-    let Some(row) = rows.next().await? else { return Ok(None); };
+    let Some(row) = rows.next().await? else {
+        return Ok(None);
+    };
     let id = row.get::<i64>(0)?;
     let expected_hash = row.get::<String>(1)?;
     let encrypted = row.get::<Option<String>>(2)?;
@@ -419,26 +451,70 @@ pub async fn email_share_link(
     let allowed_email = row.get::<Option<String>>(4)?;
     let allow_payment = row.get::<i64>(5)? != 0;
     let expires_at = row.get::<Option<String>>(6)?;
-    let permissions: JsonValue = serde_json::from_str(&row.get::<String>(7)?).map_err(|_| AppError::Conflict("Share-link permissions are invalid. Review the link in Share.".into()))?;
+    let permissions: JsonValue = serde_json::from_str(&row.get::<String>(7)?).map_err(|_| {
+        AppError::Conflict("Share-link permissions are invalid. Review the link in Share.".into())
+    })?;
     let mut duplicate = false;
-    while rows.next().await?.is_some() { duplicate = true; }
-    if duplicate { return Err(AppError::Conflict("Multiple active links exist. Review them in Share before sending.".into())); }
+    while rows.next().await?.is_some() {
+        duplicate = true;
+    }
+    if duplicate {
+        return Err(AppError::Conflict(
+            "Multiple active links exist. Review them in Share before sending.".into(),
+        ));
+    }
     if require_otp && let (Some(allowed), Some(recipient)) = (allowed_email.as_deref(), recipient) {
-        if !validate_email_address(allowed)?.eq_ignore_ascii_case(&validate_email_address(recipient)?) {
-            return Err(AppError::UnprocessableEntity("The recipient does not match the private link's allowed email.".into()));
+        if !validate_email_address(allowed)?
+            .eq_ignore_ascii_case(&validate_email_address(recipient)?)
+        {
+            return Err(AppError::UnprocessableEntity(
+                "The recipient does not match the private link's allowed email.".into(),
+            ));
         }
     }
-    let app_url = config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?;
+    let app_url = config
+        .validated_public_app_url()
+        .map_err(AppError::UnprocessableEntity)?;
     let token = if let Some(url) = existing_url.filter(|url| !url.trim().is_empty()) {
         let prefix = format!("{app_url}/portal/");
-        Some(url.trim().strip_prefix(&prefix).filter(|token| !token.is_empty() && token.len() <= 256 && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'))
-            .ok_or_else(|| AppError::UnprocessableEntity("Use the original portal URL for this application.".into()))?.to_string())
+        Some(
+            url.trim()
+                .strip_prefix(&prefix)
+                .filter(|token| {
+                    !token.is_empty()
+                        && token.len() <= 256
+                        && token.bytes().all(|byte| {
+                            byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
+                        })
+                })
+                .ok_or_else(|| {
+                    AppError::UnprocessableEntity(
+                        "Use the original portal URL for this application.".into(),
+                    )
+                })?
+                .to_string(),
+        )
     } else if let Some(encrypted) = encrypted {
-        Some(crate::email::open_secret(config, &encrypted).ok_or_else(|| AppError::ServiceUnavailable("The stored share link cannot be opened with the configured encryption keys.".into()))?)
-    } else { None };
+        Some(
+            crate::email::open_secret(config, &encrypted).ok_or_else(|| {
+                AppError::ServiceUnavailable(
+                    "The stored share link cannot be opened with the configured encryption keys."
+                        .into(),
+                )
+            })?,
+        )
+    } else {
+        None
+    };
     if let Some(token) = token.as_deref() {
-        if !bool::from(hash_share_token(token).as_bytes().ct_eq(expected_hash.as_bytes())) {
-            return Err(AppError::UnprocessableEntity("The supplied URL does not match the active share link.".into()));
+        if !bool::from(
+            hash_share_token(token)
+                .as_bytes()
+                .ct_eq(expected_hash.as_bytes()),
+        ) {
+            return Err(AppError::UnprocessableEntity(
+                "The supplied URL does not match the active share link.".into(),
+            ));
         }
     }
     Ok(Some(EmailShareLink {
@@ -464,11 +540,20 @@ pub fn preview_email_link_plan(
         "token": token, "allow_payment": allow_payment, "expires_at": expires,
         "valid_until": chrono::Utc::now().timestamp() + 900});
     let sealed = crate::email::seal_secret(config, &plan.to_string())?;
-    let app_url = config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?;
-    Ok((EmailShareLink { id: 0, url: Some(format!("{app_url}/portal/{token}")), settings: json!({
-        "id": 0, "require_otp": false, "allowed_email": null, "allow_payment": allow_payment,
-        "expires_at": expires, "permissions": PortalPermissions::default(),
-    }) }, sealed))
+    let app_url = config
+        .validated_public_app_url()
+        .map_err(AppError::UnprocessableEntity)?;
+    Ok((
+        EmailShareLink {
+            id: 0,
+            url: Some(format!("{app_url}/portal/{token}")),
+            settings: json!({
+                "id": 0, "require_otp": false, "allowed_email": null, "allow_payment": allow_payment,
+                "expires_at": expires, "permissions": PortalPermissions::default(),
+            }),
+        },
+        sealed,
+    ))
 }
 
 /// The immediate transaction serializes lookup and creation across concurrent sends.
@@ -483,46 +568,121 @@ pub async fn email_share_link_or_create(
     planned_link: Option<&str>,
     expected_settings: Option<&JsonValue>,
 ) -> Result<EmailShareLink, AppError> {
-    let plan = planned_link.map(|sealed| {
-        let raw = crate::email::open_secret(config, sealed).ok_or_else(|| AppError::Conflict("The link preview expired or is no longer valid. Refresh it before sending.".into()))?;
-        let value: JsonValue = serde_json::from_str(&raw).map_err(|_| AppError::Conflict("Invalid link preview. Refresh before sending.".into()))?;
-        if value["org_id"].as_i64() != Some(org_id) || value["user_id"].as_i64() != Some(user_id)
-            || value["entity_id"].as_i64() != Some(payload.entity_id) || value["entity_type"].as_str() != Some(payload.entity_type.as_str())
-            || value["allow_payment"].as_bool() != Some(payload.allow_payment)
-            || value["valid_until"].as_i64().unwrap_or(0) <= chrono::Utc::now().timestamp()
-            || value["token"].as_str().is_none() || value["expires_at"].as_str().is_none() {
-            return Err(AppError::Conflict("The link preview changed or expired. Refresh before sending.".into()));
-        }
-        Ok(value)
-    }).transpose()?;
-    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
-    if let Some(link) = email_share_link(&tx, config, org_id, &payload.entity_type, payload.entity_id, Some(recipient), existing_url).await? {
+    let plan = planned_link
+        .map(|sealed| {
+            let raw = crate::email::open_secret(config, sealed).ok_or_else(|| {
+                AppError::Conflict(
+                    "The link preview expired or is no longer valid. Refresh it before sending."
+                        .into(),
+                )
+            })?;
+            let value: JsonValue = serde_json::from_str(&raw).map_err(|_| {
+                AppError::Conflict("Invalid link preview. Refresh before sending.".into())
+            })?;
+            if value["org_id"].as_i64() != Some(org_id)
+                || value["user_id"].as_i64() != Some(user_id)
+                || value["entity_id"].as_i64() != Some(payload.entity_id)
+                || value["entity_type"].as_str() != Some(payload.entity_type.as_str())
+                || value["allow_payment"].as_bool() != Some(payload.allow_payment)
+                || value["valid_until"].as_i64().unwrap_or(0) <= chrono::Utc::now().timestamp()
+                || value["token"].as_str().is_none()
+                || value["expires_at"].as_str().is_none()
+            {
+                return Err(AppError::Conflict(
+                    "The link preview changed or expired. Refresh before sending.".into(),
+                ));
+            }
+            Ok(value)
+        })
+        .transpose()?;
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    if let Some(link) = email_share_link(
+        &tx,
+        config,
+        org_id,
+        &payload.entity_type,
+        payload.entity_id,
+        Some(recipient),
+        existing_url,
+    )
+    .await?
+    {
         if expected_settings.is_some_and(|expected| expected != &link.settings) {
-            return Err(AppError::Conflict("Share-link settings changed. Reopen the email before sending.".into()));
+            return Err(AppError::Conflict(
+                "Share-link settings changed. Reopen the email before sending.".into(),
+            ));
         }
         if let Some(plan) = plan.as_ref() {
-            let expected = format!("{}/portal/{}", config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?, plan["token"].as_str().unwrap_or_default());
-            if link.url.as_deref() != Some(expected.as_str()) { return Err(AppError::Conflict("An active link changed after preview. Refresh before sending.".into())); }
+            let expected = format!(
+                "{}/portal/{}",
+                config
+                    .validated_public_app_url()
+                    .map_err(AppError::UnprocessableEntity)?,
+                plan["token"].as_str().unwrap_or_default()
+            );
+            if link.url.as_deref() != Some(expected.as_str()) {
+                return Err(AppError::Conflict(
+                    "An active link changed after preview. Refresh before sending.".into(),
+                ));
+            }
         }
-        let url = link.url.as_deref().ok_or_else(|| AppError::Conflict("This share link is unavailable. Create a replacement from Share before sending.".into()))?;
-        let prefix = format!("{}/portal/", config.validated_public_app_url().map_err(AppError::UnprocessableEntity)?);
-        let token = url.strip_prefix(&prefix).ok_or_else(|| AppError::Conflict("Invalid portal URL".into()))?;
+        let url = link.url.as_deref().ok_or_else(|| {
+            AppError::Conflict(
+                "This share link is unavailable. Create a replacement from Share before sending."
+                    .into(),
+            )
+        })?;
+        let prefix = format!(
+            "{}/portal/",
+            config
+                .validated_public_app_url()
+                .map_err(AppError::UnprocessableEntity)?
+        );
+        let token = url
+            .strip_prefix(&prefix)
+            .ok_or_else(|| AppError::Conflict("Invalid portal URL".into()))?;
         let encrypted = crate::email::seal_secret(config, token)?;
-        tx.execute("UPDATE document_share_links SET token_enc = ? WHERE org_id = ? AND id = ?", [LibsqlValue::Text(encrypted), LibsqlValue::Integer(org_id), LibsqlValue::Integer(link.id)]).await?;
+        tx.execute(
+            "UPDATE document_share_links SET token_enc = ? WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Text(encrypted),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(link.id),
+            ],
+        )
+        .await?;
         tx.commit().await?;
         return Ok(link);
     }
     if expected_settings.is_some() {
-        return Err(AppError::Conflict("The previewed share link is no longer active. Refresh before sending.".into()));
+        return Err(AppError::Conflict(
+            "The previewed share link is no longer active. Refresh before sending.".into(),
+        ));
     }
     if existing_url.is_some_and(|url| !url.trim().is_empty()) {
-        return Err(AppError::Conflict("The supplied link is no longer active. Review sharing before sending.".into()));
+        return Err(AppError::Conflict(
+            "The supplied link is no longer active. Review sharing before sending.".into(),
+        ));
     }
     let entity_type = payload.entity_type.clone();
     let entity_id = payload.entity_id;
-    let reserved = plan.as_ref().and_then(|plan| Some((plan["token"].as_str()?, plan["expires_at"].as_str()?)));
+    let reserved = plan
+        .as_ref()
+        .and_then(|plan| Some((plan["token"].as_str()?, plan["expires_at"].as_str()?)));
     insert_share_link(&tx, Some(config), org_id, user_id, payload, reserved, false).await?;
-    let link = email_share_link(&tx, config, org_id, &entity_type, entity_id, Some(recipient), None).await?.ok_or(AppError::ResourceNotFound)?;
+    let link = email_share_link(
+        &tx,
+        config,
+        org_id,
+        &entity_type,
+        entity_id,
+        Some(recipient),
+        None,
+    )
+    .await?
+    .ok_or(AppError::ResourceNotFound)?;
     tx.commit().await?;
     Ok(link)
 }
@@ -615,9 +775,7 @@ pub async fn list_share_links(
             }
             while k_rows.next().await?.is_some() {}
         }
-        if is_quote
-            && let Some(family_id) = fam_id
-        {
+        if is_quote && let Some(family_id) = fam_id {
             let ctx = build_quote_published_context(conn, org_id, family_id).await?;
             for item in &mut out {
                 if let Some(obj) = item.as_object_mut() {
@@ -867,7 +1025,13 @@ async fn resolve_customer_visible_quote(
             .and_then(|v| v.as_text().map(|s| !s.trim().is_empty()))
             .unwrap_or(false);
         let has_response = qr.get::<i64>(4).unwrap_or(0) != 0;
-        candidates.push((rev_id, rev_status, rev_archived, has_issued_at, has_response));
+        candidates.push((
+            rev_id,
+            rev_status,
+            rev_archived,
+            has_issued_at,
+            has_response,
+        ));
     }
 
     let Some(latest) = candidates.first() else {
@@ -1217,7 +1381,10 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
         let mut q_rows = conn
             .query(
                 "SELECT kind, quote_family_id FROM documents WHERE org_id = ? AND id = ? LIMIT 1",
-                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(entity_id),
+                ],
             )
             .await?;
         if let Some(qr) = q_rows.next().await?
@@ -1541,10 +1708,7 @@ pub async fn get_public_portal(
                 "has_issued_pdf".to_string(),
                 JsonValue::Bool(has_issued_pdf),
             );
-            map.insert(
-                "has_saved_pdf".to_string(),
-                JsonValue::Bool(has_saved_pdf),
-            );
+            map.insert("has_saved_pdf".to_string(), JsonValue::Bool(has_saved_pdf));
             if let Some(meta) = map.get("meta_json").cloned() {
                 map.insert("meta_json".to_string(), sanitize_public_meta_json(&meta));
             }
@@ -2079,8 +2243,8 @@ pub async fn respond_to_public_quote(
         "receipt_number": receipt_number,
         "otp_verified": otp_verified,
     });
-    let receipt_json = serde_json::to_string(&receipt_payload)
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+    let receipt_json =
+        serde_json::to_string(&receipt_payload).map_err(|e| AppError::Internal(e.to_string()))?;
     tx.execute(
         "INSERT INTO quote_response_idempotency \
          (org_id, share_link_id, idempotency_key, request_hash, document_id, response_receipt_json) \
@@ -2110,12 +2274,12 @@ pub async fn respond_to_public_quote(
     {
         let clean_org_email = org_email.trim();
         if !clean_org_email.is_empty() && validate_email_address(clean_org_email).is_ok() {
-            let workspace_url = config
-                .validated_public_app_url()
-                .ok()
-                .map(|app_url| {
-                    format!("{}/org/{}/quotes/{}", app_url, target.org_id, target.entity_id)
-                });
+            let workspace_url = config.validated_public_app_url().ok().map(|app_url| {
+                format!(
+                    "{}/org/{}/quotes/{}",
+                    app_url, target.org_id, target.entity_id
+                )
+            });
             let org_name = orow
                 .get::<Option<String>>(0)
                 .ok()
@@ -2474,7 +2638,10 @@ pub async fn get_public_portal_pdf(
     let doc = find_by_id(conn, target.org_id, target.entity_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    let doc_kind = doc.get("kind").and_then(|v| v.as_str()).unwrap_or("invoice");
+    let doc_kind = doc
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("invoice");
 
     // Mandatory version pinning for quotation PDFs (optional for non-quote document types).
     if doc_kind == "quote" {

@@ -557,3 +557,250 @@ async fn member_creation_rolls_back_if_employee_creation_fails() {
         0
     );
 }
+
+#[tokio::test]
+async fn role_assignment_enforces_effective_modules_and_blocks_generic_employee_role() {
+    let (state, _, _, _) = setup_test_app().await;
+    let conn = state.conn().unwrap();
+
+    // Generic employee role assignment must be rejected on both add_member and set_member_role.
+    let err = rust_api::db::organizations::add_member(
+        &conn,
+        1,
+        "owner",
+        1,
+        false,
+        "worker-direct@example.test",
+        "Worker Direct",
+        "employee",
+        Some("a sufficiently long password"),
+        false,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        rust_api::error::AppError::UnprocessableEntity(_)
+    ));
+
+    // Explicitly non-retail org rejects cashier.
+    conn.execute("DELETE FROM org_modules WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    for m in ["clients", "invoices", "quotes", "projects", "team"] {
+        conn.execute(
+            "INSERT INTO org_modules (org_id, module_id, enabled) VALUES (1, ?, 1)",
+            [m],
+        )
+        .await
+        .unwrap();
+    }
+    let err = rust_api::db::organizations::validate_assignable_member_role(&conn, 1, "cashier")
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        rust_api::error::AppError::UnprocessableEntity(_)
+    ));
+
+    // Legacy enabled_modules fallback (no explicit org_modules rows) resolves retail properly.
+    conn.execute("DELETE FROM org_modules WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    let _ = conn
+        .execute("ALTER TABLE orgs ADD COLUMN enabled_modules TEXT", ())
+        .await;
+    conn.execute(
+        "UPDATE orgs SET enabled_modules = '[\"clients\",\"customer_accounts\",\"sales\",\"team\"]', business_type = 'subcontractor' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    rust_api::db::organizations::validate_assignable_member_role(&conn, 1, "cashier")
+        .await
+        .unwrap();
+
+    // Business-type preset fallback (no org_modules, null enabled_modules).
+    conn.execute(
+        "UPDATE orgs SET enabled_modules = NULL, business_type = 'subcontractor' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::db::organizations::validate_assignable_member_role(&conn, 1, "cashier")
+            .await
+            .is_err()
+    );
+    conn.execute(
+        "UPDATE orgs SET enabled_modules = NULL, business_type = 'retail' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    rust_api::db::organizations::validate_assignable_member_role(&conn, 1, "cashier")
+        .await
+        .unwrap();
+
+    // Missing dependency (sales without customer_accounts/clients) rejects cashier.
+    conn.execute(
+        "UPDATE orgs SET enabled_modules = '[\"sales\",\"team\"]', business_type = 'custom' WHERE id = 1",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::db::organizations::validate_assignable_member_role(&conn, 1, "cashier")
+            .await
+            .is_err()
+    );
+
+    // Existing cashier membership can be moved to a valid role even after counter modules are disabled.
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin) VALUES (20, 'cashier_u', 'cashier@example.test', 'Cashier User', 'hash', 0)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 20, 'cashier')",
+        (),
+    )
+    .await
+    .unwrap();
+    let err = rust_api::db::organizations::set_member_role(&conn, 1, 1, false, 20, "employee")
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        rust_api::error::AppError::UnprocessableEntity(_)
+    ));
+    let updated = rust_api::db::organizations::set_member_role(&conn, 1, 1, false, 20, "viewer")
+        .await
+        .unwrap();
+    assert_eq!(updated["role"], "viewer");
+}
+
+#[tokio::test]
+async fn cashier_allows_client_search_but_blocks_back_office_reads_and_catalog_writes() {
+    let (state, _, _, _) = setup_test_app().await;
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash, is_super_admin) VALUES (30, 'c_user', 'c@example.test', 'Counter User', 'hash', 0)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 30, 'cashier')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (1, 31, 'member')",
+        (),
+    )
+    .await
+    .ok();
+    for m in [
+        "clients",
+        "quotes",
+        "employees",
+        "suppliers",
+        "projects",
+        "price_book",
+        "inventory",
+        "customer_accounts",
+        "sales",
+    ] {
+        conn.execute(
+            "INSERT OR REPLACE INTO org_modules (org_id, module_id, enabled) VALUES (1, ?, 1)",
+            [m],
+        )
+        .await
+        .unwrap();
+    }
+    let app = create_router(state.clone());
+    let cashier_token = create_token("30");
+
+    // Allowed retail customer lookup used by Sales & Goods Ledger.
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/api/v1/organizations/1/clients/search")
+                .header("Authorization", format!("Bearer {cashier_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // Denied back-office reads.
+    for uri in [
+        "/api/v1/organizations/1/quotes/analytics",
+        "/api/v1/organizations/1/quotes/approval-policy",
+        "/api/v1/organizations/1/quotes/1/revisions",
+        "/api/v1/organizations/1/quotes/1/revisions/compare?from=1&to=2",
+        "/api/v1/organizations/1/employees/archived",
+        "/api/v1/organizations/1/suppliers/archived",
+        "/api/v1/organizations/1/custom-fields?entity_type=project",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(uri)
+                    .header("Authorization", format!("Bearer {cashier_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "expected 403 for {uri}"
+        );
+    }
+
+    // Denied catalog price change and standalone stock movement for cashier.
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PATCH")
+                .uri("/api/v1/organizations/1/items/1/price")
+                .header("Authorization", format!("Bearer {cashier_token}"))
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"price_minor":500}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/organizations/1/stock-movements")
+                .header("Authorization", format!("Bearer {cashier_token}"))
+                .header("Content-Type", "application/json")
+                .body(Body::from(
+                    r#"{"item_id":1,"quantity_milli":1000,"reason":"purchase"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}

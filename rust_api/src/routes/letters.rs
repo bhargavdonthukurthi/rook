@@ -95,7 +95,13 @@ pub async fn list_drafts(
         return Err(AppError::Forbidden);
     }
     ctx.require_module(&conn, "letters").await?;
-    let search = query.q.unwrap_or_default().trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let search = query
+        .q
+        .unwrap_or_default()
+        .trim()
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     let mut rows = conn.query("SELECT id, title, revision, created_by, updated_at FROM letter_drafts WHERE org_id = ? AND finalized_letter_id IS NULL AND (archived_at IS NOT NULL) = ? AND (created_by = ? OR ? = 1) AND title LIKE ? ESCAPE '\\' ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?", (ctx.org_id, i64::from(query.archived.unwrap_or(false)), ctx.user_id, i64::from(ctx.can_manage()), format!("%{search}%"), query.limit.unwrap_or(100).clamp(1, 101), query.offset.unwrap_or(0).max(0))).await?;
     let mut result = Vec::new();
     while let Some(row) = rows.next().await? {
@@ -116,21 +122,37 @@ pub async fn create_draft(
     }
     ctx.require_module(&conn, "letters").await?;
     let data = draft_data(&input)?;
-    let request_key = headers.get("idempotency-key").map(|value| value.to_str().map(str::trim).map_err(|_| AppError::BadRequest("Invalid request key".into()))).transpose()?;
-    if request_key.is_some_and(|key| key.is_empty() || key.len() > 200) { return Err(AppError::BadRequest("Invalid request key".into())); }
+    let request_key = headers
+        .get("idempotency-key")
+        .map(|value| {
+            value
+                .to_str()
+                .map(str::trim)
+                .map_err(|_| AppError::BadRequest("Invalid request key".into()))
+        })
+        .transpose()?;
+    if request_key.is_some_and(|key| key.is_empty() || key.len() > 200) {
+        return Err(AppError::BadRequest("Invalid request key".into()));
+    }
     if let Some(key) = request_key {
         let title = input.title.trim().to_owned();
         let hash = draft_hash(&title, &data);
         conn.execute("INSERT OR IGNORE INTO letter_drafts(org_id, title, document_json, created_by, request_key, request_hash) VALUES (?, ?, ?, ?, ?, ?)", (ctx.org_id, title, data, ctx.user_id, key.to_owned(), hash.clone())).await?;
         let mut rows = conn.query("SELECT id, revision, request_hash, archived_at, finalized_letter_id FROM letter_drafts WHERE org_id = ? AND created_by = ? AND request_key = ?", (ctx.org_id, ctx.user_id, key.to_owned())).await?;
-        let row = rows.next().await?.ok_or_else(|| AppError::Internal("Draft was not created".into()))?;
+        let row = rows
+            .next()
+            .await?
+            .ok_or_else(|| AppError::Internal("Draft was not created".into()))?;
         let id: i64 = row.get(0)?;
         let revision: i64 = row.get(1)?;
         let stored_hash: Option<String> = row.get(2)?;
         let archived: Option<String> = row.get(3)?;
         let finalized: Option<i64> = row.get(4)?;
         while rows.next().await?.is_some() {}
-        if stored_hash.as_deref() != Some(hash.as_str()) || archived.is_some() || finalized.is_some() {
+        if stored_hash.as_deref() != Some(hash.as_str())
+            || archived.is_some()
+            || finalized.is_some()
+        {
             return Err(AppError::Conflict("The earlier draft changed or is unavailable. Save a new draft to keep these edits.".into()));
         }
         return Ok(Json(json!({"id": id, "revision": revision})));
@@ -178,7 +200,16 @@ pub async fn update_draft(
     let revision = input
         .revision
         .ok_or_else(|| AppError::UnprocessableEntity("Draft revision is required".into()))?;
-    let args = vec![LibsqlValue::Text(input.title.trim().to_owned()), LibsqlValue::Text(data), LibsqlValue::Text(hash), LibsqlValue::Integer(ctx.org_id), LibsqlValue::Integer(id), LibsqlValue::Integer(revision), LibsqlValue::Integer(ctx.user_id), LibsqlValue::Integer(i64::from(ctx.can_manage()))];
+    let args = vec![
+        LibsqlValue::Text(input.title.trim().to_owned()),
+        LibsqlValue::Text(data),
+        LibsqlValue::Text(hash),
+        LibsqlValue::Integer(ctx.org_id),
+        LibsqlValue::Integer(id),
+        LibsqlValue::Integer(revision),
+        LibsqlValue::Integer(ctx.user_id),
+        LibsqlValue::Integer(i64::from(ctx.can_manage())),
+    ];
     let changed = conn.execute("UPDATE letter_drafts SET title = ?, document_json = ?, request_hash = ?, revision = revision + 1, updated_at = datetime('now') WHERE org_id = ? AND id = ? AND revision = ? AND finalized_letter_id IS NULL AND archived_at IS NULL AND (created_by = ? OR ? = 1)", args).await?;
     if changed == 0 {
         return Err(AppError::Conflict("Draft changed or is unavailable".into()));
@@ -553,7 +584,8 @@ async fn rollback_and_recover(
         }
 
         if let Some(uk) = uploaded_key
-            && let Ok(Some(committed)) = find_letter_by_storage_key(&fresh_conn, ctx.org_id, uk).await
+            && let Ok(Some(committed)) =
+                find_letter_by_storage_key(&fresh_conn, ctx.org_id, uk).await
         {
             return Ok(Json(committed));
         }

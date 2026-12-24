@@ -12,7 +12,6 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
-  ErrorState,
   FilterBar,
   FilterField,
   FormDialog,
@@ -20,14 +19,10 @@ import {
   InlineAlert,
   Input,
   ListHeader,
-  LoadingState,
-  MoneyText,
   RHFTextarea,
   RowActions,
   Select,
   StatusBadge,
-  SummaryStrip,
-  SummaryTile,
   Tabs,
   TabsContent,
   TabsList,
@@ -42,10 +37,8 @@ import {
   writeTableState,
 } from "../../design-system";
 import {
-  Banknote,
   CalendarDays,
   Clock,
-  Timer,
   Users,
   Plus,
   Send,
@@ -60,7 +53,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportLink } from "../../layouts/module-report";
 import { ExportButton } from "../exports/public";
 import {
   SpreadsheetImportDialog,
@@ -83,7 +76,6 @@ import { safeMessage } from "../../api/errors";
 import { useOwnedAction } from "../../api/owned-action";
 import {
   useTimesheets,
-  useTimesheetSummary,
   useLeaves,
   timesheetResources,
 } from "./hooks";
@@ -107,6 +99,8 @@ import { LeaveDialog } from "./leave-dialog";
 import { leaveLabel, leaveOn } from "./leave-model";
 import { executeWeek, type WeekReceipt } from "./workflow";
 import { MonthlyTimesheets } from "./monthly-page";
+import { TimesheetsReportView } from "./timesheets-report-view";
+import { monthRange } from "./monthly-model";
 import {
   VIEW_PARAM,
   WEEK_PARAM,
@@ -230,6 +224,23 @@ function TimesheetsWorkspace() {
     </TabsList>
   );
   // Only the active view is mounted, so there is one h1 and no hidden duplicate page.
+  // Report mode returns BEFORE mounting either operational view (no full entries, roster, or leaves).
+  if (params.get("section") === "report") {
+    const isMonthly = view === "monthly";
+    const defaultPeriod = isMonthly
+      ? monthRange(parseMonthParam(params.get(MONTH_PARAM), today))
+      : (() => {
+          const w = weekDates(parseWeekParam(params.get(WEEK_PARAM), today, orgStandards), orgStandards);
+          return { start: w[0]!, end: w[6]! };
+        })();
+    return (
+      <TimesheetsReportView
+        title={isMonthly ? "Monthly timesheets report" : "Weekly timesheets report"}
+        defaultStart={defaultPeriod.start}
+        defaultEnd={defaultPeriod.end}
+      />
+    );
+  }
   return (
     <Tabs value={view} onValueChange={(next) => switchView(next as View)}>
       {view === "monthly" ? (
@@ -255,7 +266,6 @@ function Timesheets({
   onNavigationConsumed: () => void;
 }) {
   const [params, setParams] = useSearchParams();
-  const report = params.get("section") === "report";
   const initialId = (key: string) => {
     const id = Number(params.get(key));
     return Number.isSafeInteger(id) && id > 0 ? String(id) : "";
@@ -317,7 +327,6 @@ function Timesheets({
   };
 
   const query = useTimesheets({ ...filter, status: status || undefined }),
-    summary = useTimesheetSummary(filter, report),
     employees = useEmployees(modules.includes("employees")),
     projects = useProjectSearch(modules.includes("projects"), Number(project) || undefined),
     leaves = useLeaves(
@@ -415,8 +424,7 @@ function Timesheets({
         name: e.project_name || `Project #${e.project_id}`,
       });
 
-  const currency = normalizeCurrency(organization.currency),
-    metrics = summary.data;
+  const currency = normalizeCurrency(organization.currency);
   const dates = weekDates(week, orgStandards);
   const weekEnd = dates[6]!;
   // The day view opens on today when it falls in this week, otherwise on the first day.
@@ -520,48 +528,6 @@ function Timesheets({
       {viewSwitch}
     </>
   );
-  const weeklySummary = report && metrics && (
-    <SummaryStrip>
-      <SummaryTile
-        label="Total Logged Hours"
-        icon={Clock}
-        tone="info"
-        value={formatHours(metrics.total_hours)}
-        scope={`${metrics.entries_count} recorded shifts`}
-      />
-      <SummaryTile
-        label="Regular / Overtime"
-        icon={Timer}
-        tone={metrics.overtime_hours > 0 ? "warning" : "success"}
-        value={`${formatHours(metrics.regular_hours)} / ${formatHours(metrics.overtime_hours)}`}
-        scope={`${metrics.overtime_hours > 0 ? "Overtime logged" : "No overtime"}`}
-      />
-      <SummaryTile
-        label="Billable Value"
-        icon={Banknote}
-        tone="success"
-        value={<TimesheetMoney minor={metrics.billable_amount_minor} currency={currency} />}
-        scope={`${formatHours(metrics.billable_hours)} billable time`}
-      />
-      {canManage(role) && metrics.cost_amount_minor != null ? (
-        <SummaryTile
-          label="Direct Labor Cost"
-          icon={Banknote}
-          tone="neutral"
-          value={<TimesheetMoney minor={metrics.cost_amount_minor} currency={currency} />}
-          scope="Compensation base cost"
-        />
-      ) : (
-        <SummaryTile
-          label="Active Workers"
-          icon={Users}
-          tone="neutral"
-          value={new Set(entries.map((entry) => entry.employee_id)).size}
-          scope="Workers with hours this week"
-        />
-      )}
-    </SummaryStrip>
-  );
   const periodFilters = (
     <div className="timesheets-toolbar">
       <PeriodNav
@@ -626,7 +592,6 @@ function Timesheets({
   );
   const dayView = (
     <DayView
-      summaryOnly={report}
       dates={dates}
       dayIndex={activeDay}
       onDayIndex={setDayIndex}
@@ -641,48 +606,6 @@ function Timesheets({
       onRetry={() => void query.refetch()}
     />
   );
-  if (report)
-    return (
-      <ModuleReportPage title="Weekly timesheet report">
-        {viewSwitch}
-        <TabsContent value="weekly" className="timesheets-view">
-          {periodFilters}
-          <p className="text-secondary">
-            Weekly summary covers the selected worker and project across all statuses. Active workers and week
-            totals reflect the status filter.
-          </p>
-          {query.isError || summary.isError ? (
-            <ErrorState
-              description={safeMessage(query.error ?? summary.error)}
-              onRetry={() => {
-                void query.refetch();
-                void summary.refetch();
-              }}
-            />
-          ) : query.isPending || summary.isPending ? (
-            <LoadingState label="Loading weekly timesheet report" />
-          ) : (
-            <>
-              {weeklySummary}
-              {rows.length > 0 && weekTotals()}
-              {modules.includes("employees") && (employees.isPending || leaves.isPending) ? (
-                <LoadingState label="Loading daily roster" />
-              ) : modules.includes("employees") && (employees.isError || leaves.isError) ? (
-                <ErrorState
-                  description={safeMessage(employees.error ?? leaves.error)}
-                  onRetry={() => {
-                    void employees.refetch();
-                    void leaves.refetch();
-                  }}
-                />
-              ) : (
-                dayView
-              )}
-            </>
-          )}
-        </TabsContent>
-      </ModuleReportPage>
-    );
   return (
     <ListPage
       operational
@@ -1261,62 +1184,6 @@ function Timesheets({
       </TabsContent>
     </ListPage>
   );
-
-  function weekTotals() {
-    const totals = [{
-      key: "grand-total",
-      days: dates.map((date) => sumHours(rows.flatMap((r) =>
-        r.entries.filter((e) => e.work_date === date).map((e) => e.total_hours),
-      ))),
-      total: sumHours(rows.flatMap((r) => r.entries.map((e) => e.total_hours))),
-      billableMinor: sumMinor(rows.flatMap((r) => r.entries.map((e) => e.billable_amount_minor))),
-      billableHours: sumHours(rows.flatMap((r) =>
-        r.entries.filter((e) => e.is_billable).map((e) => e.total_hours),
-      )),
-    }];
-    return (
-      <DataTable<(typeof totals)[number]>
-        mode="client"
-        variant="embedded"
-        label="Week totals"
-        data={totals}
-        getRowId={(r) => r.key}
-        columns={[
-          tableTextColumn({
-            id: "label",
-            header: "Week totals",
-            cell: () => <strong>All workers</strong>,
-          }),
-          ...dates.map((date, i) =>
-            tableAmountColumn<(typeof totals)[number]>({
-              id: date,
-              header: formatDayHeading(date, i, orgStandards),
-              cell: ({ row }) => (
-                <span className="timesheets-num">
-                  {row.original.days[i]! > 0 ? formatHours(row.original.days[i]!) : "—"}
-                </span>
-              ),
-            }),
-          ),
-          tableAmountColumn({
-            id: "total",
-            header: "Total",
-            cell: ({ row }) => <strong className="timesheets-num">{formatHours(row.original.total)}</strong>,
-          }),
-          tableAmountColumn({
-            id: "billable",
-            header: "Billable Value",
-            cell: ({ row }) => (
-              <div className="timesheets-num text-right">
-                {currency ? <CurrencyAmount minor={row.original.billableMinor} currency={currency} /> : <span>Currency unavailable</span>}
-                <span className="field-hint">({formatHours(row.original.billableHours)})</span>
-              </div>
-            ),
-          }),
-        ]}
-      />
-    );
-  }
 }
 
 const reasonSchema = z.object({ reason: z.string() });
@@ -1699,19 +1566,5 @@ function WeekFormAction({
         </p>
       )}
     </FormDialog>
-  );
-}
-
-function TimesheetMoney({
-  minor,
-  currency,
-}: {
-  minor: number;
-  currency: string | null;
-}) {
-  return currency ? (
-    <MoneyText minor={minor} currency={currency} />
-  ) : (
-    <span>Currency unavailable</span>
   );
 }

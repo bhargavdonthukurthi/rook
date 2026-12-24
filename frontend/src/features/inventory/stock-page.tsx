@@ -97,10 +97,6 @@ function StockRecords() {
     limit: pageSize,
     offset: pageIndex * pageSize,
   });
-  const summary = useStockSummary(modules.includes("suppliers"));
-  // Only the count is needed here; the untracked view runs its own paged query above.
-  const untracked = useItems({ trackStock: false, limit: 1, offset: 0 });
-  const untrackedCount = untracked.data?.total;
   const categories = useItemCategories();
   const rows = useMemo(() => query.data?.data ?? [], [query.data]);
   const isFiltered = stock !== "" || category !== "";
@@ -282,7 +278,6 @@ function StockRecords() {
     return names;
   }, [categories.data, category]);
 
-  const summaryData = summary.data;
   const priceBook = (
     <Link
       to={`${base}/price_book`}
@@ -327,33 +322,29 @@ function StockRecords() {
           objectLabel="Inventory"
           title={untrackedView ? "Items not tracked yet" : "Tracked items"}
           primaryAction={
-            modules.includes("suppliers") &&
-            (summaryData?.low_stock_count ?? 0) > 0 ? (
+            modules.includes("suppliers") ? (
               <Link className={buttonVariants({ variant: "secondary" })} to={`${base}/suppliers`}>
-                Reorder low stock
+                Suppliers
               </Link>
             ) : undefined
           }
           actions={
-            untrackedCount === undefined ||
-            (untrackedCount === 0 && !untrackedView) ? undefined : (
-              <ButtonGroup label="Items to show">
-                <Button
-                  variant="secondary"
-                  aria-pressed={!untrackedView}
-                  onClick={() => filters.change({ view: "" })}
-                >
-                  Tracked items
-                </Button>
-                <Button
-                  variant="secondary"
-                  aria-pressed={untrackedView}
-                  onClick={() => filters.change({ view: UNTRACKED_VIEW })}
-                >
-                  Not tracked yet ({untrackedCount})
-                </Button>
-              </ButtonGroup>
-            )
+            <ButtonGroup label="Items to show">
+              <Button
+                variant="secondary"
+                aria-pressed={!untrackedView}
+                onClick={() => filters.change({ view: "" })}
+              >
+                Tracked items
+              </Button>
+              <Button
+                variant="secondary"
+                aria-pressed={untrackedView}
+                onClick={() => filters.change({ view: UNTRACKED_VIEW })}
+              >
+                Not tracked yet
+              </Button>
+            </ButtonGroup>
           }
           chips={chips}
           onClearChips={filters.clear}

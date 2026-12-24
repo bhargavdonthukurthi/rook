@@ -57,12 +57,56 @@ const path = (c: RequestContext, id?: number) =>
 export const payrollCapabilitiesSchema = z.object({
   employee_scope: z.literal(true),
 });
+export const payrollSummarySchema = z.object({
+  year: z.number().int(),
+  default_year_basis: z.enum(["explicit", "org_local"]),
+  all_time: z.object({
+    total_runs: z.number().int(),
+    archived_runs: z.number().int(),
+    in_review_count: z.number().int(),
+    ready_to_pay_count: z.number().int(),
+    paid_runs_count: z.number().int(),
+  }),
+  data_quality: z.object({
+    invalid_date_paid_runs_all_time: z.number().int(),
+  }),
+  year_totals: z.object({
+    completeness: z.enum(["empty", "complete", "partial", "unavailable"]),
+    paid_run_count: z.number().int(),
+    usable_run_count: z.number().int(),
+    archived_paid_count: z.number().int(),
+    fallback_date_count: z.number().int(),
+    invalid_currency_count: z.number().int(),
+    by_currency: z.array(
+      z.object({
+        currency: z.string(),
+        net_minor: z.number().int().safe().nullable(),
+        overflow: z.boolean(),
+        count: z.number().int(),
+        archived_count: z.number().int(),
+      }),
+    ),
+  }),
+});
+export type PayrollSummaryData = z.infer<typeof payrollSummarySchema>;
 export const payrollApi = {
   capabilities: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
     a.request(`${path(c)}/capabilities`, {
       context: c,
       signal,
       schema: payrollCapabilitiesSchema,
+    }),
+  summary: (
+    a: ApiClient,
+    c: RequestContext,
+    year?: number,
+    signal?: AbortSignal,
+  ) =>
+    a.request(`${path(c)}/summary`, {
+      context: c,
+      signal,
+      query: year !== undefined ? { year } : undefined,
+      schema: payrollSummarySchema,
     }),
   list: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
     a.request(path(c), {

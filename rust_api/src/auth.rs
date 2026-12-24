@@ -2048,8 +2048,35 @@ impl OrgContext {
         )
     }
 
-    pub fn require_read(&self) -> Result<(), AppError> {
+    pub fn require_back_office_read(&self) -> Result<(), AppError> {
+        if self.can_read() {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+
+    pub fn require_retail_read(&self) -> Result<(), AppError> {
         if self.can_retail_read() {
+            Ok(())
+        } else {
+            Err(AppError::Forbidden)
+        }
+    }
+
+    /// Back-office read guard (`owner | admin | member | viewer`). Excludes `cashier` and `employee`.
+    /// Retail routes that legitimately serve `cashier` must opt in explicitly via `require_retail_read()`.
+    pub fn require_read(&self) -> Result<(), AppError> {
+        self.require_back_office_read()
+    }
+
+    /// Explicit bulk-export capability (`owner | admin | member | viewer`). Excludes `cashier` and `employee`.
+    pub fn can_export(&self) -> bool {
+        self.can_read()
+    }
+
+    pub fn require_export(&self) -> Result<(), AppError> {
+        if self.can_export() {
             Ok(())
         } else {
             Err(AppError::Forbidden)

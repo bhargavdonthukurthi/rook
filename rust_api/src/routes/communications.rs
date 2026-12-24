@@ -12,9 +12,7 @@ use crate::{
         record_audit_persist_failure,
     },
     auth::OrgContext,
-    db::documents::{
-        ensure_document_reference, find_by_id, pdf_matches_reference,
-    },
+    db::documents::{ensure_document_reference, find_by_id, pdf_matches_reference},
     db::portal::{CreateShareLinkPayload, email_share_link, email_share_link_or_create},
     email::{
         self, CreateEmailTemplatePayload, DuplicateEmailTemplatePayload,
@@ -24,8 +22,7 @@ use crate::{
         delete_email_template_instance, duplicate_email_template_instance, get_org_email_settings,
         handle_email_webhook, list_document_deliveries, list_document_follow_ups,
         list_email_template_instances, list_email_template_versions, list_email_templates,
-        preview_email_template,
-        restore_archived_email_template_instance, restore_email_template,
+        preview_email_template, restore_archived_email_template_instance, restore_email_template,
         restore_email_template_version, save_org_email_settings, send_test_email,
         set_email_template_default, update_email_template, update_email_template_instance,
     },
@@ -103,7 +100,6 @@ fn attachment_snapshot_json(
         .to_string(),
     )
 }
-
 
 pub async fn get_email_settings(
     State(state): State<AppState>,
@@ -241,37 +237,100 @@ pub async fn preview_email_template_handler(
     Json(payload): Json<EmailTemplatePreviewPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
-    if payload.document_id.is_some() && payload.statement_client_id.is_some() { return Err(AppError::UnprocessableEntity("Choose one preview entity.".into())); }
+    if payload.document_id.is_some() && payload.statement_client_id.is_some() {
+        return Err(AppError::UnprocessableEntity(
+            "Choose one preview entity.".into(),
+        ));
+    }
     if payload.document_id.is_some() || payload.statement_client_id.is_some() {
         ctx.require_edit()?;
         let (document, entity_type, document_id) = if let Some(id) = payload.document_id {
-            let document = find_by_id(&conn, ctx.org_id, id).await?.ok_or(AppError::ResourceNotFound)?;
-            let kind = document.get("kind").and_then(JsonValue::as_str).unwrap_or("invoice");
+            let document = find_by_id(&conn, ctx.org_id, id)
+                .await?
+                .ok_or(AppError::ResourceNotFound)?;
+            let kind = document
+                .get("kind")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("invoice");
             ctx.require_module(&conn, document_module(kind)).await?;
             (document, "document", id)
         } else {
             ctx.require_module(&conn, "invoices").await?;
-            let id = payload.statement_client_id.ok_or(AppError::ResourceNotFound)?;
+            let id = payload
+                .statement_client_id
+                .ok_or(AppError::ResourceNotFound)?;
             let client = crate::db::verify_child(&conn, ctx.org_id, "clients", id).await?;
             (email::document::statement_context(&client), "statement", id)
         };
-        let kind = document.get("kind").and_then(JsonValue::as_str).unwrap_or("invoice");
-        let recipient = payload.recipient_email.as_deref().filter(|email| !email.trim().is_empty()).map(email::validate_email_address).transpose()?;
+        let kind = document
+            .get("kind")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("invoice");
+        let recipient = payload
+            .recipient_email
+            .as_deref()
+            .filter(|email| !email.trim().is_empty())
+            .map(email::validate_email_address)
+            .transpose()?;
         let mut link = if payload.include_portal_link {
-            email_share_link(&conn, &state.config, ctx.org_id, entity_type, document_id, recipient.as_deref(), payload.existing_portal_url.as_deref()).await?
-        } else { None };
+            email_share_link(
+                &conn,
+                &state.config,
+                ctx.org_id,
+                entity_type,
+                document_id,
+                recipient.as_deref(),
+                payload.existing_portal_url.as_deref(),
+            )
+            .await?
+        } else {
+            None
+        };
         let mut planned_link = None;
         if payload.include_portal_link && link.is_none() {
-            if payload.existing_portal_url.as_deref().is_some_and(|url| !url.trim().is_empty()) { return Err(AppError::Conflict("The supplied link is no longer active.".into())); }
-            let (reserved, sealed) = crate::db::portal::preview_email_link_plan(&state.config, ctx.org_id, ctx.user_id, entity_type, document_id, payload.allow_payment && kind == "invoice")?;
+            if payload
+                .existing_portal_url
+                .as_deref()
+                .is_some_and(|url| !url.trim().is_empty())
+            {
+                return Err(AppError::Conflict(
+                    "The supplied link is no longer active.".into(),
+                ));
+            }
+            let (reserved, sealed) = crate::db::portal::preview_email_link_plan(
+                &state.config,
+                ctx.org_id,
+                ctx.user_id,
+                entity_type,
+                document_id,
+                payload.allow_payment && kind == "invoice",
+            )?;
             link = Some(reserved);
             planned_link = Some(sealed);
         }
         if link.as_ref().is_some_and(|link| link.url.is_none()) {
-            return Err(AppError::Conflict("This share link is unavailable. Create a replacement from Share before sending.".into()));
+            return Err(AppError::Conflict(
+                "This share link is unavailable. Create a replacement from Share before sending."
+                    .into(),
+            ));
         }
-        let prepared = email::document::render_document_email(&conn, &state.config, ctx.org_id, &document, &template_key, &payload, link.as_ref()).await?;
-        let link_state = if !payload.include_portal_link { "excluded" } else if planned_link.is_some() { "planned" } else { "existing" };
+        let prepared = email::document::render_document_email(
+            &conn,
+            &state.config,
+            ctx.org_id,
+            &document,
+            &template_key,
+            &payload,
+            link.as_ref(),
+        )
+        .await?;
+        let link_state = if !payload.include_portal_link {
+            "excluded"
+        } else if planned_link.is_some() {
+            "planned"
+        } else {
+            "existing"
+        };
         return Ok(Json(json!({
             "subject": prepared.rendered.subject, "preheader": prepared.rendered.preheader,
             "html_body": prepared.rendered.html_body, "text_body": prepared.rendered.text_body,
@@ -285,7 +344,9 @@ pub async fn preview_email_template_handler(
         })));
     }
     ctx.require_role(&["owner", "admin"])?;
-    preview_email_template(&conn, &state.config, ctx.org_id, &template_key, payload).await.map(Json)
+    preview_email_template(&conn, &state.config, ctx.org_id, &template_key, payload)
+        .await
+        .map(Json)
 }
 
 pub async fn list_email_template_instances_handler(
@@ -554,20 +615,29 @@ pub async fn send_document_email(
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let locked_document = find_by_id(&tx, ctx.org_id, document_id).await?.ok_or(AppError::ResourceNotFound)?;
+    let locked_document = find_by_id(&tx, ctx.org_id, document_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
     if let Some(expected) = payload.expected_document_version.as_deref() {
-        if locked_document.get("updated_at").and_then(JsonValue::as_str) != Some(expected) {
-            return Err(AppError::Conflict("The document changed. Reopen the email before sending.".into()));
+        if locked_document
+            .get("updated_at")
+            .and_then(JsonValue::as_str)
+            != Some(expected)
+        {
+            return Err(AppError::Conflict(
+                "The document changed. Reopen the email before sending.".into(),
+            ));
         }
     }
     ensure_document_reference(&tx, ctx.org_id, document_id, Some(ctx.user_id)).await?;
     let doc = find_by_id(&tx, ctx.org_id, document_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    if payload.attach_pdf.unwrap_or(true) && doc
-        .get("storage_key")
-        .and_then(JsonValue::as_str)
-        .is_some_and(|key| !key.is_empty())
+    if payload.attach_pdf.unwrap_or(true)
+        && doc
+            .get("storage_key")
+            .and_then(JsonValue::as_str)
+            .is_some_and(|key| !key.is_empty())
         && !pdf_matches_reference(&doc)
     {
         return Err(AppError::Conflict(
@@ -585,46 +655,117 @@ pub async fn send_document_email(
         .filter(|s| !s.is_empty())
         .unwrap_or("Document");
     let storage_key = if payload.attach_pdf.unwrap_or(true) {
-        doc.get("storage_key").and_then(JsonValue::as_str).filter(|key| !key.trim().is_empty()).map(str::to_string)
-    } else { None };
+        doc.get("storage_key")
+            .and_then(JsonValue::as_str)
+            .filter(|key| !key.trim().is_empty())
+            .map(str::to_string)
+    } else {
+        None
+    };
     if payload.attach_pdf == Some(true) && storage_key.is_none() {
-        return Err(AppError::Conflict("Generate the document PDF before sending it as an attachment.".into()));
+        return Err(AppError::Conflict(
+            "Generate the document PDF before sending it as an attachment.".into(),
+        ));
     }
     let attachment_filename = storage_key.as_ref().map(|_| format!("{reference}.pdf"));
 
     let options = EmailTemplatePreviewPayload {
         recipient_email: Some(recipient.clone()),
-        subject_template: Some(payload.subject.clone()), preheader_template: Some(payload.preheader.clone()),
-        message_template: Some(payload.message.clone()), expected_template_version: payload.expected_template_version,
+        subject_template: Some(payload.subject.clone()),
+        preheader_template: Some(payload.preheader.clone()),
+        message_template: Some(payload.message.clone()),
+        expected_template_version: payload.expected_template_version,
         ..Default::default()
     };
     // Resolve content and sender before creating or attaching a link.
     let requested_template = payload.template_id.as_deref().unwrap_or("default");
-    let initial = email::document::render_document_email(&conn, &state.config, ctx.org_id, &doc, requested_template, &options, None).await?;
-    let sender_version = initial.sender["config_version"].as_u64().unwrap_or_default();
-    if payload.expected_sender_version.is_some_and(|expected| expected != sender_version) {
-        return Err(AppError::Conflict("Sender configuration changed. Reopen the email before sending.".into()));
+    let initial = email::document::render_document_email(
+        &conn,
+        &state.config,
+        ctx.org_id,
+        &doc,
+        requested_template,
+        &options,
+        None,
+    )
+    .await?;
+    let sender_version = initial.sender["config_version"]
+        .as_u64()
+        .unwrap_or_default();
+    if payload
+        .expected_sender_version
+        .is_some_and(|expected| expected != sender_version)
+    {
+        return Err(AppError::Conflict(
+            "Sender configuration changed. Reopen the email before sending.".into(),
+        ));
     }
     let link = if payload.include_portal_link {
-        let existing = email_share_link(&conn, &state.config, ctx.org_id, "document", document_id, Some(&recipient), payload.existing_portal_url.as_deref()).await?;
+        let existing = email_share_link(
+            &conn,
+            &state.config,
+            ctx.org_id,
+            "document",
+            document_id,
+            Some(&recipient),
+            payload.existing_portal_url.as_deref(),
+        )
+        .await?;
         if let Some(expected) = payload.expected_link_settings.as_ref() {
             if existing.as_ref().map(|link| &link.settings) != Some(expected) {
-                return Err(AppError::Conflict("Share-link settings changed. Reopen the email before sending.".into()));
+                return Err(AppError::Conflict(
+                    "Share-link settings changed. Reopen the email before sending.".into(),
+                ));
             }
         }
-        Some(email_share_link_or_create(&conn, &state.config, ctx.org_id, ctx.user_id, CreateShareLinkPayload {
-            entity_type: "document".into(), entity_id: document_id,
-            allow_payment: payload.allow_payment && kind == "invoice", expires_in_days: Some(30), ..Default::default()
-        }, &recipient, payload.existing_portal_url.as_deref(), payload.planned_link.as_deref(), payload.expected_link_settings.as_ref()).await?)
-    } else { None };
+        Some(
+            email_share_link_or_create(
+                &conn,
+                &state.config,
+                ctx.org_id,
+                ctx.user_id,
+                CreateShareLinkPayload {
+                    entity_type: "document".into(),
+                    entity_id: document_id,
+                    allow_payment: payload.allow_payment && kind == "invoice",
+                    expires_in_days: Some(30),
+                    ..Default::default()
+                },
+                &recipient,
+                payload.existing_portal_url.as_deref(),
+                payload.planned_link.as_deref(),
+                payload.expected_link_settings.as_ref(),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
     if let Some(expected) = payload.expected_link_settings.as_ref() {
-        if payload.include_portal_link && link.as_ref().map(|link| &link.settings) != Some(expected) {
-            return Err(AppError::Conflict("Share-link settings changed. Reopen the email before sending.".into()));
+        if payload.include_portal_link && link.as_ref().map(|link| &link.settings) != Some(expected)
+        {
+            return Err(AppError::Conflict(
+                "Share-link settings changed. Reopen the email before sending.".into(),
+            ));
         }
     }
-    let prepared = email::document::render_document_email(&conn, &state.config, ctx.org_id, &doc, requested_template, &options, link.as_ref()).await?;
-    if prepared.template_id != initial.template_id || prepared.template_version != initial.template_version || prepared.sender != initial.sender {
-        return Err(AppError::Conflict("Email configuration changed. Reopen the email before sending.".into()));
+    let prepared = email::document::render_document_email(
+        &conn,
+        &state.config,
+        ctx.org_id,
+        &doc,
+        requested_template,
+        &options,
+        link.as_ref(),
+    )
+    .await?;
+    if prepared.template_id != initial.template_id
+        || prepared.template_version != initial.template_version
+        || prepared.sender != initial.sender
+    {
+        return Err(AppError::Conflict(
+            "Email configuration changed. Reopen the email before sending.".into(),
+        ));
     }
     let portal_url = link.as_ref().and_then(|link| link.url.clone());
     let rendered = prepared.rendered;
@@ -657,10 +798,7 @@ pub async fn send_document_email(
             template_version: prepared.template_version,
             template_key: Some(prepared.template_key),
             rendered_snapshot: None,
-            attachment_refs_json: attachment_snapshot_json(
-                &storage_key,
-                &attachment_filename,
-            ),
+            attachment_refs_json: attachment_snapshot_json(&storage_key, &attachment_filename),
         },
         sender_version,
         copies,
@@ -719,34 +857,114 @@ pub async fn send_client_statement_email(
     let recipient = email::validate_email_address(&payload.recipient_email)?;
     let copies = email::validate_email_copies(&recipient, &payload.cc, &payload.bcc)?;
     let options = EmailTemplatePreviewPayload {
-        subject_template: Some(payload.subject.clone()), preheader_template: Some(payload.preheader.clone()),
-        message_template: Some(payload.message.clone()), expected_template_version: payload.expected_template_version, ..Default::default()
+        subject_template: Some(payload.subject.clone()),
+        preheader_template: Some(payload.preheader.clone()),
+        message_template: Some(payload.message.clone()),
+        expected_template_version: payload.expected_template_version,
+        ..Default::default()
     };
     let requested = payload.template_id.as_deref().unwrap_or("default");
-    let initial = email::document::render_document_email(&conn, &state.config, ctx.org_id, &document, requested, &options, None).await?;
-    let sender_version = initial.sender["config_version"].as_u64().unwrap_or_default();
-    if payload.expected_sender_version.is_some_and(|expected| expected != sender_version) { return Err(AppError::Conflict("Sender configuration changed. Reopen the email.".into())); }
-    let link = if payload.include_portal_link {
-        Some(email_share_link_or_create(&conn, &state.config, ctx.org_id, ctx.user_id, CreateShareLinkPayload {
-            entity_type: "statement".into(), entity_id: client_id, expires_in_days: Some(30), ..Default::default()
-        }, &recipient, payload.existing_portal_url.as_deref(), payload.planned_link.as_deref(), payload.expected_link_settings.as_ref()).await?)
-    } else { None };
-    if let Some(expected) = payload.expected_link_settings.as_ref() {
-        if link.as_ref().map(|link| &link.settings) != Some(expected) { return Err(AppError::Conflict("Share-link settings changed. Reopen the email.".into())); }
+    let initial = email::document::render_document_email(
+        &conn,
+        &state.config,
+        ctx.org_id,
+        &document,
+        requested,
+        &options,
+        None,
+    )
+    .await?;
+    let sender_version = initial.sender["config_version"]
+        .as_u64()
+        .unwrap_or_default();
+    if payload
+        .expected_sender_version
+        .is_some_and(|expected| expected != sender_version)
+    {
+        return Err(AppError::Conflict(
+            "Sender configuration changed. Reopen the email.".into(),
+        ));
     }
-    let prepared = email::document::render_document_email(&conn, &state.config, ctx.org_id, &document, requested, &options, link.as_ref()).await?;
-    if initial.template_id != prepared.template_id || initial.template_version != prepared.template_version || initial.sender != prepared.sender { return Err(AppError::Conflict("Email configuration changed. Reopen the email.".into())); }
+    let link = if payload.include_portal_link {
+        Some(
+            email_share_link_or_create(
+                &conn,
+                &state.config,
+                ctx.org_id,
+                ctx.user_id,
+                CreateShareLinkPayload {
+                    entity_type: "statement".into(),
+                    entity_id: client_id,
+                    expires_in_days: Some(30),
+                    ..Default::default()
+                },
+                &recipient,
+                payload.existing_portal_url.as_deref(),
+                payload.planned_link.as_deref(),
+                payload.expected_link_settings.as_ref(),
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+    if let Some(expected) = payload.expected_link_settings.as_ref() {
+        if link.as_ref().map(|link| &link.settings) != Some(expected) {
+            return Err(AppError::Conflict(
+                "Share-link settings changed. Reopen the email.".into(),
+            ));
+        }
+    }
+    let prepared = email::document::render_document_email(
+        &conn,
+        &state.config,
+        ctx.org_id,
+        &document,
+        requested,
+        &options,
+        link.as_ref(),
+    )
+    .await?;
+    if initial.template_id != prepared.template_id
+        || initial.template_version != prepared.template_version
+        || initial.sender != prepared.sender
+    {
+        return Err(AppError::Conflict(
+            "Email configuration changed. Reopen the email.".into(),
+        ));
+    }
     let portal_url = link.and_then(|link| link.url);
-    let delivery = email::send_org_email_with_copies_at_settings_version(&conn, &state.config, &state.storage, SendEmailInput {
-        org_id: ctx.org_id, user_id: Some(ctx.user_id), entity_type: "statement".into(), entity_id: client_id,
-        draft_id: None, recipient_email: recipient, subject: prepared.rendered.subject,
-        text_body: prepared.rendered.text_body, html_body: Some(prepared.rendered.html_body),
-        attachment_storage_key: None, attachment_filename: None,
-        idempotency_key: headers.get("idempotency-key").and_then(|value| value.to_str().ok()).map(str::to_string),
-        sender_purpose: Some(crate::email::renderer::EmailPurpose::Billing), template_id: prepared.template_id,
-        template_version: prepared.template_version, template_key: Some(prepared.template_key),
-        rendered_snapshot: None, attachment_refs_json: None,
-    }, sender_version, copies).await?;
+    let delivery = email::send_org_email_with_copies_at_settings_version(
+        &conn,
+        &state.config,
+        &state.storage,
+        SendEmailInput {
+            org_id: ctx.org_id,
+            user_id: Some(ctx.user_id),
+            entity_type: "statement".into(),
+            entity_id: client_id,
+            draft_id: None,
+            recipient_email: recipient,
+            subject: prepared.rendered.subject,
+            text_body: prepared.rendered.text_body,
+            html_body: Some(prepared.rendered.html_body),
+            attachment_storage_key: None,
+            attachment_filename: None,
+            idempotency_key: headers
+                .get("idempotency-key")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string),
+            sender_purpose: Some(crate::email::renderer::EmailPurpose::Billing),
+            template_id: prepared.template_id,
+            template_version: prepared.template_version,
+            template_key: Some(prepared.template_key),
+            rendered_snapshot: None,
+            attachment_refs_json: None,
+        },
+        sender_version,
+        copies,
+    )
+    .await?;
 
     Ok(Json(json!({
         "delivery": delivery,

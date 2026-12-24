@@ -43,6 +43,7 @@ import { formatHours } from "../../domain/number-format";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
+import { markReportStale } from "../../api/report-revisions";
 import { canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { useEmployees } from "../employees/public";
@@ -148,9 +149,10 @@ export function MonthlyTimesheets({
   const query = useMonthlyTimesheets(filter);
   const rosterEnabled = modules.includes("employees");
   const roster = useEmployees(rosterEnabled);
+  const isReport = params.get("section") === "report";
   const leaves = useLeaves(
     { start_date: range.start, end_date: range.end },
-    rosterEnabled,
+    rosterEnabled && !isReport && layout === "calendar",
   );
   const projects = useProjectSearch(modules.includes("projects"), Number(project) || undefined);
   const ready =
@@ -729,6 +731,7 @@ function MonthlyStatusAction({
         rejection_reason: reason.trim(),
       });
       recovery.settled();
+      markReportStale(cache, context, "timesheets-summary");
       await Promise.all(
         timesheetResources.map((resource) =>
           cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
@@ -747,6 +750,7 @@ function MonthlyStatusAction({
       }
     } catch (cause) {
       recovery.settled();
+      markReportStale(cache, context, "timesheets-summary");
       if (mounted.current && isScopeCurrent())
         setError(
           `The review outcome is uncertain: ${safeMessage(cause)}. Reload the persisted month before another approval or rejection.`,

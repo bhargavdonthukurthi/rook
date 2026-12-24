@@ -83,78 +83,290 @@ async fn optional_org_count(conn: &Connection, table: &str, org_id: i64) -> Resu
         .unwrap_or(0))
 }
 
-pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
-    let scalars_fut = async {
-        let mut scalar_rows = conn
-            .query(
-                "SELECT \
-                 COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AS currency, \
-                 (SELECT COUNT(*) FROM employees WHERE org_id = ?1) AS employees, \
-                 (SELECT COUNT(*) FROM documents WHERE org_id = ?1 AND kind = 'quote') AS quotes, \
-                 (SELECT COUNT(*) FROM documents WHERE org_id = ?1 AND kind = 'invoice') AS invoices, \
-                 (SELECT COUNT(*) FROM clients WHERE org_id = ?1) AS clients, \
-                 (SELECT COUNT(*) FROM projects WHERE org_id = ?1) AS projects, \
-                 (SELECT COUNT(*) FROM invoice_payments WHERE org_id = ?1) AS payments, \
-                 (SELECT COUNT(*) FROM project_milestones m JOIN projects p ON p.id = m.project_id WHERE p.org_id = ?1) AS milestones, \
-                 (SELECT COALESCE(SUM(e.amount_minor), 0) FROM project_expenses e JOIN projects p ON p.id = e.project_id WHERE p.org_id = ?1) AS total_expenses_minor, \
-                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status NOT IN ('draft', 'void') THEN total_minor ELSE 0 END), 0) AS total_invoiced, \
-                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status NOT IN ('draft', 'void') THEN balance_due_minor ELSE 0 END), 0) AS total_outstanding, \
-                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status = 'paid_retention' AND retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0) AS total_retention_locked, \
-                 COALESCE(SUM(CASE WHEN currency = COALESCE((SELECT currency FROM orgs WHERE id = ?1), 'USD') AND status NOT IN ('draft', 'open', 'pending_approval', 'void') AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) AS month_billing \
-                 FROM documents WHERE org_id = ?1 AND kind = 'invoice'",
-                [LibsqlValue::Integer(org_id)],
-            )
-            .await?;
+fn has_mod(enabled: &[String], module_id: &str) -> bool {
+    crate::modules::has_module_with_dependencies(enabled, module_id)
+}
 
-        let timesheets = optional_org_count(conn, "timesheets", org_id).await?;
-        let payroll_runs = optional_org_count(conn, "payroll_runs", org_id).await?;
-        let contracts = optional_org_count(conn, "contracts", org_id).await?;
+const OPERATIONAL_QUEUE_CAP: i64 = 100;
 
-        let result = if let Some(r) = scalar_rows.next().await? {
-            let currency = r
-                .get_value(0)?
-                .as_text()
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| "USD".to_string());
-            let stats = json!({
-                "employees": r.get_value(1)?.as_integer().copied().unwrap_or(0),
-                "quotes": r.get_value(2)?.as_integer().copied().unwrap_or(0),
-                "invoices": r.get_value(3)?.as_integer().copied().unwrap_or(0),
-                "clients": r.get_value(4)?.as_integer().copied().unwrap_or(0),
-                "projects": r.get_value(5)?.as_integer().copied().unwrap_or(0),
-                "payments": r.get_value(6)?.as_integer().copied().unwrap_or(0),
-                "timesheets": timesheets,
-                "payroll_runs": payroll_runs,
-                "milestones": r.get_value(7)?.as_integer().copied().unwrap_or(0),
-                "contracts": contracts,
-            });
-            let total_expenses_minor = r.get_value(8)?.as_integer().copied().unwrap_or(0);
-            let tot_inv_m = r.get_value(9)?.as_integer().copied().unwrap_or(0);
-            let tot_out_m = r.get_value(10)?.as_integer().copied().unwrap_or(0);
-            let tot_ret_m = r.get_value(11)?.as_integer().copied().unwrap_or(0);
-            let month_bill_m = r.get_value(12)?.as_integer().copied().unwrap_or(0);
-            (
-                currency,
-                stats,
-                total_expenses_minor,
-                (tot_inv_m, tot_out_m, tot_ret_m, month_bill_m),
-            )
-        } else {
-            (
-                "USD".to_string(),
-                json!({
-                    "employees": 0, "quotes": 0, "invoices": 0,
-                    "clients": 0, "projects": 0, "payments": 0,
-                    "timesheets": timesheets, "payroll_runs": payroll_runs, "milestones": 0, "contracts": contracts
-                }),
-                0,
-                (0, 0, 0, 0),
-            )
+async fn bounded_count(
+    conn: &Connection,
+    inner_sql: &str,
+    org_id: i64,
+    cap: i64,
+) -> Result<(i64, bool), AppError> {
+    let sql = format!("SELECT COUNT(*) FROM ({inner_sql} LIMIT {})", cap + 1);
+    let mut rows = conn.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
+    let raw = rows
+        .next()
+        .await?
+        .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+        .unwrap_or(0);
+    Ok((raw.min(cap), raw > cap))
+}
+
+async fn has_any_row(conn: &Connection, inner_sql: &str, org_id: i64) -> Result<i64, AppError> {
+    let sql = format!("{inner_sql} LIMIT 1");
+    let mut rows = conn.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
+    Ok(if rows.next().await?.is_some() { 1 } else { 0 })
+}
+
+fn enabled_doc_kinds_sql(has_invoices: bool, has_quotes: bool) -> Option<&'static str> {
+    match (has_invoices, has_quotes) {
+        (true, true) => Some("kind IN ('invoice', 'quote')"),
+        (true, false) => Some("kind = 'invoice'"),
+        (false, true) => Some("kind = 'quote'"),
+        (false, false) => None,
+    }
+}
+
+pub async fn dashboard_operational(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
+    let enabled_set = crate::auth::active_modules_for_org(conn, org_id).await?;
+    let enabled: Vec<String> = enabled_set.into_iter().collect();
+    dashboard_operational_with_modules(conn, org_id, &enabled).await
+}
+
+pub async fn dashboard_operational_with_modules(
+    conn: &Connection,
+    org_id: i64,
+    enabled: &[String],
+) -> Result<JsonValue, AppError> {
+    let has_employees = has_mod(enabled, "employees");
+    let has_quotes = has_mod(enabled, "quotes");
+    let has_invoices = has_mod(enabled, "invoices");
+    let has_clients = has_mod(enabled, "clients");
+    let has_projects = has_mod(enabled, "projects");
+    let has_payments = has_mod(enabled, "payments");
+    let has_timesheets = has_mod(enabled, "timesheets");
+
+    let currency = org_currency(conn, org_id).await?;
+    // Existence-only probes (0 or 1) for operational setup prompts — never displayed as exact totals.
+    let stats = json!({
+        "employees": if has_employees { has_any_row(conn, "SELECT 1 FROM employees WHERE org_id = ?", org_id).await? } else { 0 },
+        "quotes": if has_quotes { has_any_row(conn, "SELECT 1 FROM documents WHERE org_id = ? AND kind = 'quote'", org_id).await? } else { 0 },
+        "invoices": if has_invoices { has_any_row(conn, "SELECT 1 FROM documents WHERE org_id = ? AND kind = 'invoice'", org_id).await? } else { 0 },
+        "clients": if has_clients { has_any_row(conn, "SELECT 1 FROM clients WHERE org_id = ?", org_id).await? } else { 0 },
+        "projects": if has_projects { has_any_row(conn, "SELECT 1 FROM projects WHERE org_id = ?", org_id).await? } else { 0 },
+        "payments": if has_payments { has_any_row(conn, "SELECT 1 FROM invoice_payments WHERE org_id = ?", org_id).await? } else { 0 },
+        "timesheets": if has_timesheets && table_exists(conn, "timesheets").await? {
+            has_any_row(conn, "SELECT 1 FROM timesheets WHERE org_id = ?", org_id).await?
+        } else { 0 },
+        "payroll_runs": 0,
+        "milestones": if has_projects {
+            has_any_row(conn, "SELECT 1 FROM project_milestones m JOIN projects p ON p.id = m.project_id WHERE p.org_id = ?", org_id).await?
+        } else { 0 },
+        "contracts": 0,
+    });
+
+    let retentions_fut = async {
+        if !has_invoices {
+            return Ok::<Vec<JsonValue>, AppError>(Vec::new());
+        }
+        let sql = format!(
+            "SELECT {} FROM documents WHERE org_id = ? AND kind = 'invoice' AND retention_percent > 0 \
+             AND retention_status = 'held' AND status != 'void' ORDER BY retention_release_date LIMIT 20",
+            DASHBOARD_DOCUMENT_COLUMNS
+        );
+        let mut ret_rows = conn.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
+        let mut out = Vec::new();
+        while let Some(r) = ret_rows.next().await? {
+            out.push(row_to_json(&r)?);
+        }
+        Ok::<Vec<JsonValue>, AppError>(out)
+    };
+
+    let recent_fut = async {
+        let Some(kind_sql) = enabled_doc_kinds_sql(has_invoices, has_quotes) else {
+            return Ok::<Vec<JsonValue>, AppError>(Vec::new());
         };
-        Ok::<(String, JsonValue, i64, (i64, i64, i64, i64)), AppError>(result)
+        let sql = format!(
+            "SELECT {} FROM documents WHERE org_id = ? AND {kind_sql} ORDER BY created_at DESC, id DESC LIMIT 5",
+            DASHBOARD_DOCUMENT_COLUMNS
+        );
+        let mut rec_rows = conn.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
+        let mut out = Vec::new();
+        while let Some(r) = rec_rows.next().await? {
+            out.push(row_to_json(&r)?);
+        }
+        Ok::<Vec<JsonValue>, AppError>(out)
+    };
+
+    let action_center_fut = build_action_center(conn, org_id, enabled, false);
+
+    let (
+        upcoming_retentions,
+        recent_documents,
+        (
+            needs_attention,
+            upcoming_7d,
+            _cash_summary,
+            _active_projects_summary,
+            recent_activity_feed,
+        ),
+    ) = tokio::try_join!(retentions_fut, recent_fut, action_center_fut)?;
+
+    Ok(json!({
+        "scope": "operational",
+        "currency": currency,
+        "stats": stats,
+        "upcoming_retentions": upcoming_retentions,
+        "recent_documents": recent_documents,
+        "needs_attention": needs_attention,
+        "upcoming_7d": upcoming_7d,
+        "recent_activity_feed": recent_activity_feed,
+    }))
+}
+
+pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppError> {
+    let enabled_set = crate::auth::active_modules_for_org(conn, org_id).await?;
+    let enabled: Vec<String> = enabled_set.into_iter().collect();
+    dashboard_with_modules(conn, org_id, &enabled).await
+}
+
+pub async fn dashboard_with_modules(
+    conn: &Connection,
+    org_id: i64,
+    enabled: &[String],
+) -> Result<JsonValue, AppError> {
+    let has_employees = has_mod(enabled, "employees");
+    let has_quotes = has_mod(enabled, "quotes");
+    let has_invoices = has_mod(enabled, "invoices");
+    let has_clients = has_mod(enabled, "clients");
+    let has_projects = has_mod(enabled, "projects");
+    let has_payments = has_mod(enabled, "payments");
+    let has_timesheets = has_mod(enabled, "timesheets");
+    let has_payroll = has_mod(enabled, "payroll");
+
+    let scalars_fut = async {
+        let currency = org_currency(conn, org_id).await?;
+        let employees = if has_employees {
+            optional_org_count(conn, "employees", org_id).await?
+        } else {
+            0
+        };
+        let clients = if has_clients {
+            optional_org_count(conn, "clients", org_id).await?
+        } else {
+            0
+        };
+        let projects = if has_projects {
+            optional_org_count(conn, "projects", org_id).await?
+        } else {
+            0
+        };
+        let payments = if has_payments {
+            optional_org_count(conn, "invoice_payments", org_id).await?
+        } else {
+            0
+        };
+        let timesheets = if has_timesheets {
+            optional_org_count(conn, "timesheets", org_id).await?
+        } else {
+            0
+        };
+        let payroll_runs = if has_payroll {
+            optional_org_count(conn, "payroll_runs", org_id).await?
+        } else {
+            0
+        };
+        let contracts = if has_projects {
+            optional_org_count(conn, "contracts", org_id).await?
+        } else {
+            0
+        };
+        let milestones = if has_projects {
+            let mut rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM project_milestones m JOIN projects p ON p.id = m.project_id WHERE p.org_id = ?1",
+                    [LibsqlValue::Integer(org_id)],
+                )
+                .await?;
+            rows.next()
+                .await?
+                .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let quotes = if has_quotes {
+            let mut rows = conn
+                .query(
+                    "SELECT COUNT(*) FROM documents WHERE org_id = ?1 AND kind = 'quote'",
+                    [LibsqlValue::Integer(org_id)],
+                )
+                .await?;
+            rows.next()
+                .await?
+                .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let total_expenses_minor = if has_projects {
+            let mut rows = conn
+                .query(
+                    "SELECT COALESCE(SUM(e.amount_minor), 0) FROM project_expenses e JOIN projects p ON p.id = e.project_id WHERE p.org_id = ?1",
+                    [LibsqlValue::Integer(org_id)],
+                )
+                .await?;
+            rows.next()
+                .await?
+                .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let (invoices, tot_inv_m, tot_out_m, tot_ret_m, month_bill_m) = if has_invoices {
+            let mut rows = conn
+                .query(
+                    "SELECT \
+                     COUNT(*), \
+                     COALESCE(SUM(CASE WHEN currency = ?2 AND status NOT IN ('draft', 'void') THEN total_minor ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN currency = ?2 AND status NOT IN ('draft', 'void') THEN balance_due_minor ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN currency = ?2 AND status = 'paid_retention' AND retention_status = 'held' THEN retention_amount_minor ELSE 0 END), 0), \
+                     COALESCE(SUM(CASE WHEN currency = ?2 AND status NOT IN ('draft', 'open', 'pending_approval', 'void') AND strftime('%Y-%m', created_at) = strftime('%Y-%m', 'now') THEN total_minor ELSE 0 END), 0) \
+                     FROM documents WHERE org_id = ?1 AND kind = 'invoice'",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Text(currency.clone())],
+                )
+                .await?;
+            if let Some(r) = rows.next().await? {
+                (
+                    r.get_value(0)?.as_integer().copied().unwrap_or(0),
+                    r.get_value(1)?.as_integer().copied().unwrap_or(0),
+                    r.get_value(2)?.as_integer().copied().unwrap_or(0),
+                    r.get_value(3)?.as_integer().copied().unwrap_or(0),
+                    r.get_value(4)?.as_integer().copied().unwrap_or(0),
+                )
+            } else {
+                (0, 0, 0, 0, 0)
+            }
+        } else {
+            (0, 0, 0, 0, 0)
+        };
+        let stats = json!({
+            "employees": employees,
+            "quotes": quotes,
+            "invoices": invoices,
+            "clients": clients,
+            "projects": projects,
+            "payments": payments,
+            "timesheets": timesheets,
+            "payroll_runs": payroll_runs,
+            "milestones": milestones,
+            "contracts": contracts,
+        });
+        Ok::<(String, JsonValue, i64, (i64, i64, i64, i64)), AppError>((
+            currency,
+            stats,
+            total_expenses_minor,
+            (tot_inv_m, tot_out_m, tot_ret_m, month_bill_m),
+        ))
     };
 
     let retentions_fut = async {
+        if !has_invoices {
+            return Ok::<Vec<JsonValue>, AppError>(Vec::new());
+        }
         let sql = format!(
             "SELECT {} FROM documents WHERE org_id = ? AND kind = 'invoice' AND retention_percent > 0 \
              AND retention_status = 'held' AND status != 'void' ORDER BY retention_release_date LIMIT 20",
@@ -170,6 +382,9 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
     };
 
     let profitability_fut = async {
+        if !has_projects || !has_invoices {
+            return Ok::<Vec<(i64, String, i64, String, i64, i64)>, AppError>(Vec::new());
+        }
         let mut prof_rows = conn
             .query(
                 PROFITABILITY_SQL,
@@ -203,6 +418,9 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
     };
 
     let by_currency_fut = async {
+        if !has_invoices {
+            return Ok::<Vec<JsonValue>, AppError>(Vec::new());
+        }
         let mut cur_rows = conn
             .query(
                 "SELECT currency, \
@@ -222,8 +440,11 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
     };
 
     let recent_fut = async {
+        let Some(kind_sql) = enabled_doc_kinds_sql(has_invoices, has_quotes) else {
+            return Ok::<Vec<JsonValue>, AppError>(Vec::new());
+        };
         let sql = format!(
-            "SELECT {} FROM documents WHERE org_id = ? ORDER BY created_at DESC, id DESC LIMIT 5",
+            "SELECT {} FROM documents WHERE org_id = ? AND {kind_sql} ORDER BY created_at DESC, id DESC LIMIT 5",
             DASHBOARD_DOCUMENT_COLUMNS
         );
         let mut recent_rows = conn.query(&sql, [LibsqlValue::Integer(org_id)]).await?;
@@ -236,6 +457,9 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
     };
 
     let invoice_summaries_fut = async {
+        if !has_invoices {
+            return Ok::<Vec<JsonValue>, AppError>(Vec::new());
+        }
         let mut summary_rows = conn
             .query(
                 "SELECT id, status, issue_date, total_minor, retention_status, retention_amount_minor, currency \
@@ -252,7 +476,7 @@ pub async fn dashboard(conn: &Connection, org_id: i64) -> Result<JsonValue, AppE
         Ok::<Vec<JsonValue>, AppError>(summaries)
     };
 
-    let action_center_fut = build_action_center(conn, org_id);
+    let action_center_fut = build_action_center(conn, org_id, enabled, true);
 
     let (
         (currency, stats, total_expenses_minor, (tot_inv_m, tot_out_m, tot_ret_m, month_bill_m)),
@@ -422,6 +646,8 @@ fn describe_event(event_type: &str, entity_type: &str, entity_id: i64) -> String
 async fn build_action_center(
     conn: &Connection,
     org_id: i64,
+    enabled: &[String],
+    include_cash_summary: bool,
 ) -> Result<
     (
         JsonValue,
@@ -432,57 +658,118 @@ async fn build_action_center(
     ),
     AppError,
 > {
+    let has_invoices = has_mod(enabled, "invoices");
+    let has_quotes = has_mod(enabled, "quotes");
+    let has_projects = has_mod(enabled, "projects");
+    let has_timesheets = has_mod(enabled, "timesheets");
+    let has_payments = has_mod(enabled, "payments");
     let fallback_currency = org_currency(conn, org_id).await?;
 
-    let (overdue_count, overdue_cur) = currency_bucket_rows(
-        conn,
-        "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(balance_due_minor), 0) \
-         FROM documents WHERE org_id = ? AND kind = 'invoice' \
-         AND (status = 'overdue' OR (status IN ('approved', 'partially_paid') AND due_date IS NOT NULL AND due_date <> '' AND substr(due_date, 1, 10) < date('now'))) \
-         AND balance_due_minor > 0 \
-         GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
-        org_id,
-        &fallback_currency,
-    )
-    .await?;
+    let (overdue_count, overdue_capped, overdue_cur) = if !has_invoices {
+        (0, false, Vec::new())
+    } else if include_cash_summary {
+        let (c, cur) = currency_bucket_rows(
+            conn,
+            "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(balance_due_minor), 0) \
+             FROM documents WHERE org_id = ? AND kind = 'invoice' \
+             AND (status = 'overdue' OR (status IN ('approved', 'partially_paid') AND due_date IS NOT NULL AND due_date <> '' AND substr(due_date, 1, 10) < date('now'))) \
+             AND balance_due_minor > 0 \
+             GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
+            org_id,
+            &fallback_currency,
+        )
+        .await?;
+        (c, false, cur)
+    } else {
+        let (c, capped) = bounded_count(
+            conn,
+            "SELECT 1 FROM documents WHERE org_id = ? AND kind = 'invoice' \
+             AND (status = 'overdue' OR (status IN ('approved', 'partially_paid') AND due_date IS NOT NULL AND due_date <> '' AND substr(due_date, 1, 10) < date('now'))) \
+             AND balance_due_minor > 0",
+            org_id,
+            OPERATIONAL_QUEUE_CAP,
+        )
+        .await?;
+        (c, capped, Vec::new())
+    };
 
-    let (pending_inv_count, pending_inv_cur) = currency_bucket_rows(
-        conn,
-        "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(total_minor), 0) \
-         FROM documents WHERE org_id = ? AND kind = 'invoice' AND status = 'pending_approval' \
-         GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
-        org_id,
-        &fallback_currency,
-    )
-    .await?;
+    let (pending_inv_count, pending_inv_capped, pending_inv_cur) = if !has_invoices {
+        (0, false, Vec::new())
+    } else if include_cash_summary {
+        let (c, cur) = currency_bucket_rows(
+            conn,
+            "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(total_minor), 0) \
+             FROM documents WHERE org_id = ? AND kind = 'invoice' AND status = 'pending_approval' \
+             GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
+            org_id,
+            &fallback_currency,
+        )
+        .await?;
+        (c, false, cur)
+    } else {
+        let (c, capped) = bounded_count(
+            conn,
+            "SELECT 1 FROM documents WHERE org_id = ? AND kind = 'invoice' AND status = 'pending_approval'",
+            org_id,
+            OPERATIONAL_QUEUE_CAP,
+        )
+        .await?;
+        (c, capped, Vec::new())
+    };
 
-    let (expiring_quotes_count, expiring_quotes_cur) = currency_bucket_rows(
-        conn,
-        "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(total_minor), 0) \
-         FROM documents WHERE org_id = ? AND kind = 'quote' AND status IN ('draft', 'open', 'pending_approval') \
-         AND due_date IS NOT NULL AND due_date <> '' \
-         AND substr(due_date, 1, 10) >= date('now') AND substr(due_date, 1, 10) <= date('now', '+7 days') \
-         GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
-        org_id,
-        &fallback_currency,
-    )
-    .await?;
+    let (expiring_quotes_count, expiring_quotes_capped, expiring_quotes_cur) = if !has_quotes {
+        (0, false, Vec::new())
+    } else if include_cash_summary {
+        let (c, cur) = currency_bucket_rows(
+            conn,
+            "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(total_minor), 0) \
+             FROM documents WHERE org_id = ? AND kind = 'quote' AND status IN ('draft', 'open', 'pending_approval') \
+             AND due_date IS NOT NULL AND due_date <> '' \
+             AND substr(due_date, 1, 10) >= date('now') AND substr(due_date, 1, 10) <= date('now', '+7 days') \
+             GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
+            org_id,
+            &fallback_currency,
+        )
+        .await?;
+        (c, false, cur)
+    } else {
+        let (c, capped) = bounded_count(
+            conn,
+            "SELECT 1 FROM documents WHERE org_id = ? AND kind = 'quote' AND status IN ('draft', 'open', 'pending_approval') \
+             AND due_date IS NOT NULL AND due_date <> '' \
+             AND substr(due_date, 1, 10) >= date('now') AND substr(due_date, 1, 10) <= date('now', '+7 days')",
+            org_id,
+            OPERATIONAL_QUEUE_CAP,
+        )
+        .await?;
+        (c, capped, Vec::new())
+    };
 
-    let (due_soon_count, due_soon_cur) = currency_bucket_rows(
-        conn,
-        "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(balance_due_minor), 0) \
-         FROM documents WHERE org_id = ? AND kind = 'invoice' AND status IN ('approved', 'partially_paid') \
-         AND due_date IS NOT NULL AND due_date <> '' \
-         AND substr(due_date, 1, 10) >= date('now') AND substr(due_date, 1, 10) <= date('now', '+7 days') \
-         AND balance_due_minor > 0 \
-         GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
-        org_id,
-        &fallback_currency,
-    )
-    .await?;
+    let (due_soon_count, due_soon_cur) = if include_cash_summary && has_invoices {
+        currency_bucket_rows(
+            conn,
+            "SELECT COALESCE(NULLIF(currency, ''), ''), COUNT(*), COALESCE(SUM(balance_due_minor), 0) \
+             FROM documents WHERE org_id = ? AND kind = 'invoice' AND status IN ('approved', 'partially_paid') \
+             AND due_date IS NOT NULL AND due_date <> '' \
+             AND substr(due_date, 1, 10) >= date('now') AND substr(due_date, 1, 10) <= date('now', '+7 days') \
+             AND balance_due_minor > 0 \
+             GROUP BY COALESCE(NULLIF(currency, ''), '') ORDER BY 1",
+            org_id,
+            &fallback_currency,
+        )
+        .await?
+    } else {
+        (0, Vec::new())
+    };
 
-    let has_ms_meta = column_exists(conn, "project_milestones", "meta_json").await?;
-    let has_ms_due = column_exists(conn, "project_milestones", "due_date").await?;
+    let (has_ms_meta, has_ms_due) = if has_projects {
+        (
+            column_exists(conn, "project_milestones", "meta_json").await?,
+            column_exists(conn, "project_milestones", "due_date").await?,
+        )
+    } else {
+        (false, false)
+    };
     let ms_due_expr = if has_ms_meta {
         "COALESCE(NULLIF(json_extract(m.meta_json, '$.due_date'), ''), NULLIF(p.end_date, ''))"
     } else if has_ms_due {
@@ -491,163 +778,210 @@ async fn build_action_center(
         "NULLIF(p.end_date, '')"
     };
 
-    let ms_cnt_sql = format!(
-        "SELECT COUNT(*) FROM project_milestones m JOIN projects p ON p.id = m.project_id \
-         WHERE p.org_id = ? AND LOWER(m.status) NOT IN ('invoiced', 'paid', 'completed', 'cancelled') \
-         AND {ms_due_expr} IS NOT NULL \
-         AND substr({ms_due_expr}, 1, 10) >= date('now') \
-         AND substr({ms_due_expr}, 1, 10) <= date('now', '+7 days')"
-    );
-    let mut ms_cnt_rows = conn
-        .query(&ms_cnt_sql, [LibsqlValue::Integer(org_id)])
-        .await?;
-    let upcoming_milestones_count = ms_cnt_rows
-        .next()
-        .await?
-        .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
-        .unwrap_or(0);
-
-    let pending_timesheets_count = if table_exists(conn, "timesheets").await? {
-        let mut ts_cnt_rows = conn
-            .query(
-                "SELECT COUNT(*) FROM timesheets WHERE org_id = ? AND status = 'SUBMITTED'",
-                [LibsqlValue::Integer(org_id)],
-            )
-            .await?;
-        ts_cnt_rows
-            .next()
-            .await?
-            .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
-            .unwrap_or(0)
+    let (upcoming_milestones_count, upcoming_milestones_capped) = if has_projects {
+        let ms_inner = format!(
+            "SELECT 1 FROM project_milestones m JOIN projects p ON p.id = m.project_id \
+             WHERE p.org_id = ? AND LOWER(m.status) NOT IN ('invoiced', 'paid', 'completed', 'cancelled') \
+             AND {ms_due_expr} IS NOT NULL \
+             AND substr({ms_due_expr}, 1, 10) >= date('now') \
+             AND substr({ms_due_expr}, 1, 10) <= date('now', '+7 days')"
+        );
+        if include_cash_summary {
+            let ms_cnt_sql = format!("SELECT COUNT(*) FROM ({ms_inner})");
+            let mut ms_cnt_rows = conn
+                .query(&ms_cnt_sql, [LibsqlValue::Integer(org_id)])
+                .await?;
+            let c = ms_cnt_rows
+                .next()
+                .await?
+                .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+                .unwrap_or(0);
+            (c, false)
+        } else {
+            bounded_count(conn, &ms_inner, org_id, OPERATIONAL_QUEUE_CAP).await?
+        }
     } else {
-        0
+        (0, false)
     };
 
-    // Cash collected in the current calendar month by invoice currency.
-    let mut collected_rows = conn
-        .query(
-            "SELECT COALESCE(NULLIF(d.currency, ''), ?2) AS cur, \
-             COALESCE(SUM(CASE WHEN ip.amount_minor > 0 THEN ip.amount_minor ELSE CAST(ROUND(ip.amount * 100) AS INTEGER) END), 0) \
-             FROM invoice_payments ip \
-             JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
-             WHERE ip.org_id = ?1 AND strftime('%Y-%m', substr(ip.payment_date, 1, 10)) = strftime('%Y-%m', 'now') \
-             GROUP BY cur ORDER BY cur",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Text(fallback_currency.clone())],
-        )
-        .await?;
-    let mut collected_month_cur = Vec::new();
-    while let Some(r) = collected_rows.next().await? {
-        let currency = r
-            .get_value(0)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| fallback_currency.clone());
-        let total_minor = r.get_value(1)?.as_integer().copied().unwrap_or(0);
-        collected_month_cur.push(json!({ "currency": currency, "total_minor": total_minor }));
-    }
+    let (pending_timesheets_count, pending_timesheets_capped) =
+        if has_timesheets && table_exists(conn, "timesheets").await? {
+            if include_cash_summary {
+                let mut ts_cnt_rows = conn
+                    .query(
+                        "SELECT COUNT(*) FROM timesheets WHERE org_id = ? AND status = 'SUBMITTED'",
+                        [LibsqlValue::Integer(org_id)],
+                    )
+                    .await?;
+                let c = ts_cnt_rows
+                    .next()
+                    .await?
+                    .and_then(|r| r.get_value(0).ok().and_then(|v| v.as_integer().copied()))
+                    .unwrap_or(0);
+                (c, false)
+            } else {
+                bounded_count(
+                    conn,
+                    "SELECT 1 FROM timesheets WHERE org_id = ? AND status = 'SUBMITTED'",
+                    org_id,
+                    OPERATIONAL_QUEUE_CAP,
+                )
+                .await?
+            }
+        } else {
+            (0, false)
+        };
 
-    // Expected receipts = overdue + due within 7 days per currency.
-    let mut expected_map: BTreeMap<String, i64> = BTreeMap::new();
-    for entry in overdue_cur.iter().chain(due_soon_cur.iter()) {
-        if let (Some(cur), Some(amt)) = (
-            entry.get("currency").and_then(|v| v.as_str()),
-            entry.get("total_minor").and_then(|v| v.as_i64()),
-        ) {
-            *expected_map.entry(cur.to_string()).or_insert(0) += amt;
+    // Cash collected in the current calendar month by invoice currency (report scope only).
+    let mut collected_month_cur = Vec::new();
+    let mut expected_receipts_cur: Vec<JsonValue> = Vec::new();
+    if include_cash_summary && has_payments && has_invoices {
+        let mut collected_rows = conn
+            .query(
+                "SELECT COALESCE(NULLIF(d.currency, ''), ?2) AS cur, \
+                 COALESCE(SUM(CASE WHEN ip.amount_minor > 0 THEN ip.amount_minor ELSE CAST(ROUND(ip.amount * 100) AS INTEGER) END), 0) \
+                 FROM invoice_payments ip \
+                 JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
+                 WHERE ip.org_id = ?1 AND strftime('%Y-%m', substr(ip.payment_date, 1, 10)) = strftime('%Y-%m', 'now') \
+                 GROUP BY cur ORDER BY cur",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Text(fallback_currency.clone())],
+            )
+            .await?;
+        while let Some(r) = collected_rows.next().await? {
+            let currency = r
+                .get_value(0)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| fallback_currency.clone());
+            let total_minor = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+            collected_month_cur.push(json!({ "currency": currency, "total_minor": total_minor }));
         }
     }
-    let expected_receipts_cur: Vec<JsonValue> = expected_map
-        .into_iter()
-        .map(|(currency, total_minor)| json!({ "currency": currency, "total_minor": total_minor }))
-        .collect();
+    if include_cash_summary && has_invoices {
+        // Expected receipts = overdue + due within 7 days per currency.
+        let mut expected_map: BTreeMap<String, i64> = BTreeMap::new();
+        for entry in overdue_cur.iter().chain(due_soon_cur.iter()) {
+            if let (Some(cur), Some(amt)) = (
+                entry.get("currency").and_then(|v| v.as_str()),
+                entry.get("total_minor").and_then(|v| v.as_i64()),
+            ) {
+                *expected_map.entry(cur.to_string()).or_insert(0) += amt;
+            }
+        }
+        expected_receipts_cur = expected_map
+            .into_iter()
+            .map(|(currency, total_minor)| json!({ "currency": currency, "total_minor": total_minor }))
+            .collect();
+    }
 
     // Upcoming items over today .. +7 days (due invoices, expiring quotes, scheduled milestones).
-    let mut upcoming_rows = conn
-        .query(
+    let mut upcoming_7d = Vec::new();
+    let upcoming_doc_clause = match (has_invoices, has_quotes) {
+        (true, true) => Some(
+            "((kind = 'invoice' AND status IN ('approved', 'overdue', 'partially_paid')) OR (kind = 'quote' AND status IN ('draft', 'open', 'pending_approval')))",
+        ),
+        (true, false) => {
+            Some("(kind = 'invoice' AND status IN ('approved', 'overdue', 'partially_paid'))")
+        }
+        (false, true) => {
+            Some("(kind = 'quote' AND status IN ('draft', 'open', 'pending_approval'))")
+        }
+        (false, false) => None,
+    };
+    if let Some(doc_clause) = upcoming_doc_clause {
+        let up_sql = format!(
             "SELECT kind, id, COALESCE(reference, '') AS ref, COALESCE(recipient, '') AS title, \
              substr(due_date, 1, 10) AS due_d, COALESCE(NULLIF(currency, ''), ?2) AS cur, \
              CASE WHEN kind = 'invoice' THEN balance_due_minor ELSE total_minor END AS amt, status \
              FROM documents \
              WHERE org_id = ?1 \
-             AND ((kind = 'invoice' AND status IN ('approved', 'overdue', 'partially_paid')) \
-                  OR (kind = 'quote' AND status IN ('draft', 'open', 'pending_approval'))) \
+             AND {doc_clause} \
              AND due_date IS NOT NULL AND due_date <> '' \
              AND substr(due_date, 1, 10) >= date('now') AND substr(due_date, 1, 10) <= date('now', '+7 days') \
-             ORDER BY due_d ASC, id DESC LIMIT 8",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Text(fallback_currency.clone())],
-        )
-        .await?;
-    let mut upcoming_7d = Vec::new();
-    while let Some(r) = upcoming_rows.next().await? {
-        let kind = r
-            .get_value(0)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
-        let reference = r
-            .get_value(2)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let title = r
-            .get_value(3)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let due_date = r
-            .get_value(4)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let currency = r
-            .get_value(5)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        let amount_minor = r.get_value(6)?.as_integer().copied().unwrap_or(0);
-        let status = r
-            .get_value(7)?
-            .as_text()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
-        upcoming_7d.push(json!({
-            "item_type": if kind == "quote" { "quote_expiring" } else { "invoice_due" },
-            "id": id,
-            "reference": reference,
-            "title": title,
-            "due_date": due_date,
-            "currency": currency,
-            "amount_minor": amount_minor,
-            "status": status
-        }));
+             ORDER BY due_d ASC, id DESC LIMIT 8"
+        );
+        let mut upcoming_rows = conn
+            .query(
+                &up_sql,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(fallback_currency.clone()),
+                ],
+            )
+            .await?;
+        while let Some(r) = upcoming_rows.next().await? {
+            let kind = r
+                .get_value(0)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
+            let reference = r
+                .get_value(2)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let title = r
+                .get_value(3)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let due_date = r
+                .get_value(4)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let currency = r
+                .get_value(5)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let amount_minor = r.get_value(6)?.as_integer().copied().unwrap_or(0);
+            let status = r
+                .get_value(7)?
+                .as_text()
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            upcoming_7d.push(json!({
+                "item_type": if kind == "quote" { "quote_expiring" } else { "invoice_due" },
+                "id": id,
+                "reference": reference,
+                "title": title,
+                "due_date": due_date,
+                "currency": currency,
+                "amount_minor": amount_minor,
+                "status": status
+            }));
+        }
     }
 
-    let ms_upcoming_sql = format!(
-        "SELECT m.id, p.id, p.name, m.title, m.status, m.amount_minor, \
-         substr({ms_due_expr}, 1, 10) AS due_d \
-         FROM project_milestones m JOIN projects p ON p.id = m.project_id \
-         WHERE p.org_id = ?1 AND LOWER(m.status) NOT IN ('invoiced', 'paid', 'completed', 'cancelled') \
-         AND {ms_due_expr} IS NOT NULL \
-         AND substr({ms_due_expr}, 1, 10) >= date('now') \
-         AND substr({ms_due_expr}, 1, 10) <= date('now', '+7 days') \
-         ORDER BY due_d ASC LIMIT 4"
-    );
-    let mut ms_upcoming_rows = conn
-        .query(&ms_upcoming_sql, [LibsqlValue::Integer(org_id)])
-        .await?;
-    while let Some(r) = ms_upcoming_rows.next().await? {
-        upcoming_7d.push(json!({
-            "item_type": "milestone_due",
-            "id": r.get_value(1)?.as_integer().copied().unwrap_or(0),
-            "reference": r.get_value(2)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
-            "title": r.get_value(3)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
-            "due_date": r.get_value(6)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
-            "currency": fallback_currency,
-            "amount_minor": r.get_value(5)?.as_integer().copied().unwrap_or(0),
-            "status": r.get_value(4)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
-            "milestone_id": r.get_value(0)?.as_integer().copied().unwrap_or(0)
-        }));
+    if has_projects {
+        let ms_upcoming_sql = format!(
+            "SELECT m.id, p.id, p.name, m.title, m.status, m.amount_minor, \
+             substr({ms_due_expr}, 1, 10) AS due_d \
+             FROM project_milestones m JOIN projects p ON p.id = m.project_id \
+             WHERE p.org_id = ?1 AND LOWER(m.status) NOT IN ('invoiced', 'paid', 'completed', 'cancelled') \
+             AND {ms_due_expr} IS NOT NULL \
+             AND substr({ms_due_expr}, 1, 10) >= date('now') \
+             AND substr({ms_due_expr}, 1, 10) <= date('now', '+7 days') \
+             ORDER BY due_d ASC LIMIT 4"
+        );
+        let mut ms_upcoming_rows = conn
+            .query(&ms_upcoming_sql, [LibsqlValue::Integer(org_id)])
+            .await?;
+        while let Some(r) = ms_upcoming_rows.next().await? {
+            upcoming_7d.push(json!({
+                "item_type": "milestone_due",
+                "id": r.get_value(1)?.as_integer().copied().unwrap_or(0),
+                "reference": r.get_value(2)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
+                "title": r.get_value(3)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
+                "due_date": r.get_value(6)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
+                "currency": fallback_currency,
+                "amount_minor": r.get_value(5)?.as_integer().copied().unwrap_or(0),
+                "status": r.get_value(4)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
+                "milestone_id": r.get_value(0)?.as_integer().copied().unwrap_or(0)
+            }));
+        }
     }
     upcoming_7d.sort_by(|a, b| {
         let da = a.get("due_date").and_then(|v| v.as_str()).unwrap_or("");
@@ -655,34 +989,10 @@ async fn build_action_center(
         da.cmp(db)
     });
 
-    // Active projects with their next open milestone.
-    let proj_sql = format!(
-        "SELECT p.id, p.name, p.status, p.contract_value_minor, p.end_date, \
-         (SELECT m.title FROM project_milestones m WHERE m.project_id = p.id AND LOWER(m.status) NOT IN ('invoiced', 'paid', 'completed', 'cancelled') ORDER BY m.id ASC LIMIT 1) AS next_ms, \
-         (SELECT m.status FROM project_milestones m WHERE m.project_id = p.id AND LOWER(m.status) NOT IN ('invoiced', 'paid', 'completed', 'cancelled') ORDER BY m.id ASC LIMIT 1) AS next_ms_status, \
-         (SELECT {ms_due_expr} FROM project_milestones m WHERE m.project_id = p.id AND LOWER(m.status) NOT IN ('invoiced', 'paid', 'completed', 'cancelled') ORDER BY m.id ASC LIMIT 1) AS next_ms_due \
-         FROM projects p WHERE p.org_id = ?1 AND LOWER(p.status) NOT IN ('completed', 'cancelled', 'archived') \
-         ORDER BY COALESCE(NULLIF(p.end_date, ''), '9999-12-31') ASC, p.id DESC LIMIT 5"
-    );
-    let mut proj_rows = conn
-        .query(&proj_sql, [LibsqlValue::Integer(org_id)])
-        .await?;
-    let mut active_projects_summary = Vec::new();
-    while let Some(r) = proj_rows.next().await? {
-        active_projects_summary.push(json!({
-            "id": r.get_value(0)?.as_integer().copied().unwrap_or(0),
-            "name": r.get_value(1)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
-            "status": r.get_value(2)?.as_text().map(|s| s.to_string()).unwrap_or_default(),
-            "contract_value_minor": r.get_value(3)?.as_integer().copied().unwrap_or(0),
-            "currency": fallback_currency,
-            "end_date": r.get_value(4)?.as_text().map(|s| s.to_string()),
-            "next_milestone_title": r.get_value(5)?.as_text().map(|s| s.to_string()),
-            "next_milestone_status": r.get_value(6)?.as_text().map(|s| s.to_string()),
-            "next_milestone_due": r.get_value(7)?.as_text().map(|s| s.to_string())
-        }));
-    }
+    // Dead query removed: `ActiveProjectsSummaryPanel` is not rendered by any screen.
+    let active_projects_summary: Vec<JsonValue> = Vec::new();
 
-    // Human-readable activity feed from events.
+    // Human-readable activity feed from events (excluding disabled document kinds).
     let mut feed_rows = conn
         .query(
             "SELECT e.id, e.event_type, e.entity_type, e.entity_id, COALESCE(NULLIF(u.display_name, ''), u.username, 'System') AS actor, e.created_at, \
@@ -690,12 +1000,15 @@ async fn build_action_center(
              FROM events e \
              LEFT JOIN users u ON u.id = e.created_by_user_id \
              LEFT JOIN documents d ON e.entity_type IN ('document', 'documents') AND d.id = e.entity_id AND d.org_id = e.org_id \
-             WHERE e.org_id = ?1 ORDER BY e.created_at DESC, e.id DESC LIMIT 10",
+             WHERE e.org_id = ?1 ORDER BY e.created_at DESC, e.id DESC LIMIT 25",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
     let mut recent_activity_feed = Vec::new();
     while let Some(r) = feed_rows.next().await? {
+        if recent_activity_feed.len() >= 10 {
+            break;
+        }
         let id = r.get_value(0)?.as_integer().copied().unwrap_or(0);
         let event_type = r
             .get_value(1)?
@@ -719,6 +1032,25 @@ async fn build_action_center(
             .map(|s| s.to_string())
             .unwrap_or_default();
         let document_kind = r.get_value(6)?.as_text().map(|s| s.to_string());
+        if document_kind.as_deref() == Some("invoice") && !has_invoices {
+            continue;
+        }
+        if document_kind.as_deref() == Some("quote") && !has_quotes {
+            continue;
+        }
+        if event_type.starts_with("payment.") && !has_payments {
+            continue;
+        }
+        if event_type.starts_with("timesheet.") && !has_timesheets {
+            continue;
+        }
+        if (event_type.starts_with("project.")
+            || event_type.starts_with("milestone.")
+            || event_type.starts_with("expense."))
+            && !has_projects
+        {
+            continue;
+        }
         let summary = describe_event(&event_type, &entity_type, entity_id);
         recent_activity_feed.push(json!({
             "id": id,
@@ -733,11 +1065,11 @@ async fn build_action_center(
     }
 
     let needs_attention = json!({
-        "overdue_invoices": { "count": overdue_count, "by_currency": overdue_cur },
-        "pending_approval_invoices": { "count": pending_inv_count, "by_currency": pending_inv_cur },
-        "expiring_quotes_7d": { "count": expiring_quotes_count, "by_currency": expiring_quotes_cur },
-        "upcoming_milestones_7d": { "count": upcoming_milestones_count },
-        "pending_timesheets": { "count": pending_timesheets_count }
+        "overdue_invoices": { "count": overdue_count, "capped": overdue_capped, "by_currency": overdue_cur },
+        "pending_approval_invoices": { "count": pending_inv_count, "capped": pending_inv_capped, "by_currency": pending_inv_cur },
+        "expiring_quotes_7d": { "count": expiring_quotes_count, "capped": expiring_quotes_capped, "by_currency": expiring_quotes_cur },
+        "upcoming_milestones_7d": { "count": upcoming_milestones_count, "capped": upcoming_milestones_capped },
+        "pending_timesheets": { "count": pending_timesheets_count, "capped": pending_timesheets_capped }
     });
     let cash_summary = json!({
         "collected_month_by_currency": collected_month_cur,

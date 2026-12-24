@@ -18,7 +18,7 @@ import type {
   PortalPermissions,
 } from "../../api/communications";
 import { safeMessage } from "../../api/errors";
-import { DateText, MoneyText } from "../../design-system";
+import { Badge, Button, DateText, MoneyText } from "../../design-system";
 import { downloadPortalDocumentPdf } from "./portal-pdf";
 import {
   extractDocumentMetadata,
@@ -38,42 +38,18 @@ function InvoiceStatusPill({
   isPaidInFull: boolean;
 }) {
   if (isPaidInFull || status === "paid") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 px-2.5 py-0.5 text-xs font-medium">
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-        Paid
-      </span>
-    );
+    return <Badge tone="success">Paid</Badge>;
   }
   if (status === "overdue") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 text-red-700 border border-red-200/60 px-2.5 py-0.5 text-xs font-medium">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true" />
-        Overdue
-      </span>
-    );
+    return <Badge tone="danger">Overdue</Badge>;
   }
   if (status === "void") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200/80 px-2.5 py-0.5 text-xs font-medium">
-        Void
-      </span>
-    );
+    return <Badge tone="neutral">Void</Badge>;
   }
   if (status === "partially_paid" || status === "partial") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60 px-2.5 py-0.5 text-xs font-medium">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-        Partially Paid
-      </span>
-    );
+    return <Badge tone="warning">Partially Paid</Badge>;
   }
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60 px-2.5 py-0.5 text-xs font-medium">
-      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-      Payment Due
-    </span>
-  );
+  return <Badge tone="warning">Payment Due</Badge>;
 }
 
 function FintechBankCard({ bankDetailsRaw }: { bankDetailsRaw: string }) {
@@ -97,11 +73,11 @@ function FintechBankCard({ bankDetailsRaw }: { bankDetailsRaw: string }) {
 
   return (
     <section className="portal-fintech-card p-5 space-y-3">
-      <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-        <Landmark className="h-4 w-4 text-slate-500" aria-hidden="true" />
+      <div className="flex items-center gap-2 portal-kicker">
+        <Landmark className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         <span>Bank transfer &amp; wire instructions</span>
       </div>
-      <div className="divide-y divide-slate-100 border-t border-slate-100">
+      <div className="divide-y divide-border border-t border-border">
         {rows.map((row, idx) => {
           const copyTarget = row.value;
           const canCopy = copyTarget.length > 0 && isBankCopyable(row.label, copyTarget);
@@ -113,35 +89,37 @@ function FintechBankCard({ bankDetailsRaw }: { bankDetailsRaw: string }) {
             >
               <div className="min-w-0">
                 {row.label && (
-                  <p className="text-slate-500">{row.label}</p>
+                  <p className="text-muted-foreground">{row.label}</p>
                 )}
-                <p className="font-mono font-medium text-slate-900 break-all mt-0.5">
+                <p className="font-mono font-medium text-foreground break-all mt-0.5">
                   {row.value || row.label}
                 </p>
               </div>
               {canCopy && (
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
+                  size="sm"
                   aria-label={
                     copied
                       ? `Copied ${row.label || "bank value"}`
                       : `Copy ${row.label || "bank value"}`
                   }
                   onClick={() => void copyValue(copyTarget, idx)}
-                  className="portal-no-print inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 transition-colors shrink-0"
+                  className="portal-no-print shrink-0"
                 >
                   {copied ? (
                     <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                      <span className="text-emerald-700">Copied</span>
+                      <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                      <span className="text-success">Copied</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                      <Copy className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                       <span>Copy</span>
                     </>
                   )}
-                </button>
+                </Button>
               )}
             </div>
           );
@@ -316,10 +294,8 @@ export function PortalInvoiceView({
         {/* Hero Card */}
         <section className="portal-fintech-card p-5 space-y-3.5">
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {objectLabel}
-            </p>
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 portal-tabular">
+            <p className="portal-kicker">{objectLabel}</p>
+            <h2 className="text-2xl font-semibold tracking-tight text-foreground portal-tabular">
               {reference}
             </h2>
             <div className="pt-0.5">
@@ -327,13 +303,13 @@ export function PortalInvoiceView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-border text-xs text-muted-foreground">
             {issueDate && (
               <span className="inline-flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <Calendar className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>
                   Issued:{" "}
-                  <strong className="font-medium text-slate-800">
+                  <strong className="font-medium text-foreground">
                     <DateText value={issueDate} />
                   </strong>
                 </span>
@@ -341,10 +317,10 @@ export function PortalInvoiceView({
             )}
             {dueDate && (
               <span className="inline-flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <Clock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>
                   Due:{" "}
-                  <strong className="font-medium text-slate-800">
+                  <strong className="font-medium text-foreground">
                     <DateText value={dueDate} />
                   </strong>
                 </span>
@@ -352,10 +328,10 @@ export function PortalInvoiceView({
             )}
             {meta.project && (
               <span className="inline-flex items-center gap-1.5">
-                <FolderKanban className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <FolderKanban className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>
                   Project:{" "}
-                  <strong className="font-medium text-slate-800">{meta.project}</strong>
+                  <strong className="font-medium text-foreground">{meta.project}</strong>
                 </span>
               </span>
             )}
@@ -365,27 +341,23 @@ export function PortalInvoiceView({
         {/* Parties Summary */}
         <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="portal-fintech-card p-4 space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              From
-            </p>
-            <p className="text-sm font-semibold text-slate-900">{orgName}</p>
+            <p className="portal-kicker">From</p>
+            <p className="text-sm font-semibold text-foreground">{orgName}</p>
             {orgTaxId && (
-              <p className="text-xs text-slate-500 portal-tabular">TRN: {orgTaxId}</p>
+              <p className="text-xs text-muted-foreground portal-tabular">TRN: {orgTaxId}</p>
             )}
           </div>
           <div className="portal-fintech-card p-4 space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Bill to
-            </p>
-            <p className="text-sm font-semibold text-slate-900">{clientName}</p>
+            <p className="portal-kicker">Bill to</p>
+            <p className="text-sm font-semibold text-foreground">{clientName}</p>
             {clientEmail && (
-              <p className="text-xs text-slate-500 break-all">{clientEmail}</p>
+              <p className="text-xs text-muted-foreground break-all">{clientEmail}</p>
             )}
             {clientTaxId && (
-              <p className="text-xs text-slate-500 portal-tabular">TRN: {clientTaxId}</p>
+              <p className="text-xs text-muted-foreground portal-tabular">TRN: {clientTaxId}</p>
             )}
             {clientAddress && (
-              <p className="text-xs text-slate-500 whitespace-pre-line">{clientAddress}</p>
+              <p className="text-xs text-muted-foreground whitespace-pre-line">{clientAddress}</p>
             )}
           </div>
         </section>
@@ -394,62 +366,57 @@ export function PortalInvoiceView({
         <section className="portal-fintech-card overflow-hidden">
           {!parsedLines.isCustomTable && parsedLines.standardLines.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
-                <thead className="bg-slate-50/80">
-                  <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    <th className="bg-transparent py-3 pl-5 pr-3 text-left font-semibold text-slate-500">
-                      Description
-                    </th>
+              <div className="portal-lines-grid" role="table" aria-label="Line items">
+                <div
+                  className="portal-lines-head grid gap-3 px-5 py-3"
+                  role="row"
+                  style={{
+                    gridTemplateColumns: `minmax(0, 1fr)${showQty ? " 4.5rem" : ""}${showRate ? " 6.5rem" : ""}${showAmount ? " 6.5rem" : ""}`,
+                  }}
+                >
+                  <span role="columnheader">Description</span>
+                  {showQty && <span role="columnheader" className="text-right whitespace-nowrap">Qty</span>}
+                  {showRate && <span role="columnheader" className="text-right whitespace-nowrap">Unit Rate</span>}
+                  {showAmount && <span role="columnheader" className="text-right whitespace-nowrap">Amount</span>}
+                </div>
+                {parsedLines.standardLines.map((line) => (
+                  <div
+                    key={line.id}
+                    className="portal-lines-row grid gap-3 px-5 py-3.5 items-start"
+                    role="row"
+                    style={{
+                      gridTemplateColumns: `minmax(0, 1fr)${showQty ? " 4.5rem" : ""}${showRate ? " 6.5rem" : ""}${showAmount ? " 6.5rem" : ""}`,
+                    }}
+                  >
+                    <span role="cell" className="text-foreground font-medium whitespace-pre-line">
+                      {line.description}
+                    </span>
                     {showQty && (
-                      <th className="bg-transparent py-3 px-3 text-right font-semibold text-slate-500 whitespace-nowrap">
-                        Qty
-                      </th>
+                      <span role="cell" className="text-right text-muted-foreground portal-tabular whitespace-nowrap">
+                        {line.type === "descriptionOnly" ? "—" : String(line.quantity)}
+                      </span>
                     )}
                     {showRate && (
-                      <th className="bg-transparent py-3 px-3 text-right font-semibold text-slate-500 whitespace-nowrap">
-                        Unit Rate
-                      </th>
+                      <span role="cell" className="text-right text-muted-foreground portal-tabular whitespace-nowrap">
+                        {line.type === "descriptionOnly" ? (
+                          "—"
+                        ) : (
+                          <MoneyText minor={line.unitPriceMinor} currency={currency} />
+                        )}
+                      </span>
                     )}
                     {showAmount && (
-                      <th className="bg-transparent py-3 pl-3 pr-5 text-right font-semibold text-slate-500 whitespace-nowrap">
-                        Amount
-                      </th>
+                      <span role="cell" className="text-right text-foreground font-medium portal-tabular whitespace-nowrap">
+                        {line.type === "descriptionOnly" ? (
+                          "—"
+                        ) : (
+                          <MoneyText minor={line.amountMinor} currency={currency} />
+                        )}
+                      </span>
                     )}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {parsedLines.standardLines.map((line) => (
-                    <tr key={line.id}>
-                      <td className="py-3.5 pl-5 pr-3 text-slate-800 font-medium whitespace-pre-line align-top">
-                        {line.description}
-                      </td>
-                      {showQty && (
-                        <td className="py-3.5 px-3 text-right text-slate-600 portal-tabular align-top whitespace-nowrap">
-                          {line.type === "descriptionOnly" ? "—" : String(line.quantity)}
-                        </td>
-                      )}
-                      {showRate && (
-                        <td className="py-3.5 px-3 text-right text-slate-600 portal-tabular align-top whitespace-nowrap">
-                          {line.type === "descriptionOnly" ? (
-                            "—"
-                          ) : (
-                            <MoneyText minor={line.unitPriceMinor} currency={currency} />
-                          )}
-                        </td>
-                      )}
-                      {showAmount && (
-                        <td className="py-3.5 pl-3 pr-5 text-right text-slate-900 font-medium portal-tabular align-top whitespace-nowrap">
-                          {line.type === "descriptionOnly" ? (
-                            "—"
-                          ) : (
-                            <MoneyText minor={line.amountMinor} currency={currency} />
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -458,58 +425,55 @@ export function PortalInvoiceView({
               {parsedLines.customTables.map((table) => (
                 <div key={table.id} className="overflow-x-auto">
                   {table.label && (
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                      {table.label}
-                    </p>
+                    <p className="portal-kicker mb-2">{table.label}</p>
                   )}
-                  <table className="w-full text-sm border-collapse">
+                  <div className="portal-lines-grid" role="table" aria-label={table.label || "Line items"}>
                     {!table.hideHeaders && table.headers.length > 0 && (
-                      <thead className="bg-slate-50/80">
-                        <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                          {table.headers.map((h, i) => (
-                            <th
-                              key={i}
-                              className="bg-transparent py-2 pr-3 text-left font-semibold text-slate-500"
-                            >
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
+                      <div
+                        className="portal-lines-head grid gap-3 py-2"
+                        role="row"
+                        style={{ gridTemplateColumns: `repeat(${table.headers.length}, minmax(0, 1fr))` }}
+                      >
+                        {table.headers.map((h, i) => (
+                          <span key={i} role="columnheader" className="text-left">
+                            {h}
+                          </span>
+                        ))}
+                      </div>
                     )}
-                    <tbody className="divide-y divide-slate-100">
-                      {table.rows.map((row) => (
-                        <tr key={row.id}>
-                          {row.cells.map((cell, ci) => (
-                            <td
-                              key={ci}
-                              className="py-2.5 pr-3 text-slate-800 portal-tabular"
-                            >
-                              {cell || "—"}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                    {table.rows.map((row) => (
+                      <div
+                        key={row.id}
+                        className="portal-lines-row grid gap-3 py-2.5"
+                        role="row"
+                        style={{ gridTemplateColumns: `repeat(${Math.max(row.cells.length, 1)}, minmax(0, 1fr))` }}
+                      >
+                        {row.cells.map((cell, ci) => (
+                          <span key={ci} role="cell" className="text-foreground portal-tabular">
+                            {cell || "—"}
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ))}
             </div>
           )}
 
           {/* Single Totals Block */}
-          <div className="border-t border-slate-100 bg-slate-50/40 px-5 py-4 flex justify-end">
+          <div className="border-t border-border bg-surface-muted px-5 py-4 flex justify-end">
             <div className="w-full max-w-xs space-y-2 text-sm portal-tabular">
-              <div className="flex justify-between gap-4 text-slate-600">
+              <div className="flex justify-between gap-4 text-muted-foreground">
                 <span>Subtotal</span>
-                <span className="text-slate-900">
+                <span className="text-foreground">
                   <MoneyText minor={subtotalMinor} currency={currency} />
                 </span>
               </div>
               {discountMinor > 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Discount</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={-discountMinor} currency={currency} />
                   </span>
                 </div>
@@ -518,54 +482,54 @@ export function PortalInvoiceView({
                 ? taxSlabs.map((slab) => (
                     <div
                       key={`${slab.label}-${slab.rate}`}
-                      className="flex justify-between gap-4 text-slate-600"
+                      className="flex justify-between gap-4 text-muted-foreground"
                     >
                       <span>{slab.label}</span>
-                      <span className="text-slate-900">
+                      <span className="text-foreground">
                         <MoneyText minor={slab.amountMinor} currency={currency} />
                       </span>
                     </div>
                   ))
                 : taxMinor > 0 && (
-                    <div className="flex justify-between gap-4 text-slate-600">
+                    <div className="flex justify-between gap-4 text-muted-foreground">
                       <span>
                         {orgTaxId ? "VAT" : "Tax"} ({numVal(doc, "tax_percent")}%)
                       </span>
-                      <span className="text-slate-900">
+                      <span className="text-foreground">
                         <MoneyText minor={taxMinor} currency={currency} />
                       </span>
                     </div>
                   )}
               {shippingMinor !== 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Shipping</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={shippingMinor} currency={currency} />
                   </span>
                 </div>
               )}
               {adjustmentMinor !== 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Adjustment</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={adjustmentMinor} currency={currency} />
                   </span>
                 </div>
               )}
               {roundOffMinor !== 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Round off</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={roundOffMinor} currency={currency} />
                   </span>
                 </div>
               )}
-              <div className="flex justify-between gap-4 border-t border-slate-200 pt-2 text-sm font-medium text-slate-900">
+              <div className="flex justify-between gap-4 border-t border-border pt-2 text-sm font-medium text-foreground">
                 <span>Total</span>
                 <MoneyText minor={totalMinor} currency={currency} />
               </div>
               {retentionMinor > 0 && (
-                <div className="flex justify-between gap-4 text-slate-500">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Retention withheld ({numVal(doc, "retention_percent")}%)</span>
                   <span>
                     <MoneyText minor={-retentionMinor} currency={currency} />
@@ -573,7 +537,7 @@ export function PortalInvoiceView({
                 </div>
               )}
               {(creditedMinor ?? 0) > 0 && (
-                <div className="flex justify-between gap-4 text-slate-500">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Credits applied</span>
                   <span>
                     <MoneyText minor={-(creditedMinor ?? 0)} currency={currency} />
@@ -581,14 +545,14 @@ export function PortalInvoiceView({
                 </div>
               )}
               {effectivePaidMinor > 0 && (
-                <div className="flex justify-between gap-4 text-slate-500">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Payments received</span>
                   <span>
                     <MoneyText minor={-effectivePaidMinor} currency={currency} />
                   </span>
                 </div>
               )}
-              <div className="flex justify-between gap-4 border-t border-slate-200 pt-2.5 text-base font-semibold text-slate-900">
+              <div className="flex justify-between gap-4 border-t border-border pt-2.5 text-base font-semibold text-foreground">
                 <span>Balance due</span>
                 <MoneyText minor={balanceMinor} currency={currency} />
               </div>
@@ -598,8 +562,8 @@ export function PortalInvoiceView({
 
         {/* Paid in full confirmation */}
         {isPaidInFull && (
-          <section className="portal-fintech-card p-4 flex items-center gap-2.5 border-emerald-200/70 bg-emerald-50/30 text-sm text-emerald-800">
-            <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
+          <section className="portal-fintech-card portal-settled-card p-4 flex items-center gap-2.5 text-sm">
+            <CheckCircle2 className="h-5 w-5 text-success shrink-0" aria-hidden="true" />
             <span className="font-medium">This invoice has been settled in full.</span>
           </section>
         )}
@@ -607,25 +571,23 @@ export function PortalInvoiceView({
         {/* Payments recorded */}
         {payments.length > 0 && (
           <section className="portal-fintech-card p-5 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Payments recorded
-            </h3>
-            <div className="divide-y divide-slate-100 border-t border-slate-100">
+            <h3 className="portal-kicker">Payments recorded</h3>
+            <div className="divide-y divide-border border-t border-border">
               {payments.map((p, idx) => (
                 <div
                   key={String(p.id ?? `${p.payment_date}-${p.amount_minor}-${idx}`)}
                   className="flex items-center justify-between gap-3 py-2.5 text-xs"
                 >
                   <div className="min-w-0">
-                    <p className="font-medium text-slate-900">
+                    <p className="font-medium text-foreground">
                       {p.method || "Payment"}
                     </p>
-                    <p className="text-slate-500">
+                    <p className="text-muted-foreground">
                       {p.payment_date ? <DateText value={p.payment_date} /> : "—"}
                       {p.notes ? ` • ${p.notes}` : ""}
                     </p>
                   </div>
-                  <span className="font-medium text-slate-900 portal-tabular shrink-0">
+                  <span className="font-medium text-foreground portal-tabular shrink-0">
                     <MoneyText
                       minor={p.amount_minor}
                       currency={p.currency || currency}
@@ -640,41 +602,38 @@ export function PortalInvoiceView({
         {/* Terms & Notes */}
         {(paymentTerms || notes) && (
           <section className="portal-fintech-card overflow-hidden">
-            <button
+            <Button
               type="button"
+              variant="ghost"
               onClick={() => setTermsOpen((prev) => !prev)}
               aria-expanded={termsOpen}
-              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors"
+              className="w-full h-auto px-5 py-3.5 justify-between text-left"
             >
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900">Terms &amp; Notes</p>
+                <p className="text-sm font-semibold text-foreground">Terms &amp; Notes</p>
                 {!termsOpen && termsPreview && (
-                  <p className="text-xs text-slate-500 truncate mt-0.5">{termsPreview}</p>
+                  <p className="text-xs text-muted-foreground truncate mt-0.5">{termsPreview}</p>
                 )}
               </div>
               <ChevronDown
-                className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${
+                className={`h-4 w-4 text-muted-foreground shrink-0 transition-transform ${
                   termsOpen ? "rotate-180" : ""
                 }`}
                 aria-hidden="true"
               />
-            </button>
+            </Button>
             {termsOpen && (
-              <div className="px-5 pb-4 pt-1 border-t border-slate-100 space-y-3 text-sm">
+              <div className="px-5 pb-4 pt-1 border-t border-border space-y-3 text-sm">
                 {paymentTerms && (
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                      Payment Terms
-                    </p>
-                    <p className="text-slate-700 whitespace-pre-line">{paymentTerms}</p>
+                    <p className="portal-kicker mb-1">Payment Terms</p>
+                    <p className="text-foreground whitespace-pre-line">{paymentTerms}</p>
                   </div>
                 )}
                 {notes && (
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                      Notes
-                    </p>
-                    <p className="text-slate-700 whitespace-pre-line">{notes}</p>
+                    <p className="portal-kicker mb-1">Notes</p>
+                    <p className="text-foreground whitespace-pre-line">{notes}</p>
                   </div>
                 )}
               </div>
@@ -686,26 +645,28 @@ export function PortalInvoiceView({
         {portalPermissions.can_download_pdf && (
           <div className="portal-no-print space-y-1.5">
             <div className="flex gap-2.5">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
                 disabled={pdfPending}
                 onClick={() => handlePdfAction("view")}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-60"
+                className="flex-1"
               >
-                <ExternalLink className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 <span>View PDF</span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="secondary"
                 disabled={pdfPending}
                 onClick={() => handlePdfAction("download")}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-60"
+                className="flex-1"
               >
-                <Download className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                <Download className="h-4 w-4" aria-hidden="true" />
                 <span>Download PDF</span>
-              </button>
+              </Button>
             </div>
-            {pdfError && <p className="text-xs text-red-600 px-1">{pdfError}</p>}
+            {pdfError && <p className="text-xs text-danger px-1">{pdfError}</p>}
           </div>
         )}
 
@@ -714,7 +675,7 @@ export function PortalInvoiceView({
 
         {/* Footer reference when not showing sticky bar */}
         {!canPayOnline && (
-          <div className="text-center text-xs text-slate-400 pt-2">
+          <div className="text-center text-xs text-muted-foreground pt-2">
             Reference: {reference}
             {expiresAt && (
               <>
@@ -728,20 +689,18 @@ export function PortalInvoiceView({
 
       {/* Sticky Bottom Pay Bar */}
       {canPayOnline && (
-        <div className="portal-no-print fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-slate-200/80 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] z-30">
+        <div className="portal-no-print portal-sticky-bar">
           <div className="max-w-2xl mx-auto space-y-2">
-            <button
+            <Button
               type="button"
               disabled={payBusy}
               onClick={() => void onStartPay()}
-              className="w-full inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-xl py-3 px-4 text-sm transition-colors disabled:opacity-60"
+              className="w-full"
             >
               <CreditCard className="h-4 w-4" aria-hidden="true" />
-              <span>
-                {payBusy ? "Opening checkout..." : "Pay Online"}
-              </span>
-            </button>
-            <p className="flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
+              <span>{payBusy ? "Opening checkout..." : "Pay Online"}</span>
+            </Button>
+            <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Secured card checkout by Stripe • Reference: {reference}</span>
             </p>

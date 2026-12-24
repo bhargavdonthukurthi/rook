@@ -16,6 +16,7 @@ import {
   AutoGrowTextarea,
   Button,
   ButtonGroup,
+  Checkbox,
   FormField,
   IconButton,
   InlineAlert,
@@ -421,19 +422,13 @@ export function EditorFields({
                           ...(!ratesOnly ? [["amount", "Amount"]] : []),
                         ] as const
                       ).map(([colKey, colLabel]) => (
-                        <label
+                        <Checkbox
                           key={colKey}
-                          className="flex items-center gap-2 cursor-pointer py-0.5"
-                        >
-                          <Input
-                            type="checkbox"
-                            className="w-4 h-4 min-h-0"
-                            checked={showColumn(colKey)}
-                            disabled={locked}
-                            onChange={() => toggleColumn(colKey)}
-                          />
-                          <span>{colLabel}</span>
-                        </label>
+                          checked={showColumn(colKey)}
+                          disabled={locked}
+                          label={colLabel}
+                          onCheckedChange={() => toggleColumn(colKey)}
+                        />
                       ))}
                       {hiddenColumns.length > 0 && (
                         <Button

@@ -14,6 +14,7 @@ export type TimesheetFilters = {
   start_date?: string;
   end_date?: string;
   status?: string;
+  history?: "processed_and_active" | "active_only" | "all";
 };
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/timesheets${id === undefined ? "" : `/${id}`}`;
@@ -67,7 +68,7 @@ export const timesheetsApi = {
   summary: (
     a: ApiClient,
     c: RequestContext,
-    filters: Omit<TimesheetFilters, "status"> = {},
+    filters: TimesheetFilters = {},
     signal?: AbortSignal,
   ) =>
     a.request(`${path(c)}/summary`, {

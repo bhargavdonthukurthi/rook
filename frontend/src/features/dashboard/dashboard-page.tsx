@@ -53,6 +53,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { dashboardApi, type Dashboard } from "../../api/dashboard";
+import { useReportGeneration } from "../../api/use-report-generation";
 import { safeMessage } from "../../api/errors";
 import { localCalendarDate } from "../../domain/dates";
 import { normalizeCurrency } from "../../domain/money";
@@ -131,16 +132,28 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
   const invoicesEnabled = modules.includes("invoices");
 
   const query = useQuery({
-    queryKey: queryKey(context, "dashboard"),
-    queryFn: ({ signal }) => dashboardApi.get(store.api, context, signal),
+    queryKey: queryKey(context, "dashboard", "operational"),
+    queryFn: ({ signal }) => dashboardApi.getOperational(store.api, context, signal),
+    enabled: !report,
     retry: false,
+  });
+
+  const businessReport = useReportGeneration<Dashboard, { kind: "business_overview" }>({
+    context,
+    reportId: "business-overview",
+    isCurrent: (captured) => store.isCurrent(captured),
+    fetchReport: (_scope, signal) => dashboardApi.getReport(store.api, context, signal),
   });
 
   const orgCurrency = normalizeCurrency(organization.currency);
   const base = `/org/${context.orgId}`;
 
   const refresh = () => {
-    void query.refetch();
+    if (report) {
+      void businessReport.generate({ kind: "business_overview" });
+    } else {
+      void query.refetch();
+    }
   };
 
   const quickActions: {
@@ -200,22 +213,33 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           </Button>
         ))}
       </ButtonGroup>
-      {query.dataUpdatedAt > 0 && (
+      {!report && query.dataUpdatedAt > 0 && (
         <span className="dashboard-updated">
           Updated {timeOfDay.format(new Date(query.dataUpdatedAt))}
         </span>
       )}
+      {report && businessReport.result && (
+        <span className="dashboard-updated">
+          Generated <DateText value={businessReport.result.generatedAt} kind="timestamp" />
+        </span>
+      )}
       <Button
-        variant="secondary"
-        aria-label="Refresh dashboard"
+        variant={report && !businessReport.result ? "primary" : "secondary"}
+        aria-label={report ? (businessReport.result ? "Refresh business report" : "Generate business report") : "Refresh dashboard"}
+        pending={report && businessReport.generating}
         onClick={refresh}
       >
         <RefreshCw
-          className={cn(query.isFetching && "animate-spin")}
+          className={cn((!report ? query.isFetching : businessReport.generating) && "animate-spin")}
           aria-hidden="true"
         />
-        Refresh
+        {report ? (businessReport.result ? "Refresh" : "Generate report") : "Refresh"}
       </Button>
+      {report && businessReport.generating && (
+        <Button variant="secondary" onClick={businessReport.cancel}>
+          Cancel
+        </Button>
+      )}
       {report ? <BackFromReportLink>Back to dashboard</BackFromReportLink> : <ModuleReportLink />}
       {!report && quickActions.length > 0 && (
         <DropdownMenu modal={false}>
@@ -241,36 +265,59 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
     </>
   );
 
-  if (query.isPending)
+  if (!report && query.isPending)
+    return (
+      <div className="dashboard-view">
+        <DashboardPage title={title} actions={actions}>
+          {!report && retail}
+          <SkeletonCard lines={4} label="Loading workspace activity" />
+        </DashboardPage>
+      </div>
+    );
+
+  if (!report && query.isError)
+    return (
+      <div className="dashboard-view">
+        <DashboardPage title={title} actions={actions}>
+          {!report && retail}
+          <ErrorState
+            description={safeMessage(query.error)}
+            onRetry={refresh}
+          />
+        </DashboardPage>
+      </div>
+    );
+
+  if (report && !businessReport.result)
     return (
       <div className="dashboard-view">
         <DashboardPage
           title={title}
           actions={actions}
-          metrics={report && (invoicesEnabled
-            ? ["Invoiced", "Outstanding", "Retention locked"]
-            : []
-          )
-            .concat(modules.includes("projects") ? ["Project expenses"] : [])
-            .map((label) => (
-              <SkeletonStat key={label} label={`Loading ${label}`} />
-            ))}
+          metrics={
+            businessReport.generating
+              ? (invoicesEnabled
+                  ? ["Invoiced", "Outstanding", "Retention locked"]
+                  : []
+                )
+                  .concat(modules.includes("projects") ? ["Project expenses"] : [])
+                  .map((label) => (
+                    <SkeletonStat key={label} label={`Loading ${label}`} />
+                  ))
+              : undefined
+          }
         >
-          {retail}
-          <SkeletonCard lines={4} label={report ? "Loading business report" : "Loading workspace activity"} />
-        </DashboardPage>
-      </div>
-    );
-
-  if (query.isError)
-    return (
-      <div className="dashboard-view">
-        <DashboardPage title={title} actions={actions}>
-          {retail}
-          <ErrorState
-            description={safeMessage(query.error)}
-            onRetry={refresh}
-          />
+          {businessReport.error ? (
+            <ErrorState
+              description={businessReport.error}
+              onRetry={refresh}
+            />
+          ) : !businessReport.generating ? (
+            <EmptyState
+              title="Generate business overview"
+              description="Click Generate report to run organization-wide invoicing, retention, cash, and project-profitability calculations. Report dates reflect server UTC."
+            />
+          ) : null}
         </DashboardPage>
       </div>
     );
@@ -286,7 +333,9 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
       </div>
     );
 
-  const data = query.data;
+  const reportData = report ? businessReport.result!.data : undefined;
+  const opData = !report ? query.data! : undefined;
+  const data = (reportData ?? opData!) as Dashboard;
   const now = new Date();
   const today = localCalendarDate(now);
   const phrase = PERIOD_PHRASE[period];
@@ -557,7 +606,32 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           />
         }
       >
-        {retail}
+        {!report && retail}
+        {report && businessReport.error && (
+          <ErrorState
+            description={`${businessReport.error} Showing previous results.`}
+            onRetry={refresh}
+          />
+        )}
+        {report && businessReport.dataStale && (
+          <InlineAlert
+            tone="warning"
+            action={
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={businessReport.generating}
+                onClick={refresh}
+              >
+                Refresh
+              </Button>
+            }
+          >
+            Local workspace data changed since this report was generated. (Changes
+            by other users or devices require manual Refresh.)
+          </InlineAlert>
+        )}
         {!report && (
           <ModuleSetupPrompts data={data} modules={modules} base={base} userRole={role} />
         )}
@@ -610,7 +684,7 @@ function CommandCenter({ retail }: { retail?: ReactNode }) {
           </section>
         )}
 
-        {!report && invoicesEnabled && data.by_currency.length === 0 && (
+        {!report && invoicesEnabled && data.stats.invoices === 0 && (
           <InlineAlert tone="info">
             No invoice transactions recorded yet. Create an invoice to begin
             tracking receivables.

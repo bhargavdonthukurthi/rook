@@ -57,7 +57,7 @@ export function useMonthlyTimesheets(filters: TimesheetFilters, enabled = true) 
     retry: false,
   });
 }
-export function useTimesheetSummary(filters: Omit<TimesheetFilters, "status">, enabled = true) {
+export function useTimesheetSummary(filters: TimesheetFilters, enabled = true) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({

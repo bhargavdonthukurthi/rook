@@ -2750,17 +2750,24 @@ pub async fn export_timesheets(
     date_from: Option<&str>,
     date_to: Option<&str>,
     status: Option<&str>,
+    include_cost: bool,
 ) -> Result<ExportResult, AppError> {
     let (_, currency, _, stamp) = org_export_context(conn, org_id).await?;
-    let mut sql = "SELECT t.work_date, COALESCE(e.employee_code, '') AS employee_code, \
+    let cost_col = if include_cost {
+        "t.cost_amount_minor, "
+    } else {
+        ""
+    };
+    let mut sql = format!(
+        "SELECT t.work_date, COALESCE(e.employee_code, '') AS employee_code, \
         COALESCE(e.name, '') AS employee_name, COALESCE(p.name, '') AS project_name, \
         t.total_hours, t.regular_hours, t.overtime_hours, t.is_billable, t.billing_category, \
-        t.cost_amount_minor, t.billable_amount_minor, t.status, t.location, t.notes \
+        {cost_col}t.billable_amount_minor, t.status, t.location, t.notes \
         FROM timesheets t \
         LEFT JOIN employees e ON e.id = t.employee_id AND e.org_id = t.org_id \
         LEFT JOIN projects p ON p.id = t.project_id AND p.org_id = t.org_id \
         WHERE t.org_id = ?"
-        .to_string();
+    );
     let mut args = vec![LibsqlValue::Integer(org_id)];
     if let Some(eid) = employee_id {
         sql.push_str(" AND t.employee_id = ?");
@@ -2784,7 +2791,7 @@ pub async fn export_timesheets(
     }
     sql.push_str(" ORDER BY t.work_date DESC, t.id DESC LIMIT 100000");
 
-    let header = [
+    let mut header = vec![
         "Work Date",
         "Employee Code",
         "Employee Name",
@@ -2794,12 +2801,11 @@ pub async fn export_timesheets(
         "Overtime Hours",
         "Billable",
         "Billing Category",
-        "Cost Amount",
-        "Billable Amount",
-        "Status",
-        "Location",
-        "Notes",
     ];
+    if include_cost {
+        header.push("Cost Amount");
+    }
+    header.extend(["Billable Amount", "Status", "Location", "Notes"]);
     let mut rows = Vec::new();
     let mut q_rows = conn.query(&sql, args).await?;
     while let Some(r) = q_rows.next().await? {
@@ -2814,15 +2820,11 @@ pub async fn export_timesheets(
             .and_then(|v| v.as_f64())
             .unwrap_or(0.0);
         let billable = j.get("is_billable").and_then(|v| v.as_i64()).unwrap_or(0) != 0;
-        let cost_minor = j
-            .get("cost_amount_minor")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
         let bill_minor = j
             .get("billable_amount_minor")
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
-        rows.push(vec![
+        let mut row = vec![
             sanitize_cell(
                 j.get("work_date").and_then(|v| v.as_str()).unwrap_or(""),
                 false,
@@ -2853,7 +2855,18 @@ pub async fn export_timesheets(
                     .unwrap_or("standard"),
                 false,
             ),
-            sanitize_cell(&minor_to_decimal(cost_minor, Some(&currency)), true),
+        ];
+        if include_cost {
+            let cost_minor = j
+                .get("cost_amount_minor")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            row.push(sanitize_cell(
+                &minor_to_decimal(cost_minor, Some(&currency)),
+                true,
+            ));
+        }
+        row.extend([
             sanitize_cell(&minor_to_decimal(bill_minor, Some(&currency)), true),
             sanitize_cell(
                 j.get("status").and_then(|v| v.as_str()).unwrap_or("DRAFT"),
@@ -2865,6 +2878,7 @@ pub async fn export_timesheets(
             ),
             sanitize_cell(j.get("notes").and_then(|v| v.as_str()).unwrap_or(""), false),
         ]);
+        rows.push(row);
     }
     let count = rows.len();
     Ok(ExportResult {

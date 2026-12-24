@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -302,35 +302,27 @@ export function SharePortalDialog({
 
   // Preserve the active link's access, permissions, and expiry when opening the dialog
   // so editing or replacing a link never silently reverts it to defaults.
-  const hydratedLinkIdRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!open) {
-      hydratedLinkIdRef.current = null;
-      return;
-    }
-    if (!activeLink) {
-      if (hydratedLinkIdRef.current !== null) {
-        hydratedLinkIdRef.current = null;
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setExpiresInDays("30");
+  const hydratedLinkKey = open ? (activeLink?.id ?? "none") : "closed";
+  const [lastHydratedKey, setLastHydratedKey] = useState<string | number>("closed");
+  if (lastHydratedKey !== hydratedLinkKey) {
+    setLastHydratedKey(hydratedLinkKey);
+    if (open && activeLink) {
+      setRequireOtp(Boolean(activeLink.require_otp));
+      setAllowedEmail(activeLink.allowed_email ?? "");
+      // Default expiry dropdown to "keep" when managing an existing link so admins
+      // only extend/reset expiry intentionally.
+      setExpiresInDays("keep");
+      const perms = activeLink.portal_permissions_json;
+      if (perms && typeof perms === "object") {
+        if (typeof perms.can_accept === "boolean") setCanAccept(perms.can_accept);
+        if (typeof perms.can_decline === "boolean") setCanDecline(perms.can_decline);
+        if (typeof perms.can_request_changes === "boolean") setCanRequestChanges(perms.can_request_changes);
+        if (typeof perms.can_download_pdf === "boolean") setCanDownloadPdf(perms.can_download_pdf);
       }
-      return;
+    } else if (open && !activeLink) {
+      setExpiresInDays("30");
     }
-    if (hydratedLinkIdRef.current === activeLink.id) return;
-    hydratedLinkIdRef.current = activeLink.id;
-    setRequireOtp(Boolean(activeLink.require_otp));
-    setAllowedEmail(activeLink.allowed_email ?? "");
-    // Default expiry dropdown to "keep" when managing an existing link so admins
-    // only extend/reset expiry intentionally.
-    setExpiresInDays("keep");
-    const perms = activeLink.portal_permissions_json;
-    if (perms && typeof perms === "object") {
-      if (typeof perms.can_accept === "boolean") setCanAccept(perms.can_accept);
-      if (typeof perms.can_decline === "boolean") setCanDecline(perms.can_decline);
-      if (typeof perms.can_request_changes === "boolean") setCanRequestChanges(perms.can_request_changes);
-      if (typeof perms.can_download_pdf === "boolean") setCanDownloadPdf(perms.can_download_pdf);
-    }
-  }, [open, activeLink]);
+  }
 
   async function saveLinkSettings() {
     if (busy || !activeLink) return;
@@ -441,7 +433,7 @@ export function SharePortalDialog({
     try {
       await communicationsApi.revokeShareLink(store.api, context, linkId);
       setCreatedUrl(null);
-      hydratedLinkIdRef.current = null;
+      setLastHydratedKey("closed");
       setExpiresInDays("30");
       await Promise.all([
         queryClient.invalidateQueries({

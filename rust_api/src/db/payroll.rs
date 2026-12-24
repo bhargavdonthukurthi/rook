@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate, Utc};
 use libsql::Connection;
 use serde_json::{Value, json};
 
@@ -486,6 +486,260 @@ pub fn select_eligible_employees(
     } else {
         Ok(employees)
     }
+}
+
+const MAX_SAFE_JS_INTEGER: i64 = 9_007_199_254_740_991;
+
+fn parse_iso_date_prefix(value: &str) -> Option<NaiveDate> {
+    let trimmed = value.trim();
+    let date_part = trimmed.get(0..10)?;
+    if trimmed.len() > 10 {
+        let sep = trimmed.as_bytes()[10];
+        if sep != b'T' && sep != b' ' {
+            return None;
+        }
+    }
+    NaiveDate::parse_from_str(date_part, "%Y-%m-%d").ok()
+}
+
+pub async fn get_payroll_runs_summary(
+    db: &Connection,
+    org_id: i64,
+    year: Option<i32>,
+) -> Result<Value, AppError> {
+    let (target_year, default_year_basis) = match year {
+        Some(y) => (y, "explicit"),
+        None => {
+            // Use the public re-export from `customer_accounts` (not private `context`).
+            let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+            let parsed = parse_iso_date_prefix(&today)
+                .map(|d| d.year())
+                .ok_or_else(|| {
+                    AppError::Internal("Organization local date could not be parsed".to_string())
+                })?;
+            (parsed, "org_local")
+        }
+    };
+    let year_start = format!("{target_year:04}-01-01");
+    let year_end = format!("{:04}-01-01", target_year + 1);
+
+    // 1. All-time operational queue counts (single SQL aggregate row).
+    let mut queue_rows = db
+        .query(
+            "SELECT \
+                COUNT(*), \
+                COALESCE(SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN archived_at IS NULL AND status IN ('DRAFT', 'CALCULATED') THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN archived_at IS NULL AND status = 'APPROVED' THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END), 0) \
+             FROM payroll_runs WHERE org_id = ?",
+            [libsql::Value::Integer(org_id)],
+        )
+        .await?;
+    let queue_row = queue_rows.next().await?.ok_or_else(|| {
+        AppError::Internal("Payroll summary queue query returned no row".to_string())
+    })?;
+    let total_runs: i64 = queue_row.get(0)?;
+    let archived_runs: i64 = queue_row.get(1)?;
+    let in_review_count: i64 = queue_row.get(2)?;
+    let ready_to_pay_count: i64 = queue_row.get(3)?;
+    let paid_runs_count: i64 = queue_row.get(4)?;
+    drop(queue_rows);
+
+    // Valid ISO date expression for effective date:
+    // - Uses `paid_date` when nonblank; falls back to `pay_date` ONLY when `paid_date` is NULL or blank.
+    // - Malformed nonblank `paid_date` does NOT fall back to `pay_date`.
+    // - Validates real calendar dates via SQLite `strftime('%Y-%m-%d', substr(d, 1, 10)) = substr(d, 1, 10)`.
+    // - Supports `YYYY-MM-DD`, `YYYY-MM-DDT...`, and `YYYY-MM-DD ...`.
+    let eff_date_sql = "COALESCE(NULLIF(TRIM(paid_date), ''), TRIM(pay_date))";
+    // Explicitly two-valued (1 = valid, 0 = invalid; never NULL) so every PAID row
+    // is partitioned into either valid-date financial eligibility or all-time invalid-date quality.
+    let valid_date_sql = format!(
+        "COALESCE(CASE WHEN (\
+            length({eff}) >= 10 \
+            AND (length({eff}) = 10 OR substr({eff}, 11, 1) IN ('T', ' ')) \
+            AND strftime('%Y-%m-%d', substr({eff}, 1, 10)) = substr({eff}, 1, 10)\
+         ) THEN 1 ELSE 0 END, 0)",
+        eff = eff_date_sql
+    );
+
+    // 2. Organization-wide invalid-date quality check (all time; NOT attributed to selected year).
+    let invalid_date_query = format!(
+        "SELECT COUNT(*) FROM payroll_runs \
+         WHERE org_id = ? AND status = 'PAID' AND {valid} = 0",
+        valid = valid_date_sql
+    );
+    let mut bad_date_rows = db
+        .query(&invalid_date_query, [libsql::Value::Integer(org_id)])
+        .await?;
+    let invalid_date_count: i64 = bad_date_rows
+        .next()
+        .await?
+        .ok_or_else(|| {
+            AppError::Internal("Payroll data-quality query returned no row".to_string())
+        })?
+        .get(0)?;
+    drop(bad_date_rows);
+
+    // 3. Selected-year PAID financial aggregation in SQL (start-inclusive / end-exclusive).
+    // Current-state PAID view: archived PAID runs remain included; REVERSED/CANCELLED excluded.
+    // Grouped by stored currency, archive flag, and fallback flag (never by exact timestamp).
+    let year_agg_query = format!(
+        "SELECT \
+            currency, \
+            CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END AS is_archived, \
+            CASE WHEN TRIM(COALESCE(paid_date, '')) = '' THEN 1 ELSE 0 END AS used_fallback, \
+            COUNT(*) AS run_count, \
+            SUM(total_net_minor) AS net_sum \
+         FROM payroll_runs \
+         WHERE org_id = ? \
+           AND status = 'PAID' \
+           AND {valid} = 1 \
+           AND substr({eff}, 1, 10) >= ? \
+           AND substr({eff}, 1, 10) < ? \
+         GROUP BY currency, is_archived, used_fallback",
+        valid = valid_date_sql,
+        eff = eff_date_sql
+    );
+    let mut agg_rows = db
+        .query(
+            &year_agg_query,
+            [
+                libsql::Value::Integer(org_id),
+                libsql::Value::Text(year_start),
+                libsql::Value::Text(year_end),
+            ],
+        )
+        .await?;
+
+    let mut year_paid_run_count: i64 = 0;
+    let mut year_archived_paid_count: i64 = 0;
+    let mut year_fallback_date_count: i64 = 0;
+    let mut year_invalid_currency_count: i64 = 0;
+
+    let mut by_currency: std::collections::BTreeMap<String, (Option<i64>, i64, i64)> =
+        std::collections::BTreeMap::new();
+
+    while let Some(r) = agg_rows.next().await? {
+        let raw_currency: String = r.get(0)?;
+        let is_archived: i64 = r.get(1)?;
+        let used_fallback: i64 = r.get(2)?;
+        let run_count: i64 = r.get(3)?;
+        let net_sum_val = r.get_value(4)?;
+
+        let group_sum: Option<i64> = match net_sum_val {
+            libsql::Value::Integer(v) => {
+                (v.unsigned_abs() <= MAX_SAFE_JS_INTEGER as u64).then_some(v)
+            }
+            libsql::Value::Null => Some(0),
+            // SQLite promotes overflowing integer SUM to REAL; never silently coerce or clamp.
+            libsql::Value::Real(_) => None,
+            _ => {
+                return Err(AppError::Internal(
+                    "Unexpected SQL sum type for payroll total".to_string(),
+                ));
+            }
+        };
+
+        year_paid_run_count = year_paid_run_count
+            .checked_add(run_count)
+            .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        if is_archived != 0 {
+            year_archived_paid_count = year_archived_paid_count
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+        if used_fallback != 0 {
+            year_fallback_date_count = year_fallback_date_count
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+
+        let Some(norm_currency) =
+            crate::db::documents::normalize_currency(Some(raw_currency.as_str()))
+        else {
+            year_invalid_currency_count = year_invalid_currency_count
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+            continue;
+        };
+
+        let entry = by_currency.entry(norm_currency).or_insert((Some(0), 0, 0));
+        entry.0 = match (entry.0, group_sum) {
+            (Some(acc), Some(add)) => acc
+                .checked_add(add)
+                .filter(|total| total.unsigned_abs() <= MAX_SAFE_JS_INTEGER as u64),
+            _ => None,
+        };
+        entry.1 = entry
+            .1
+            .checked_add(run_count)
+            .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        if is_archived != 0 {
+            entry.2 = entry
+                .2
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+    }
+    drop(agg_rows);
+
+    let mut any_overflow = false;
+    let mut usable_currency_count: usize = 0;
+    let mut year_usable_run_count: i64 = 0;
+    let mut totals: Vec<Value> = Vec::with_capacity(by_currency.len());
+    for (currency, (net_minor, count, archived_count)) in by_currency {
+        let overflow = net_minor.is_none();
+        if overflow {
+            any_overflow = true;
+        } else {
+            usable_currency_count += 1;
+            year_usable_run_count = year_usable_run_count
+                .checked_add(count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+        totals.push(json!({
+            "currency": currency,
+            "net_minor": net_minor,
+            "overflow": overflow,
+            "count": count,
+            "archived_count": archived_count,
+        }));
+    }
+
+    let completeness = if year_paid_run_count == 0 {
+        "empty"
+    } else if usable_currency_count == 0 {
+        "unavailable"
+    } else if year_invalid_currency_count > 0 || any_overflow {
+        "partial"
+    } else {
+        "complete"
+    };
+
+    Ok(json!({
+        "year": target_year,
+        "default_year_basis": default_year_basis,
+        "all_time": {
+            "total_runs": total_runs,
+            "archived_runs": archived_runs,
+            "in_review_count": in_review_count,
+            "ready_to_pay_count": ready_to_pay_count,
+            "paid_runs_count": paid_runs_count,
+        },
+        "data_quality": {
+            "invalid_date_paid_runs_all_time": invalid_date_count,
+        },
+        "year_totals": {
+            "completeness": completeness,
+            "paid_run_count": year_paid_run_count,
+            "usable_run_count": year_usable_run_count,
+            "archived_paid_count": year_archived_paid_count,
+            "fallback_date_count": year_fallback_date_count,
+            "invalid_currency_count": year_invalid_currency_count,
+            "by_currency": totals,
+        },
+    }))
 }
 
 pub async fn list_payroll_runs_paginated(

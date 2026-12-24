@@ -47,7 +47,7 @@ pub async fn list_sales(
     Query(query): Query<ListSalesQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_sales_register(&conn).await?;
     let res = db_sales::list_sales(
         &conn,
@@ -74,7 +74,7 @@ pub async fn get_sales_summary(
     Query(query): Query<SalesSummaryQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_sales_register(&conn).await?;
     let res = db_sales::get_sales_summary(
         &conn,
@@ -93,7 +93,7 @@ pub async fn get_sale(
     Path((_org_id, entry_id)): Path<(i64, i64)>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_sales_register(&conn).await?;
     let res = db_sales::get_sale(&conn, ctx.org_id, entry_id).await?;
     Ok(Json(res).into_response())

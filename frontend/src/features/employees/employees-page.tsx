@@ -146,19 +146,23 @@ export default function EmployeesPage() {
   ).slice(0, 7);
   const [year, month] = currentMonth.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year!, month!, 0)).getUTCDate();
+  const [attentionOpen, setAttentionOpen] = useState(false);
   const submittedTime = useMonthlyTimesheets(
     {
       status: "SUBMITTED",
       start_date: `${currentMonth}-01`,
       end_date: `${currentMonth}-${lastDay}`,
     },
-    !report && canManage(role) && moduleVisible("timesheets", modules, role),
+    !report &&
+      canManage(role) &&
+      attentionOpen &&
+      moduleVisible("timesheets", modules, role),
   );
   const claims = useQuery({
     queryKey: queryKey(context, "employee-finance", "all-reimbursements"),
     queryFn: ({ signal }) =>
       financeApi.list(store.api, context, "reimbursements", undefined, signal),
-    enabled: !report && canManage(role),
+    enabled: !report && canManage(role) && attentionOpen,
     retry: false,
   });
   const query = useEmployees();
@@ -551,24 +555,30 @@ export default function EmployeesPage() {
         />
       }
     >
-      {canManage(role) && (claims.isError || pendingClaims.length > 0) && (
+      {canManage(role) && (
         <details
           aria-label="Employee items needing attention"
           className="employee-attention"
+          open={attentionOpen}
+          onToggle={(event) => setAttentionOpen(event.currentTarget.open)}
         >
           <summary>
             Needs attention
-            {claims.isSuccess && ` · ${pendingClaims.length} reimbursements`}
+            {claims.isSuccess &&
+              pendingClaims.length > 0 &&
+              ` · ${pendingClaims.length} reimbursements`}
+            {all.some((employee) => employee.expiring_docs_count > 0) &&
+              ` · Expiring documents`}
           </summary>
-          {claims.isError ? (
+          {claims.isPending ? (
+            <p>Loading reimbursements…</p>
+          ) : claims.isError ? (
             <p>
               Could not load reimbursements.{" "}
               <Button variant="ghost" onClick={() => void claims.refetch()}>
                 Retry
               </Button>
             </p>
-          ) : claims.isPending ? (
-            <p>Loading reimbursements…</p>
           ) : (
             <ul>
               {pendingClaims.map((claim) => (
@@ -589,7 +599,7 @@ export default function EmployeesPage() {
                   </Link>
                 </li>
               ))}
-              {pendingClaims.length === 0 && (
+              {claims.isSuccess && pendingClaims.length === 0 && (
                 <li>No reimbursements need attention.</li>
               )}
             </ul>

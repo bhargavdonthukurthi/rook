@@ -12,9 +12,10 @@ import {
   EmptyState,
   ErrorState,
   FilterField,
+  FormField,
   InlineAlert,
+  Input,
   ListHeader,
-  LoadingState,
   MoneyText,
   RowActions,
   Select,
@@ -30,14 +31,17 @@ import {
 } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWriteRecovery } from "../../api/write-recovery";
 import { safeMessage } from "../../api/errors";
+import { payrollApi, type PayrollSummaryData } from "../../api/payroll";
+import { useReportGeneration } from "../../api/use-report-generation";
 import { localCalendarDate } from "../../domain/dates";
 import { usePayrollRuns } from "./hooks";
 import { RunDialog } from "./run-dialogs";
 import { PayRateRulesDialog } from "./pay-rate-rules-dialog";
-import { disbursedNetForYear, type PayrollRun } from "./model";
+import type { PayrollRun } from "./model";
 
 const STATUS_FILTERS = [
   "ALL",
@@ -53,8 +57,16 @@ const statusOptionLabel = (value: string) =>
   value === "ALL" ? "All active statuses" : value === "ARCHIVED" ? "Archived" : statusLabel("payroll", value);
 
 export default function PayrollPage() {
+  const [params] = useSearchParams();
+  if (params.get("section") === "report") {
+    return <PayrollReportView />;
+  }
+  return <PayrollOperationalList />;
+}
+
+function PayrollOperationalList() {
   const [params, setParams] = useSearchParams();
-  const { context, role, organization } = useWorkspace(),
+  const { context, role } = useWorkspace(),
     q = usePayrollRuns(),
     creation = useWriteRecovery("payroll:create");
   const [create, setCreate] = useState(false),
@@ -74,7 +86,6 @@ export default function PayrollPage() {
     !r.archived_at && ["DRAFT", "CALCULATED", "APPROVED"].includes(r.status),
   );
   const runPath = (id: number) => `/org/${context.orgId}/payroll/${id}`;
-  const year = Number(localCalendarDate(new Date()).slice(0, 4));
   const canCreate = role !== "viewer";
   const chips: FilterChip[] =
     status === "ALL"
@@ -96,21 +107,6 @@ export default function PayrollPage() {
     </Button>
   ) : undefined;
 
-  if (params.get("section") === "report")
-    return (
-      <ModuleReportPage title="Payroll report">
-        <p className="text-secondary">Across all pay runs, regardless of list filters. Recorded net pay is grouped by currency.</p>
-        {q.isPending ? (
-          <LoadingState label="Loading payroll report" />
-        ) : q.isError ? (
-          <ErrorState description={safeMessage(q.error)} onRetry={() => void q.refetch()} />
-        ) : runs.length > 0 ? (
-          <PayrollSummary rows={runs} year={year} fallbackCurrency={organization.currency} />
-        ) : (
-          <EmptyState title="No pay runs yet" description="Payroll totals appear after the first pay run." />
-        )}
-      </ModuleReportPage>
-    );
   return (
     <ListPage
       operational
@@ -343,62 +339,278 @@ export default function PayrollPage() {
   );
 }
 
-function PayrollSummary({
-  rows,
-  year,
-  fallbackCurrency,
-}: {
-  rows: PayrollRun[];
-  year: number;
-  fallbackCurrency: string;
-}) {
-  const disbursed = disbursedNetForYear(rows, year);
-  const paidCount = rows.filter((r) => r.status === "PAID").length;
-  const inReview = rows.filter((r) =>
-    ["DRAFT", "CALCULATED"].includes(r.status),
-  ).length;
-  const approved = rows.filter((r) => r.status === "APPROVED").length;
+function PayrollReportView() {
+  const { store } = useAuth();
+  const { context, organization } = useWorkspace();
+  const [params, setParams] = useSearchParams();
+  const currentYear = Number(localCalendarDate(new Date()).slice(0, 4));
+  const initialYear = Number(params.get("year"));
+  const [draftYear, setDraftYear] = useState(
+    String(
+      Number.isInteger(initialYear) && initialYear >= 2000 && initialYear <= 2100
+        ? initialYear
+        : currentYear,
+    ),
+  );
+
+  const report = useReportGeneration<PayrollSummaryData, { year: number }>({
+    context,
+    reportId: "payroll-summary",
+    isCurrent: (captured) => store.isCurrent(captured),
+    fetchReport: (scope, signal) =>
+      payrollApi.summary(store.api, context, scope.year, signal),
+  });
+
+  const parsedDraft = Number(draftYear);
+  const draftValid =
+    Number.isInteger(parsedDraft) && parsedDraft >= 2000 && parsedDraft <= 2100;
+  const scopeDirty = draftValid && report.isScopeDirty({ year: parsedDraft });
+
+  const runGenerate = (year: number) => {
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.set("section", "report");
+        next.set("year", String(year));
+        return next;
+      },
+      { replace: true },
+    );
+    void report.generate({ year });
+  };
 
   return (
-    <div className="metric-grid">
-      <StatCard
-        label="Total pay runs"
-        value={rows.length}
-        scope={`${paidCount} recorded paid to date`}
-      />
-      <StatCard
-        label="In review"
-        value={inReview}
-        scope={`${inReview} draft or calculated, not yet approved`}
-      />
-      <StatCard
-        label="Ready to record"
-        value={approved}
-        scope={`${approved} approved, awaiting payment`}
-      />
-      <StatCard
-        label="Recorded net pay (YTD)"
-        scope={`Payments recorded in ${year}`}
-        value={
-          disbursed.length ? (
-            <div>
-              {disbursed.map(({ currency, minor }) =>
-                minor === null ? (
-                  <p key={currency} className="text-muted">
-                    {currency}: total exceeds the supported limit.
-                  </p>
-                ) : (
-                  <div key={currency} className="tabular-nums">
-                    <MoneyText currency={currency} minor={minor} />
-                  </div>
-                ),
-              )}
-            </div>
-          ) : (
-            <MoneyText currency={fallbackCurrency} minor={0} />
-          )
-        }
-      />
+    <ModuleReportPage title="Payroll report">
+      <DetailPanel title="Report parameters">
+        <div className="flex flex-wrap items-end gap-3">
+          <FormField label="Disbursement year" hint="Calendar year (2000–2100)">
+            <Input
+              type="number"
+              min={2000}
+              max={2100}
+              value={draftYear}
+              onChange={(event) => setDraftYear(event.target.value)}
+            />
+          </FormField>
+          <Button
+            type="button"
+            pending={report.generating}
+            disabled={!draftValid}
+            onClick={() => runGenerate(parsedDraft)}
+          >
+            Generate report
+          </Button>
+          {report.result && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={report.generating}
+              onClick={() => runGenerate(report.result!.scope.year)}
+            >
+              Refresh {report.result.scope.year}
+            </Button>
+          )}
+          {report.generating && (
+            <Button type="button" variant="secondary" onClick={report.cancel}>
+              Cancel
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground pt-2">
+          Current-state view of runs whose status is PAID (including archived paid
+          runs). Reversed and cancelled runs are excluded; a later reversal can
+          change an earlier year’s total. Uses paid date, falling back to scheduled
+          pay date only when paid date is empty.
+        </p>
+      </DetailPanel>
+
+      {report.error && (
+        <ErrorState
+          description={
+            report.result
+              ? `${report.error} Showing previous results for ${report.result.scope.year}.`
+              : report.error
+          }
+          onRetry={
+            report.failedScope
+              ? () => runGenerate(report.failedScope!.year)
+              : undefined
+          }
+        />
+      )}
+
+      {report.dataStale && report.result && (
+        <InlineAlert
+          tone="warning"
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={report.generating}
+              onClick={() => runGenerate(report.result!.scope.year)}
+            >
+              Refresh {report.result.scope.year}
+            </Button>
+          }
+        >
+          Underlying payroll data changed since this report was generated.
+        </InlineAlert>
+      )}
+
+      {scopeDirty && report.result && (
+        <InlineAlert
+          tone="warning"
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!draftValid || report.generating}
+              onClick={() => runGenerate(parsedDraft)}
+            >
+              Generate {parsedDraft}
+            </Button>
+          }
+        >
+          Filters changed — showing results for {report.result.scope.year}.
+        </InlineAlert>
+      )}
+
+      {report.result ? (
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Generated <DateText value={report.result.generatedAt} kind="timestamp" />{" "}
+            · Selected year: {report.result.scope.year}
+            {report.result.data.year_totals.archived_paid_count > 0 &&
+              ` · ${report.result.data.year_totals.archived_paid_count} archived paid run(s) in ${report.result.scope.year}`}
+            {report.result.data.year_totals.fallback_date_count > 0 &&
+              ` · ${report.result.data.year_totals.fallback_date_count} run(s) using scheduled pay date fallback`}
+            {report.result.data.year_totals.invalid_currency_count > 0 &&
+              ` · ${report.result.data.year_totals.invalid_currency_count} run(s) excluded for unrecognized currency`}
+          </p>
+          {report.result.data.year_totals.completeness === "partial" && (
+            <InlineAlert tone="warning">
+              Partial total for {report.result.scope.year}:{" "}
+              {report.result.data.year_totals.usable_run_count} of{" "}
+              {report.result.data.year_totals.paid_run_count} paid run(s)
+              contributed usable currency amounts. Excluded or overflowing runs
+              are not included in the totals below.
+            </InlineAlert>
+          )}
+          {report.result.data.year_totals.completeness === "unavailable" && (
+            <InlineAlert tone="warning">
+              Total unavailable for {report.result.scope.year}: all{" "}
+              {report.result.data.year_totals.paid_run_count} matching paid
+              run(s) were excluded due to unrecognized currencies or safe-integer
+              overflow.
+            </InlineAlert>
+          )}
+          {report.result.data.data_quality.invalid_date_paid_runs_all_time > 0 && (
+            <InlineAlert tone="warning">
+              Data quality (all time):{" "}
+              {report.result.data.data_quality.invalid_date_paid_runs_all_time}{" "}
+              PAID run(s) have malformed dates and cannot be assigned to a
+              calendar year. They are excluded from all year-scoped totals.
+            </InlineAlert>
+          )}
+          <PayrollSummary
+            summary={report.result.data}
+            fallbackCurrency={organization.currency}
+          />
+        </div>
+      ) : (
+        !report.generating &&
+        !report.error && (
+          <EmptyState
+            title="Select a year and generate"
+            description="No payroll totals are queried until you click Generate report."
+          />
+        )
+      )}
+    </ModuleReportPage>
+  );
+}
+
+function PayrollSummary({
+  summary,
+  fallbackCurrency,
+}: {
+  summary: PayrollSummaryData;
+  fallbackCurrency: string;
+}) {
+  const { all_time: allTime, year_totals: yearTotals } = summary;
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold text-foreground">
+          Selected year ({summary.year}) — current-state PAID runs
+          {yearTotals.completeness === "partial" && " (Partial)"}
+        </h3>
+        <div className="metric-grid">
+          <StatCard
+            label={
+              yearTotals.completeness === "partial"
+                ? `Paid net pay (${summary.year}, partial)`
+                : `Paid net pay (${summary.year})`
+            }
+            scope={`${yearTotals.usable_run_count} of ${yearTotals.paid_run_count} paid run(s) with usable totals · includes ${yearTotals.archived_paid_count} archived`}
+            value={
+              yearTotals.completeness === "empty" ? (
+                <MoneyText currency={fallbackCurrency} minor={0} />
+              ) : yearTotals.completeness === "unavailable" ? (
+                <span className="text-muted">Total unavailable</span>
+              ) : (
+                <div>
+                  {yearTotals.by_currency.map(({ currency, net_minor, overflow }) =>
+                    overflow || net_minor === null ? (
+                      <p key={currency} className="text-muted">
+                        {currency}: total unavailable (exceeds safe integer limit).
+                      </p>
+                    ) : (
+                      <div key={currency} className="tabular-nums">
+                        <MoneyText currency={currency} minor={net_minor} />
+                      </div>
+                    ),
+                  )}
+                </div>
+              )
+            }
+          />
+          <StatCard
+            label={`Paid runs (${summary.year})`}
+            value={yearTotals.paid_run_count}
+            scope={
+              yearTotals.fallback_date_count > 0
+                ? `${yearTotals.fallback_date_count} used scheduled pay date fallback`
+                : "Matched by paid date"
+            }
+          />
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold text-foreground">
+          Current queue across all periods (all time)
+        </h3>
+        <div className="metric-grid">
+          <StatCard
+            label="Total pay runs (all time)"
+            value={allTime.total_runs}
+            scope={`${allTime.paid_runs_count} currently PAID · ${allTime.archived_runs} archived`}
+          />
+          <StatCard
+            label="In review (all time)"
+            value={allTime.in_review_count}
+            scope="Non-archived draft or calculated runs"
+          />
+          <StatCard
+            label="Ready to record (all time)"
+            value={allTime.ready_to_pay_count}
+            scope="Non-archived approved runs awaiting payment"
+          />
+        </div>
+      </div>
     </div>
   );
 }

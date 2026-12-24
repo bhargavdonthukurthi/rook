@@ -5,6 +5,10 @@ import { useAuth } from "../auth/provider";
 import { useWorkspace } from "../app/workspace-context";
 import { queryKey } from "../auth/session";
 import { ApiError, isAbort, safeMessage } from "./errors";
+import {
+  isUncertainWriteError,
+  markReportsStaleForResources,
+} from "./report-revisions";
 import { clientsApi } from "./clients";
 import { projectsApi } from "./projects";
 import { settingsApi } from "./settings";
@@ -82,8 +86,13 @@ export function useResourceAction(
       setPending(true);
       setError("");
       setNotice("");
+      let writeCompleted = false;
       try {
         await action();
+        writeCompleted = true;
+        if (store.isCurrent(context)) {
+          markReportsStaleForResources(cache, context, resources);
+        }
         if (!store.isCurrent(context)) return false;
         const refreshed = Promise.all(
           resources.map((resource) =>
@@ -102,6 +111,9 @@ export function useResourceAction(
           toast?.notify({ tone: "success", title: message });
         return true;
       } catch (e) {
+        if ((writeCompleted || isUncertainWriteError(e)) && store.isCurrent(context)) {
+          markReportsStaleForResources(cache, context, resources);
+        }
         if (store.isCurrent(context) && !isAbort(e)) {
           onError?.(e);
           const isConflict = e instanceof ApiError && e.status === 409;

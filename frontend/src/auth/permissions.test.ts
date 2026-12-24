@@ -15,6 +15,7 @@ import {
   lastOwner,
   roleDescription,
   ROLES,
+  supportsCashierRole,
   type Action,
 } from "./permissions";
 
@@ -40,11 +41,11 @@ const matrix: Record<Action, Record<Role, boolean>> = {
   assignPriceList: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   editCreditTerms: { owner: true, admin: true, member: false, cashier: false, viewer: false, employee: false },
   editItems: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
-  editItemPrice: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  editItemPrice: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   importItems: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   importCustomers: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   editPrices: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
-  recordStockMovement: { owner: true, admin: true, member: true, cashier: true, viewer: false, employee: false },
+  recordStockMovement: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   editGoods: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
   // Cost.
   seeCost: { owner: true, admin: true, member: true, cashier: false, viewer: false, employee: false },
@@ -103,8 +104,6 @@ describe("role matrix", () => {
         "recordReturnByLines",
         "receiveGoods",
         "releaseGoods",
-        "recordStockMovement",
-        "editItemPrice",
       ].sort(),
     );
     // A viewer changes nothing: it may only read (downloading a list as CSV and viewing reports are reading), never write.
@@ -116,12 +115,33 @@ describe("role matrix", () => {
 });
 
 describe("member management ranks", () => {
-  it("ranks viewer < cashier < member < admin < owner", () => {
+  it("ranks viewer < cashier < member < admin < owner and restricts grants to managers", () => {
     expect(grantableRoles("owner")).toEqual(["owner", "admin", "member", "cashier", "viewer"]);
     expect(grantableRoles("admin")).toEqual(["member", "cashier", "viewer"]);
-    expect(grantableRoles("member")).toEqual(["cashier", "viewer"]);
-    expect(grantableRoles("cashier")).toEqual(["viewer"]);
+    expect(grantableRoles("member")).toEqual([]);
+    expect(grantableRoles("cashier")).toEqual([]);
     expect(grantableRoles("viewer")).toEqual([]);
+  });
+  it("hides cashier when no dependency-valid counter workflow is enabled", () => {
+    expect(supportsCashierRole(["dashboard", "clients", "projects", "quotes", "invoices", "team"])).toBe(false);
+    expect(supportsCashierRole(["clients"])).toBe(false);
+    expect(supportsCashierRole(["price_book", "inventory"])).toBe(false);
+    expect(supportsCashierRole(["sales"])).toBe(false);
+    expect(supportsCashierRole(["sales", "customer_accounts"])).toBe(false);
+    expect(supportsCashierRole(["customer_accounts", "clients"])).toBe(true);
+    expect(supportsCashierRole(["goods_ledger", "clients"])).toBe(true);
+    expect(supportsCashierRole(["sales", "customer_accounts", "clients"])).toBe(true);
+    expect(grantableRoles("owner", ["clients", "invoices", "team"])).toEqual([
+      "owner",
+      "admin",
+      "member",
+      "viewer",
+    ]);
+    expect(grantableRoles("admin", ["sales", "customer_accounts", "clients"])).toEqual([
+      "member",
+      "cashier",
+      "viewer",
+    ]);
   });
   it("an admin manages cashiers but not admins or owners; a cashier manages nobody", () => {
     expect(canManageMember("admin", member("cashier"))).toBe(true);
@@ -140,7 +160,7 @@ describe("member management ranks", () => {
   it("describes every role in a line, the cashier in plain words", () => {
     for (const role of ROLES) expect(roleDescription(role).length).toBeGreaterThan(10);
     expect(roleDescription("cashier")).toBe(
-      "Records sales, payments and returns at the counter; cannot change prices, stock, or refund; cost prices hidden.",
+      "Records authorized counter sales, payments and line returns; cannot change catalog prices, record standalone stock movements, or refund; cost prices hidden.",
     );
   });
 });

@@ -1050,14 +1050,17 @@ pub async fn resolve_worker_rate(
                 .get("overtime_rate_minor")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
-            let curr = row_val
+            let raw_curr = row_val
                 .get("currency")
                 .and_then(|v| v.as_str())
-                .unwrap_or("₹");
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let curr = raw_curr.unwrap_or("₹");
             return Ok(json!({
                 "rate_minor": rate_m,
                 "overtime_rate_minor": ot_rate_m,
                 "currency": curr,
+                "cost_currency": raw_curr.and_then(|c| crate::db::documents::normalize_currency(Some(c))),
                 "rate_source": "WORKER_PROJECT_OVERRIDE",
                 "source": "WORKER_PROJECT_OVERRIDE",
                 "rule_used": format!("Project override (project_id={})", pid),
@@ -1095,14 +1098,17 @@ pub async fn resolve_worker_rate(
                 .get("overtime_rate_minor")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
-            let curr = row_val
+            let raw_curr = row_val
                 .get("currency")
                 .and_then(|v| v.as_str())
-                .unwrap_or("₹");
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let curr = raw_curr.unwrap_or("₹");
             return Ok(json!({
                 "rate_minor": rate_m,
                 "overtime_rate_minor": ot_rate_m,
                 "currency": curr,
+                "cost_currency": raw_curr.and_then(|c| crate::db::documents::normalize_currency(Some(c))),
                 "rate_source": "WORKER_SITE_OVERRIDE",
                 "source": "WORKER_SITE_OVERRIDE",
                 "rule_used": format!("Site override (location={})", loc),
@@ -1121,7 +1127,12 @@ pub async fn resolve_worker_rate(
             .get("overtime_rate_minor")
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
-        let curr = c.get("currency").and_then(|v| v.as_str()).unwrap_or("₹");
+        let raw_curr = c
+            .get("currency")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let curr = raw_curr.unwrap_or("₹");
         let pay_type = c
             .get("pay_type")
             .and_then(|v| v.as_str())
@@ -1139,6 +1150,7 @@ pub async fn resolve_worker_rate(
             "rate_minor": rate_m,
             "overtime_rate_minor": ot_rate_m,
             "currency": curr,
+            "cost_currency": raw_curr.and_then(|s| crate::db::documents::normalize_currency(Some(s))),
             "rate_source": "PAY_AGREEMENT",
             "source": "PAY_AGREEMENT",
             "rule_used": format!("Pay Agreement ({})", pay_type),
@@ -1178,14 +1190,17 @@ pub async fn resolve_worker_rate(
                 .get("overtime_rate_minor")
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
-            let curr = row_val
+            let raw_curr = row_val
                 .get("currency")
                 .and_then(|v| v.as_str())
-                .unwrap_or("₹");
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let curr = raw_curr.unwrap_or("₹");
             return Ok(json!({
                 "rate_minor": rate_m,
                 "overtime_rate_minor": ot_rate_m,
                 "currency": curr,
+                "cost_currency": raw_curr.and_then(|c| crate::db::documents::normalize_currency(Some(c))),
                 "rate_source": "TRADE_ROLE_RATE",
                 "source": "TRADE_ROLE_RATE",
                 "rule_used": format!("Role rate (role={})", r),
@@ -1203,6 +1218,7 @@ pub async fn resolve_worker_rate(
         "rate_minor": base_m,
         "overtime_rate_minor": (base_m as f64 * 1.5).round() as i64,
         "currency": "₹",
+        "cost_currency": Value::Null,
         "rate_source": "EMPLOYEE_RECORD_SALARY",
         "source": "EMPLOYEE_RECORD_SALARY",
         "rule_used": "Employee profile monthly salary",
@@ -1215,6 +1231,7 @@ pub async fn resolve_worker_rate(
 
 pub struct ResolvedTimesheetRates {
     pub cost_rate_minor: i64,
+    pub cost_currency: Option<String>,
     pub cost_pay_type: String,
     pub cost_overtime_rate_minor: i64,
     pub billing_rate_minor: i64,
@@ -1395,8 +1412,13 @@ pub async fn resolve_timesheet_rates_with_policy(
         0
     };
 
+    let cost_currency = rate_res
+        .get("cost_currency")
+        .and_then(|v| v.as_str())
+        .and_then(|c| crate::db::documents::normalize_currency(Some(c)));
     Ok(ResolvedTimesheetRates {
         cost_rate_minor,
+        cost_currency,
         cost_pay_type: pay_type,
         cost_overtime_rate_minor: cost_ot_rate_minor,
         billing_rate_minor: bill_rate,
@@ -2334,10 +2356,13 @@ pub async fn prepare_timesheet_save_with_policy(
         cost_amount_m = 0;
     }
 
+    let mut effective_cost_currency = rates.cost_currency.clone();
     if let Some(ov_cost) = contract_billing
         .as_ref()
         .and_then(|cb| cb.assignment_cost_override_minor)
     {
+        // Assignment cost override does not carry a separate cost currency; do not infer from billing currency.
+        effective_cost_currency = None;
         cost_rate_m = ov_cost;
         cost_ot_m = round_div_half_away(cost_rate_m as i128 * active_ot_mult_milli as i128, 1000);
         cost_amount_m = if day_status == "WORKED" {
@@ -2350,6 +2375,11 @@ pub async fn prepare_timesheet_save_with_policy(
 
     if is_admin {
         if let Some(cr) = payload.get("cost_rate_minor").and_then(|v| v.as_i64()) {
+            // Manual cost-rate override uses explicit payload cost_currency only; never infers org/billing currency.
+            effective_cost_currency = payload
+                .get("cost_currency")
+                .and_then(|v| v.as_str())
+                .and_then(|c| crate::db::documents::normalize_currency(Some(c)));
             cost_rate_m = cr;
             cost_ot_m = payload
                 .get("cost_overtime_rate_minor")
@@ -2379,6 +2409,16 @@ pub async fn prepare_timesheet_save_with_policy(
     ) = if let Some(ref cb) = contract_billing {
         let mut snap = cb.rate_snapshot_json.clone();
         if let Some(obj) = snap.as_object_mut() {
+            if let Some(bill_cur) = obj
+                .get("currency")
+                .and_then(|v| v.as_str())
+                .and_then(|c| crate::db::documents::normalize_currency(Some(c)))
+            {
+                obj.insert("billing_currency".to_string(), json!(bill_cur));
+            }
+            if let Some(ref cc) = effective_cost_currency {
+                obj.insert("cost_currency".to_string(), json!(cc));
+            }
             obj.insert("cost_rate_minor".to_string(), json!(cost_rate_m));
             obj.insert("cost_overtime_rate_minor".to_string(), json!(cost_ot_m));
             obj.insert("cost_amount_minor".to_string(), json!(cost_amount_m));
@@ -2404,6 +2444,7 @@ pub async fn prepare_timesheet_save_with_policy(
             assignment_hint,
             json!({
                 "version": 1,
+                "cost_currency": effective_cost_currency,
                 "billing_rate_minor": rates.billing_rate_minor,
                 "billing_overtime_rate_minor": rates.billing_overtime_rate_minor,
                 "cost_rate_minor": cost_rate_m,
@@ -3384,6 +3425,22 @@ pub async fn approve_timesheets(
                     None
                 };
 
+                let prior_cost_currency = row
+                    .get("rate_snapshot_json")
+                    .and_then(|v| match v {
+                        Value::Object(m) => Some(m.clone()),
+                        Value::String(s) => {
+                            serde_json::from_str::<serde_json::Map<String, Value>>(s).ok()
+                        }
+                        _ => None,
+                    })
+                    .and_then(|m| {
+                        m.get("cost_currency")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                    .and_then(|c| crate::db::documents::normalize_currency(Some(c.as_str())));
+
                 if let Some(cb) = computed {
                     let mut snap = cb.rate_snapshot_json.clone();
                     let cost_rate_m = row
@@ -3399,6 +3456,16 @@ pub async fn approve_timesheets(
                         .and_then(Value::as_i64)
                         .unwrap_or(0);
                     if let Some(obj) = snap.as_object_mut() {
+                        if let Some(bill_cur) = obj
+                            .get("currency")
+                            .and_then(|v| v.as_str())
+                            .and_then(|c| crate::db::documents::normalize_currency(Some(c)))
+                        {
+                            obj.insert("billing_currency".to_string(), json!(bill_cur));
+                        }
+                        if let Some(ref cc) = prior_cost_currency {
+                            obj.insert("cost_currency".to_string(), json!(cc));
+                        }
                         obj.insert("cost_rate_minor".to_string(), json!(cost_rate_m));
                         obj.insert("cost_overtime_rate_minor".to_string(), json!(cost_ot_m));
                         obj.insert("cost_amount_minor".to_string(), json!(cost_amt_m));
@@ -3429,6 +3496,7 @@ pub async fn approve_timesheets(
                 } else {
                     let fallback_snap = json!({
                         "version": 1,
+                        "cost_currency": prior_cost_currency,
                         "billing_rate_minor": row.get("billing_rate_minor").and_then(Value::as_i64).unwrap_or(0),
                         "billing_overtime_rate_minor": row.get("billing_overtime_rate_minor").and_then(Value::as_i64).unwrap_or(0),
                         "cost_rate_minor": row.get("cost_rate_minor").and_then(Value::as_i64).unwrap_or(0),
@@ -3955,6 +4023,35 @@ pub async fn list_archived_timesheets(
     Ok(records)
 }
 
+const MAX_SAFE_JS_INTEGER: i64 = 9_007_199_254_740_991;
+
+fn validate_summary_date(label: &str, value: &str) -> Result<String, AppError> {
+    let trimmed = value.trim();
+    chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+        AppError::UnprocessableEntity(format!("Invalid {label}; expected YYYY-MM-DD."))
+    })?;
+    Ok(trimmed.to_string())
+}
+
+fn sql_safe_sum(value: libsql::Value, label: &str) -> Result<(Option<i64>, bool), AppError> {
+    match value {
+        libsql::Value::Integer(v) => {
+            if v.unsigned_abs() <= MAX_SAFE_JS_INTEGER as u64 {
+                Ok((Some(v), false))
+            } else {
+                Ok((None, true))
+            }
+        }
+        libsql::Value::Null => Ok((Some(0), false)),
+        // SQLite promotes overflowing integer SUM to REAL; never clamp or coerce to float.
+        libsql::Value::Real(_) => Ok((None, true)),
+        _ => Err(AppError::Internal(format!(
+            "Unexpected SQL aggregate type for {label}"
+        ))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn get_timesheets_summary(
     db: &Connection,
     org_id: i64,
@@ -3962,102 +4059,408 @@ pub async fn get_timesheets_summary(
     project_id: Option<i64>,
     start_date: Option<&str>,
     end_date: Option<&str>,
+    status: Option<&str>,
+    history: Option<&str>,
     is_admin: bool,
 ) -> Result<Value, AppError> {
-    let mut sql = String::from(
-        "SELECT * FROM timesheets WHERE org_id = ? AND (archived_at IS NULL OR status IN ('APPROVED', 'CLIENT_SIGNED', 'LOCKED') OR invoice_id IS NOT NULL)",
-    );
-    let mut params = vec![libsql::Value::Integer(org_id)];
+    let history_policy = match history.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("processed_and_active") => "processed_and_active",
+        Some("active_only") => "active_only",
+        Some("all") => "all",
+        Some(other) => {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Invalid history policy '{other}'. Expected 'processed_and_active', 'active_only', or 'all'."
+            )));
+        }
+    };
+
+    let validated_start = start_date
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| validate_summary_date("start_date", s))
+        .transpose()?;
+    let validated_end = end_date
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| validate_summary_date("end_date", s))
+        .transpose()?;
+    if let (Some(sd), Some(ed)) = (validated_start.as_deref(), validated_end.as_deref())
+        && sd > ed
+    {
+        return Err(AppError::UnprocessableEntity(
+            "start_date must be on or before end_date.".to_string(),
+        ));
+    }
 
     if let Some(emp_id) = employee_id {
-        sql.push_str(" AND employee_id = ?");
+        crate::db::verify_child(db, org_id, "employees", emp_id).await?;
+    }
+    if let Some(pid) = project_id {
+        crate::db::verify_child(db, org_id, "projects", pid).await?;
+    }
+
+    let ts_cols = timesheet_columns(db).await?;
+    let has_archived = ts_cols.contains("archived_at");
+    let has_invoice = ts_cols.contains("invoice_id");
+    let tot_expr = if ts_cols.contains("total_hours_milli") {
+        "total_hours_milli"
+    } else {
+        "CAST(ROUND(total_hours * 1000.0) AS INTEGER)"
+    };
+    let reg_expr = if ts_cols.contains("regular_hours_milli") {
+        "regular_hours_milli"
+    } else {
+        "CAST(ROUND(regular_hours * 1000.0) AS INTEGER)"
+    };
+    let ot_expr = if ts_cols.contains("overtime_hours_milli") {
+        "overtime_hours_milli"
+    } else {
+        "CAST(ROUND(overtime_hours * 1000.0) AS INTEGER)"
+    };
+    let has_snapshot = ts_cols.contains("rate_snapshot_json");
+    let bill_cur_expr = if has_snapshot {
+        "COALESCE(NULLIF(TRIM(CASE WHEN json_valid(rate_snapshot_json) THEN \
+            COALESCE(NULLIF(TRIM(json_extract(rate_snapshot_json, '$.billing_currency')), ''), \
+                     NULLIF(TRIM(json_extract(rate_snapshot_json, '$.currency')), '')) \
+         END), ''), '')"
+    } else {
+        "''"
+    };
+    let cost_cur_expr = if has_snapshot {
+        "COALESCE(NULLIF(TRIM(CASE WHEN json_valid(rate_snapshot_json) THEN \
+            json_extract(rate_snapshot_json, '$.cost_currency') \
+         END), ''), '')"
+    } else {
+        "''"
+    };
+
+    let mut where_sql = String::from("WHERE org_id = ?");
+    let mut params = vec![libsql::Value::Integer(org_id)];
+
+    match history_policy {
+        "processed_and_active" if has_archived && has_invoice => {
+            where_sql.push_str(
+                " AND (archived_at IS NULL OR status IN ('APPROVED', 'CLIENT_SIGNED', 'LOCKED') OR invoice_id IS NOT NULL)",
+            );
+        }
+        "processed_and_active" if has_archived => {
+            where_sql.push_str(
+                " AND (archived_at IS NULL OR status IN ('APPROVED', 'CLIENT_SIGNED', 'LOCKED'))",
+            );
+        }
+        "active_only" if has_archived => {
+            where_sql.push_str(" AND archived_at IS NULL");
+        }
+        "processed_and_active" | "active_only" | "all" => {}
+        _ => unreachable!(),
+    }
+
+    if let Some(emp_id) = employee_id {
+        where_sql.push_str(" AND employee_id = ?");
         params.push(libsql::Value::Integer(emp_id));
     }
     if let Some(pid) = project_id {
-        sql.push_str(" AND project_id = ?");
+        where_sql.push_str(" AND project_id = ?");
         params.push(libsql::Value::Integer(pid));
     }
-    if let Some(sd) = start_date {
-        sql.push_str(" AND work_date >= ?");
-        params.push(libsql::Value::Text(sd.to_string()));
+    if let Some(sd) = validated_start {
+        where_sql.push_str(" AND work_date >= ?");
+        params.push(libsql::Value::Text(sd));
     }
-    if let Some(ed) = end_date {
-        sql.push_str(" AND work_date <= ?");
-        params.push(libsql::Value::Text(ed.to_string()));
+    if let Some(ed) = validated_end {
+        where_sql.push_str(" AND work_date <= ?");
+        params.push(libsql::Value::Text(ed));
+    }
+    if let Some(st) = status.map(str::trim).filter(|s| !s.is_empty()) {
+        where_sql.push_str(" AND status = ?");
+        params.push(libsql::Value::Text(st.to_uppercase()));
     }
 
-    let stmt = db.prepare(&sql).await?;
-    let mut rows = stmt.query(params).await?;
+    // 1. Totals aggregated in SQL using authoritative integer *_hours_milli columns (or rounded fallback on pre-M79 schemas).
+    let totals_sql = format!(
+        "SELECT \
+            COUNT(*), \
+            COUNT(DISTINCT employee_id), \
+            COALESCE(SUM({tot_expr}), 0), \
+            COALESCE(SUM({reg_expr}), 0), \
+            COALESCE(SUM({ot_expr}), 0), \
+            COALESCE(SUM(CASE WHEN is_billable != 0 THEN {tot_expr} ELSE 0 END), 0), \
+            COALESCE(SUM(CASE WHEN is_billable = 0 THEN {tot_expr} ELSE 0 END), 0) \
+         FROM timesheets {where_sql}"
+    );
+    let mut tot_rows = db.query(&totals_sql, params.clone()).await?;
+    let tr = tot_rows.next().await?.ok_or_else(|| {
+        AppError::Internal("Timesheets summary query returned no row".to_string())
+    })?;
+    let count: i64 = tr.get(0)?;
+    let distinct_workers: i64 = tr.get(1)?;
+    let (tot_milli, tot_ovf) = sql_safe_sum(tr.get_value(2)?, "total_hours_milli")?;
+    let (reg_milli, reg_ovf) = sql_safe_sum(tr.get_value(3)?, "regular_hours_milli")?;
+    let (ot_milli, ot_ovf) = sql_safe_sum(tr.get_value(4)?, "overtime_hours_milli")?;
+    let (bill_h_milli, _) = sql_safe_sum(tr.get_value(5)?, "billable_hours_milli")?;
+    let (non_bill_h_milli, _) = sql_safe_sum(tr.get_value(6)?, "non_billable_hours_milli")?;
+    drop(tot_rows);
 
-    let mut tot_hours: f64 = 0.0;
-    let mut reg_hours: f64 = 0.0;
-    let mut ot_hours: f64 = 0.0;
-    let mut billable_hours: f64 = 0.0;
-    let mut non_billable_hours: f64 = 0.0;
-    let mut billable_amt: i64 = 0;
-    let mut cost_amt: i64 = 0;
-    let mut count: i64 = 0;
+    // 1b. Billing totals grouped by authoritative billing currency (is_billable != 0 only).
+    let billable_cur_sql = format!(
+        "SELECT \
+            {bill_cur_expr} AS bill_cur, \
+            COUNT(*), \
+            COALESCE(SUM(billable_amount_minor), 0) \
+         FROM timesheets {where_sql} AND is_billable != 0 \
+         GROUP BY bill_cur"
+    );
+    let mut b_rows = db.query(&billable_cur_sql, params.clone()).await?;
+    let mut billable_by_currency: std::collections::BTreeMap<String, (Option<i64>, i64)> =
+        std::collections::BTreeMap::new();
+    let mut billable_entries_count: i64 = 0;
+    let mut billable_missing_currency_count: i64 = 0;
+    let mut billable_invalid_currency_count: i64 = 0;
+    let mut bill_amt_ovf = false;
+
+    while let Some(r) = b_rows.next().await? {
+        let raw_cur: String = r.get(0)?;
+        let cur_count: i64 = r.get(1)?;
+        let (b_sum, b_ovf) = sql_safe_sum(r.get_value(2)?, "billable_amount_minor")?;
+        billable_entries_count = billable_entries_count
+            .checked_add(cur_count)
+            .ok_or_else(|| AppError::Internal("Timesheet count overflow".to_string()))?;
+        if b_ovf {
+            bill_amt_ovf = true;
+        }
+        if raw_cur.is_empty() {
+            billable_missing_currency_count = billable_missing_currency_count
+                .checked_add(cur_count)
+                .ok_or_else(|| AppError::Internal("Timesheet count overflow".to_string()))?;
+            continue;
+        }
+        let Some(norm_cur) = crate::db::documents::normalize_currency(Some(raw_cur.as_str()))
+        else {
+            billable_invalid_currency_count = billable_invalid_currency_count
+                .checked_add(cur_count)
+                .ok_or_else(|| AppError::Internal("Timesheet count overflow".to_string()))?;
+            continue;
+        };
+        let b_entry = billable_by_currency.entry(norm_cur).or_insert((Some(0), 0));
+        b_entry.0 = match (b_entry.0, b_sum) {
+            (Some(acc), Some(add)) => acc
+                .checked_add(add)
+                .filter(|v| v.unsigned_abs() <= MAX_SAFE_JS_INTEGER as u64),
+            _ => None,
+        };
+        b_entry.1 = b_entry
+            .1
+            .checked_add(cur_count)
+            .ok_or_else(|| AppError::Internal("Timesheet count overflow".to_string()))?;
+    }
+    drop(b_rows);
+
+    let mut billable_usable_count: i64 = 0;
+    let billable_groups: Vec<Value> = billable_by_currency
+        .iter()
+        .map(|(currency, (minor, grp_count))| {
+            let ovf = minor.is_none();
+            if ovf {
+                bill_amt_ovf = true;
+            } else {
+                billable_usable_count = billable_usable_count.saturating_add(*grp_count);
+            }
+            json!({ "currency": currency, "minor": minor, "overflow": ovf, "count": grp_count })
+        })
+        .collect();
+    let billable_completeness = if billable_entries_count == 0 {
+        "empty"
+    } else if billable_usable_count == 0 {
+        "unavailable"
+    } else if billable_usable_count < billable_entries_count {
+        "partial"
+    } else {
+        "complete"
+    };
+    let single_billable = if billable_groups.len() == 1
+        && billable_missing_currency_count == 0
+        && billable_invalid_currency_count == 0
+    {
+        billable_by_currency.values().next().and_then(|(m, _)| *m)
+    } else {
+        None
+    };
+
+    // 1c. Labor-cost totals grouped by explicit persisted cost_currency only (admin/owner only).
+    // Never falls back to billing contract currency (`rate_snapshot_json.currency`), current compensation, or org currency.
+    let mut cost_by_currency: std::collections::BTreeMap<String, (Option<i64>, i64)> =
+        std::collections::BTreeMap::new();
+    let mut cost_missing_currency_count: i64 = 0;
+    let mut cost_invalid_currency_count: i64 = 0;
+    let mut cost_amt_ovf = false;
+    let mut cost_usable_count: i64 = 0;
+    let mut cost_groups: Vec<Value> = Vec::new();
+    if is_admin {
+        let cost_cur_sql = format!(
+            "SELECT \
+                {cost_cur_expr} AS cost_cur, \
+                COUNT(*), \
+                COALESCE(SUM(cost_amount_minor), 0) \
+             FROM timesheets {where_sql} \
+             GROUP BY cost_cur"
+        );
+        let mut c_rows = db.query(&cost_cur_sql, params.clone()).await?;
+        while let Some(r) = c_rows.next().await? {
+            let raw_cur: String = r.get(0)?;
+            let cur_count: i64 = r.get(1)?;
+            let (c_sum, c_ovf) = sql_safe_sum(r.get_value(2)?, "cost_amount_minor")?;
+            if c_ovf {
+                cost_amt_ovf = true;
+            }
+            if raw_cur.is_empty() {
+                cost_missing_currency_count = cost_missing_currency_count
+                    .checked_add(cur_count)
+                    .ok_or_else(|| AppError::Internal("Timesheet count overflow".to_string()))?;
+                continue;
+            }
+            let Some(norm_cur) = crate::db::documents::normalize_currency(Some(raw_cur.as_str()))
+            else {
+                cost_invalid_currency_count = cost_invalid_currency_count
+                    .checked_add(cur_count)
+                    .ok_or_else(|| AppError::Internal("Timesheet count overflow".to_string()))?;
+                continue;
+            };
+            let c_entry = cost_by_currency.entry(norm_cur).or_insert((Some(0), 0));
+            c_entry.0 = match (c_entry.0, c_sum) {
+                (Some(acc), Some(add)) => acc
+                    .checked_add(add)
+                    .filter(|v| v.unsigned_abs() <= MAX_SAFE_JS_INTEGER as u64),
+                _ => None,
+            };
+            c_entry.1 = c_entry
+                .1
+                .checked_add(cur_count)
+                .ok_or_else(|| AppError::Internal("Timesheet count overflow".to_string()))?;
+        }
+        drop(c_rows);
+
+        cost_groups = cost_by_currency
+            .iter()
+            .map(|(currency, (minor, grp_count))| {
+                let ovf = minor.is_none();
+                if ovf {
+                    cost_amt_ovf = true;
+                } else {
+                    cost_usable_count = cost_usable_count.saturating_add(*grp_count);
+                }
+                json!({ "currency": currency, "minor": minor, "overflow": ovf, "count": grp_count })
+            })
+            .collect();
+    }
+    let cost_completeness = if count == 0 {
+        "empty"
+    } else if cost_usable_count == 0 {
+        "unavailable"
+    } else if cost_usable_count < count {
+        "partial"
+    } else {
+        "complete"
+    };
+    let single_cost = if is_admin
+        && cost_groups.len() == 1
+        && cost_missing_currency_count == 0
+        && cost_invalid_currency_count == 0
+    {
+        cost_by_currency.values().next().and_then(|(m, _)| *m)
+    } else {
+        None
+    };
+
+    // 2. Status breakdown in SQL.
+    let status_sql = format!(
+        "SELECT status, COUNT(*) FROM timesheets {where_sql} GROUP BY status ORDER BY status ASC"
+    );
+    let mut st_rows = db.query(&status_sql, params.clone()).await?;
     let mut by_status = serde_json::Map::new();
-
-    while let Some(r) = rows.next().await? {
-        let m = row_to_json_map(&r)?;
-        let th = m.get("total_hours").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let rh = m
-            .get("regular_hours")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-        let oh = m
-            .get("overtime_hours")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0);
-        let is_bill = m.get("is_billable").and_then(|v| v.as_i64()).unwrap_or(1) != 0;
-        let b_amt = m
-            .get("billable_amount_minor")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let c_amt = m
-            .get("cost_amount_minor")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let st = m.get("status").and_then(|v| v.as_str()).unwrap_or("DRAFT");
-
-        tot_hours += th;
-        reg_hours += rh;
-        ot_hours += oh;
-        if is_bill {
-            billable_hours += th;
-            billable_amt += b_amt;
-        } else {
-            non_billable_hours += th;
-        }
-        cost_amt += c_amt;
-        count += 1;
-
-        let cur_st = by_status.entry(st.to_string()).or_insert_with(|| json!(0));
-        if let Some(c) = cur_st.as_i64() {
-            *cur_st = json!(c + 1);
-        }
+    while let Some(r) = st_rows.next().await? {
+        let st: String = r.get(0)?;
+        let c: i64 = r.get(1)?;
+        by_status.insert(st, json!(c));
     }
+    drop(st_rows);
+
+    // 3. Daily breakdown in SQL (ordered chronologically).
+    let daily_sql = format!(
+        "SELECT \
+            work_date, \
+            COUNT(*), \
+            COALESCE(SUM({tot_expr}), 0), \
+            COALESCE(SUM({reg_expr}), 0), \
+            COALESCE(SUM({ot_expr}), 0) \
+         FROM timesheets {where_sql} \
+         GROUP BY work_date \
+         ORDER BY work_date ASC"
+    );
+    let mut d_rows = db.query(&daily_sql, params).await?;
+    let mut daily_totals = Vec::new();
+    while let Some(r) = d_rows.next().await? {
+        let work_date: String = r.get(0)?;
+        let day_entries: i64 = r.get(1)?;
+        let (d_tot, _) = sql_safe_sum(r.get_value(2)?, "daily_total_hours_milli")?;
+        let (d_reg, _) = sql_safe_sum(r.get_value(3)?, "daily_regular_hours_milli")?;
+        let (d_ot, _) = sql_safe_sum(r.get_value(4)?, "daily_overtime_hours_milli")?;
+        daily_totals.push(json!({
+            "work_date": work_date,
+            "entries_count": day_entries,
+            "total_hours_milli": d_tot,
+            "regular_hours_milli": d_reg,
+            "overtime_hours_milli": d_ot,
+            "total_hours": d_tot.map(|m| (m as f64) / 1000.0),
+            "regular_hours": d_reg.map(|m| (m as f64) / 1000.0),
+            "overtime_hours": d_ot.map(|m| (m as f64) / 1000.0),
+        }));
+    }
+    drop(d_rows);
 
     let mut out = json!({
+        "history_policy": history_policy,
         "entries_count": count,
-        "total_hours": ((tot_hours * 100.0).round()) / 100.0,
-        "regular_hours": ((reg_hours * 100.0).round()) / 100.0,
-        "overtime_hours": ((ot_hours * 100.0).round()) / 100.0,
-        "billable_hours": ((billable_hours * 100.0).round()) / 100.0,
-        "non_billable_hours": ((non_billable_hours * 100.0).round()) / 100.0,
-        "billable_amount_minor": billable_amt,
-        "billable_amount": (billable_amt as f64) / 100.0,
+        "distinct_workers_count": distinct_workers,
+        "total_hours_milli": tot_milli,
+        "regular_hours_milli": reg_milli,
+        "overtime_hours_milli": ot_milli,
+        "billable_hours_milli": bill_h_milli,
+        "non_billable_hours_milli": non_bill_h_milli,
+        "total_hours": tot_milli.map(|m| (m as f64) / 1000.0),
+        "regular_hours": reg_milli.map(|m| (m as f64) / 1000.0),
+        "overtime_hours": ot_milli.map(|m| (m as f64) / 1000.0),
+        "billable_hours": bill_h_milli.map(|m| (m as f64) / 1000.0),
+        "non_billable_hours": non_bill_h_milli.map(|m| (m as f64) / 1000.0),
+        "billable_amount_minor": single_billable,
+        "billable_by_currency": billable_groups,
+        "billable_entries_count": billable_entries_count,
+        "billable_completeness": billable_completeness,
+        "billable_missing_currency_count": billable_missing_currency_count,
+        "billable_invalid_currency_count": billable_invalid_currency_count,
+        "missing_currency_count": billable_missing_currency_count,
+        "invalid_currency_count": billable_invalid_currency_count,
         "status_breakdown": by_status,
+        "daily_totals": daily_totals,
+        "overflow": {
+            "hours": tot_ovf || reg_ovf || ot_ovf,
+            "billable": bill_amt_ovf,
+            "cost": if is_admin { cost_amt_ovf } else { false },
+        },
     });
 
     if is_admin {
-        out.as_object_mut()
-            .unwrap()
-            .insert("cost_amount_minor".to_string(), json!(cost_amt));
-        out.as_object_mut()
-            .unwrap()
-            .insert("cost_amount".to_string(), json!((cost_amt as f64) / 100.0));
+        let obj = out.as_object_mut().expect("summary object");
+        obj.insert("cost_amount_minor".to_string(), json!(single_cost));
+        obj.insert("cost_by_currency".to_string(), json!(cost_groups));
+        obj.insert("cost_completeness".to_string(), json!(cost_completeness));
+        obj.insert(
+            "cost_missing_currency_count".to_string(),
+            json!(cost_missing_currency_count),
+        );
+        obj.insert(
+            "cost_invalid_currency_count".to_string(),
+            json!(cost_invalid_currency_count),
+        );
     }
 
     Ok(out)

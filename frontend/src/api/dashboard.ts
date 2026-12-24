@@ -25,6 +25,7 @@ const currencyAmountSchema = z.object({
 
 const attentionGroupSchema = z.object({
   count: minor.default(0),
+  capped: z.boolean().optional(),
   by_currency: z.array(currencyAmountSchema).default([]),
 });
 
@@ -104,8 +105,12 @@ export const dashboardSchema = z.object({
       overdue_invoices: attentionGroupSchema.default({ count: 0, by_currency: [] }),
       pending_approval_invoices: attentionGroupSchema.default({ count: 0, by_currency: [] }),
       expiring_quotes_7d: attentionGroupSchema.default({ count: 0, by_currency: [] }),
-      upcoming_milestones_7d: z.object({ count: minor.default(0) }).default({ count: 0 }),
-      pending_timesheets: z.object({ count: minor.default(0) }).default({ count: 0 }),
+      upcoming_milestones_7d: z
+        .object({ count: minor.default(0), capped: z.boolean().optional() })
+        .default({ count: 0 }),
+      pending_timesheets: z
+        .object({ count: minor.default(0), capped: z.boolean().optional() })
+        .default({ count: 0 }),
     })
     .optional(),
   upcoming_7d: z.array(dashboardUpcomingItemSchema).default([]),
@@ -122,12 +127,39 @@ export const dashboardSchema = z.object({
   recent_activity_feed: z.array(dashboardActivityEventSchema).default([]),
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
+export const dashboardOperationalSchema = z.object({
+  scope: z.literal("operational"),
+  currency: z.string(),
+  stats: dashboardSchema.shape.stats,
+  upcoming_retentions: z.array(documentRowSchema),
+  recent_documents: z.array(documentRowSchema),
+  needs_attention: dashboardSchema.shape.needs_attention,
+  upcoming_7d: z.array(dashboardUpcomingItemSchema).default([]),
+  recent_activity_feed: z.array(dashboardActivityEventSchema).default([]),
+});
+export type DashboardOperational = z.infer<typeof dashboardOperationalSchema>;
+
 /** Legacy ungrouped major totals deliberately do not enter the presentation contract. */
 export const dashboardApi = {
   get: (api: ApiClient, context: RequestContext, signal?: AbortSignal) =>
     api.request(`${orgPath(context)}/dashboard`, {
       context,
       signal,
+      query: { scope: "report" },
+      schema: dashboardSchema,
+    }),
+  getOperational: (api: ApiClient, context: RequestContext, signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/dashboard`, {
+      context,
+      signal,
+      query: { scope: "operational" },
+      schema: dashboardOperationalSchema,
+    }),
+  getReport: (api: ApiClient, context: RequestContext, signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/dashboard`, {
+      context,
+      signal,
+      query: { scope: "report" },
       schema: dashboardSchema,
     }),
 };

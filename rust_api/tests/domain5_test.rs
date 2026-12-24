@@ -2668,7 +2668,11 @@ async fn test_timesheets_summary_contract() {
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "timesheets/summary failed: {summary}"
+    );
     assert_eq!(summary["entries_count"], 1);
     assert_eq!(summary["status_breakdown"]["APPROVED"], 1);
     assert_eq!(summary["total_hours"], 10.0);

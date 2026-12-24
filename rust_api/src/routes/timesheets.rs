@@ -36,6 +36,8 @@ pub struct TimesheetsSummaryQuery {
     pub project_id: Option<i64>,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
+    pub status: Option<String>,
+    pub history: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,6 +101,8 @@ pub async fn get_timesheets_summary_handler(
         query.project_id,
         query.start_date.as_deref(),
         query.end_date.as_deref(),
+        query.status.as_deref(),
+        query.history.as_deref(),
         is_admin,
     )
     .await?;

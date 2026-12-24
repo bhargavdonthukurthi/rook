@@ -40,6 +40,7 @@ fn default_page_limit() -> i64 {
 pub struct OverviewQuery {
     #[serde(default = "default_overview_days")]
     pub days: i64,
+    pub scope: Option<String>,
 }
 
 fn default_overview_days() -> i64 {
@@ -82,7 +83,7 @@ pub async fn list_customer_accounts(
     Query(query): Query<ListAccountsQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::list_customer_accounts(
         &conn,
@@ -105,10 +106,30 @@ pub async fn get_customer_accounts_overview(
     Query(query): Query<OverviewQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_customer_accounts(&conn).await?;
-    let res =
-        customer_accounts::get_customer_accounts_overview(&conn, ctx.org_id, query.days).await?;
+    let scope = query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("report");
+    let operational = match scope {
+        "operational" => true,
+        "report" => false,
+        other => {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Invalid overview scope '{other}'. Expected 'operational' or 'report'."
+            )));
+        }
+    };
+    let res = customer_accounts::get_customer_accounts_overview_scoped(
+        &conn,
+        ctx.org_id,
+        query.days,
+        operational,
+    )
+    .await?;
     Ok(Json(res).into_response())
 }
 
@@ -118,7 +139,7 @@ pub async fn list_account_payments(
     Query(query): Query<PaymentsQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::list_account_payments(
         &conn,
@@ -165,7 +186,7 @@ pub async fn get_customer_statement(
     Query(query): Query<StatementQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::get_customer_statement(
         &conn,
@@ -313,7 +334,7 @@ pub async fn preview_settlement(
     Query(query): Query<SettlementPreviewQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_customer_accounts(&conn).await?;
     let res = customer_accounts::preview_payment_settlement(
         &conn,
@@ -333,7 +354,7 @@ pub async fn get_credit_check(
     Query(query): Query<CreditCheckQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    ctx.require_retail_read()?;
     ctx.require_sale_entry(&conn).await?;
     let res = customer_accounts::get_credit_check(&conn, ctx.org_id, client_id, query.amount_minor)
         .await?;

@@ -551,7 +551,7 @@ pub async fn list_employees(
         let today = Utc::now().format("%Y-%m-%d").to_string();
         let comp_sql = r#"
             SELECT * FROM employee_compensation
-            WHERE org_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            WHERE org_id = ? AND archived_at IS NULL AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
             ORDER BY effective_from DESC, id DESC
         "#;
         let comp_stmt = db.prepare(comp_sql).await?;
@@ -711,11 +711,20 @@ pub async fn save_employee(
     user_id: Option<i64>,
     payload: EmployeePayload,
     employee_id: Option<i64>,
+    can_view_compensation: bool,
 ) -> Result<Value, AppError> {
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
-    let result = save_employee_in_transaction(&tx, org_id, user_id, payload, employee_id).await?;
+    let result = save_employee_in_transaction(
+        &tx,
+        org_id,
+        user_id,
+        payload,
+        employee_id,
+        can_view_compensation,
+    )
+    .await?;
     tx.commit().await?;
     Ok(result)
 }
@@ -726,6 +735,7 @@ async fn save_employee_in_transaction(
     user_id: Option<i64>,
     payload: EmployeePayload,
     employee_id: Option<i64>,
+    can_view_compensation: bool,
 ) -> Result<Value, AppError> {
     validate_manager_hierarchy(db, org_id, employee_id, payload.manager_id).await?;
 
@@ -1163,31 +1173,31 @@ async fn save_employee_in_transaction(
                 org_id, employee_id, job_title, department, manager_id, location, employment_type, effective_from, created_by_user_id
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#;
-        if let Ok(astmt) = db.prepare(assign_sql).await {
-            let _ = astmt
-                .query([
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(new_id),
-                    LibsqlValue::Text(payload.role.trim().to_string()),
-                    LibsqlValue::Text(payload.department.trim().to_string()),
-                    payload
-                        .manager_id
-                        .map(LibsqlValue::Integer)
-                        .unwrap_or(LibsqlValue::Null),
-                    LibsqlValue::Text(payload.work_location.trim().to_string()),
-                    LibsqlValue::Text(payload.employment_type),
-                    LibsqlValue::Text(joining_date),
-                    user_id
-                        .map(LibsqlValue::Integer)
-                        .unwrap_or(LibsqlValue::Null),
-                ])
-                .await;
-        }
+        db.execute(
+            assign_sql,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(new_id),
+                LibsqlValue::Text(payload.role.trim().to_string()),
+                LibsqlValue::Text(payload.department.trim().to_string()),
+                payload
+                    .manager_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+                LibsqlValue::Text(payload.work_location.trim().to_string()),
+                LibsqlValue::Text(payload.employment_type),
+                LibsqlValue::Text(joining_date),
+                user_id
+                    .map(LibsqlValue::Integer)
+                    .unwrap_or(LibsqlValue::Null),
+            ],
+        )
+        .await?;
 
         new_id
     };
 
-    get_employee(db, org_id, target_id, false, true).await
+    get_employee(db, org_id, target_id, false, can_view_compensation).await
 }
 
 pub async fn terminate_employee(
@@ -1197,9 +1207,12 @@ pub async fn terminate_employee(
     employee_id: i64,
     payload: EmployeeTerminatePayload,
 ) -> Result<Value, AppError> {
-    let _ = get_employee(db, org_id, employee_id, false, false).await?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let _ = get_employee(&tx, org_id, employee_id, false, false).await?;
 
-    let reports_stmt = db
+    let reports_stmt = tx
         .prepare("SELECT id FROM employees WHERE org_id = ? AND manager_id = ?")
         .await?;
     let mut r_rows = reports_stmt
@@ -1217,8 +1230,13 @@ pub async fn terminate_employee(
 
     let reassigned_count = if !direct_report_ids.is_empty() {
         if let Some(new_mgr) = payload.reassign_reports_to_manager_id {
-            validate_manager_hierarchy(db, org_id, None, Some(new_mgr)).await?;
-            db.execute(
+            if new_mgr == employee_id {
+                return Err(AppError::UnprocessableEntity(
+                    "Direct reports cannot be reassigned to the terminated employee.".to_string(),
+                ));
+            }
+            validate_manager_hierarchy(&tx, org_id, Some(employee_id), Some(new_mgr)).await?;
+            tx.execute(
                 "UPDATE employees SET manager_id = ?, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?",
                 [
                     LibsqlValue::Integer(new_mgr),
@@ -1228,7 +1246,7 @@ pub async fn terminate_employee(
             )
             .await?;
         } else {
-            db.execute(
+            tx.execute(
                 "UPDATE employees SET manager_id = NULL, updated_at = datetime('now') WHERE org_id = ? AND manager_id = ?",
                 [
                     LibsqlValue::Integer(org_id),
@@ -1248,7 +1266,7 @@ pub async fn terminate_employee(
             updated_at = datetime('now')
         WHERE org_id = ? AND id = ?
     "#;
-    db.execute(
+    tx.execute(
         term_sql,
         [
             LibsqlValue::Text(payload.leaving_date.clone()),
@@ -1259,20 +1277,19 @@ pub async fn terminate_employee(
     )
     .await?;
 
-    let _ = db
-        .execute(
-            "UPDATE employee_assignments SET effective_to = ? WHERE org_id = ? AND employee_id = ? AND (effective_to IS NULL OR effective_to > ?)",
-            [
-                LibsqlValue::Text(payload.leaving_date.clone()),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(employee_id),
-                LibsqlValue::Text(payload.leaving_date.clone()),
-            ],
-        )
-        .await;
+    tx.execute(
+        "UPDATE employee_assignments SET effective_to = ? WHERE org_id = ? AND employee_id = ? AND (effective_to IS NULL OR effective_to > ?)",
+        [
+            LibsqlValue::Text(payload.leaving_date.clone()),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(employee_id),
+            LibsqlValue::Text(payload.leaving_date.clone()),
+        ],
+    )
+    .await?;
 
     emit_event(
-        db,
+        &tx,
         org_id,
         "employee.terminated",
         "employees",
@@ -1286,6 +1303,7 @@ pub async fn terminate_employee(
         user_id,
     )
     .await?;
+    tx.commit().await?;
 
     get_employee(db, org_id, employee_id, false, true).await
 }
@@ -1951,6 +1969,7 @@ pub async fn save_compensation(
         } else {
             return Err(AppError::NotFound);
         }
+        drop(crows);
 
         let upd = r#"
             UPDATE employee_compensation SET
@@ -2050,22 +2069,21 @@ pub async fn save_compensation(
                 percentage, frequency, is_taxable, meta_json
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#;
-        let _ = db
-            .execute(
-                ins_c,
-                [
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(target_comp_id),
-                    LibsqlValue::Text(comp.component_type.to_uppercase()),
-                    LibsqlValue::Text(comp.name),
-                    LibsqlValue::Integer(amt_minor),
-                    LibsqlValue::Real(comp.percentage.unwrap_or(0.0)),
-                    LibsqlValue::Text(comp.frequency),
-                    LibsqlValue::Integer(if comp.is_taxable { 1 } else { 0 }),
-                    LibsqlValue::Text(c_meta),
-                ],
-            )
-            .await;
+        db.execute(
+            ins_c,
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(target_comp_id),
+                LibsqlValue::Text(comp.component_type.to_uppercase()),
+                LibsqlValue::Text(comp.name),
+                LibsqlValue::Integer(amt_minor),
+                LibsqlValue::Real(comp.percentage.unwrap_or(0.0)),
+                LibsqlValue::Text(comp.frequency),
+                LibsqlValue::Integer(if comp.is_taxable { 1 } else { 0 }),
+                LibsqlValue::Text(c_meta),
+            ],
+        )
+        .await?;
     }
 
     emit_event(
@@ -2089,6 +2107,7 @@ pub async fn save_compensation(
         ])
         .await?;
     let r_json = row_to_json(&get_rows.next().await?.ok_or(AppError::NotFound)?)?;
+    drop(get_rows);
     shape_compensation_row(db, org_id, &r_json, None).await
 }
 
@@ -2322,6 +2341,16 @@ pub async fn update_leave_status(
     leave_id: i64,
     status: &str,
 ) -> Result<Value, AppError> {
+    let normalized_status = status.trim().to_uppercase();
+    if !matches!(
+        normalized_status.as_str(),
+        "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED"
+    ) {
+        return Err(AppError::UnprocessableEntity(
+            "Leave status must be PENDING, APPROVED, REJECTED, or CANCELLED.".to_string(),
+        ));
+    }
+    let status = normalized_status.as_str();
     let check = db
         .prepare("SELECT id FROM employee_leaves WHERE org_id = ? AND id = ?")
         .await?;
@@ -2490,18 +2519,52 @@ pub async fn import_employees(
             }
         };
         let worker_raw = get_str(r, "worker_type");
-        let worker_type = if worker_raw.eq_ignore_ascii_case("contractor") {
-            "contractor".to_string()
-        } else {
+        let worker_type = if worker_raw.is_empty() {
             "employee".to_string()
+        } else if worker_raw.eq_ignore_ascii_case("employee")
+            || worker_raw.eq_ignore_ascii_case("contractor")
+            || worker_raw.eq_ignore_ascii_case("subcontractor")
+            || worker_raw.eq_ignore_ascii_case("freelancer")
+            || worker_raw.eq_ignore_ascii_case("intern")
+            || worker_raw.eq_ignore_ascii_case("temp")
+        {
+            worker_raw.to_lowercase()
+        } else {
+            errors.push(json!({
+                "index": idx,
+                "field": "worker_type",
+                "message": format!("Unsupported worker type: '{}'", worker_raw),
+            }));
+            results.push(json!({ "index": idx, "action": "error", "employee_id": Value::Null }));
+            validated.push(None);
+            continue;
         };
         let status_raw = get_str(r, "status");
-        let status = if status_raw.eq_ignore_ascii_case("inactive") {
+        let status = if status_raw.is_empty() || status_raw.eq_ignore_ascii_case("active") {
+            "Active".to_string()
+        } else if status_raw.eq_ignore_ascii_case("inactive") {
             "Inactive".to_string()
+        } else if status_raw.eq_ignore_ascii_case("on leave")
+            || status_raw.eq_ignore_ascii_case("on_leave")
+        {
+            "On leave".to_string()
+        } else if status_raw.eq_ignore_ascii_case("notice period")
+            || status_raw.eq_ignore_ascii_case("notice_period")
+        {
+            "Notice Period".to_string()
         } else if status_raw.eq_ignore_ascii_case("terminated") {
             "Terminated".to_string()
+        } else if status_raw.eq_ignore_ascii_case("archived") {
+            "Archived".to_string()
         } else {
-            "Active".to_string()
+            errors.push(json!({
+                "index": idx,
+                "field": "status",
+                "message": format!("Unsupported employee status: '{}'", status_raw),
+            }));
+            results.push(json!({ "index": idx, "action": "error", "employee_id": Value::Null }));
+            validated.push(None);
+            continue;
         };
 
         let emp_code = get_str(r, "employee_code");
@@ -2620,14 +2683,50 @@ pub async fn import_employees(
                 continue;
             }
             if let Some(tx) = tx_opt.as_ref() {
-                save_employee_in_transaction(tx, org_id, user_id, item.payload, Some(eid)).await?;
+                let existing = get_employee(tx, org_id, eid, true, true).await?;
+                let mut merged = item.payload;
+                let keep_str = |new_val: String, key: &str| {
+                    if new_val.trim().is_empty() {
+                        existing
+                            .get(key)
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string()
+                    } else {
+                        new_val
+                    }
+                };
+                merged.email = keep_str(merged.email, "email");
+                merged.phone = keep_str(merged.phone, "phone");
+                merged.role = keep_str(merged.role, "role");
+                merged.department = keep_str(merged.department, "department");
+                merged.nationality = keep_str(merged.nationality, "nationality");
+                merged.national_id = keep_str(merged.national_id, "national_id");
+                merged.passport_number = keep_str(merged.passport_number, "passport_number");
+                merged.employment_type = keep_str(merged.employment_type, "employment_type");
+                merged.work_location = keep_str(merged.work_location, "work_location");
+                merged.address = keep_str(merged.address, "address");
+                if merged.salary.is_none() {
+                    merged.salary = existing.get("salary").and_then(|v| v.as_f64());
+                }
+                if merged.joining_date.trim().is_empty() {
+                    if let Some(existing_date) = existing
+                        .get("joining_date")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        merged.joining_date = existing_date.to_string();
+                    }
+                }
+                save_employee_in_transaction(tx, org_id, user_id, merged, Some(eid), true).await?;
             }
             updated += 1;
             results.push(json!({ "index": item.idx, "action": "update", "employee_id": eid }));
         } else {
             let new_id = if let Some(tx) = tx_opt.as_ref() {
                 let saved =
-                    save_employee_in_transaction(tx, org_id, user_id, item.payload, None).await?;
+                    save_employee_in_transaction(tx, org_id, user_id, item.payload, None, true)
+                        .await?;
                 let id_opt = saved.get("id").and_then(|v| v.as_i64());
                 if let Some(nid) = id_opt {
                     if !item.code_lower.is_empty() {

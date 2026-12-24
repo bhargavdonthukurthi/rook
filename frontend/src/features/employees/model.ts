@@ -729,7 +729,9 @@ export function workforceObligation(
     const type = comp?.pay_type.toLowerCase();
     if (
       row.employment_type.toUpperCase() === "HOURLY" ||
-      ["hourly", "daily", "shift"].includes(type ?? "")
+      ["hourly", "daily", "shift", "piece_rate", "project_fixed"].includes(
+        type ?? "",
+      )
     ) {
       variable++;
       continue;

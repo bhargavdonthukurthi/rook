@@ -1,8 +1,8 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
   Button,
-  Input,
+  Checkbox,
   RHFField,
   RHFTextarea,
   RHFBankDetails,
@@ -42,7 +42,6 @@ export function DocumentMetadata({
   locked: boolean;
   kind: "quote" | "invoice";
 }) {
-  const paymentAppToggleId = useId();
   const currentCurrency = form.watch("currencyCode") || "";
   const currentReference = form.watch("reference") || "";
   const documentTitle = form.watch("documentTitle") || "";
@@ -126,32 +125,24 @@ export function DocumentMetadata({
               {documentTitle.trim() ? ` · ${documentTitle.trim()}` : ""}
             </summary>
             <div className="space-y-2 pt-1">
-              <label
-                htmlFor={paymentAppToggleId}
-                className="flex items-center gap-2 text-sm font-medium cursor-pointer"
-              >
-                <Input
-                  id={paymentAppToggleId}
-                  type="checkbox"
-                  className="h-4 w-4 shrink-0"
-                  checked={isPaymentApplication}
-                  disabled={locked}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setHeaderFieldOpen(checked);
-                    form.setValue(
-                      "documentTitle",
-                      checked
-                        ? /payment\s+application/i.test(documentTitle)
-                          ? documentTitle
-                          : "PAYMENT APPLICATION"
-                        : "",
-                      { shouldDirty: true, shouldValidate: true },
-                    );
-                  }}
-                />
-                <span>Use Payment Application heading</span>
-              </label>
+              <Checkbox
+                checked={isPaymentApplication}
+                disabled={locked}
+                label="Use Payment Application heading"
+                onCheckedChange={(checked) => {
+                  const isChecked = checked === true;
+                  setHeaderFieldOpen(isChecked);
+                  form.setValue(
+                    "documentTitle",
+                    isChecked
+                      ? /payment\s+application/i.test(documentTitle)
+                        ? documentTitle
+                        : "PAYMENT APPLICATION"
+                      : "",
+                    { shouldDirty: true, shouldValidate: true },
+                  );
+                }}
+              />
               <p className="text-xs text-secondary">
                 Changes the printed PDF title only; it does not change the billing workflow.
               </p>

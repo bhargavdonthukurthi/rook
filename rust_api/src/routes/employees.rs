@@ -76,6 +76,59 @@ pub struct LeavesQuery {
     pub end_date: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct EmployeeLookupQuery {
+    pub q: Option<String>,
+    pub id: Option<i64>,
+}
+
+/// Slim worker lookup for report filters (no compensation, no PII, no correlated counts).
+pub async fn lookup_employees(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<EmployeeLookupQuery>,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_module(&conn, "employees").await?;
+
+    let mut sql =
+        String::from("SELECT id, name, employee_code, status FROM employees WHERE org_id = ?");
+    let mut args = vec![libsql::Value::Integer(ctx.org_id)];
+
+    if let Some(id) = query.id {
+        sql.push_str(" AND id = ?");
+        args.push(libsql::Value::Integer(id));
+    }
+    if let Some(q) = query.q.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let escaped = q
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{escaped}%");
+        sql.push_str(" AND (name LIKE ? ESCAPE '\\' OR employee_code LIKE ? ESCAPE '\\')");
+        args.push(libsql::Value::Text(pattern.clone()));
+        args.push(libsql::Value::Text(pattern));
+    }
+    sql.push_str(" ORDER BY name COLLATE NOCASE, id LIMIT 50");
+
+    let mut rows = conn.query(&sql, args).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        let id: i64 = r.get(0)?;
+        let name: String = r.get(1)?;
+        let employee_code: Option<String> = r.get(2)?;
+        let status: String = r.get(3)?;
+        out.push(json!({
+            "id": id,
+            "name": name,
+            "employee_code": employee_code.unwrap_or_default(),
+            "status": status,
+        }));
+    }
+    Ok(Json(out))
+}
+
 pub async fn list_employees(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -90,6 +143,51 @@ pub async fn list_employees(
     Ok(Json(employees))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct LeaveStatusUpdatePayload {
+    pub status: String,
+}
+
+fn has_restricted_bank_meta(meta: &Value) -> bool {
+    meta.as_object().is_some_and(|obj| {
+        crate::db::pii::PII_BANK_META_KEYS.iter().any(|k| {
+            obj.get(*k)
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.trim().is_empty())
+        })
+    })
+}
+
+fn ensure_member_cannot_mutate_restricted_fields(
+    payload: &EmployeePayload,
+    before: Option<&Value>,
+) -> Result<(), AppError> {
+    let status_restricted = matches!(payload.status.trim(), "Terminated" | "Archived")
+        && before.and_then(|b| b.get("status").and_then(Value::as_str))
+            != Some(payload.status.trim());
+    let salary_restricted = match before {
+        None => payload.salary.is_some(),
+        Some(b) => {
+            payload.salary.is_some() && b.get("salary").and_then(Value::as_f64) != payload.salary
+        }
+    };
+    let pii_restricted = !payload.national_id.trim().is_empty()
+        || !payload.passport_number.trim().is_empty()
+        || payload
+            .date_of_birth
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        || has_restricted_bank_meta(&payload.meta_json);
+
+    if status_restricted || salary_restricted || pii_restricted {
+        return Err(AppError::CustomForbidden(
+            "Only owners or admins can modify employee salary, sensitive PII, banking details, or terminal status."
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn create_employee(
     State(state): State<AppState>,
     ctx: OrgContext,
@@ -98,7 +196,19 @@ pub async fn create_employee(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
-    let emp = save_employee(&conn, ctx.org_id, Some(ctx.user_id), payload, None).await?;
+    let can_manage = matches!(ctx.role.as_str(), "owner" | "admin");
+    if !can_manage {
+        ensure_member_cannot_mutate_restricted_fields(&payload, None)?;
+    }
+    let emp = save_employee(
+        &conn,
+        ctx.org_id,
+        Some(ctx.user_id),
+        payload,
+        None,
+        can_manage,
+    )
+    .await?;
     Ok(Json(emp))
 }
 
@@ -125,7 +235,11 @@ pub async fn update_employee(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
-    let before = get_employee(&conn, ctx.org_id, employee_id, false, false).await?;
+    let can_manage = matches!(ctx.role.as_str(), "owner" | "admin");
+    let before = get_employee(&conn, ctx.org_id, employee_id, false, true).await?;
+    if !can_manage {
+        ensure_member_cannot_mutate_restricted_fields(&payload, Some(&before))?;
+    }
     let salary_changed =
         payload.salary.is_some() && before.get("salary").and_then(|v| v.as_f64()) != payload.salary;
     let emp = save_employee(
@@ -134,6 +248,7 @@ pub async fn update_employee(
         Some(ctx.user_id),
         payload,
         Some(employee_id),
+        can_manage,
     )
     .await?;
     let actx = audit_ctx.with_org_context(&ctx, None);
@@ -444,14 +559,19 @@ pub async fn update_leave_status_handler(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, leave_id)): Path<(i64, i64)>,
-    Json(payload): Json<Value>,
+    Json(payload): Json<LeaveStatusUpdatePayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
     ctx.require_module(&conn, "employees").await?;
-    let status_str = payload.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    let res =
-        update_leave_status(&conn, ctx.org_id, Some(ctx.user_id), leave_id, status_str).await?;
+    let res = update_leave_status(
+        &conn,
+        ctx.org_id,
+        Some(ctx.user_id),
+        leave_id,
+        &payload.status,
+    )
+    .await?;
     Ok(Json(res))
 }
 

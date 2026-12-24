@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Package, Plus, Users } from "lucide-react";
 import {
@@ -83,7 +83,11 @@ function GoodsRecords() {
   const older = params.get(OLDER_PARAM) === "1";
   const tableState = readTableState(params);
   const search = useDebouncedValue(tableState.globalFilter.trim());
-  const clients = useClientSearch(true, Number(customer) || undefined);
+  const [customerSearchOpen, setCustomerSearchOpen] = useState(false);
+  const clients = useClientSearch(
+    customerSearchOpen || Boolean(customer),
+    Number(customer) || undefined,
+  );
   const list = useGoodsList({
     status,
     clientId: customer ? Number(customer) : undefined,
@@ -238,6 +242,7 @@ function GoodsRecords() {
         filters={
           <>
             <FilterField label="Customer">
+              <div onFocusCapture={() => { if (!customerSearchOpen) setCustomerSearchOpen(true); }}>
               <Combobox
                 aria-label="Customer"
                 value={customer || null}
@@ -245,11 +250,15 @@ function GoodsRecords() {
                 options={customers.map((c) => ({ value: String(c.id), label: clientDisplayName(c) }))}
                 placeholder="All customers"
                 clearable
-                onQueryChange={clients.setQuery}
+                onQueryChange={(q) => {
+                  if (!customerSearchOpen) setCustomerSearchOpen(true);
+                  clients.setQuery(q);
+                }}
                 filterOptions={false}
                 loading={clients.isFetching}
                 emptyText={clients.isError ? "Could not load customers." : "No matching customers."}
               />
+              </div>
             </FilterField>
             <FilterField label="Status">
               <Select

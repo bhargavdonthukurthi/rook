@@ -381,12 +381,22 @@ pub(crate) fn preheader(template: EmailTemplateId, _vars: &EmailTemplateVariable
 
 pub(crate) fn default_message(template: EmailTemplateId, vars: &EmailTemplateVariables) -> String {
     let summary = document_summary(vars);
-    let reference = clean_optional(vars.document_reference.as_deref()).map(|reference| format!(" {reference}")).unwrap_or_default();
+    let reference = clean_optional(vars.document_reference.as_deref())
+        .map(|reference| format!(" {reference}"))
+        .unwrap_or_default();
     match template {
-        EmailTemplateId::QuotationIssued => format!("Please review our quotation{reference}. Let us know if you have any questions."),
-        EmailTemplateId::RevisedQuotation => format!("Please review our revised quotation{reference}. Let us know if you have any questions."),
-        EmailTemplateId::InvoiceIssued => format!("Please review invoice{reference}. Thank you for your business."),
-        EmailTemplateId::CreditNote => format!("Please review credit note{reference}. Let us know if you have any questions."),
+        EmailTemplateId::QuotationIssued => format!(
+            "Please review our quotation{reference}. Let us know if you have any questions."
+        ),
+        EmailTemplateId::RevisedQuotation => format!(
+            "Please review our revised quotation{reference}. Let us know if you have any questions."
+        ),
+        EmailTemplateId::InvoiceIssued => {
+            format!("Please review invoice{reference}. Thank you for your business.")
+        }
+        EmailTemplateId::CreditNote => {
+            format!("Please review credit note{reference}. Let us know if you have any questions.")
+        }
         EmailTemplateId::CustomerStatement => {
             "Your latest customer statement is ready for review.".to_string()
         }
@@ -480,12 +490,15 @@ pub fn render_template_text(text: &str, vars: &EmailTemplateVariables) -> String
     while let Some(start) = remaining.find("{{") {
         output.push_str(&remaining[..start]);
         let tail = &remaining[start + 2..];
-        let Some(end) = tail.find("}}") else { output.push_str(&remaining[start..]); return output; };
+        let Some(end) = tail.find("}}") else {
+            output.push_str(&remaining[start..]);
+            return output;
+        };
         let key = tail[..end].trim();
         match values.get(key) {
             Some(serde_json::Value::String(value)) => output.push_str(value),
             Some(serde_json::Value::Number(value)) => output.push_str(&value.to_string()),
-            Some(serde_json::Value::Null) => {},
+            Some(serde_json::Value::Null) => {}
             _ => output.push_str(&remaining[start..start + 2 + end + 2]),
         }
         remaining = &tail[end + 2..];
@@ -519,9 +532,16 @@ pub fn render_email_with_content(
     let subject = render_template_text(&subject, vars);
     let preheader = render_template_text(&preheader, vars);
     let message = render_template_text(&message, vars);
-    let closing = closing_content.map(|text| render_template_text(text, vars)).unwrap_or_default();
-    let closing_html = if closing.trim().is_empty() { String::new() } else {
-        format!("<div style=\"margin-top:20px;font-size:14px;line-height:1.5\">{}</div>", escape_html(&closing).replace('\n', "<br>"))
+    let closing = closing_content
+        .map(|text| render_template_text(text, vars))
+        .unwrap_or_default();
+    let closing_html = if closing.trim().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<div style=\"margin-top:20px;font-size:14px;line-height:1.5\">{}</div>",
+            escape_html(&closing).replace('\n', "<br>")
+        )
     };
     let org_name = clean_optional(Some(&brand.organization_name))
         .or_else(|| clean_optional(Some(&brand.from_name)))
@@ -533,8 +553,10 @@ pub fn render_email_with_content(
     let safe_org = escape_html(&org_name);
     let safe_product = escape_html(&product_name);
     let action_url = safe_url(vars.action_url.as_deref());
-    let action_label =
-        clean_optional(cta_label).or_else(|| clean_optional(vars.action_label.as_deref())).map(|text| render_template_text(&text, vars)).unwrap_or_else(|| "Open document".to_string());
+    let action_label = clean_optional(cta_label)
+        .or_else(|| clean_optional(vars.action_label.as_deref()))
+        .map(|text| render_template_text(&text, vars))
+        .unwrap_or_else(|| "Open document".to_string());
 
     let summary = clean_optional(Some(document_summary(vars).as_str()));
     let summary_html = summary
@@ -636,7 +658,9 @@ pub fn render_email_with_content(
     if let Some(url) = action_url {
         text_body.push_str(&format!("\n\n{action_label}: {url}"));
     }
-    if !closing.trim().is_empty() { text_body.push_str(&format!("\n\n{closing}")); }
+    if !closing.trim().is_empty() {
+        text_body.push_str(&format!("\n\n{closing}"));
+    }
     text_body.push_str(&format!("\n\n{org_name} | Sent with {product_name}",));
 
     RenderedEmail {

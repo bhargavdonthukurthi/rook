@@ -45,11 +45,11 @@ const ACTION_LEVEL = {
   assignPriceList: "edit",
   editCreditTerms: "manage",       // the limit is what the `block` policy enforces, so only the roles that may override it can change it
   editItems: "edit",
-  editItemPrice: "counter",
+  editItemPrice: "edit",
   importItems: "edit",
   importCustomers: "edit",
   editPrices: "edit",
-  recordStockMovement: "counter",
+  recordStockMovement: "edit",
   editGoods: "edit",
   seeCost: "cost",
   export: "read",
@@ -116,7 +116,7 @@ const ROLE_DESCRIPTIONS: Record<Role, string> = {
   member:
     "Creates and edits records, prices, stock and sales; cannot refund, void or manage members.",
   cashier:
-    "Records sales, payments and returns at the counter; cannot change prices, stock, or refund; cost prices hidden.",
+    "Records authorized counter sales, payments and line returns; cannot change catalog prices, record standalone stock movements, or refund; cost prices hidden.",
   viewer: "Read-only access; cost prices hidden.",
   employee: "A worker who keeps their own timesheet; sees nothing else.",
 };
@@ -124,9 +124,79 @@ export function roleDescription(role: Role): string {
   return ROLE_DESCRIPTIONS[role];
 }
 
-export function grantableRoles(role: Role): Role[] {
+const MODULE_DEPENDENCIES: Record<string, readonly string[]> = {
+  inventory: ["price_book"],
+  customer_accounts: ["clients"],
+  goods_ledger: ["clients"],
+  sales: ["customer_accounts"],
+  timesheets: ["employees"],
+  payroll: ["employees"],
+  payment_applications: ["projects", "invoices"],
+};
+
+const BASE_MODULES = new Set(["team"]);
+
+function normalizeModuleId(moduleId: string): string {
+  return moduleId === "payment-applications" ? "payment_applications" : moduleId;
+}
+
+/** Returns true when `moduleId` and all of its transitive dependencies are enabled. */
+export function hasModuleWithDependencies(
+  enabledModules: readonly string[],
+  moduleId: string,
+): boolean {
+  const enabled = new Set(enabledModules.map(normalizeModuleId));
+  const stack = [normalizeModuleId(moduleId)];
+  const visited = new Set<string>();
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    if (!BASE_MODULES.has(current) && !enabled.has(current)) {
+      return false;
+    }
+    for (const dep of MODULE_DEPENDENCIES[current] ?? []) {
+      stack.push(normalizeModuleId(dep));
+    }
+  }
+  return true;
+}
+
+/** Counter workflows that qualify a workspace for the `cashier` role. */
+export const CASHIER_QUALIFYING_MODULES = [
+  "sales",
+  "customer_accounts",
+  "goods_ledger",
+] as const;
+
+/**
+ * Returns true when at least one dependency-valid counter workflow is enabled.
+ * Clients-only, price-book-only, and inventory-only workspaces do NOT qualify.
+ */
+export function supportsCashierRole(
+  enabledModules: readonly string[],
+): boolean {
+  return CASHIER_QUALIFYING_MODULES.some((moduleId) =>
+    hasModuleWithDependencies(enabledModules, moduleId),
+  );
+}
+
+/**
+ * Returns roles the actor may grant in this workspace.
+ * Actors who cannot manage members (`member`, `cashier`, `viewer`, `employee`) receive `[]`.
+ * When `enabledModules` is provided, `cashier` is omitted unless a dependency-valid counter workflow is enabled.
+ */
+export function grantableRoles(
+  role: Role,
+  enabledModules?: readonly string[],
+): Role[] {
+  if (!canManage(role)) return [];
+  const allowCashier =
+    enabledModules === undefined || supportsCashierRole(enabledModules);
   return ROLES.filter(
-    (target) => role === "owner" || rank[target] < rank[role],
+    (target) =>
+      (role === "owner" || rank[target] < rank[role]) &&
+      (allowCashier || target !== "cashier"),
   );
 }
 export function canManageMember(role: Role, target: Member): boolean {

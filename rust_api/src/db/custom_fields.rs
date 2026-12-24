@@ -153,7 +153,10 @@ pub async fn create_definition(
             if trimmed.is_empty() {
                 continue;
             }
-            if !cleaned.iter().any(|existing: &String| existing.eq_ignore_ascii_case(trimmed)) {
+            if !cleaned
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+            {
                 cleaned.push(trimmed.to_string());
             }
         }
@@ -420,10 +423,8 @@ pub async fn merge_and_validate_custom_fields(
             }
         };
 
-        let def_by_key: std::collections::HashMap<&str, &CustomFieldDefinition> = defs
-            .iter()
-            .map(|d| (d.field_key.as_str(), d))
-            .collect();
+        let def_by_key: std::collections::HashMap<&str, &CustomFieldDefinition> =
+            defs.iter().map(|d| (d.field_key.as_str(), d)).collect();
 
         for (key, value) in incoming_cf {
             if let Some(def) = def_by_key.get(key.as_str()) {

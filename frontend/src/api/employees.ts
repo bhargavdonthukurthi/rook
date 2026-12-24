@@ -20,7 +20,26 @@ import {
 import { ApiError } from "./errors";
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/employees${id === undefined ? "" : `/${id}`}`;
+export const employeeLookupSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  employee_code: z.string(),
+  status: z.string(),
+});
+export type EmployeeLookupItem = z.infer<typeof employeeLookupSchema>;
 export const employeesApi = {
+  lookup: (
+    a: ApiClient,
+    c: RequestContext,
+    params: { q?: string; id?: number } = {},
+    signal?: AbortSignal,
+  ) =>
+    a.request(`${path(c)}/lookup`, {
+      context: c,
+      signal,
+      query: params,
+      schema: z.array(employeeLookupSchema),
+    }),
   archived: (a: ApiClient, c: RequestContext, q: string, offset: number) =>
     a.request(`${path(c)}/archived`, { context: c, query: { q: q.trim() || undefined, offset }, schema: z.array(z.object({ id: z.number().int(), name: z.string() })) }),
   list: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>

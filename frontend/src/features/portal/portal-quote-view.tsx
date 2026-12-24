@@ -20,7 +20,15 @@ import type {
   QuoteResponseRow,
 } from "../../api/communications";
 import { safeMessage } from "../../api/errors";
-import { DateText, MoneyText } from "../../design-system";
+import {
+  Badge,
+  Button,
+  DateText,
+  Dialog,
+  Input,
+  MoneyText,
+  Textarea,
+} from "../../design-system";
 import {
   extractDocumentMetadata,
   extractTaxSlabs,
@@ -33,35 +41,15 @@ type SheetDecision = "accepted" | "changes_requested" | "rejected" | null;
 
 function QuoteStatusPill({ status }: { status: string }) {
   if (status === "approved" || status === "accepted") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/60 px-2.5 py-0.5 text-xs font-medium">
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-        Accepted
-      </span>
-    );
+    return <Badge tone="success">Accepted</Badge>;
   }
   if (status === "rejected" || status === "declined") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 text-red-700 border border-red-200/60 px-2.5 py-0.5 text-xs font-medium">
-        <span className="h-1.5 w-1.5 rounded-full bg-red-500" aria-hidden="true" />
-        Declined
-      </span>
-    );
+    return <Badge tone="danger">Declined</Badge>;
   }
   if (status === "changes_requested") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60 px-2.5 py-0.5 text-xs font-medium">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-        Changes Requested
-      </span>
-    );
+    return <Badge tone="warning">Changes Requested</Badge>;
   }
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200/60 px-2.5 py-0.5 text-xs font-medium">
-      <span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-      Awaiting Approval
-    </span>
-  );
+  return <Badge tone="warning">Awaiting Approval</Badge>;
 }
 
 export function PortalQuoteView({
@@ -114,7 +102,6 @@ export function PortalQuoteView({
   const [nameError, setNameError] = useState<string | null>(null);
   const [reasonError, setReasonError] = useState<string | null>(null);
 
-  const sheetRef = useRef<HTMLDivElement>(null);
   const firstInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -279,44 +266,42 @@ export function PortalQuoteView({
         {/* 2. Quotation Hero Card */}
         <section className="portal-fintech-card p-5 space-y-3.5">
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Quotation
-            </p>
-            <h2 className="text-2xl font-semibold tracking-tight text-slate-900 portal-tabular">
+            <p className="portal-kicker">Quotation</p>
+            <h2 className="text-2xl font-semibold tracking-tight text-foreground portal-tabular">
               {reference}
             </h2>
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <QuoteStatusPill status={docStatus} />
               {revisionNumber > 1 && (
-                <span className="inline-flex items-center rounded-full bg-slate-100 text-slate-700 border border-slate-200/80 px-2.5 py-0.5 text-xs font-medium">
+                <Badge tone="neutral">
                   Revised · {formatQuoteRevision(revisionNumber)}
-                </span>
+                </Badge>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-slate-100 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-border text-xs text-muted-foreground">
             {issueDate && (
               <span className="inline-flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <Calendar className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>
-                  Issued: <strong className="font-medium text-slate-800"><DateText value={issueDate} /></strong>
+                  Issued: <strong className="font-medium text-foreground"><DateText value={issueDate} /></strong>
                 </span>
               </span>
             )}
             {validUntilDate && (
               <span className="inline-flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <Clock className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>
-                  Valid until: <strong className="font-medium text-slate-800"><DateText value={validUntilDate} /></strong>
+                  Valid until: <strong className="font-medium text-foreground"><DateText value={validUntilDate} /></strong>
                 </span>
               </span>
             )}
             {meta.project && (
               <span className="inline-flex items-center gap-1.5">
-                <FolderKanban className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                <FolderKanban className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
                 <span>
-                  Project: <strong className="font-medium text-slate-800">{meta.project}</strong>
+                  Project: <strong className="font-medium text-foreground">{meta.project}</strong>
                 </span>
               </span>
             )}
@@ -326,29 +311,25 @@ export function PortalQuoteView({
         {/* 3. Parties Summary */}
         <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="portal-fintech-card p-4 space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              From
-            </p>
-            <p className="text-sm font-semibold text-slate-900">{orgName}</p>
+            <p className="portal-kicker">From</p>
+            <p className="text-sm font-semibold text-foreground">{orgName}</p>
             {orgTaxId && (
-              <p className="text-xs text-slate-500 portal-tabular">
+              <p className="text-xs text-muted-foreground portal-tabular">
                 TRN: {orgTaxId}
               </p>
             )}
           </div>
           <div className="portal-fintech-card p-4 space-y-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Prepared for
-            </p>
-            <p className="text-sm font-semibold text-slate-900">{clientName}</p>
+            <p className="portal-kicker">Prepared for</p>
+            <p className="text-sm font-semibold text-foreground">{clientName}</p>
             {clientEmail && (
-              <p className="text-xs text-slate-500 break-all">{clientEmail}</p>
+              <p className="text-xs text-muted-foreground break-all">{clientEmail}</p>
             )}
             {clientTaxId && (
-              <p className="text-xs text-slate-500 portal-tabular">TRN: {clientTaxId}</p>
+              <p className="text-xs text-muted-foreground portal-tabular">TRN: {clientTaxId}</p>
             )}
             {clientAddress && (
-              <p className="text-xs text-slate-500 whitespace-pre-line">{clientAddress}</p>
+              <p className="text-xs text-muted-foreground whitespace-pre-line">{clientAddress}</p>
             )}
           </div>
         </section>
@@ -357,54 +338,57 @@ export function PortalQuoteView({
         <section className="portal-fintech-card overflow-hidden">
           {!parsedLines.isCustomTable && parsedLines.standardLines.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
-                <thead className="bg-slate-50/80">
-                  <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    <th className="bg-transparent py-3 pl-5 pr-3 text-left font-semibold text-slate-500">Description</th>
+              <div className="portal-lines-grid" role="table" aria-label="Line items">
+                <div
+                  className="portal-lines-head grid gap-3 px-5 py-3"
+                  role="row"
+                  style={{
+                    gridTemplateColumns: `minmax(0, 1fr)${showQty ? " 4.5rem" : ""}${showRate ? " 6.5rem" : ""}${showAmount ? " 6.5rem" : ""}`,
+                  }}
+                >
+                  <span role="columnheader">Description</span>
+                  {showQty && <span role="columnheader" className="text-right whitespace-nowrap">Qty</span>}
+                  {showRate && <span role="columnheader" className="text-right whitespace-nowrap">Unit Rate</span>}
+                  {showAmount && <span role="columnheader" className="text-right whitespace-nowrap">Amount</span>}
+                </div>
+                {parsedLines.standardLines.map((line) => (
+                  <div
+                    key={line.id}
+                    className="portal-lines-row grid gap-3 px-5 py-3.5 items-start"
+                    role="row"
+                    style={{
+                      gridTemplateColumns: `minmax(0, 1fr)${showQty ? " 4.5rem" : ""}${showRate ? " 6.5rem" : ""}${showAmount ? " 6.5rem" : ""}`,
+                    }}
+                  >
+                    <span role="cell" className="text-foreground font-medium whitespace-pre-line">
+                      {line.description}
+                    </span>
                     {showQty && (
-                      <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Qty</th>
+                      <span role="cell" className="text-right text-muted-foreground portal-tabular whitespace-nowrap">
+                        {line.type === "descriptionOnly" ? "—" : String(line.quantity)}
+                      </span>
                     )}
                     {showRate && (
-                      <th className="py-3 px-3 text-right font-semibold whitespace-nowrap">Unit Rate</th>
+                      <span role="cell" className="text-right text-muted-foreground portal-tabular whitespace-nowrap">
+                        {line.type === "descriptionOnly" ? (
+                          "—"
+                        ) : (
+                          <MoneyText minor={line.unitPriceMinor} currency={currency} />
+                        )}
+                      </span>
                     )}
                     {showAmount && (
-                      <th className="py-3 pl-3 pr-5 text-right font-semibold whitespace-nowrap">Amount</th>
+                      <span role="cell" className="text-right text-foreground font-medium portal-tabular whitespace-nowrap">
+                        {line.type === "descriptionOnly" ? (
+                          "—"
+                        ) : (
+                          <MoneyText minor={line.amountMinor} currency={currency} />
+                        )}
+                      </span>
                     )}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {parsedLines.standardLines.map((line) => (
-                    <tr key={line.id}>
-                      <td className="py-3.5 pl-5 pr-3 text-slate-800 font-medium whitespace-pre-line align-top">
-                        {line.description}
-                      </td>
-                      {showQty && (
-                        <td className="py-3.5 px-3 text-right text-slate-600 portal-tabular align-top whitespace-nowrap">
-                          {line.type === "descriptionOnly" ? "—" : String(line.quantity)}
-                        </td>
-                      )}
-                      {showRate && (
-                        <td className="py-3.5 px-3 text-right text-slate-600 portal-tabular align-top whitespace-nowrap">
-                          {line.type === "descriptionOnly" ? (
-                            "—"
-                          ) : (
-                            <MoneyText minor={line.unitPriceMinor} currency={currency} />
-                          )}
-                        </td>
-                      )}
-                      {showAmount && (
-                        <td className="py-3.5 pl-3 pr-5 text-right text-slate-900 font-medium portal-tabular align-top whitespace-nowrap">
-                          {line.type === "descriptionOnly" ? (
-                            "—"
-                          ) : (
-                            <MoneyText minor={line.amountMinor} currency={currency} />
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -413,52 +397,55 @@ export function PortalQuoteView({
               {parsedLines.customTables.map((table) => (
                 <div key={table.id} className="overflow-x-auto">
                   {table.label && (
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                      {table.label}
-                    </p>
+                    <p className="portal-kicker mb-2">{table.label}</p>
                   )}
-                  <table className="w-full text-sm border-collapse">
+                  <div className="portal-lines-grid" role="table" aria-label={table.label || "Line items"}>
                     {!table.hideHeaders && table.headers.length > 0 && (
-                      <thead>
-                        <tr className="border-b border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                          {table.headers.map((h, i) => (
-                            <th key={i} className="py-2 pr-3 text-left font-semibold">
-                              {h}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
+                      <div
+                        className="portal-lines-head grid gap-3 py-2"
+                        role="row"
+                        style={{ gridTemplateColumns: `repeat(${table.headers.length}, minmax(0, 1fr))` }}
+                      >
+                        {table.headers.map((h, i) => (
+                          <span key={i} role="columnheader" className="text-left">
+                            {h}
+                          </span>
+                        ))}
+                      </div>
                     )}
-                    <tbody className="divide-y divide-slate-100">
-                      {table.rows.map((row) => (
-                        <tr key={row.id}>
-                          {row.cells.map((cell, ci) => (
-                            <td key={ci} className="py-2.5 pr-3 text-slate-800 portal-tabular">
-                              {cell || "—"}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                    {table.rows.map((row) => (
+                      <div
+                        key={row.id}
+                        className="portal-lines-row grid gap-3 py-2.5"
+                        role="row"
+                        style={{ gridTemplateColumns: `repeat(${Math.max(row.cells.length, 1)}, minmax(0, 1fr))` }}
+                      >
+                        {row.cells.map((cell, ci) => (
+                          <span key={ci} role="cell" className="text-foreground portal-tabular">
+                            {cell || "—"}
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ))}
             </div>
           )}
 
           {/* Single Totals Block */}
-          <div className="border-t border-slate-100 bg-slate-50/40 px-5 py-4 flex justify-end">
+          <div className="border-t border-border bg-surface-muted px-5 py-4 flex justify-end">
             <div className="w-full max-w-xs space-y-2 text-sm portal-tabular">
-              <div className="flex justify-between gap-4 text-slate-600">
+              <div className="flex justify-between gap-4 text-muted-foreground">
                 <span>Subtotal</span>
-                <span className="text-slate-900">
+                <span className="text-foreground">
                   <MoneyText minor={subtotalMinor} currency={currency} />
                 </span>
               </div>
               {discountMinor > 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Discount</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={-discountMinor} currency={currency} />
                   </span>
                 </div>
@@ -467,57 +454,57 @@ export function PortalQuoteView({
                 ? taxSlabs.map((slab) => (
                     <div
                       key={`${slab.label}-${slab.rate}`}
-                      className="flex justify-between gap-4 text-slate-600"
+                      className="flex justify-between gap-4 text-muted-foreground"
                     >
                       <span>{slab.label}</span>
-                      <span className="text-slate-900">
+                      <span className="text-foreground">
                         <MoneyText minor={slab.amountMinor} currency={currency} />
                       </span>
                     </div>
                   ))
                 : taxMinor > 0 && (
-                    <div className="flex justify-between gap-4 text-slate-600">
+                    <div className="flex justify-between gap-4 text-muted-foreground">
                       <span>
                         {orgTaxId ? "VAT" : "Tax"} ({numVal(doc, "tax_percent")}%)
                       </span>
-                      <span className="text-slate-900">
+                      <span className="text-foreground">
                         <MoneyText minor={taxMinor} currency={currency} />
                       </span>
                     </div>
                   )}
               {shippingMinor !== 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Shipping</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={shippingMinor} currency={currency} />
                   </span>
                 </div>
               )}
               {adjustmentMinor !== 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Adjustment</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={adjustmentMinor} currency={currency} />
                   </span>
                 </div>
               )}
               {roundOffMinor !== 0 && (
-                <div className="flex justify-between gap-4 text-slate-600">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Round off</span>
-                  <span className="text-slate-900">
+                  <span className="text-foreground">
                     <MoneyText minor={roundOffMinor} currency={currency} />
                   </span>
                 </div>
               )}
               {retentionMinor > 0 && (
-                <div className="flex justify-between gap-4 text-slate-500">
+                <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Retention withheld ({numVal(doc, "retention_percent")}%)</span>
                   <span>
                     <MoneyText minor={-retentionMinor} currency={currency} />
                   </span>
                 </div>
               )}
-              <div className="flex justify-between gap-4 border-t border-slate-200 pt-2.5 text-base font-semibold text-slate-900">
+              <div className="flex justify-between gap-4 border-t border-border pt-2.5 text-base font-semibold text-foreground">
                 <span>Total</span>
                 <MoneyText minor={totalMinor} currency={currency} />
               </div>
@@ -528,41 +515,38 @@ export function PortalQuoteView({
         {/* 5. Terms & Notes Collapsible Accordion */}
         {(paymentTerms || notes) && (
           <section className="portal-fintech-card overflow-hidden">
-            <button
+            <Button
               type="button"
+              variant="ghost"
               onClick={() => setTermsOpen((prev) => !prev)}
               aria-expanded={termsOpen}
-              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors"
+              className="w-full h-auto px-5 py-3.5 justify-between text-left"
             >
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900">Terms &amp; Notes</p>
+                <p className="text-sm font-semibold text-foreground">Terms &amp; Notes</p>
                 {!termsOpen && termsPreview && (
-                  <p className="text-xs text-slate-500 truncate mt-0.5">{termsPreview}</p>
+                  <p className="text-xs text-muted-foreground truncate mt-0.5">{termsPreview}</p>
                 )}
               </div>
               <ChevronDown
-                className={`h-4 w-4 text-slate-400 shrink-0 transition-transform ${
+                className={`h-4 w-4 text-muted-foreground shrink-0 transition-transform ${
                   termsOpen ? "rotate-180" : ""
                 }`}
                 aria-hidden="true"
               />
-            </button>
+            </Button>
             {termsOpen && (
-              <div className="px-5 pb-4 pt-1 border-t border-slate-100 space-y-3 text-sm">
+              <div className="px-5 pb-4 pt-1 border-t border-border space-y-3 text-sm">
                 {paymentTerms && (
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                      Payment Terms
-                    </p>
-                    <p className="text-slate-700 whitespace-pre-line">{paymentTerms}</p>
+                    <p className="portal-kicker mb-1">Payment Terms</p>
+                    <p className="text-foreground whitespace-pre-line">{paymentTerms}</p>
                   </div>
                 )}
                 {notes && (
                   <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                      Notes
-                    </p>
-                    <p className="text-slate-700 whitespace-pre-line">{notes}</p>
+                    <p className="portal-kicker mb-1">Notes</p>
+                    <p className="text-foreground whitespace-pre-line">{notes}</p>
                   </div>
                 )}
               </div>
@@ -574,28 +558,30 @@ export function PortalQuoteView({
         {portalPermissions.can_download_pdf && (
           <div className="portal-no-print space-y-1.5">
             <div className="flex gap-2.5">
-              <button
+              <Button
                 type="button"
+                variant="secondary"
                 disabled={pdfPending}
                 onClick={() => handlePdfAction("view")}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-60"
+                className="flex-1"
               >
-                <ExternalLink className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 <span>View PDF</span>
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="secondary"
                 disabled={pdfPending}
                 onClick={() => handlePdfAction("download")}
-                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 py-2.5 px-4 text-sm font-medium transition-colors disabled:opacity-60"
+                className="flex-1"
               >
-                <Download className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                <Download className="h-4 w-4" aria-hidden="true" />
                 <span>Download PDF</span>
-              </button>
+              </Button>
             </div>
-            {pdfError && <p className="text-xs text-red-600 px-1">{pdfError}</p>}
+            {pdfError && <p className="text-xs text-danger px-1">{pdfError}</p>}
             {!onDownloadServerPdf && !pdfError && (
-              <p className="text-xs text-slate-400 px-1">
+              <p className="text-xs text-muted-foreground px-1">
                 PDF will be available once issued by the sender.
               </p>
             )}
@@ -604,43 +590,43 @@ export function PortalQuoteView({
 
         {/* 7. Accepted State Confirmation Card */}
         {isAccepted && latestAcceptedReceipt && (
-          <section className="portal-fintech-card p-5 space-y-3 border-emerald-200/70 bg-emerald-50/30">
-            <div className="flex items-center gap-2 text-emerald-800">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
+          <section className="portal-fintech-card portal-settled-card p-5 space-y-3">
+            <div className="flex items-center gap-2 text-success">
+              <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
               <h3 className="text-sm font-semibold">Acceptance confirmation</h3>
             </div>
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs">
               {latestAcceptedReceipt.receipt_number && (
                 <div>
-                  <dt className="text-slate-500">Receipt ID</dt>
-                  <dd className="font-mono font-medium text-slate-900 mt-0.5">
+                  <dt className="text-muted-foreground">Receipt ID</dt>
+                  <dd className="font-mono font-medium text-foreground mt-0.5">
                     {latestAcceptedReceipt.receipt_number}
                   </dd>
                 </div>
               )}
               <div>
-                <dt className="text-slate-500">Accepted by</dt>
-                <dd className="font-medium text-slate-900 mt-0.5">
+                <dt className="text-muted-foreground">Accepted by</dt>
+                <dd className="font-medium text-foreground mt-0.5">
                   {latestAcceptedReceipt.responder_name}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Revision / Round</dt>
-                <dd className="font-medium text-slate-900 mt-0.5">
+                <dt className="text-muted-foreground">Revision / Round</dt>
+                <dd className="font-medium text-foreground mt-0.5">
                   {formatQuoteRevision(latestAcceptedReceipt.revision_number)} · Round{" "}
                   {latestAcceptedReceipt.approval_round}
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Date</dt>
-                <dd className="font-medium text-slate-900 mt-0.5">
+                <dt className="text-muted-foreground">Date</dt>
+                <dd className="font-medium text-foreground mt-0.5">
                   <DateText value={latestAcceptedReceipt.responded_at} />
                 </dd>
               </div>
               {latestAcceptedReceipt.reason && (
                 <div className="sm:col-span-2">
-                  <dt className="text-slate-500">PO # / Note</dt>
-                  <dd className="font-medium text-slate-900 mt-0.5">
+                  <dt className="text-muted-foreground">PO # / Note</dt>
+                  <dd className="font-medium text-foreground mt-0.5">
                     {latestAcceptedReceipt.reason}
                   </dd>
                 </div>
@@ -651,7 +637,7 @@ export function PortalQuoteView({
 
         {/* Footer Reference when not showing sticky bar */}
         {!canRespondQuote && (
-          <div className="text-center text-xs text-slate-400 pt-2">
+          <div className="text-center text-xs text-muted-foreground pt-2">
             Reference: {reference}
             {expiresAt && (
               <>
@@ -665,66 +651,68 @@ export function PortalQuoteView({
 
       {/* 3. Sticky Bottom Action Bar (when awaiting approval) */}
       {canRespondQuote && (
-        <div className="portal-no-print fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-slate-200/80 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] z-30">
+        <div className="portal-no-print portal-sticky-bar">
           <div className="max-w-2xl mx-auto space-y-2.5">
             {effectiveEmail && (
-              <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+              <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">
-                    Accepting as <span className="font-medium text-slate-700">{effectiveEmail}</span>
+                    Accepting as <span className="font-medium text-foreground">{effectiveEmail}</span>
                   </span>
                 </span>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => {
                     openSheet("accepted");
                     setOverrideEmail(true);
                   }}
-                  className="text-slate-900 font-medium underline underline-offset-2 hover:text-slate-700 shrink-0"
+                  className="shrink-0 underline underline-offset-2"
                 >
                   Not you?
-                </button>
+                </Button>
               </div>
             )}
 
             {portalPermissions.can_accept && (
-              <button
+              <Button
                 type="button"
                 onClick={() => openSheet("accepted")}
-                className="w-full inline-flex items-center justify-center gap-2 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-xl py-3 px-4 text-sm transition-colors"
+                className="w-full"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
                 <span>Accept Quote</span>
-              </button>
+              </Button>
             )}
 
             {(portalPermissions.can_request_changes || portalPermissions.can_decline) && (
               <div className="grid grid-cols-2 gap-2.5">
                 {portalPermissions.can_request_changes && (
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
                     onClick={() => openSheet("changes_requested")}
-                    className="inline-flex items-center justify-center gap-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium rounded-xl py-2.5 px-3 text-sm transition-colors"
                   >
-                    <MessageSquare className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                    <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Request Changes</span>
-                  </button>
+                  </Button>
                 )}
                 {portalPermissions.can_decline && (
-                  <button
+                  <Button
                     type="button"
+                    variant="secondary"
                     onClick={() => openSheet("rejected")}
-                    className="inline-flex items-center justify-center gap-1.5 bg-white border border-slate-200 hover:bg-red-50 hover:border-red-200 hover:text-red-600 text-slate-600 font-medium rounded-xl py-2.5 px-3 text-sm transition-colors"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Decline quote</span>
-                  </button>
+                  </Button>
                 )}
               </div>
             )}
 
-            <p className="text-center text-[11px] text-slate-400">
+            <p className="text-center text-xs text-muted-foreground">
               Reference: {reference}
               {expiresAt && (
                 <>
@@ -737,86 +725,103 @@ export function PortalQuoteView({
         </div>
       )}
 
-      {/* Confirmation Bottom Sheet / Desktop Modal */}
-      {activeSheet && (
-        <div
-          className="portal-no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-[2px] p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="portal-sheet-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !submitting) setActiveSheet(null);
-          }}
-        >
-          <div
-            ref={sheetRef}
-            className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200/80 px-5 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4"
-          >
-            {/* Drag handle (mobile) */}
-            <div className="flex justify-center sm:hidden" aria-hidden="true">
-              <div className="h-1 w-10 rounded-full bg-slate-200" />
-            </div>
+      {/* Confirmation Dialog */}
+      <Dialog
+        open={Boolean(activeSheet)}
+        onOpenChange={(next) => {
+          if (!next && !submitting) setActiveSheet(null);
+        }}
+        title={
+          activeSheet === "accepted"
+            ? "Confirm acceptance"
+            : activeSheet === "changes_requested"
+              ? "Request changes"
+              : "Decline quote"
+        }
+        description={`Quotation ${reference}`}
+        size="sm"
+        initialFocusRef={firstInputRef}
+        preventOutsideClose={submitting}
+        footer={
+          <div className="flex flex-col gap-2 w-full">
+            <Button
+              type="button"
+              variant={activeSheet === "rejected" ? "destructive" : "primary"}
+              disabled={submitting}
+              pending={submitting}
+              onClick={() => void handleSheetSubmit()}
+              className="w-full"
+            >
+              {activeSheet === "accepted"
+                ? "Confirm & Accept"
+                : activeSheet === "changes_requested"
+                  ? "Submit Change Request"
+                  : "Confirm Decline"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={submitting}
+              onClick={() => setActiveSheet(null)}
+              className="w-full"
+            >
+              Cancel
+            </Button>
+          </div>
+        }
+      >
+        {activeSheet && (
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground portal-tabular">
+              Total: <MoneyText minor={totalMinor} currency={currency} />
+            </p>
 
-            <div className="space-y-1">
-              <h3 id="portal-sheet-title" className="text-lg font-semibold text-slate-900">
-                {activeSheet === "accepted"
-                  ? "Confirm acceptance"
-                  : activeSheet === "changes_requested"
-                    ? "Request changes"
-                    : "Decline quote"}
-              </h3>
-              <p className="text-sm text-slate-500 portal-tabular">
-                Quotation {reference} • <MoneyText minor={totalMinor} currency={currency} />
-              </p>
-            </div>
-
-            {/* Identity pill */}
             {(effectiveEmail || overrideEmail) && (
               <div className="space-y-2">
                 {!overrideEmail ? (
-                  <div className="flex items-center justify-between gap-2 rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-xs">
-                    <span className="text-slate-600 truncate">
-                      Accepting as <strong className="font-medium text-slate-900">{effectiveEmail}</strong>
+                  <div className="flex items-center justify-between gap-2 bg-surface-muted border border-border px-3 py-2 text-xs">
+                    <span className="text-muted-foreground truncate">
+                      Accepting as <strong className="font-medium text-foreground">{effectiveEmail}</strong>
                     </span>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="sm"
                       onClick={() => setOverrideEmail(true)}
-                      className="text-slate-900 font-medium underline underline-offset-2 shrink-0"
+                      className="shrink-0 underline underline-offset-2"
                     >
                       Not you?
-                    </button>
+                    </Button>
                   </div>
                 ) : (
                   <div className="space-y-1">
                     <label
                       htmlFor="portal-sheet-email"
-                      className="block text-xs font-medium text-slate-700"
+                      className="block text-xs font-medium text-foreground"
                     >
                       Email address
                     </label>
-                    <input
+                    <Input
                       id="portal-sheet-email"
                       type="email"
                       value={responderEmail}
                       onChange={(e) => setResponderEmail(e.target.value)}
                       placeholder="you@company.com"
                       disabled={submitting}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500"
                     />
                   </div>
                 )}
               </div>
             )}
 
-            {/* Name input */}
             <div className="space-y-1">
               <label
                 htmlFor="portal-sheet-name"
-                className="block text-xs font-medium text-slate-700"
+                className="block text-xs font-medium text-foreground"
               >
                 Your name
               </label>
-              <input
+              <Input
                 ref={firstInputRef}
                 id="portal-sheet-name"
                 type="text"
@@ -828,47 +833,41 @@ export function PortalQuoteView({
                 placeholder="Full name"
                 disabled={submitting}
                 aria-invalid={Boolean(nameError)}
-                className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
-                  nameError
-                    ? "border-red-400 focus:ring-red-200 focus:border-red-400"
-                    : "border-slate-300 focus:ring-slate-900/10 focus:border-slate-500"
-                }`}
               />
               {nameError && (
-                <p className="text-xs text-red-600 pt-0.5">{nameError}</p>
+                <p className="text-xs text-danger pt-0.5">{nameError}</p>
               )}
             </div>
 
-            {/* PO # / Note or Reason textarea */}
             {activeSheet === "accepted" ? (
               <div className="space-y-1">
                 <label
                   htmlFor="portal-sheet-po"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-foreground"
                 >
-                  PO # or short note <span className="text-slate-400 font-normal">(optional)</span>
+                  PO # or short note{" "}
+                  <span className="text-muted-foreground font-normal">(optional)</span>
                 </label>
-                <input
+                <Input
                   id="portal-sheet-po"
                   type="text"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="e.g., LPO-2026-0412"
                   disabled={submitting}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-500"
                 />
               </div>
             ) : (
               <div className="space-y-1">
                 <label
                   htmlFor="portal-sheet-reason"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-xs font-medium text-foreground"
                 >
                   {activeSheet === "changes_requested"
                     ? "Requested changes"
                     : "Reason for declining"}
                 </label>
-                <textarea
+                <Textarea
                   ref={textareaRef}
                   id="portal-sheet-reason"
                   rows={3}
@@ -884,61 +883,27 @@ export function PortalQuoteView({
                   }
                   disabled={submitting}
                   aria-invalid={Boolean(reasonError)}
-                  className={`w-full rounded-xl border px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
-                    reasonError
-                      ? "border-red-400 focus:ring-red-200 focus:border-red-400"
-                      : "border-slate-300 focus:ring-slate-900/10 focus:border-slate-500"
-                  }`}
                 />
                 {reasonError && (
-                  <p className="text-xs text-red-600 pt-0.5">{reasonError}</p>
+                  <p className="text-xs text-danger pt-0.5">{reasonError}</p>
                 )}
               </div>
             )}
 
             {actionError && (
-              <p className="text-xs text-red-600 bg-red-50 border border-red-200/70 rounded-xl px-3 py-2">
+              <p className="text-xs text-danger bg-danger-subtle border border-border px-3 py-2">
                 {actionError}
               </p>
             )}
 
-            <div className="space-y-2 pt-1">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleSheetSubmit()}
-                className={`w-full rounded-xl py-3 px-4 text-sm font-medium text-white transition-colors disabled:opacity-60 ${
-                  activeSheet === "rejected"
-                    ? "bg-red-600 hover:bg-red-700"
-                    : "bg-slate-900 hover:bg-slate-800"
-                }`}
-              >
-                {submitting
-                  ? "Submitting..."
-                  : activeSheet === "accepted"
-                    ? "Confirm & Accept"
-                    : activeSheet === "changes_requested"
-                      ? "Submit Change Request"
-                      : "Confirm Decline"}
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => setActiveSheet(null)}
-                className="w-full py-2 text-sm text-slate-500 hover:text-slate-800 transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-
             {activeSheet === "accepted" && effectiveEmail && (
-              <p className="text-center text-[11px] text-slate-400">
+              <p className="text-center text-xs text-muted-foreground">
                 Secured acceptance receipt will be sent to {effectiveEmail}.
               </p>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
     </>
   );
 }

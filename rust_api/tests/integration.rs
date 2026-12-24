@@ -264,6 +264,19 @@ async fn setup_test_db() -> AppState {
     .unwrap();
 
     conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS employee_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            job_title TEXT NOT NULL DEFAULT '', department TEXT NOT NULL DEFAULT '',
+            manager_id INTEGER, location TEXT NOT NULL DEFAULT '', employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+            effective_from TEXT NOT NULL, effective_to TEXT, notes TEXT NOT NULL DEFAULT '',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
         r#"CREATE TABLE employee_compensation (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
             pay_type TEXT NOT NULL DEFAULT 'monthly_salary', rate_minor INTEGER NOT NULL DEFAULT 0,
@@ -1970,7 +1983,7 @@ async fn test_all_modules_write_operations_emit_domain_events() {
         }))
         .unwrap();
     let conn = state.conn().unwrap();
-    let emp = rust_api::db::employees::save_employee(&conn, 1, Some(1), emp_payload, None)
+    let emp = rust_api::db::employees::save_employee(&conn, 1, Some(1), emp_payload, None, true)
         .await
         .unwrap();
     let emp_id = emp["id"].as_i64().unwrap();

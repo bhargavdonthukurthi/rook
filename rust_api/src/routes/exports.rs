@@ -73,7 +73,7 @@ pub async fn export_customers(
     Query(params): Query<CustomersExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["customer_accounts", "clients"])
         .await?;
 
@@ -106,7 +106,7 @@ pub async fn export_account_payments(
     Query(params): Query<PaymentsExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["customer_accounts", "clients"])
         .await?;
 
@@ -138,7 +138,7 @@ pub async fn export_customer_statement(
     Query(params): Query<StatementExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["customer_accounts", "clients"])
         .await?;
 
@@ -175,7 +175,7 @@ pub async fn export_sales_daybook(
     Query(params): Query<SalesExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
@@ -203,7 +203,7 @@ pub async fn export_sales_tally(
     Query(params): Query<SalesExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
@@ -231,7 +231,7 @@ pub async fn export_sales(
     Query(params): Query<SalesExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["sales", "customer_accounts"])
         .await?;
 
@@ -271,7 +271,7 @@ pub async fn export_items(
     Query(params): Query<ItemsExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["price_book"]).await?;
 
     let show_cost = can_see_cost(&ctx.role);
@@ -308,7 +308,7 @@ pub async fn export_stock(
     Query(params): Query<StockExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["inventory", "price_book"])
         .await?;
 
@@ -344,7 +344,7 @@ pub async fn export_price_list_prices(
     Query(params): Query<PriceListExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["price_book"]).await?;
 
     let res = exports::export_price_list(
@@ -374,7 +374,7 @@ pub async fn export_goods_held(
     Query(params): Query<GoodsExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_modules(&conn, &["goods_ledger", "clients"])
         .await?;
 
@@ -404,7 +404,7 @@ pub async fn export_invoices(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "invoices").await?;
     let res = exports::export_documents(
         &conn,
@@ -424,7 +424,7 @@ pub async fn export_quotes(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "quotes").await?;
     let res = exports::export_documents(
         &conn,
@@ -444,7 +444,7 @@ pub async fn export_credit_notes(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "invoices").await?;
     let res = exports::export_documents(
         &conn,
@@ -464,7 +464,7 @@ pub async fn export_invoice_payments(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_invoice_payments(&conn).await?;
     let res = exports::export_invoice_payments(
         &conn,
@@ -482,7 +482,7 @@ pub async fn export_purchases(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "suppliers").await?;
     let res = exports::export_purchases(
         &conn,
@@ -501,7 +501,7 @@ pub async fn export_accounting_xero(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "invoices").await?;
     let res = exports::export_xero_invoices(
         &conn,
@@ -519,7 +519,7 @@ pub async fn export_accounting_quickbooks(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "invoices").await?;
     let res = exports::export_quickbooks_invoices(
         &conn,
@@ -537,7 +537,7 @@ pub async fn export_accounting_tally_b2b(
     Query(params): Query<DateRangeExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "invoices").await?;
     let res = exports::export_b2b_tally(
         &conn,
@@ -561,7 +561,7 @@ pub async fn export_suppliers(
     Query(params): Query<SearchExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "suppliers").await?;
     let term = params.search.as_deref().or(params.q.as_deref());
     let res = exports::export_suppliers(&conn, ctx.org_id, term).await?;
@@ -574,7 +574,7 @@ pub async fn export_clients(
     Query(params): Query<SearchExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "clients").await?;
     let term = params.q.as_deref().or(params.search.as_deref());
     let res = exports::export_clients(&conn, ctx.org_id, term).await?;
@@ -586,7 +586,7 @@ pub async fn export_employees(
     ctx: OrgContext,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "employees").await?;
     let reveal_sensitive = matches!(ctx.role.as_str(), "owner" | "admin");
     let pii_vault = crate::db::pii::PiiVault::default();
@@ -599,7 +599,7 @@ pub async fn export_projects(
     ctx: OrgContext,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_module(&conn, "projects").await?;
     let res = exports::export_projects(&conn, ctx.org_id).await?;
     deliver_export(&conn, &ctx, res).await
@@ -622,10 +622,11 @@ pub async fn export_timesheets(
     Query(params): Query<TimesheetsExportQuery>,
 ) -> Result<Response, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    ctx.require_export()?;
     ctx.require_timesheets(&conn).await?;
     let from = params.date_from.as_deref().or(params.start_date.as_deref());
     let to = params.date_to.as_deref().or(params.end_date.as_deref());
+    let include_cost = matches!(ctx.role.as_str(), "owner" | "admin");
     let res = exports::export_timesheets(
         &conn,
         ctx.org_id,
@@ -634,6 +635,7 @@ pub async fn export_timesheets(
         from,
         to,
         params.status.as_deref(),
+        include_cost,
     )
     .await?;
     deliver_export(&conn, &ctx, res).await
@@ -655,7 +657,7 @@ pub async fn export_payroll_run(
     if fmt.eq_ignore_ascii_case("wps") {
         ctx.require_role(&["owner", "admin"])?;
     } else {
-        ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+        ctx.require_export()?;
     }
     ctx.require_payroll(&conn).await?;
     let reveal_bank = matches!(ctx.role.as_str(), "owner" | "admin");
