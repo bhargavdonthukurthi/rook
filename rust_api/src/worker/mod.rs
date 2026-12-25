@@ -85,6 +85,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "departments",
     "pay_groups",
     "pay_rate_rules",
+    "org_workforce_policies",
     "employee_leaves",
     "payment_applications",
     "org_members",
