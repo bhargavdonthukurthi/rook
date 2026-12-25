@@ -414,13 +414,14 @@ async fn projects_discrete_select_and_boolean_custom_field_filters() {
         .is_err()
     );
 
-    // Unknown, foreign-org, number-typed, and cf_min.* all produce the exact same uniform unavailable error.
+    // Unknown, foreign-org, wrong-type, and unsupported operators all produce the exact same uniform unavailable error.
     let mut errs = Vec::new();
     for bad_key in [
         vec![("cf.deleted_key".into(), "x".into())],
         vec![("cf.foreign_flag".into(), "true".into())],
         vec![("cf.floors".into(), "1".into())],
-        vec![("cf_min.floors".into(), "1".into())],
+        vec![("cf_min.zone".into(), "1".into())],
+        vec![("cf_unknown.floors".into(), "1".into())],
     ] {
         let err = page(
             &conn,
