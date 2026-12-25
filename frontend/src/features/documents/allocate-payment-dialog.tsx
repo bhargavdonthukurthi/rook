@@ -3,7 +3,7 @@ import {
   Button,
   Combobox,
   DateText,
-  Dialog,
+  FormDialog,
   FormField,
   InlineAlert,
   Input,
@@ -24,7 +24,52 @@ import {
   savedMinor,
   type DocumentRow,
 } from "./model";
-import { decimalMoney, exponentForCurrency, toMinor } from "../../domain/money";
+import { decimalMoney, exponentForCurrency, sumMinor } from "../../domain/money";
+
+type CurrencyDraft = {
+  totalAmount: string;
+  allocMap: Record<number, string>;
+};
+
+const EMPTY_DRAFT: CurrencyDraft = { totalAmount: "", allocMap: {} };
+
+/** Parse a user-entered unsigned decimal amount strictly using integer math (no float rounding). */
+function parseExactMinor(
+  raw: string,
+  exponent: number,
+  currency: string,
+): { ok: true; minor: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, minor: null };
+  if (trimmed.startsWith("-")) {
+    return { ok: false, error: "Enter a positive amount." };
+  }
+  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+    return { ok: false, error: "Enter a valid numeric amount." };
+  }
+  const [intPart = "0", fracPart = ""] = trimmed.split(".");
+  if (fracPart.length > exponent) {
+    return {
+      ok: false,
+      error:
+        exponent === 0
+          ? `${currency} does not use decimal places.`
+          : `${currency} supports up to ${exponent} decimal place${exponent === 1 ? "" : "s"}.`,
+    };
+  }
+  const digits = intPart + fracPart.padEnd(exponent, "0");
+  const value = BigInt(digits);
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return { ok: false, error: "Amount is too large." };
+  }
+  return { ok: true, minor: Number(value) };
+}
+
+function hasDraftEntries(draft: CurrencyDraft | undefined): boolean {
+  if (!draft) return false;
+  if (draft.totalAmount.trim() !== "") return true;
+  return Object.values(draft.allocMap).some((v) => v.trim() !== "");
+}
 
 export function AllocatePaymentDialog({
   open,
@@ -43,59 +88,185 @@ export function AllocatePaymentDialog({
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const clientId = defaultClientId ? String(defaultClientId) : selectedClientId;
   const clientsQuery = useClientSearch(open, Number(clientId) || undefined);
-  const [totalAmount, setTotalAmount] = useState("");
+  const [selectedCurrency, setSelectedCurrency] = useState<string>("");
+  const [draftsByCurrency, setDraftsByCurrency] = useState<
+    Record<string, CurrencyDraft>
+  >({});
   const [paymentDate, setPaymentDate] = useState(calendarToday());
   const [method, setMethod] = useState<string>(paymentMethods[0] ?? "Bank Transfer");
   const [notes, setNotes] = useState("");
-  const [allocMap, setAllocMap] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const openInvoices = useMemo<DocumentRow[]>(() => {
+  const allClientOpenInvoices = useMemo<
+    Array<{ invoice: DocumentRow; currency: string; dueMinor: number }>
+  >(() => {
     const cid = Number(clientId);
     if (!Number.isFinite(cid) || cid <= 0) return [];
     return (invoicesQuery.data ?? [])
       .filter(
         (d) =>
           d.client_id === cid &&
-          ["approved", "overdue", "partially_paid", "paid_retention"].includes(d.status) &&
-          savedMinor(d.balance_due_minor, d.balance_due, effectiveCurrency(d, organization.currency)) > 0,
+          ["approved", "overdue", "partially_paid", "paid_retention"].includes(d.status),
       )
-      .sort((a, b) => (a.due_date || a.issue_date).localeCompare(b.due_date || b.issue_date));
+      .map((invoice) => {
+        const invCurrency = effectiveCurrency(invoice, organization.currency);
+        const dueMinor = savedMinor(
+          invoice.balance_due_minor,
+          invoice.balance_due,
+          invCurrency,
+        );
+        return { invoice, currency: invCurrency, dueMinor };
+      })
+      .filter((item) => item.dueMinor > 0)
+      .sort((a, b) =>
+        (a.invoice.due_date || a.invoice.issue_date).localeCompare(
+          b.invoice.due_date || b.invoice.issue_date,
+        ),
+      );
   }, [clientId, invoicesQuery.data, organization.currency]);
 
-  const currency = openInvoices[0]
-    ? effectiveCurrency(openInvoices[0], organization.currency)
-    : organization.currency;
-  const exp = exponentForCurrency(currency);
+  const availableCurrencies = useMemo(() => {
+    const unique = Array.from(
+      new Set(allClientOpenInvoices.map((item) => item.currency)),
+    );
+    unique.sort((a, b) => {
+      if (a === organization.currency) return -1;
+      if (b === organization.currency) return 1;
+      return a.localeCompare(b);
+    });
+    return unique;
+  }, [allClientOpenInvoices, organization.currency]);
 
-  const totalMinor = useMemo(() => {
-    const n = Number(totalAmount);
-    return Number.isFinite(n) && n > 0 ? toMinor(n, exp) : 0;
-  }, [totalAmount, exp]);
-
-  const allocatedMinor = useMemo(() => {
-    let sum = 0;
-    for (const inv of openInvoices) {
-      const n = Number(allocMap[inv.id] ?? 0);
-      if (Number.isFinite(n) && n > 0) sum += toMinor(n, exp);
+  const currency = useMemo(() => {
+    if (selectedCurrency && availableCurrencies.includes(selectedCurrency)) {
+      return selectedCurrency;
     }
-    return sum;
-  }, [allocMap, openInvoices, exp]);
+    if (availableCurrencies.length > 0) return availableCurrencies[0]!;
+    return organization.currency;
+  }, [selectedCurrency, availableCurrencies, organization.currency]);
+
+  const openInvoices = useMemo(
+    () => allClientOpenInvoices.filter((item) => item.currency === currency),
+    [allClientOpenInvoices, currency],
+  );
+
+  const exp = exponentForCurrency(currency);
+  const currentDraft = draftsByCurrency[currency] ?? EMPTY_DRAFT;
+  const totalAmount = currentDraft.totalAmount;
+  const allocMap = currentDraft.allocMap;
+
+  const otherDirtyCurrencies = useMemo(
+    () =>
+      Object.entries(draftsByCurrency)
+        .filter(([cur, draft]) => cur !== currency && hasDraftEntries(draft))
+        .map(([cur]) => cur),
+    [draftsByCurrency, currency],
+  );
+
+  const totalParsed = useMemo(
+    () => parseExactMinor(totalAmount, exp, currency),
+    [totalAmount, exp, currency],
+  );
+  const totalMinor =
+    totalParsed.ok && totalParsed.minor !== null && totalParsed.minor > 0
+      ? totalParsed.minor
+      : 0;
+
+  const parsedAllocations = useMemo(() => {
+    const values: number[] = [];
+    const errors: Record<number, string> = {};
+    for (const { invoice } of openInvoices) {
+      const raw = allocMap[invoice.id] ?? "";
+      const parsed = parseExactMinor(raw, exp, currency);
+      if (!parsed.ok) {
+        errors[invoice.id] = parsed.error;
+      } else if (parsed.minor !== null && parsed.minor > 0) {
+        values.push(parsed.minor);
+      }
+    }
+    let allocatedMinor: number;
+    try {
+      allocatedMinor = sumMinor(values);
+    } catch {
+      allocatedMinor = 0;
+    }
+    return { allocatedMinor, errors };
+  }, [allocMap, openInvoices, exp, currency]);
+
+  const allocatedMinor = parsedAllocations.allocatedMinor;
+  const hasAllocationErrors = Object.keys(parsedAllocations.errors).length > 0;
+
+  const isDirty = useMemo(() => {
+    if (notes.trim() !== "") return true;
+    if (paymentDate !== calendarToday()) return true;
+    if (!defaultClientId && selectedClientId !== "") return true;
+    return Object.values(draftsByCurrency).some(hasDraftEntries);
+  }, [notes, paymentDate, defaultClientId, selectedClientId, draftsByCurrency]);
+
+  function updateTotalAmount(value: string) {
+    setDraftsByCurrency((prev) => ({
+      ...prev,
+      [currency]: {
+        ...(prev[currency] ?? EMPTY_DRAFT),
+        totalAmount: value,
+      },
+    }));
+  }
+
+  function updateAllocation(invoiceId: number, value: string) {
+    setDraftsByCurrency((prev) => {
+      const current = prev[currency] ?? EMPTY_DRAFT;
+      return {
+        ...prev,
+        [currency]: {
+          ...current,
+          allocMap: {
+            ...current.allocMap,
+            [invoiceId]: value,
+          },
+        },
+      };
+    });
+  }
+
+  function resetState() {
+    setDraftsByCurrency({});
+    setSelectedCurrency("");
+    if (!defaultClientId) setSelectedClientId("");
+    setPaymentDate(calendarToday());
+    setMethod(paymentMethods[0] ?? "Bank Transfer");
+    setNotes("");
+    setError(null);
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      if (busy) return;
+      resetState();
+    }
+    onOpenChange(nextOpen);
+  }
 
   function autoDistribute() {
+    if (!totalParsed.ok || totalMinor <= 0) return;
     let remaining = totalMinor;
     const next: Record<number, string> = {};
-    for (const inv of openInvoices) {
+    for (const { invoice, dueMinor } of openInvoices) {
       if (remaining <= 0) break;
-      const due = savedMinor(inv.balance_due_minor, inv.balance_due, currency);
-      const take = Math.min(due, remaining);
+      const take = Math.min(dueMinor, remaining);
       if (take > 0) {
-        next[inv.id] = decimalMoney(take, exp);
+        next[invoice.id] = decimalMoney(take, exp);
         remaining -= take;
       }
     }
-    setAllocMap(next);
+    setDraftsByCurrency((prev) => ({
+      ...prev,
+      [currency]: {
+        ...(prev[currency] ?? EMPTY_DRAFT),
+        allocMap: next,
+      },
+    }));
   }
 
   async function onSubmit(e: FormEvent) {
@@ -106,21 +277,45 @@ export function AllocatePaymentDialog({
       setError("Select a client.");
       return;
     }
+    if (!totalParsed.ok) {
+      setError(totalParsed.error);
+      return;
+    }
     if (totalMinor <= 0) {
       setError("Enter the total amount received.");
       return;
     }
-    const allocations = openInvoices
-      .map((inv) => ({
-        invoice_id: inv.id,
-        amount: Number(allocMap[inv.id] ?? 0),
-      }))
-      .filter((a) => Number.isFinite(a.amount) && a.amount > 0);
+
+    const allocations: Array<{ invoice_id: number; amount: number }> = [];
+    const allocMinors: number[] = [];
+    for (const { invoice, dueMinor } of openInvoices) {
+      const raw = allocMap[invoice.id] ?? "";
+      const parsed = parseExactMinor(raw, exp, currency);
+      if (!parsed.ok) {
+        setError(`${invoice.reference}: ${parsed.error}`);
+        return;
+      }
+      if (parsed.minor === null || parsed.minor === 0) continue;
+      if (parsed.minor > dueMinor) {
+        setError(
+          `Allocation for ${invoice.reference} exceeds its outstanding balance.`,
+        );
+        return;
+      }
+      allocMinors.push(parsed.minor);
+      allocations.push({
+        invoice_id: invoice.id,
+        amount: Number(decimalMoney(parsed.minor, exp)),
+      });
+    }
+
     if (allocations.length === 0) {
       setError("Allocate amounts to at least one invoice.");
       return;
     }
-    if (allocatedMinor > totalMinor) {
+
+    const totalAllocatedMinor = sumMinor(allocMinors);
+    if (totalAllocatedMinor > totalMinor) {
       setError("Allocated total cannot exceed total payment received.");
       return;
     }
@@ -129,16 +324,14 @@ export function AllocatePaymentDialog({
     try {
       await paymentsApi.allocate(store.api, context, {
         client_id: cid,
-        total_amount: Number(totalAmount),
+        total_amount: Number(decimalMoney(totalMinor, exp)),
         payment_date: paymentDate,
         method,
         notes: notes.trim(),
         allocations,
       });
       await invalidate(context);
-      setAllocMap({});
-      setTotalAmount("");
-      setNotes("");
+      resetState();
       onOpenChange(false);
     } catch (err) {
       setError(safeMessage(err));
@@ -148,35 +341,81 @@ export function AllocatePaymentDialog({
   }
 
   return (
-    <Dialog
+    <FormDialog
       open={open}
-      onOpenChange={onOpenChange}
-      title="Allocate Payment Across Invoices"
-      description="Split one customer payment across multiple open invoices."
+      onOpenChange={handleOpenChange}
+      dirty={isDirty}
+      pending={busy}
+      preventOutsideClose={busy}
+      title="Record & split payment"
+      description="Record one payment received and apply it across open invoices."
+      submitLabel="Save payment"
+      onSubmit={onSubmit}
     >
-      <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
+      <div className="space-y-4">
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormField label="Client" required>
             <Combobox
               aria-label="Client"
               value={clientId || null}
-              onValueChange={(value) => { setSelectedClientId(value ?? ""); setAllocMap({}); }}
-              options={clientsQuery.data.map((client) => ({ value: String(client.id), label: client.name }))}
+              onValueChange={(value) => {
+                setSelectedClientId(value ?? "");
+                setSelectedCurrency("");
+                setDraftsByCurrency({});
+              }}
+              options={clientsQuery.data.map((client) => ({
+                value: String(client.id),
+                label: client.name,
+              }))}
               onQueryChange={clientsQuery.setQuery}
               filterOptions={false}
               loading={clientsQuery.isPending || clientsQuery.isFetching}
-              emptyText={clientsQuery.isError ? "Clients could not be loaded." : "No matching clients"}
+              emptyText={
+                clientsQuery.isError
+                  ? "Clients could not be loaded."
+                  : "No matching clients"
+              }
               placeholder="Search clients"
               disabled={busy || Boolean(defaultClientId)}
             />
           </FormField>
-          <FormField label={`Total received (${currency})`} required>
+          {availableCurrencies.length > 0 && (
+            <FormField
+              label="Payment currency"
+              hint={
+                availableCurrencies.length > 1
+                  ? `Showing ${currency} invoices only. Record separate payments for other currencies.`
+                  : undefined
+              }
+            >
+              <Select
+                aria-label="Payment currency"
+                value={currency}
+                onChange={(e) => {
+                  setSelectedCurrency(e.target.value);
+                  setError(null);
+                }}
+                disabled={busy || availableCurrencies.length === 1}
+              >
+                {availableCurrencies.map((cur) => (
+                  <option key={cur} value={cur}>
+                    {cur}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+          )}
+          <FormField
+            label={`Total received (${currency})`}
+            required
+            error={!totalParsed.ok ? totalParsed.error : undefined}
+          >
             <Input
               inputMode="decimal"
               value={totalAmount}
-              onChange={(e) => setTotalAmount(e.target.value)}
-              placeholder="0.00"
+              onChange={(e) => updateTotalAmount(e.target.value)}
+              placeholder={exp === 0 ? "0" : `0.${"0".repeat(exp)}`}
               disabled={busy}
             />
           </FormField>
@@ -189,7 +428,11 @@ export function AllocatePaymentDialog({
             />
           </FormField>
           <FormField label="Payment method">
-            <Select value={method} onChange={(e) => setMethod(e.target.value)} disabled={busy}>
+            <Select
+              value={method}
+              onChange={(e) => setMethod(e.target.value)}
+              disabled={busy}
+            >
               {paymentMethods.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -198,6 +441,12 @@ export function AllocatePaymentDialog({
             </Select>
           </FormField>
         </div>
+
+        {otherDirtyCurrencies.length > 0 && (
+          <InlineAlert tone="info">
+            {`Entered amounts for ${otherDirtyCurrencies.join(", ")} are kept if you switch back and will not be included in this ${currency} payment.`}
+          </InlineAlert>
+        )}
 
         <FormField label="Reference / notes">
           <Input
@@ -210,47 +459,64 @@ export function AllocatePaymentDialog({
 
         <div className="space-y-2 border-t border-border pt-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-sm font-medium">Open Invoices</p>
-            {openInvoices.length > 0 && totalMinor > 0 && (
-              <Button type="button" variant="secondary" size="sm" onClick={autoDistribute}>
+            <p className="text-sm font-medium">
+              {availableCurrencies.length > 1
+                ? `Open Invoices (${currency})`
+                : "Open Invoices"}
+            </p>
+            {openInvoices.length > 0 && totalParsed.ok && totalMinor > 0 && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={autoDistribute}
+              >
                 Auto-allocate oldest first
               </Button>
             )}
           </div>
           {openInvoices.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              {clientId ? "No open invoices found for this client." : "Select a client to view open invoices."}
+              {clientId
+                ? "No open invoices found for this client."
+                : "Select a client to view open invoices."}
             </p>
           ) : (
             <div className="space-y-2 max-h-60 overflow-y-auto">
-              {openInvoices.map((inv) => {
-                const due = savedMinor(inv.balance_due_minor, inv.balance_due, currency);
+              {openInvoices.map(({ invoice: inv, dueMinor }) => {
+                const rowError = parsedAllocations.errors[inv.id];
                 return (
                   <div
                     key={inv.id}
-                    className="flex flex-wrap items-center justify-between gap-3 border border-border p-2.5 text-sm"
+                    className="flex flex-wrap items-start justify-between gap-3 border border-border p-2.5 text-sm"
                   >
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono font-medium">{inv.reference}</span>
+                        <span className="font-mono font-medium">
+                          {inv.reference}
+                        </span>
                         <StatusBadge domain="invoice" value={inv.status} />
                       </div>
                       <p className="text-xs text-muted-foreground">
                         Due {inv.due_date ? <DateText value={inv.due_date} /> : "—"} · Balance:{" "}
-                        <MoneyText minor={due} currency={currency} />
+                        <MoneyText minor={dueMinor} currency={currency} />
                       </p>
                     </div>
-                    <div className="w-32">
+                    <div className="w-36 space-y-1">
                       <Input
                         aria-label={`Allocate to ${inv.reference}`}
+                        aria-invalid={Boolean(rowError)}
                         inputMode="decimal"
                         value={allocMap[inv.id] ?? ""}
-                        onChange={(e) =>
-                          setAllocMap((prev) => ({ ...prev, [inv.id]: e.target.value }))
-                        }
-                        placeholder={decimalMoney(due, exp)}
+                        onChange={(e) => updateAllocation(inv.id, e.target.value)}
+                        placeholder={decimalMoney(dueMinor, exp)}
                         disabled={busy}
                       />
+                      {rowError && (
+                        <p className="text-xs text-destructive" role="alert">
+                          {rowError}
+                        </p>
+                      )}
                     </div>
                   </div>
                 );
@@ -260,30 +526,29 @@ export function AllocatePaymentDialog({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-3 text-sm">
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-4">
             <span>
-              Allocated: <MoneyText minor={allocatedMinor} currency={currency} />
+              Allocated:{" "}
+              {hasAllocationErrors ? (
+                "—"
+              ) : (
+                <MoneyText minor={allocatedMinor} currency={currency} />
+              )}
             </span>
             <span className="text-muted-foreground">
               Unapplied:{" "}
-              <MoneyText minor={Math.max(0, totalMinor - allocatedMinor)} currency={currency} />
+              {!totalParsed.ok || hasAllocationErrors ? (
+                "—"
+              ) : (
+                <MoneyText
+                  minor={Math.max(0, totalMinor - allocatedMinor)}
+                  currency={currency}
+                />
+              )}
             </span>
           </div>
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => onOpenChange(false)}
-              disabled={busy}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" pending={busy}>
-              Save Allocation
-            </Button>
-          </div>
         </div>
-      </form>
-    </Dialog>
+      </div>
+    </FormDialog>
   );
 }

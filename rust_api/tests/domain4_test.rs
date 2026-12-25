@@ -1925,10 +1925,11 @@ async fn test_list_sales_search_metadata_items_malformed_and_settlement() {
     let state = setup_domain4_test_db().await;
     let conn = state.conn().unwrap();
 
-    // Org 1 client with phone and contact_name, plus Org 2 client for tenancy isolation.
+    // Org 1 clients: Alpha Mart for the rich sale, Bad Mart for malformed JSON rows.
     conn.execute(
         "INSERT INTO clients (id, org_id, name, phone, contact_name, status) VALUES \
          (100, 1, 'Alpha Mart', '+971501234567', 'Tariq Manager', 'Active'), \
+         (300, 1, 'Bad Mart', '+971501111111', 'Bad Contact', 'Active'), \
          (200, 2, 'Foreign Mart', '+971509999999', 'Foreign Contact', 'Active')",
         (),
     )
@@ -1964,9 +1965,9 @@ async fn test_list_sales_search_metadata_items_malformed_and_settlement() {
         "INSERT INTO account_entries \
          (id, org_id, client_id, entry_type, direction, amount_minor, currency, entry_date, reference_no, note, items_json, status, meta_json) \
          VALUES \
-         (1003, 1, 100, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD1', '', '{broken', 'active', '{broken'), \
-         (1004, 1, 100, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD2', '', '{}', 'active', '{\"outlet\":123,\"salesperson\":true,\"vehicle\":[\"a\"]}'), \
-         (1005, 1, 100, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD3', '', '[\"raw\",42,null,[\"nested\"],{\"description\":99,\"sku\":true}]', 'active', NULL)",
+         (1003, 1, 300, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD1', '', '{broken', 'active', '{broken'), \
+         (1004, 1, 300, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD2', '', '{}', 'active', '{\"outlet\":123,\"salesperson\":true,\"vehicle\":[\"a\"]}'), \
+         (1005, 1, 300, 'SALE', 'DEBIT', 2000, 'AED', '2026-10-21', 'S-BAD3', '', '[\"raw\",42,null,[\"nested\"],{\"description\":99,\"sku\":true}]', 'active', NULL)",
         (),
     )
     .await
