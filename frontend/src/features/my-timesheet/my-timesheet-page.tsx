@@ -16,9 +16,10 @@ import { DashboardPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
+import { useOrgToday } from "../../app/use-org-midnight-refresh";
 import { safeMessage } from "../../api/errors";
 import { employeePortalApi, type Me } from "../../api/employee-portal";
-import { localCalendarDate } from "../../domain/dates";
+import { workforcePolicyApi } from "../../api/workforce-policy";
 import { formatHours } from "../../domain/number-format";
 import { useOwnedAction } from "../../api/owned-action";
 import { timesheetResources, useTimesheets } from "../timesheets/public";
@@ -45,20 +46,58 @@ export function MyTimesheetPage({ me }: { me: Me }) {
   const { context, organization } = useWorkspace();
   const { store } = useAuth();
   const [params, setParams] = useSearchParams();
-  const standards = resolveStandards(organization.meta_json, {
+  const baseStandards = resolveStandards(organization.meta_json, {
     standard_hours_per_day: me.standards.daily,
     standard_hours_per_week: me.standards.weekly,
   });
-  const weekDayNames = dayNamesFor(standards);
-  const thisWeek = weekDates(localCalendarDate(new Date()), standards)[0]!;
+  const weekDayNamesBase = dayNamesFor(baseStandards);
+  const orgToday = useOrgToday();
+  const thisWeek = weekDates(orgToday, baseStandards)[0]!;
   const lastWeek = shiftDate(thisWeek, -7);
   const requested = params.get(WEEK_PARAM);
   const week = requested === lastWeek ? lastWeek : thisWeek;
-  const days = weekDates(week, standards);
+  const days = weekDates(week, baseStandards);
   const [editing, setEditing] = useState(false);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
 
   const entries = useTimesheets({ start_date: week, end_date: days[6] });
+  const myPolicy = useQuery({
+    queryKey: queryKey(context, "workforce-policy", "me", week, days[6]),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.mine(
+        store.api,
+        context,
+        { date: week, endDate: days[6] },
+        signal,
+      ),
+    retry: false,
+  });
+  const standards = myPolicy.data
+    ? {
+        ...baseStandards,
+        daily: myPolicy.data.working_hours.standard_hours_per_day,
+        weekly: myPolicy.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: myPolicy.data.workweek
+          .schedule as typeof baseStandards.workWeekSchedule,
+        weekStartDay: (myPolicy.data.workweek.week_start_day === 6 ? 6 : 0) as
+          | 0
+          | 6,
+        workDays: myPolicy.data.workweek.work_days_of_week,
+        maxDaily: myPolicy.data.safety_limits.max_daily,
+        maxWeekly: myPolicy.data.safety_limits.max_weekly,
+        maxEnforcement: (myPolicy.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging: myPolicy.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (myPolicy.data.working_hours.overtime_calculation_mode ===
+          "weekly" ||
+        myPolicy.data.working_hours.overtime_calculation_mode === "both"
+          ? myPolicy.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : baseStandards;
+  const weekDayNames = myPolicy.data ? dayNamesFor(standards) : weekDayNamesBase;
   const projects = useQuery({
     queryKey: queryKey(context, "projects", "mine"),
     queryFn: ({ signal }) => employeePortalApi.projects(store.api, context, signal),
@@ -113,7 +152,20 @@ export function MyTimesheetPage({ me }: { me: Me }) {
             <span className="field-hint"> including {formatHours(overtime)} overtime</span>
           )}
         </p>
-        <Badge tone="neutral">{scheduleSummaryLabel(standards)}</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="neutral">{scheduleSummaryLabel(standards)}</Badge>
+          {myPolicy.data?.working_hours.source_label && (
+            <Badge tone="neutral">
+              {myPolicy.data.working_hours.source_label}
+            </Badge>
+          )}
+        </div>
+        {myPolicy.data?.mixed_versions && (
+          <InlineAlert tone="warning">
+            This week spans multiple business default policy versions. Editing
+            is blocked until transition-week rules are defined.
+          </InlineAlert>
+        )}
 
         {rejected && (
           <InlineAlert tone="warning">
@@ -141,7 +193,7 @@ export function MyTimesheetPage({ me }: { me: Me }) {
               const hours = sumHours(day.map((e) => e.total_hours));
               const rest = isRestDay(i, standards);
               return (
-                <li key={date} className={`my-day${rest ? " is-rest" : ""}${date === localCalendarDate(new Date()) ? " is-today" : ""}`}>
+                <li key={date} className={`my-day${rest ? " is-rest" : ""}${date === orgToday ? " is-today" : ""}`}>
                   <span className="my-day-name">
                     {weekDayNames[i]} <span className="field-hint">{formatShortDate(date)}</span>
                   </span>

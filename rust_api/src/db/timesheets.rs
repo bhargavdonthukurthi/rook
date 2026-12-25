@@ -1014,11 +1014,10 @@ pub async fn resolve_worker_rate(
     role: Option<&str>,
     _pay_basis: Option<&str>,
 ) -> Result<Value, AppError> {
-    let today = Utc::now().format("%Y-%m-%d").to_string();
     let date_str = if work_date.trim().is_empty() {
-        &today
+        crate::db::customer_accounts::org_today(db, org_id).await?
     } else {
-        work_date
+        work_date.to_string()
     };
 
     // 1. Worker + Project rate
@@ -1027,7 +1026,7 @@ pub async fn resolve_worker_rate(
             .prepare(
                 "SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND project_id = ? \
                  AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) \
-                 ORDER BY effective_from DESC LIMIT 1",
+                 ORDER BY effective_from DESC, id DESC LIMIT 1",
             )
             .await
             ?;
@@ -1036,8 +1035,8 @@ pub async fn resolve_worker_rate(
                 libsql::Value::Integer(org_id),
                 libsql::Value::Integer(employee_id),
                 libsql::Value::Integer(pid),
-                libsql::Value::Text(date_str.to_string()),
-                libsql::Value::Text(date_str.to_string()),
+                libsql::Value::Text(date_str.clone()),
+                libsql::Value::Text(date_str.clone()),
             ])
             .await?;
         if let Some(r) = rows.next().await? {
@@ -1075,7 +1074,7 @@ pub async fn resolve_worker_rate(
             .prepare(
                 "SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND location = ? \
                  AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) \
-                 ORDER BY effective_from DESC LIMIT 1",
+                 ORDER BY effective_from DESC, id DESC LIMIT 1",
             )
             .await
             ?;
@@ -1084,8 +1083,8 @@ pub async fn resolve_worker_rate(
                 libsql::Value::Integer(org_id),
                 libsql::Value::Integer(employee_id),
                 libsql::Value::Text(loc.to_string()),
-                libsql::Value::Text(date_str.to_string()),
-                libsql::Value::Text(date_str.to_string()),
+                libsql::Value::Text(date_str.clone()),
+                libsql::Value::Text(date_str.clone()),
             ])
             .await?;
         if let Some(r) = rows.next().await? {
@@ -1119,7 +1118,7 @@ pub async fn resolve_worker_rate(
 
     // 3. Worker Pay Agreement
     let comp =
-        crate::db::employees::get_active_compensation(db, org_id, employee_id, Some(date_str))
+        crate::db::employees::get_active_compensation(db, org_id, employee_id, Some(&date_str))
             .await?;
     if let Some(c) = comp {
         let rate_m = c.get("rate_minor").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1146,6 +1145,16 @@ pub async fn resolve_worker_rate(
             .get("standard_hours_per_week")
             .and_then(|v| v.as_f64())
             .unwrap_or(40.0);
+        let wh_basis = c
+            .get("working_hours_basis")
+            .and_then(Value::as_str)
+            .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+            .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+        let ot_basis = c
+            .get("overtime_rates_basis")
+            .and_then(Value::as_str)
+            .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+            .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
         return Ok(json!({
             "rate_minor": rate_m,
             "overtime_rate_minor": ot_rate_m,
@@ -1158,6 +1167,8 @@ pub async fn resolve_worker_rate(
             "pay_type": pay_type,
             "standard_hours_per_day": std_day,
             "standard_hours_per_week": std_week,
+            "working_hours_basis": wh_basis,
+            "overtime_rates_basis": ot_basis,
             "meta_json": meta,
         }));
     }
@@ -1168,7 +1179,7 @@ pub async fn resolve_worker_rate(
             .prepare(
                 "SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id IS NULL AND role = ? \
                  AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) \
-                 ORDER BY effective_from DESC LIMIT 1",
+                 ORDER BY effective_from DESC, id DESC LIMIT 1",
             )
             .await
             ?;
@@ -1176,8 +1187,8 @@ pub async fn resolve_worker_rate(
             .query([
                 libsql::Value::Integer(org_id),
                 libsql::Value::Text(r.to_string()),
-                libsql::Value::Text(date_str.to_string()),
-                libsql::Value::Text(date_str.to_string()),
+                libsql::Value::Text(date_str.clone()),
+                libsql::Value::Text(date_str.clone()),
             ])
             .await?;
         if let Some(row) = rows.next().await? {
@@ -1240,6 +1251,18 @@ pub struct ResolvedTimesheetRates {
     pub overtime_hours: f64,
     pub cost_amount_minor: i64,
     pub billable_amount_minor: i64,
+    pub rest_factor: f64,
+}
+
+fn timesheet_cost_block_message(pay_type: &str, is_admin: bool) -> String {
+    if is_admin {
+        format!(
+            "Cannot calculate timesheet cost for pay type '{}' because this pay agreement does not support automatic timesheet costing. Switch to a supported pay type, add an effective project or site rate override for this worker, use an assignment cost override, or enter a manual cost rate (owners and admins only).",
+            pay_type.trim()
+        )
+    } else {
+        "This timesheet cannot be saved because your workspace pay configuration requires owner or admin review before hours can be costed. Your entered hours were not saved; ask an owner or admin to review the pay agreement.".to_string()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1259,6 +1282,47 @@ pub async fn resolve_timesheet_rates_with_policy(
     policy: &OrgWorkforcePolicy,
     existing_snapshot: Option<&Value>,
 ) -> Result<ResolvedTimesheetRates, AppError> {
+    let (rates, _) = resolve_timesheet_rates_inner(
+        db,
+        org_id,
+        employee_id,
+        work_date,
+        total_hours,
+        regular_hours,
+        overtime_hours,
+        billing_rate_minor,
+        billing_overtime_rate_minor,
+        is_billable,
+        project_id,
+        location,
+        policy,
+        existing_snapshot,
+        false,
+        true,
+    )
+    .await?;
+    Ok(rates)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_timesheet_rates_inner(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    work_date: &str,
+    total_hours: f64,
+    regular_hours: Option<f64>,
+    overtime_hours: Option<f64>,
+    billing_rate_minor: Option<i64>,
+    billing_overtime_rate_minor: Option<i64>,
+    is_billable: bool,
+    project_id: Option<i64>,
+    location: Option<&str>,
+    policy: &OrgWorkforcePolicy,
+    existing_snapshot: Option<&Value>,
+    allow_unsupported_pay_agreement_cost: bool,
+    is_admin: bool,
+) -> Result<(ResolvedTimesheetRates, Option<String>), AppError> {
     let emp = crate::db::verify_child(db, org_id, "employees", employee_id).await?;
     let role = emp.get("role").and_then(|v| v.as_str());
 
@@ -1296,7 +1360,23 @@ pub async fn resolve_timesheet_rates_with_policy(
         .get("rate_source")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let threshold = if rate_source == "PAY_AGREEMENT" {
+    let rate_wh_basis = rate_res
+        .get("working_hours_basis")
+        .and_then(|v| v.as_str())
+        .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+    let rate_ot_basis = rate_res
+        .get("overtime_rates_basis")
+        .and_then(|v| v.as_str())
+        .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+    if rate_source == "PAY_AGREEMENT"
+        && rate_ot_basis == crate::db::workforce_policy::BASIS_INHERIT_ORG
+    {
+        // Derive overtime hourly rate from organization multiplier rather than stale agreement columns.
+        cost_ot_rate_minor = 0;
+    }
+    let threshold = if rate_source == "PAY_AGREEMENT"
+        && rate_wh_basis != crate::db::workforce_policy::BASIS_INHERIT_ORG
+    {
         rate_res
             .get("standard_hours_per_day")
             .and_then(|v| v.as_f64())
@@ -1308,10 +1388,29 @@ pub async fn resolve_timesheet_rates_with_policy(
     let ot_mult = snap_ot_mult.unwrap_or(policy.ot_multiplier);
     let weekend_mult = snap_weekend_mult.unwrap_or(policy.weekend_ot_multiplier);
 
-    if cost_rate_minor > 0 {
+    let unsupported_cost_pay_type = if rate_source == "PAY_AGREEMENT"
+        && !crate::db::employees::is_supported_timesheet_cost_pay_type(&pay_type)
+    {
+        if !allow_unsupported_pay_agreement_cost {
+            return Err(AppError::BadRequest(timesheet_cost_block_message(
+                &pay_type, is_admin,
+            )));
+        }
+        Some(pay_type.clone())
+    } else {
+        None
+    };
+
+    if unsupported_cost_pay_type.is_some() {
+        // Never fabricate hourly/daily costs from an unsupported pay agreement fallback.
+        cost_rate_minor = 0;
+        cost_ot_rate_minor = 0;
+    } else if cost_rate_minor > 0 {
         let raw_cost_rate = cost_rate_minor;
         if pay_type == "monthly_salary" || pay_type == "monthly_with_lop" {
-            let std_week = if rate_source == "PAY_AGREEMENT" {
+            let std_week = if rate_source == "PAY_AGREEMENT"
+                && rate_wh_basis != crate::db::workforce_policy::BASIS_INHERIT_ORG
+            {
                 rate_res
                     .get("standard_hours_per_week")
                     .and_then(|v| v.as_f64())
@@ -1333,7 +1432,9 @@ pub async fn resolve_timesheet_rates_with_policy(
             }
             cost_ot_rate_minor = cost_ot_rate_minor.max(cost_rate_minor);
         } else if pay_type == "annual_salary" {
-            let std_week = if rate_source == "PAY_AGREEMENT" {
+            let std_week = if rate_source == "PAY_AGREEMENT"
+                && rate_wh_basis != crate::db::workforce_policy::BASIS_INHERIT_ORG
+            {
                 rate_res
                     .get("standard_hours_per_week")
                     .and_then(|v| v.as_f64())
@@ -1416,18 +1517,22 @@ pub async fn resolve_timesheet_rates_with_policy(
         .get("cost_currency")
         .and_then(|v| v.as_str())
         .and_then(|c| crate::db::documents::normalize_currency(Some(c)));
-    Ok(ResolvedTimesheetRates {
-        cost_rate_minor,
-        cost_currency,
-        cost_pay_type: pay_type,
-        cost_overtime_rate_minor: cost_ot_rate_minor,
-        billing_rate_minor: bill_rate,
-        billing_overtime_rate_minor: bill_ot_rate,
-        regular_hours: reg,
-        overtime_hours: ot,
-        cost_amount_minor,
-        billable_amount_minor,
-    })
+    Ok((
+        ResolvedTimesheetRates {
+            cost_rate_minor,
+            cost_currency,
+            cost_pay_type: pay_type,
+            cost_overtime_rate_minor: cost_ot_rate_minor,
+            billing_rate_minor: bill_rate,
+            billing_overtime_rate_minor: bill_ot_rate,
+            regular_hours: reg,
+            overtime_hours: ot,
+            cost_amount_minor,
+            billable_amount_minor,
+            rest_factor,
+        },
+        unsupported_cost_pay_type,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1445,7 +1550,20 @@ pub async fn resolve_timesheet_rates(
     project_id: Option<i64>,
     location: Option<&str>,
 ) -> Result<ResolvedTimesheetRates, AppError> {
-    let policy = load_org_workforce_policy(db, org_id).await?;
+    let policy =
+        if work_date.len() == 10 && NaiveDate::parse_from_str(work_date, "%Y-%m-%d").is_ok() {
+            let resolved = crate::db::workforce_policy::resolve_workforce_policy(
+                db,
+                org_id,
+                Some(employee_id),
+                work_date,
+                true,
+            )
+            .await?;
+            crate::db::workforce_policy::resolved_to_org_policy(&resolved)
+        } else {
+            load_org_workforce_policy(db, org_id).await?
+        };
     resolve_timesheet_rates_with_policy(
         db,
         org_id,
@@ -1673,12 +1791,113 @@ pub fn validate_entry_fields(
 pub struct BatchContext {
     pub exclude_ids: HashSet<i64>,
     pub pending_hours: HashMap<(i64, String), f64>,
+    pub pending_day_regular: HashMap<(i64, String), f64>,
     pub pending_week_hours: HashMap<(i64, String), f64>,
     pub pending_week_regular: HashMap<(i64, String), f64>,
     pub pending_entries: Vec<PendingTimeEntry>,
     pub override_reason: Option<String>,
+    pub policy_provenance: Option<Value>,
     pub entry_index: Option<usize>,
     pub row_index: Option<usize>,
+}
+
+/// Authoritative regular/overtime split shared by preview and save (client splits are never trusted).
+pub fn split_hours_for_policy(
+    tot_hours: f64,
+    ot_mode: &str,
+    std_daily: f64,
+    std_weekly: f64,
+    prior_day_reg: f64,
+    prior_week_reg: f64,
+) -> (f64, f64) {
+    let total = tot_hours.max(0.0);
+    let reg = match ot_mode {
+        "weekly" => {
+            let rem_week = (std_weekly - prior_week_reg).max(0.0);
+            total.min(rem_week)
+        }
+        "both" => {
+            let rem_day = (std_daily - prior_day_reg).max(0.0);
+            let rem_week = (std_weekly - prior_week_reg).max(0.0);
+            total.min(rem_day).min(rem_week)
+        }
+        _ => {
+            let rem_day = (std_daily - prior_day_reg).max(0.0);
+            total.min(rem_day)
+        }
+    };
+    (reg, (total - reg).max(0.0))
+}
+
+async fn daily_regular_excluding(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    work_date: &str,
+    exclude_ids: &HashSet<i64>,
+) -> Result<f64, AppError> {
+    let stmt = db
+        .prepare(
+            "SELECT id, regular_hours FROM timesheets \
+             WHERE org_id = ? AND employee_id = ? AND work_date = ? \
+               AND (archived_at IS NULL OR status IN ('APPROVED', 'CLIENT_SIGNED', 'LOCKED') OR invoice_id IS NOT NULL)",
+        )
+        .await?;
+    let mut rows = stmt
+        .query(libsql::params![org_id, employee_id, work_date])
+        .await?;
+    let mut sum = 0.0;
+    while let Some(r) = rows.next().await? {
+        let id: i64 = r.get(0)?;
+        if !exclude_ids.contains(&id) {
+            sum += r.get::<f64>(1)?;
+        }
+    }
+    Ok(sum)
+}
+
+fn check_expected_policy_token(
+    payload: &Value,
+    resolved: &crate::db::workforce_policy::ResolvedWorkforcePolicy,
+) -> Result<(), AppError> {
+    if let Some(expected) = payload
+        .get("expected_policy_token")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && expected != resolved.policy_token
+    {
+        return Err(AppError::ConflictDetail(json!({
+            "code": "POLICY_CHANGED",
+            "message": "The worker's working-hours policy changed while this form was open. Review the updated policy and confirm before saving.",
+            "current_policy_token": resolved.policy_token,
+            "changed_summary": format!(
+                "{}h/day, {}h/week ({} overtime) — {}",
+                resolved.working_hours.standard_hours_per_day,
+                resolved.working_hours.standard_hours_per_week,
+                resolved.working_hours.overtime_calculation_mode,
+                resolved
+                    .working_hours
+                    .source_label
+                    .as_deref()
+                    .unwrap_or(&resolved.working_hours.source)
+            ),
+        })));
+    }
+    Ok(())
+}
+
+fn policy_provenance_json(
+    resolved: &crate::db::workforce_policy::ResolvedWorkforcePolicy,
+) -> Value {
+    json!({
+        "org_policy_version_id": resolved.org_policy_version_id,
+        "org_policy_version_number": resolved.org_policy_version_number,
+        "working_hours_source": resolved.working_hours.source,
+        "working_hours_source_label": resolved.working_hours.source_label,
+        "policy_token": resolved.policy_token,
+        "as_of_date": resolved.as_of_date,
+    })
 }
 
 /// A validated, rate-resolved write that has not been executed yet.
@@ -1765,7 +1984,8 @@ async fn weekly_totals_excluding(
     let stmt = db
         .prepare(
             "SELECT id, total_hours, regular_hours FROM timesheets \
-             WHERE org_id = ? AND employee_id = ? AND work_date >= ? AND work_date <= ?",
+             WHERE org_id = ? AND employee_id = ? AND work_date >= ? AND work_date <= ? \
+             AND (archived_at IS NULL OR status IN ('APPROVED', 'CLIENT_SIGNED', 'LOCKED') OR invoice_id IS NOT NULL)",
         )
         .await?;
     let mut rows = stmt
@@ -1816,7 +2036,22 @@ pub async fn prepare_timesheet_save(
     is_admin: bool,
     batch: &mut BatchContext,
 ) -> Result<PreparedSave, AppError> {
-    let policy = load_org_workforce_policy(db, org_id).await?;
+    let emp_id = payload.get("employee_id").and_then(Value::as_i64);
+    let work_date = payload
+        .get("work_date")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.len() == 10 && NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok());
+    let policy = if let (Some(eid), Some(wd)) = (emp_id, work_date) {
+        let resolved =
+            crate::db::workforce_policy::resolve_workforce_policy(db, org_id, Some(eid), wd, false)
+                .await?;
+        check_expected_policy_token(payload, &resolved)?;
+        batch.policy_provenance = Some(policy_provenance_json(&resolved));
+        crate::db::workforce_policy::resolved_to_org_policy(&resolved)
+    } else {
+        load_org_workforce_policy(db, org_id).await?
+    };
     prepare_timesheet_save_with_policy(
         db,
         org_id,
@@ -2192,7 +2427,7 @@ pub async fn prepare_timesheet_save_with_policy(
         project_id,
         window: parsed_window,
     });
-    *batch.pending_hours.entry(day_key).or_insert(0.0) += tot_hours;
+    *batch.pending_hours.entry(day_key.clone()).or_insert(0.0) += tot_hours;
     if policy.max_weekly > 0.0 || policy.overtime_mode != "daily" {
         *batch
             .pending_week_hours
@@ -2237,40 +2472,26 @@ pub async fn prepare_timesheet_save_with_policy(
         .and_then(|m| meta_f64(m, "std_weekly"))
         .unwrap_or(policy.std_weekly);
 
-    let req_reg = payload
-        .get("regular_hours")
-        .and_then(|v| v.as_f64())
-        .or_else(|| {
-            payload
-                .get("regular_hours_milli")
-                .and_then(|v| v.as_i64())
-                .map(|m| (m as f64) / 1000.0)
-        });
-    let req_ot = payload
-        .get("overtime_hours")
-        .and_then(|v| v.as_f64())
-        .or_else(|| {
-            payload
-                .get("overtime_hours_milli")
-                .and_then(|v| v.as_i64())
-                .map(|m| (m as f64) / 1000.0)
-        });
-    let (computed_reg, computed_ot) = if req_reg.is_some() && req_ot.is_some() {
-        (req_reg, req_ot)
-    } else if active_ot_mode == "weekly" {
-        let rem_week = (active_std_weekly - prior_week_reg).max(0.0);
-        let reg = tot_hours.min(rem_week);
-        (Some(reg), Some((tot_hours - reg).max(0.0)))
-    } else if active_ot_mode == "both" {
-        let daily_reg = tot_hours.min(active_std_daily);
-        let rem_week = (active_std_weekly - prior_week_reg).max(0.0);
-        let reg = daily_reg.min(rem_week);
-        (Some(reg), Some((tot_hours - reg).max(0.0)))
-    } else {
-        (None, None)
-    };
+    // B3: server-authoritative OT split; client-submitted regular/overtime splits are never trusted.
+    let db_day_reg =
+        daily_regular_excluding(db, org_id, employee_id, work_date, &exclude_ids).await?;
+    let prior_day_reg = db_day_reg
+        + batch
+            .pending_day_regular
+            .get(&day_key)
+            .copied()
+            .unwrap_or(0.0);
+    let (server_reg, server_ot) = split_hours_for_policy(
+        tot_hours,
+        active_ot_mode,
+        active_std_daily,
+        active_std_weekly,
+        prior_day_reg,
+        prior_week_reg,
+    );
+    let (computed_reg, computed_ot) = (Some(server_reg), Some(server_ot));
 
-    let rates = resolve_timesheet_rates_with_policy(
+    let (rates, unsupported_cost_pay_type) = resolve_timesheet_rates_inner(
         db,
         org_id,
         employee_id,
@@ -2287,23 +2508,17 @@ pub async fn prepare_timesheet_save_with_policy(
         Some(location),
         policy,
         existing_snapshot.as_ref(),
+        true,
+        is_admin,
     )
     .await?;
 
+    *batch.pending_day_regular.entry(day_key).or_insert(0.0) += rates.regular_hours;
     *batch.pending_week_regular.entry(week_key).or_insert(0.0) += rates.regular_hours;
 
-    let total_hours_milli = payload
-        .get("total_hours_milli")
-        .and_then(|v| v.as_i64())
-        .unwrap_or_else(|| (tot_hours * 1000.0).round() as i64);
-    let regular_hours_milli = payload
-        .get("regular_hours_milli")
-        .and_then(|v| v.as_i64())
-        .unwrap_or_else(|| (rates.regular_hours * 1000.0).round() as i64);
-    let overtime_hours_milli = payload
-        .get("overtime_hours_milli")
-        .and_then(|v| v.as_i64())
-        .unwrap_or_else(|| (rates.overtime_hours * 1000.0).round() as i64);
+    let total_hours_milli = (tot_hours * 1000.0).round() as i64;
+    let regular_hours_milli = (rates.regular_hours * 1000.0).round() as i64;
+    let overtime_hours_milli = (rates.overtime_hours * 1000.0).round() as i64;
 
     let trade_hint = payload.get("trade").and_then(|v| v.as_str()).or_else(|| {
         existing
@@ -2349,12 +2564,20 @@ pub async fn prepare_timesheet_save_with_policy(
 
     let mut cost_rate_m = rates.cost_rate_minor;
     let mut cost_ot_m = rates.cost_overtime_rate_minor;
-    let mut cost_amount_m =
+    // B4: preserve resolved sunday_multiplier / weekend_ot_multiplier costing factor when no override replaces it.
+    let mut cost_amount_m = if day_status != "WORKED" {
+        0
+    } else if (rates.rest_factor - 1.0).abs() > 0.0001 {
+        let rest_factor_milli = (rates.rest_factor * 1000.0).round() as i128;
+        let total_milli = (regular_hours_milli + overtime_hours_milli) as i128;
+        round_div_half_away(
+            total_milli * (cost_rate_m as i128) * rest_factor_milli,
+            1_000_000,
+        )
+    } else {
         round_div_half_away(regular_hours_milli as i128 * cost_rate_m as i128, 1000)
-            + round_div_half_away(overtime_hours_milli as i128 * cost_ot_m as i128, 1000);
-    if day_status != "WORKED" {
-        cost_amount_m = 0;
-    }
+            + round_div_half_away(overtime_hours_milli as i128 * cost_ot_m as i128, 1000)
+    };
 
     let mut effective_cost_currency = rates.cost_currency.clone();
     if let Some(ov_cost) = contract_billing
@@ -2394,6 +2617,25 @@ pub async fn prepare_timesheet_save_with_policy(
                 0
             };
         }
+    }
+
+    let has_assignment_cost_override = contract_billing
+        .as_ref()
+        .and_then(|cb| cb.assignment_cost_override_minor)
+        .is_some();
+    let has_manual_cost_override = is_admin
+        && payload
+            .get("cost_rate_minor")
+            .and_then(|v| v.as_i64())
+            .is_some();
+    if let Some(ref bad_pay_type) = unsupported_cost_pay_type
+        && !has_assignment_cost_override
+        && !has_manual_cost_override
+    {
+        return Err(AppError::BadRequest(timesheet_cost_block_message(
+            bad_pay_type,
+            is_admin,
+        )));
     }
 
     // Client billing keeps contract public holiday settings separate from worker pay.
@@ -2460,7 +2702,17 @@ pub async fn prepare_timesheet_save_with_policy(
     } else {
         existing_meta.clone()
     };
-    let snapshot_val = existing_snapshot.unwrap_or_else(|| policy.snapshot_json());
+    let snapshot_val = existing_snapshot.unwrap_or_else(|| {
+        let mut snap = policy.snapshot_json();
+        if let (Some(obj), Some(Value::Object(prov))) =
+            (snap.as_object_mut(), batch.policy_provenance.as_ref())
+        {
+            for (k, v) in prov {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        snap
+    });
     meta_map
         .entry("policy_snapshot".to_string())
         .or_insert(snapshot_val);
@@ -2559,6 +2811,8 @@ pub async fn prepare_timesheet_save_with_policy(
                 "had_signature_waiver": ex.get("signature_waived_at").is_some_and(|v| !v.is_null()),
                 "prev_total_hours": ex.get("total_hours"),
                 "new_total_hours": tot_hours,
+                "prev_policy_snapshot": existing_meta.get("policy_snapshot"),
+                "prev_rate_snapshot": ex.get("rate_snapshot_json"),
                 "reset_by": user_id,
             }))
         } else {
@@ -2667,7 +2921,6 @@ pub async fn save_timesheet(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .await?;
-    let policy = load_org_workforce_policy(&tx, org_id).await?;
     let mut batch = BatchContext {
         override_reason: payload
             .get("override_reason")
@@ -2675,7 +2928,7 @@ pub async fn save_timesheet(
             .map(|s| s.to_string()),
         ..Default::default()
     };
-    let prepared = prepare_timesheet_save_with_policy(
+    let prepared = prepare_timesheet_save(
         &tx,
         org_id,
         payload,
@@ -2683,7 +2936,6 @@ pub async fn save_timesheet(
         user_id,
         is_admin,
         &mut batch,
-        &policy,
     )
     .await?;
     let mut uow = UnitOfWork::new(&tx, org_id);
@@ -2961,7 +3213,6 @@ pub async fn import_timesheets(
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .await?;
-        let policy = load_org_workforce_policy(&tx, org_id).await?;
         let mut batch = BatchContext::default();
         let mut uow = UnitOfWork::new(&tx, org_id);
 
@@ -2982,7 +3233,7 @@ pub async fn import_timesheets(
                         .push(json!({ "index": item.idx, "action": "skip", "timesheet_id": tid }));
                     continue;
                 }
-                let prepared = prepare_timesheet_save_with_policy(
+                let prepared = prepare_timesheet_save(
                     &tx,
                     org_id,
                     &item.payload,
@@ -2990,14 +3241,13 @@ pub async fn import_timesheets(
                     user_id,
                     is_admin,
                     &mut batch,
-                    &policy,
                 )
                 .await?;
                 prepared.queue(&mut uow, user_id, true);
                 updated += 1;
                 results.push(json!({ "index": item.idx, "action": "update", "timesheet_id": tid }));
             } else {
-                let prepared = prepare_timesheet_save_with_policy(
+                let prepared = prepare_timesheet_save(
                     &tx,
                     org_id,
                     &item.payload,
@@ -3005,7 +3255,6 @@ pub async fn import_timesheets(
                     user_id,
                     is_admin,
                     &mut batch,
-                    &policy,
                 )
                 .await?;
                 prepared.queue(&mut uow, user_id, true);
@@ -3072,6 +3321,133 @@ pub async fn import_timesheets(
 
 /// Saves one worker's whole week (creates, edits and removals) inside a single
 /// immediate write transaction, so parallel project saves cannot bypass caps.
+pub async fn preview_timesheet_week(
+    db: &Connection,
+    org_id: i64,
+    payload: &Value,
+) -> Result<Value, AppError> {
+    let employee_id = payload
+        .get("employee_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    crate::db::verify_child(db, org_id, "employees", employee_id).await?;
+    let week_start = payload
+        .get("week_start")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let start = crate::db::workforce_policy::parse_ymd(week_start, "week_start")?;
+    let week_end_str = (start + chrono::Duration::days(6))
+        .format("%Y-%m-%d")
+        .to_string();
+    let period_versions = crate::db::workforce_policy::check_period_policy_versions(
+        db,
+        org_id,
+        week_start,
+        &week_end_str,
+    )
+    .await?;
+    let mixed_versions = period_versions.len() > 1;
+    let resolved = crate::db::workforce_policy::resolve_workforce_policy(
+        db,
+        org_id,
+        Some(employee_id),
+        week_start,
+        false,
+    )
+    .await?;
+    let policy = crate::db::workforce_policy::resolved_to_org_policy(&resolved);
+
+    let entries = payload
+        .get("entries")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut exclude_ids: HashSet<i64> = payload
+        .get("delete_ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_i64).collect())
+        .unwrap_or_default();
+    for entry in &entries {
+        if let Some(tid) = entry.get("id").and_then(Value::as_i64) {
+            exclude_ids.insert(tid);
+        }
+    }
+
+    let (_, db_week_reg) = if policy.overtime_mode != "daily" {
+        weekly_totals_excluding(
+            db,
+            org_id,
+            employee_id,
+            week_start,
+            &week_end_str,
+            &exclude_ids,
+        )
+        .await?
+    } else {
+        (0.0, 0.0)
+    };
+    let mut pending_week_reg = db_week_reg;
+    let mut pending_day_reg: HashMap<String, f64> = HashMap::new();
+    let mut preview_rows: Vec<Value> = Vec::new();
+    let mut total_all = 0.0;
+    let mut total_reg = 0.0;
+    let mut total_ot = 0.0;
+
+    for entry in &entries {
+        let wd = entry.get("work_date").and_then(Value::as_str).unwrap_or("");
+        let tot = entry
+            .get("total_hours")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .max(0.0);
+        if tot == 0.0 {
+            continue;
+        }
+        let prior_day = if let Some(v) = pending_day_reg.get(wd) {
+            *v
+        } else {
+            let db_d = daily_regular_excluding(db, org_id, employee_id, wd, &exclude_ids).await?;
+            pending_day_reg.insert(wd.to_string(), db_d);
+            db_d
+        };
+        let (reg, ot) = split_hours_for_policy(
+            tot,
+            &policy.overtime_mode,
+            policy.std_daily,
+            policy.std_weekly,
+            prior_day,
+            pending_week_reg,
+        );
+        pending_day_reg.insert(wd.to_string(), prior_day + reg);
+        pending_week_reg += reg;
+        total_all += tot;
+        total_reg += reg;
+        total_ot += ot;
+        preview_rows.push(json!({
+            "work_date": wd,
+            "project_id": entry.get("project_id").and_then(Value::as_i64),
+            "total_hours": (tot * 1000.0).round() / 1000.0,
+            "regular_hours": (reg * 1000.0).round() / 1000.0,
+            "overtime_hours": (ot * 1000.0).round() / 1000.0,
+        }));
+    }
+
+    Ok(json!({
+        "policy_token": resolved.policy_token,
+        "mixed_versions": mixed_versions,
+        "working_hours": resolved.working_hours,
+        "workweek": resolved.workweek,
+        "safety_limits": resolved.safety_limits,
+        "warnings": resolved.warnings,
+        "entries": preview_rows,
+        "totals": {
+            "total_hours": (total_all * 1000.0).round() / 1000.0,
+            "regular_hours": (total_reg * 1000.0).round() / 1000.0,
+            "overtime_hours": (total_ot * 1000.0).round() / 1000.0,
+        }
+    }))
+}
+
 pub async fn save_timesheet_week(
     db: &Connection,
     org_id: i64,
@@ -3150,7 +3526,36 @@ pub async fn save_timesheet_week(
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .await?;
-    let policy = load_org_workforce_policy(&tx, org_id).await?;
+    let week_end_str = week_end.format("%Y-%m-%d").to_string();
+    let period_versions = crate::db::workforce_policy::check_period_policy_versions(
+        &tx,
+        org_id,
+        week_start,
+        &week_end_str,
+    )
+    .await?;
+    if period_versions.len() > 1 {
+        let boundaries: Vec<String> = period_versions
+            .iter()
+            .skip(1)
+            .map(|v| format!("v{} ({})", v.version_number, v.effective_from))
+            .collect();
+        return Err(AppError::Conflict(format!(
+            "This week spans multiple business default policy versions ({}). Split transitions inside a single week are blocked until transition-week rules are defined.",
+            boundaries.join(", ")
+        )));
+    }
+    let resolved_policy = crate::db::workforce_policy::resolve_workforce_policy(
+        &tx,
+        org_id,
+        Some(employee_id),
+        week_start,
+        false,
+    )
+    .await?;
+    check_expected_policy_token(payload, &resolved_policy)?;
+    batch.policy_provenance = Some(policy_provenance_json(&resolved_policy));
+    let policy = crate::db::workforce_policy::resolved_to_org_policy(&resolved_policy);
     let mut uow = UnitOfWork::new(&tx, org_id);
     let mut created = 0_i64;
     let mut updated = 0_i64;
@@ -3288,8 +3693,7 @@ pub async fn submit_timesheets(
     _user_id: i64,
     timesheet_ids: &[i64],
 ) -> Result<i64, AppError> {
-    let policy = load_org_workforce_policy(db, org_id).await?;
-    let snapshot = policy.snapshot_json();
+    let mut fallback_policy: Option<OrgWorkforcePolicy> = None;
     let mut count = 0;
     let mut uow = UnitOfWork::new(db, org_id);
     for &tid in timesheet_ids {
@@ -3302,8 +3706,35 @@ pub async fn submit_timesheets(
         let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
         if status == "DRAFT" || status == "REJECTED" {
             let mut meta = parse_meta_object(row.get("meta_json"));
-            meta.entry("policy_snapshot".to_string())
-                .or_insert_with(|| snapshot.clone());
+            if !meta.contains_key("policy_snapshot") {
+                let emp_id = row.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+                let wd = row.get("work_date").and_then(Value::as_str).unwrap_or("");
+                let snap = if emp_id > 0
+                    && wd.len() == 10
+                    && NaiveDate::parse_from_str(wd, "%Y-%m-%d").is_ok()
+                {
+                    let resolved = crate::db::workforce_policy::resolve_workforce_policy(
+                        db,
+                        org_id,
+                        Some(emp_id),
+                        wd,
+                        false,
+                    )
+                    .await?;
+                    let mut s = crate::db::workforce_policy::resolved_to_org_policy(&resolved)
+                        .snapshot_json();
+                    if let Value::Object(ref mut m) = s {
+                        m.insert("provenance".to_string(), policy_provenance_json(&resolved));
+                    }
+                    s
+                } else {
+                    if fallback_policy.is_none() {
+                        fallback_policy = Some(load_org_workforce_policy(db, org_id).await?);
+                    }
+                    fallback_policy.as_ref().unwrap().snapshot_json()
+                };
+                meta.insert("policy_snapshot".to_string(), snap);
+            }
             let meta_str = Value::Object(meta).to_string();
             uow.add(
                 "UPDATE timesheets SET status = 'SUBMITTED', submitted_at = (datetime('now')), \
@@ -3330,8 +3761,7 @@ pub async fn approve_timesheets(
     user_id: i64,
     timesheet_ids: &[i64],
 ) -> Result<i64, AppError> {
-    let policy = load_org_workforce_policy(db, org_id).await?;
-    let snapshot = policy.snapshot_json();
+    let mut fallback_policy: Option<OrgWorkforcePolicy> = None;
     let ts_cols = timesheet_columns(db).await?;
     let has_p3_cols = ts_cols.contains("rate_snapshot_json");
     let mut count = 0;
@@ -3347,8 +3777,35 @@ pub async fn approve_timesheets(
         if status == "SUBMITTED" {
             let mut meta = parse_meta_object(row.get("meta_json"));
             meta.remove("approval_reset_at");
-            meta.entry("policy_snapshot".to_string())
-                .or_insert_with(|| snapshot.clone());
+            if !meta.contains_key("policy_snapshot") {
+                let emp_id = row.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+                let wd = row.get("work_date").and_then(Value::as_str).unwrap_or("");
+                let snap = if emp_id > 0
+                    && wd.len() == 10
+                    && NaiveDate::parse_from_str(wd, "%Y-%m-%d").is_ok()
+                {
+                    let resolved = crate::db::workforce_policy::resolve_workforce_policy(
+                        db,
+                        org_id,
+                        Some(emp_id),
+                        wd,
+                        false,
+                    )
+                    .await?;
+                    let mut s = crate::db::workforce_policy::resolved_to_org_policy(&resolved)
+                        .snapshot_json();
+                    if let Value::Object(ref mut m) = s {
+                        m.insert("provenance".to_string(), policy_provenance_json(&resolved));
+                    }
+                    s
+                } else {
+                    if fallback_policy.is_none() {
+                        fallback_policy = Some(load_org_workforce_policy(db, org_id).await?);
+                    }
+                    fallback_policy.as_ref().unwrap().snapshot_json()
+                };
+                meta.insert("policy_snapshot".to_string(), snap);
+            }
             let meta_str = Value::Object(meta).to_string();
 
             if has_p3_cols {
@@ -3403,6 +3860,15 @@ pub async fn approve_timesheets(
 
                 let parsed_d = NaiveDate::parse_from_str(wd, "%Y-%m-%d").ok();
                 let computed = if let Some(pd) = parsed_d {
+                    let resolved = crate::db::workforce_policy::resolve_workforce_policy(
+                        db,
+                        org_id,
+                        Some(emp_id),
+                        wd,
+                        false,
+                    )
+                    .await?;
+                    let row_policy = crate::db::workforce_policy::resolved_to_org_policy(&resolved);
                     resolve_contract_billing_for_timesheet(
                         db,
                         org_id,
@@ -3418,7 +3884,7 @@ pub async fn approve_timesheets(
                         is_bill,
                         reg_milli,
                         ot_milli,
-                        &policy,
+                        &row_policy,
                     )
                     .await?
                 } else {

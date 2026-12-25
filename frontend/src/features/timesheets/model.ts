@@ -159,6 +159,25 @@ function presetWorkDays(
   }
 }
 
+const FINITE_DECIMAL_STRING =
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** Matches backend `meta_f64`: finite JSON numbers or trimmed decimal/scientific strings (rejects 0x/0b/0o, junk, NaN/Inf). */
+function parseMetaNumber(raw: unknown): number | undefined {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return undefined;
+    return raw === 0 ? 0 : raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed || !FINITE_DECIMAL_STRING.test(trimmed)) return undefined;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return undefined;
+    return parsed === 0 ? 0 : parsed;
+  }
+  return undefined;
+}
+
 export function standards(
   meta: Record<string, unknown>,
   comp?: {
@@ -166,19 +185,8 @@ export function standards(
     standard_hours_per_week?: number;
   } | null,
 ): Standards {
-  const numeric = (key: string, fallback: number) =>
-    typeof meta[key] === "number" && Number.isFinite(meta[key])
-      ? (meta[key] as number)
-      : fallback;
-  const numericOrString = (key: string, fallback: number) => {
-    const raw = meta[key];
-    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-    if (typeof raw === "string" && raw.trim() !== "") {
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-    return fallback;
-  };
+  const numericOrString = (key: string, fallback: number) =>
+    parseMetaNumber(meta[key]) ?? fallback;
   const countryRaw =
     typeof meta.country === "string" ? meta.country.trim().toUpperCase() : "";
   const defaultSched =
@@ -212,11 +220,11 @@ export function standards(
   const daily =
     (comp?.standard_hours_per_day ?? 0) > 0
       ? comp!.standard_hours_per_day!
-      : numeric("standard_hours_per_day", 8);
+      : numericOrString("standard_hours_per_day", 8);
   const weekly =
     (comp?.standard_hours_per_week ?? 0) > 0
       ? comp!.standard_hours_per_week!
-      : numeric(
+      : numericOrString(
           "standard_hours_per_week",
           workDays ? workDays.length * daily : 40,
         );
@@ -515,13 +523,18 @@ export function previewWeek(rows: readonly WeekRow[], s: Standards) {
   let overtime: number;
   if (mode === "weekly") {
     overtime = s.weekly > 0 ? Math.max(0, sumHours([total, -s.weekly])) : 0;
-  } else {
+  } else if (mode === "both") {
     const dailyOt = sumHours(
       days.map((v, i) => (isRestDay(i, s) ? v : Math.max(0, v - s.daily))),
     );
     const weeklyExtra =
       s.weekly > 0 ? Math.max(0, sumHours([total, -dailyOt]) - s.weekly) : 0;
     overtime = sumHours([dailyOt, weeklyExtra]);
+  } else {
+    // B2: daily mode applies only the daily threshold and rest days; never clamps by s.weekly.
+    overtime = sumHours(
+      days.map((v, i) => (isRestDay(i, s) ? v : Math.max(0, v - s.daily))),
+    );
   }
   return { days, total, overtime, regular: sumHours([total, -overtime]) };
 }
@@ -568,9 +581,13 @@ export function weekOperations(
         if (!Number.isFinite(h) || h > 24)
           throw Error(`${label}: Hours must be between 0 and 24.`);
         const regCandidate =
-          mode === "weekly" ? Math.min(h, remainingWeekly) : Math.min(h, remainingDaily, remainingWeekly);
+          mode === "weekly"
+            ? Math.min(h, remainingWeekly)
+            : mode === "both"
+              ? Math.min(h, remainingDaily, remainingWeekly)
+              : Math.min(h, remainingDaily);
         if (mode !== "weekly") remainingDaily = Math.max(0, remainingDaily - regCandidate);
-        remainingWeekly = Math.max(0, remainingWeekly - regCandidate);
+        if (mode !== "daily") remainingWeekly = Math.max(0, remainingWeekly - regCandidate);
         ops.push({
           kind: "save",
           id: existing?.id,
@@ -635,6 +652,7 @@ export type TimesheetWeekPayload = {
   entries: (TimesheetPayload & { row_index?: number })[];
   delete_ids: number[];
   override_reason?: string;
+  expected_policy_token?: string;
 };
 export const timesheetWeekResultSchema = z.object({
   entries: z.array(timesheetSchema),

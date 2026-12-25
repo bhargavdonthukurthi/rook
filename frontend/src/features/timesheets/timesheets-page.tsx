@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -54,9 +55,10 @@ import {
 import { ListPage } from "../../layouts";
 import { PeriodNav } from "./period-nav";
 import { useWorkspace } from "../../app/workspace-context";
+import { useOrgToday } from "../../app/use-org-midnight-refresh";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
-import { localCalendarDate } from "../../domain/dates";
 import { formatHours } from "../../domain/number-format";
 import { normalizeCurrency, sumMinor } from "../../domain/money";
 import { useEmployees } from "../employees/public";
@@ -64,6 +66,7 @@ import type { Employee } from "../employees/public";
 import type { Project } from "../../api/resource-schemas";
 import { useProjectSearch } from "../../api/record-search";
 import { timesheetsApi } from "../../api/timesheets";
+import { workforcePolicyApi } from "../../api/workforce-policy";
 import { projectsApi } from "../../api/projects";
 import { safeMessage } from "../../api/errors";
 import { useOwnedAction } from "../../api/owned-action";
@@ -151,9 +154,49 @@ const VIEWS = ["monthly", "weekly"] as const;
 type View = (typeof VIEWS)[number];
 
 function TimesheetsWorkspace() {
-  const { role, modules, organization } = useWorkspace();
-  const orgStandards = standards(organization.meta_json);
+  const { store } = useAuth();
+  const { context, role, modules, organization } = useWorkspace();
   const [params, setParams] = useSearchParams();
+  const today = useOrgToday();
+  const baseOrgStandards = standards(organization.meta_json);
+  const requestedWeekDate = params.get(WEEK_PARAM) || today;
+  const effectivePolicy = useQuery({
+    queryKey: queryKey(context, "workforce-policy", "org", requestedWeekDate),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.effective(
+        store.api,
+        context,
+        { date: requestedWeekDate },
+        signal,
+      ),
+    retry: false,
+  });
+  const orgStandards = effectivePolicy.data
+    ? {
+        ...baseOrgStandards,
+        daily: effectivePolicy.data.working_hours.standard_hours_per_day,
+        weekly: effectivePolicy.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: effectivePolicy.data.workweek
+          .schedule as typeof baseOrgStandards.workWeekSchedule,
+        weekStartDay: (effectivePolicy.data.workweek.week_start_day === 6
+          ? 6
+          : 0) as 0 | 6,
+        workDays: effectivePolicy.data.workweek.work_days_of_week,
+        maxDaily: effectivePolicy.data.safety_limits.max_daily,
+        maxWeekly: effectivePolicy.data.safety_limits.max_weekly,
+        maxEnforcement: (effectivePolicy.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging:
+          effectivePolicy.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (effectivePolicy.data.working_hours
+          .overtime_calculation_mode === "weekly" ||
+        effectivePolicy.data.working_hours.overtime_calculation_mode === "both"
+          ? effectivePolicy.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : baseOrgStandards;
   const linkedEmployee = Number(params.get("employee_id"));
   const linkedProject = Number(params.get("project_id"));
   const hasWeeklyLink = [linkedEmployee, linkedProject].some(
@@ -164,7 +207,6 @@ function TimesheetsWorkspace() {
       ? "monthly"
       : "weekly";
   const [view] = useTabParam(VIEWS, defaultView, VIEW_PARAM);
-  const today = localCalendarDate(new Date());
   /** Switching keeps the period: the week's month, or a week inside the month. */
   const switchView = (next: View) => {
     if (next === view) return;
@@ -264,10 +306,52 @@ function Timesheets({
     return Number.isSafeInteger(id) && id > 0 ? String(id) : "";
   };
   const { context, modules, role, organization } = useWorkspace();
-  const orgStandards = standards(organization.meta_json);
-  const weekDayNames = dayNamesFor(orgStandards);
+  const { store } = useAuth();
+  const baseOrgStandards = standards(organization.meta_json);
+  const weekDayNamesBase = dayNamesFor(baseOrgStandards);
   const [deleteReceipts, setDeleteReceipts] = useState<WeekReceipt[]>([]);
-  const today = localCalendarDate(new Date());
+  const today = useOrgToday();
+  const requestedWeekDate = params.get(WEEK_PARAM) || today;
+  const effectivePolicy = useQuery({
+    queryKey: queryKey(context, "workforce-policy", "org", requestedWeekDate),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.effective(
+        store.api,
+        context,
+        { date: requestedWeekDate },
+        signal,
+      ),
+    retry: false,
+  });
+  const orgStandards = effectivePolicy.data
+    ? {
+        ...baseOrgStandards,
+        daily: effectivePolicy.data.working_hours.standard_hours_per_day,
+        weekly: effectivePolicy.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: effectivePolicy.data.workweek
+          .schedule as typeof baseOrgStandards.workWeekSchedule,
+        weekStartDay: (effectivePolicy.data.workweek.week_start_day === 6
+          ? 6
+          : 0) as 0 | 6,
+        workDays: effectivePolicy.data.workweek.work_days_of_week,
+        maxDaily: effectivePolicy.data.safety_limits.max_daily,
+        maxWeekly: effectivePolicy.data.safety_limits.max_weekly,
+        maxEnforcement: (effectivePolicy.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging:
+          effectivePolicy.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (effectivePolicy.data.working_hours
+          .overtime_calculation_mode === "weekly" ||
+        effectivePolicy.data.working_hours.overtime_calculation_mode === "both"
+          ? effectivePolicy.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : baseOrgStandards;
+  const weekDayNames = effectivePolicy.data
+    ? dayNamesFor(orgStandards)
+    : weekDayNamesBase;
   const week = parseWeekParam(params.get(WEEK_PARAM), today, orgStandards);
   const currentWeek = weekDates(today, orgStandards)[0]!;
   const setWeek = (next: string) =>

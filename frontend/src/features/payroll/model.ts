@@ -40,6 +40,7 @@ export const payrollRunSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
+  employee_ids_invalid: z.boolean().optional().default(false),
   meta_json: metadataSchema,
   exceptions: z.array(exceptionSchema).default([]),
   overrides: z

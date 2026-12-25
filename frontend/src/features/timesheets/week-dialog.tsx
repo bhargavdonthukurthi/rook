@@ -3,6 +3,7 @@ import {
   type RecoveryReceipt,
 } from "../../api/write-recovery";
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { z } from "zod";
@@ -23,8 +24,10 @@ import {
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { safeMessage } from "../../api/errors";
 import { weekApiFor } from "../../api/timesheets";
+import { workforcePolicyApi } from "../../api/workforce-policy";
 import type { Employee } from "../employees/public";
 import type { Project } from "../../api/resource-schemas";
 import { useOwnedAction } from "../../api/owned-action";
@@ -284,8 +287,74 @@ function WeekEditor({
     tone: "success" | "info" | "error";
     text: string;
   }>();
+  const [policyChangedNote, setPolicyChangedNote] = useState("");
+  const [pinnedPolicyToken, setPinnedPolicyToken] = useState<string>();
 
-  const s = standards(organization.meta_json, employee?.active_compensation);
+  const orgFallback = standards(
+    organization.meta_json,
+    employee?.active_compensation,
+  );
+  const weekEndDate = weekDates(week, orgFallback)[6];
+  const policyQuery = useQuery({
+    queryKey: queryKey(
+      context,
+      "workforce-policy",
+      role === "employee" ? "me" : employeeId,
+      week,
+      weekEndDate,
+    ),
+    queryFn: ({ signal }) =>
+      role === "employee"
+        ? workforcePolicyApi.mine(
+            store.api,
+            context,
+            { date: week, endDate: weekEndDate },
+            signal,
+          )
+        : workforcePolicyApi.effective(
+            store.api,
+            context,
+            { employeeId, date: week, endDate: weekEndDate },
+            signal,
+          ),
+    retry: false,
+  });
+  const s = policyQuery.data
+    ? {
+        daily: policyQuery.data.working_hours.standard_hours_per_day,
+        weekly: policyQuery.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: policyQuery.data.workweek
+          .schedule as typeof orgFallback.workWeekSchedule,
+        weekStartDay: (policyQuery.data.workweek.week_start_day === 6
+          ? 6
+          : 0) as 0 | 6,
+        workDays: policyQuery.data.workweek.work_days_of_week,
+        maxDaily: policyQuery.data.safety_limits.max_daily,
+        maxWeekly: policyQuery.data.safety_limits.max_weekly,
+        maxEnforcement: (policyQuery.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging: policyQuery.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (policyQuery.data.working_hours
+          .overtime_calculation_mode === "weekly" ||
+        policyQuery.data.working_hours.overtime_calculation_mode === "both"
+          ? policyQuery.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : orgFallback;
+  const expectedPolicyToken =
+    pinnedPolicyToken ?? policyQuery.data?.policy_token;
+  useEffect(() => {
+    if (policyQuery.data?.policy_token && pinnedPolicyToken === undefined) {
+      setPinnedPolicyToken(policyQuery.data.policy_token);
+    }
+  }, [pinnedPolicyToken, policyQuery.data?.policy_token]);
+  const policyUpdatedWhileOpen = Boolean(
+    pinnedPolicyToken &&
+      policyQuery.data?.policy_token &&
+      policyQuery.data.policy_token !== pinnedPolicyToken,
+  );
   const weekSchema = buildWeekFormSchema(
     s.maxEnforcement === "admin_override" && ["owner", "admin"].includes(role)
       ? 24
@@ -475,6 +544,9 @@ function WeekEditor({
               entries,
               delete_ids: deleteIds,
               ...(overrideReason ? { override_reason: overrideReason } : {}),
+              ...(expectedPolicyToken
+                ? { expected_policy_token: expectedPolicyToken }
+                : {}),
             }),
           );
           if (rejected) {
@@ -482,6 +554,16 @@ function WeekEditor({
             recovery.recovery.clear();
             if (!action.current()) return;
             setNeedsReload(false);
+            if (structuredDetail?.code === "POLICY_CHANGED") {
+              setPolicyChangedNote(
+                structuredDetail.message ||
+                  "The working-hours policy changed while this dialog was open. Review the updated schedule before saving again.",
+              );
+              const refreshedPolicy = await policyQuery.refetch();
+              if (refreshedPolicy.data?.policy_token) {
+                setPinnedPolicyToken(refreshedPolicy.data.policy_token);
+              }
+            }
             if (structuredDetail?.date) {
               const dayIdx = days.indexOf(structuredDetail.date);
               const rowIdx =
@@ -565,6 +647,67 @@ function WeekEditor({
       </div>
 
       {copyNote && <InlineAlert tone={copyNote.tone}>{copyNote.text}</InlineAlert>}
+
+      {policyQuery.data && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge tone="neutral">
+            {policyQuery.data.working_hours.source_label ||
+              policyQuery.data.working_hours.source}
+          </Badge>
+          <span className="text-secondary">
+            {policyQuery.data.working_hours.standard_hours_per_day}h/day ·{" "}
+            {policyQuery.data.working_hours.standard_hours_per_week}h/wk (
+            {policyQuery.data.working_hours.overtime_calculation_mode} overtime)
+          </span>
+        </div>
+      )}
+      {policyQuery.data?.mixed_versions && (
+        <InlineAlert tone="warning">
+          This week spans multiple business default policy versions. Saving is
+          blocked until transition-week rules are defined.
+        </InlineAlert>
+      )}
+      {policyQuery.isError && (
+        <InlineAlert tone="error">
+          Effective working-hours policy could not load. Your entered hours are
+          preserved; retry before saving.{" "}
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() => void policyQuery.refetch()}
+          >
+            Retry policy
+          </Button>
+        </InlineAlert>
+      )}
+      {policyUpdatedWhileOpen && !policyChangedNote && (
+        <InlineAlert tone="warning" title="Policy updated">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
+              The effective working-hours policy changed while this dialog was
+              open. Your entered hours are preserved; review before saving.
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                if (policyQuery.data?.policy_token) {
+                  setPinnedPolicyToken(policyQuery.data.policy_token);
+                }
+              }}
+            >
+              Review updated policy
+            </Button>
+          </div>
+        </InlineAlert>
+      )}
+      {policyChangedNote && (
+        <InlineAlert tone="warning" title="Policy changed">
+          {policyChangedNote}
+        </InlineAlert>
+      )}
 
       {sundayMultiplier > 0 && (
         <InlineAlert tone="info">
@@ -669,7 +812,11 @@ function WeekEditor({
             )}
           </p>
           <div className="week-footer-caps">
-            <Badge tone="neutral">{scheduleSummaryLabel(s)}</Badge>
+            <Badge tone="neutral">
+              {policyQuery.isError
+                ? "Policy unavailable"
+                : scheduleSummaryLabel(s)}
+            </Badge>
             {(overDailyCap || overWeeklyCap) && (
               <Badge tone="warning">
                 {s.maxEnforcement === "admin_override" && isAdminUser
@@ -688,7 +835,14 @@ function WeekEditor({
           <Button
             type="submit"
             pending={action.pending}
-            disabled={immutable || needsReload || invalidStandards}
+            disabled={
+              immutable ||
+              needsReload ||
+              invalidStandards ||
+              policyQuery.isPending ||
+              policyQuery.isError ||
+              Boolean(policyQuery.data?.mixed_versions)
+            }
           >
             <Check aria-hidden="true" />
             Save Timesheet

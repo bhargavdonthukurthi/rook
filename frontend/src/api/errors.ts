@@ -178,7 +178,9 @@ export type StructuredPolicyDetail = {
     | "CAP_EXCEEDED"
     | "WEEK_CAP_EXCEEDED"
     | "OVERRIDE_REASON_REQUIRED"
-    | "REST_DAY_RESTRICTED";
+    | "REST_DAY_RESTRICTED"
+    | "POLICY_CHANGED"
+    | "BACKFILL_CONFLICTS";
   date?: string;
   row_index?: number | null;
   field?: string;
@@ -189,11 +191,31 @@ export type StructuredPolicyDetail = {
 
 function parseStructuredPolicyDetail(
   detail: unknown,
+  status: number,
 ): StructuredPolicyDetail | undefined {
   if (!detail || typeof detail !== "object" || Array.isArray(detail))
     return undefined;
   const obj = detail as Record<string, unknown>;
   const code = obj.code;
+  if (status === 409) {
+    if (code === "POLICY_CHANGED") {
+      return {
+        code: "POLICY_CHANGED",
+        row_index: null,
+        message:
+          "The working-hours policy changed while this dialog was open. Review the updated schedule before saving again.",
+      };
+    }
+    if (code === "BACKFILL_CONFLICTS") {
+      return {
+        code: "BACKFILL_CONFLICTS",
+        row_index: null,
+        message:
+          "Ambiguous or overlapping compensation records must be reviewed before initializing policy history.",
+      };
+    }
+    return undefined;
+  }
   if (
     code !== "CAP_EXCEEDED" &&
     code !== "WEEK_CAP_EXCEEDED" &&
@@ -282,8 +304,8 @@ export class ApiError extends Error {
         ? data.detail
         : undefined;
     const fields: Record<string, string> = {};
-    if (status === 422) {
-      const policyDetail = parseStructuredPolicyDetail(detail);
+    if (status === 422 || status === 409) {
+      const policyDetail = parseStructuredPolicyDetail(detail, status);
       if (policyDetail) {
         return new ApiError(
           status,

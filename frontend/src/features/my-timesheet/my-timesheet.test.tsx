@@ -62,6 +62,49 @@ function setup(initial = [entry()]) {
   });
   server.use(
     http.get(`${base}/organizations/:org/me`, () => HttpResponse.json(me)),
+    http.get(`${base}/organizations/:org/me/workforce-policy`, () =>
+      HttpResponse.json({
+        org_id: 21,
+        employee_id: 7,
+        as_of_date: thisMonday,
+        org_today: thisMonday,
+        timezone: "UTC",
+        timezone_valid: true,
+        policy_token: "tok-me-v1",
+        org_policy_version_id: 1,
+        org_policy_version_number: 1,
+        effective_window: { from: "2026-01-01", to: null },
+        workweek: {
+          schedule: "mon_fri",
+          week_start_day: 0,
+          work_days_of_week: [0, 1, 2, 3, 4],
+          source: "ORG_POLICY",
+        },
+        safety_limits: {
+          max_daily: 24,
+          max_weekly: 0,
+          max_enforcement: "hard_block",
+          allow_rest_day_logging: true,
+          source: "ORG_POLICY",
+        },
+        approvals: {
+          team_lead_approval: false,
+          require_timesheet_approval_for_payroll: false,
+        },
+        working_hours: {
+          standard_hours_per_day: 8,
+          standard_hours_per_week: 40,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: 4,
+          source: "INHERIT_ORG",
+          source_label: "Business default · v1",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        warnings: [],
+        mixed_versions: false,
+      }),
+    ),
     http.get(`${base}/organizations/:org/me/projects`, () =>
       HttpResponse.json([{ id: 5, name: "Site" }]),
     ),

@@ -168,6 +168,12 @@ export function RunDialog({
           <option value="all">All eligible employees</option>
         </Select>
       </FormField>
+      {current?.employee_ids_invalid && (
+        <InlineAlert tone="warning">
+          The saved employee selection is invalid. Saving with All eligible
+          employees will reset this run to all eligible employees.
+        </InlineAlert>
+      )}
       {selected && filteredSource && (
         <InlineAlert tone="warning">
           Payroll covers all selected employees’ time for the full period,

@@ -4831,6 +4831,72 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
+
+    // Migration 94: additive effective-dated org workforce policies and worker policy intent.
+    // Preserves all existing compensation, timesheet, payroll, and snapshot records untouched.
+    if !versions.contains(&94) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS org_workforce_policies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                version_number INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                effective_from TEXT NOT NULL,
+                effective_to TEXT,
+                work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+                week_start_day INTEGER NOT NULL DEFAULT 0,
+                work_days_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+                standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+                standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+                overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+                half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+                overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                max_hours_per_day REAL NOT NULL DEFAULT 24.0,
+                max_hours_per_week REAL NOT NULL DEFAULT 0.0,
+                max_hours_enforcement TEXT NOT NULL DEFAULT 'hard_block',
+                allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+                team_lead_approval INTEGER NOT NULL DEFAULT 0,
+                require_timesheet_approval_for_payroll INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'owner_update',
+                notes TEXT NOT NULL DEFAULT '',
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, version_number)
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_org_workforce_policies_lookup \
+             ON org_workforce_policies(org_id, status, effective_from, effective_to)",
+            (),
+        )
+        .await?;
+        if table_exists(&tx, "employee_compensation").await? {
+            for col_sql in [
+                "ALTER TABLE employee_compensation ADD COLUMN working_hours_basis TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN overtime_rates_basis TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN policy_reason TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN org_policy_version_id INTEGER",
+                "ALTER TABLE employee_compensation ADD COLUMN half_day_hours_threshold REAL",
+                "ALTER TABLE employee_compensation ADD COLUMN overtime_calculation_mode TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN weekend_overtime_multiplier REAL",
+            ] {
+                execute_ignore_dup(&tx, col_sql).await?;
+            }
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (94)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
     Ok(())
 }
 

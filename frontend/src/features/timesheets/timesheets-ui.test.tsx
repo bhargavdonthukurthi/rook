@@ -74,6 +74,50 @@ function setup(initial = [{ ...entry }]) {
     http.get(`${base}/organizations/:org/employees`, () =>
       HttpResponse.json([employee]),
     ),
+    http.get(`${base}/organizations/:org/workforce-policies/effective`, () =>
+      HttpResponse.json({
+        org_id: 21,
+        employee_id: 7,
+        as_of_date: "2026-10-12",
+        org_today: "2026-10-12",
+        timezone: "UTC",
+        timezone_valid: true,
+        policy_token: "tok-ui-v1",
+        org_policy_version_id: 1,
+        org_policy_version_number: 1,
+        effective_window: { from: "2026-01-01", to: null },
+        workweek: {
+          schedule: "mon_sat",
+          week_start_day: 0,
+          work_days_of_week: [0, 1, 2, 3, 4, 5],
+          source: "ORG_POLICY",
+        },
+        safety_limits: {
+          max_daily: 24,
+          max_weekly: 0,
+          max_enforcement: "hard_block",
+          allow_rest_day_logging: true,
+          source: "ORG_POLICY",
+        },
+        approvals: {
+          team_lead_approval: false,
+          require_timesheet_approval_for_payroll: false,
+        },
+        working_hours: {
+          standard_hours_per_day: 7,
+          standard_hours_per_week: 42,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: 3.5,
+          source: "INHERIT_ORG",
+          source_label: "Business default · v1",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        warnings: [],
+        mixed_versions: false,
+        range_policy_varies: false,
+      }),
+    ),
     http.get(`${base}/organizations/:org/timesheets/summary`, () =>
       HttpResponse.json({
         entries_count: rows.length,
@@ -534,7 +578,9 @@ test("marking leave sends the working-day count and leave type, and warns about 
   fireEvent.change(within(dialog).getByLabelText(/^From/), { target: { value: "2026-10-12" } });
   fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-18" } });
   // This organization works a six-day week (7 h days), so Mon to Sat count and Sunday does not.
-  expect(within(dialog).getByText("6 working days of leave.")).toBeVisible();
+  expect(
+    await within(dialog).findByText("6 working days of leave."),
+  ).toBeVisible();
   await chooseOption(user, within(dialog).getByLabelText(/^Leave type/), "Unpaid leave");
   expect(within(dialog).getByText(/deducted from payroll/)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Save leave" }));
@@ -557,6 +603,9 @@ test("leave on a rest day alone is refused before anything is sent", async () =>
   const dialog = await screen.findByRole("dialog", { name: "Mark leave" });
   fireEvent.change(within(dialog).getByLabelText(/^From/), { target: { value: "2026-10-18" } });
   fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-18" } });
+  expect(
+    await within(dialog).findByText("0 working days of leave."),
+  ).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Save leave" }));
   expect(await within(dialog).findByText(/no working days/)).toBeVisible();
   expect(leavePosts).toHaveLength(0);
@@ -567,4 +616,96 @@ test("only managers can mark leave from the timesheet screen", async () => {
   await coreSetup(WEEK_URL, "member", ["employees", "projects", "timesheets"]);
   await screen.findByRole("table", { name: "Weekly timesheets" });
   expect(screen.queryByRole("button", { name: "Mark leave" })).not.toBeInTheDocument();
+});
+
+test("leave dialog respects worker override, preserves user-edited hours across lookup, and blocks errors or varying ranges", async () => {
+  setup();
+  let mode: "override" | "error" | "varies" = "override";
+  let resolveSlow: (() => void) | undefined;
+  server.use(
+    http.get(`${base}/organizations/:org/workforce-policies/effective`, async ({ request }) => {
+      const url = new URL(request.url);
+      if (url.searchParams.get("employee_id") === "7" && resolveSlow) {
+        const wait = resolveSlow;
+        resolveSlow = undefined;
+        await new Promise<void>((r) => {
+          setTimeout(() => {
+            wait();
+            r();
+          }, 15);
+        });
+      }
+      if (mode === "error") {
+        return HttpResponse.json({ detail: "Unavailable" }, { status: 503 });
+      }
+      return HttpResponse.json({
+        org_id: 21,
+        employee_id: Number(url.searchParams.get("employee_id") || 0) || undefined,
+        as_of_date: url.searchParams.get("date") || "2026-10-12",
+        org_today: "2026-12-25",
+        timezone: "UTC",
+        timezone_valid: true,
+        policy_initialized: true,
+        policy_token: "tok-leave",
+        org_policy_version_id: 1,
+        org_policy_version_number: 1,
+        effective_window: { from: "2026-01-01", to: null },
+        workweek: {
+          schedule: "mon_fri",
+          week_start_day: 0,
+          work_days_of_week: [0, 1, 2, 3, 4],
+          source: "ORG_POLICY",
+        },
+        safety_limits: {
+          max_daily: 24,
+          max_weekly: 0,
+          max_enforcement: "hard_block",
+          allow_rest_day_logging: true,
+          source: "ORG_POLICY",
+        },
+        approvals: {
+          team_lead_approval: false,
+          require_timesheet_approval_for_payroll: false,
+        },
+        working_hours: {
+          standard_hours_per_day: 6,
+          standard_hours_per_week: 30,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: 3,
+          source: "OVERRIDE",
+          source_label: "Worker schedule · since 2026-01-01",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        warnings: [],
+        mixed_versions: false,
+        range_policy_varies: mode === "varies",
+      });
+    }),
+  );
+
+  // Worker override (6h/day) applies instead of org meta 7h/day, and user edit survives async resolution.
+  const { user } = await coreSetup(WEEK_URL, "owner", ["employees", "projects", "timesheets"]);
+  await user.click(await screen.findByRole("button", { name: "Mark leave" }));
+  const dialog = await screen.findByRole("dialog", { name: "Mark leave" });
+  const hrs = within(dialog).getByLabelText(/^Hours per day/);
+  await waitFor(() => expect(hrs).toHaveValue(6));
+  await user.clear(hrs);
+  await user.type(hrs, "4.5");
+  fireEvent.change(within(dialog).getByLabelText(/^From/), { target: { value: "2026-10-15" } });
+  fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-15" } });
+  expect(hrs).toHaveValue(4.5);
+
+  // Multi-policy range blocks saving with clear explanation.
+  mode = "varies";
+  fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-16" } });
+  expect(await within(dialog).findByText("Multiple policies in date range")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Save leave" })).toBeDisabled();
+
+  // Policy lookup error blocks saving (no silent 8h fallback) and offers Retry policy.
+  mode = "error";
+  fireEvent.change(within(dialog).getByLabelText(/^To/), { target: { value: "2026-10-17" } });
+  expect(await within(dialog).findByRole("button", { name: "Retry policy" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Save leave" })).toBeDisabled();
+  expect(hrs).toHaveValue(4.5);
 });

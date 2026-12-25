@@ -11,7 +11,7 @@ use crate::{
     audit::AuditContext,
     auth::OrgContext,
     db::payroll::{
-        approve_payroll_run_with_audit as approve_payroll_run, calculate_payroll_run,
+        approve_payroll_run_with_audit as approve_payroll_run, calculate_payroll_run_with_access,
         cancel_payroll_run, delete_pay_group, delete_pay_rate_rule, delete_payroll_run,
         get_pay_group, get_payroll_run, get_payroll_runs_summary, get_payslip, list_pay_groups,
         list_pay_rate_rules, list_payroll_runs_paginated, list_payslips, pay_payroll_run,
@@ -162,7 +162,16 @@ pub async fn calculate_payroll_run_handler(
     ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_payroll(&conn).await?;
     let p_ref = payload.as_ref().map(|p| &p.0);
-    let run = calculate_payroll_run(&conn, ctx.org_id, run_id, p_ref, Some(ctx.user_id)).await?;
+    let can_view_compensation = matches!(ctx.role.as_str(), "owner" | "admin");
+    let run = calculate_payroll_run_with_access(
+        &conn,
+        ctx.org_id,
+        run_id,
+        p_ref,
+        Some(ctx.user_id),
+        can_view_compensation,
+    )
+    .await?;
     Ok(Json(run))
 }
 

@@ -51,6 +51,56 @@ function handlers() {
     http.get(`${base}/organizations/:org/pay-groups`, () =>
       HttpResponse.json([]),
     ),
+    http.get(`${base}/organizations/:org/workforce-policies/effective`, () =>
+      HttpResponse.json({
+        org_id: 21,
+        as_of_date: "2026-10-12",
+        org_today: "2026-10-12",
+        timezone: "UTC",
+        timezone_valid: true,
+        policy_token: "tok-org-v1",
+        org_policy_version_id: 1,
+        org_policy_version_number: 1,
+        effective_window: { from: "2026-01-01", to: null },
+        workweek: {
+          schedule: "mon_sat",
+          week_start_day: 0,
+          work_days_of_week: [0, 1, 2, 3, 4, 5],
+          source: "ORG_POLICY",
+        },
+        safety_limits: {
+          max_daily: 24,
+          max_weekly: 0,
+          max_enforcement: "hard_block",
+          allow_rest_day_logging: true,
+          source: "ORG_POLICY",
+        },
+        approvals: {
+          team_lead_approval: false,
+          require_timesheet_approval_for_payroll: false,
+        },
+        working_hours: {
+          standard_hours_per_day: 8,
+          standard_hours_per_week: 48,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: 4,
+          source: "INHERIT_ORG",
+          source_label: "Business default · v1",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        overtime_rates: {
+          overtime_multiplier: 1.5,
+          weekend_overtime_multiplier: 2.0,
+          overtime_rate_minor: 0,
+          source: "INHERIT_ORG",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        warnings: [],
+        mixed_versions: false,
+      }),
+    ),
     http.get(
       `${base}/organizations/:org/employees/:id/financial-summary`,
       () =>
@@ -1111,4 +1161,267 @@ test("status filter is URL-addressable and uses registry labels", async () => {
     "Notice period",
   );
   expect(router.state.location.search).toContain("status=Active");
+});
+test("working hours policy is top-level with inheritance, comparison warning, and legacy carry-forward", async () => {
+  handlers();
+  const legacyComp = {
+    id: 55,
+    employee_id: 7,
+    pay_type: "monthly_salary",
+    rate_minor: 300000,
+    currency: "KWD",
+    overtime_rate_minor: 0,
+    overtime_multiplier: 1.5,
+    standard_hours_per_day: 8,
+    standard_hours_per_week: 40,
+    working_hours_basis: "LEGACY_PINNED",
+    overtime_rates_basis: "LEGACY_PINNED",
+    status: "ACTIVE",
+    effective_from: "2025-01-01",
+    notes: "Legacy 40h",
+    meta_json: {},
+    components: [],
+    calculation_supported: true,
+    payroll_calculation_supported: true,
+    automatic_timesheet_costing_supported: true,
+  };
+  let createdBody: Record<string, unknown> | undefined;
+  server.use(
+    http.get(`${base}/organizations/21/employees/7/compensations`, () =>
+      HttpResponse.json([legacyComp]),
+    ),
+    http.post(
+      `${base}/organizations/21/employees/7/compensations`,
+      async ({ request }) => {
+        createdBody = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...legacyComp, ...createdBody, id: 56 });
+      },
+    ),
+  );
+  const { user } = await coreSetup("/org/21/employees/7", "owner", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("tab", { name: "Compensation & Pay" }));
+  await user.click((await screen.findAllByRole("button", { name: "Add revision" }))[0]!);
+  // Top-level Working hours & overtime policy defaults to Business defaults (8h/day · 48h/wk).
+  expect(
+    await screen.findByText(/Follows business defaults: 8h\/day · 48h\/wk/i),
+  ).toBeVisible();
+  // Switching to worker-specific 40h/wk with 6 org workdays shows comparison & non-blocking warning.
+  await user.click(
+    screen.getByRole("button", { name: "Set worker-specific hours" }),
+  );
+  const wk = screen.getByLabelText("Standard hours per week");
+  await user.clear(wk);
+  await user.type(wk, "40");
+  expect(
+    await screen.findByText(/Business: 8h\/day · 48h\/wk → Worker: 8h\/day · 40h\/wk/),
+  ).toBeVisible();
+  expect(
+    screen.getByText(/6 scheduled days × 8h exceeds the 40h weekly regular threshold/i),
+  ).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+  // Revising a legacy agreement via "Revise (keep policy)" carries LEGACY_PINNED forward.
+  await user.click(
+    await screen.findByRole("button", { name: /^Actions for monthly salary revision/ }),
+  );
+  await user.click(await screen.findByRole("menuitem", { name: "Revise (keep policy)" }));
+  expect(await screen.findByText(/Legacy pinned working hours/i)).toBeVisible();
+  await user.click(
+    screen.getByLabelText(/End previous open agreement/i),
+  );
+  await user.click(screen.getByRole("button", { name: "Save revision" }));
+  await waitFor(() => expect(createdBody).toBeDefined());
+  expect(createdBody?.working_hours_basis).toBe("LEGACY_PINNED");
+  expect(createdBody?.overtime_rates_basis).toBe("LEGACY_PINNED");
+  expect(createdBody?.standard_hours_per_week).toBe(40);
+  expect(createdBody?.close_previous_open).toBe(true);
+});
+test("new pay agreement hides unsupported modes and unimplemented daily options", async () => {
+  handlers();
+  server.use(
+    http.get(`${base}/organizations/21/employees/7/compensations`, () =>
+      HttpResponse.json([]),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/employees/7", "owner", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("tab", { name: "Compensation & Pay" }));
+  await user.click((await screen.findAllByRole("button", { name: "Add revision" }))[0]!);
+  await user.click(await screen.findByLabelText("How is this person paid?"));
+  const listbox = await screen.findByRole("listbox");
+  expect(
+    within(listbox).queryByRole("option", { name: /paid by timesheet hours/i }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(listbox).queryByRole("option", { name: /prorated by hours/i }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(listbox).queryByRole("option", { name: "Per shift" }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(listbox).queryByRole("option", { name: "Per piece" }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(listbox).queryByRole("option", { name: "Fixed project fee" }),
+  ).not.toBeInTheDocument();
+  await user.click(within(listbox).getByRole("option", { name: "Daily" }));
+  expect(
+    screen.getByText(/Daily payroll uses Threshold mode/i),
+  ).toBeVisible();
+  expect(
+    screen.queryByLabelText("Daily qualification method"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByLabelText("Full day threshold (hours)"),
+  ).not.toBeInTheDocument();
+});
+test("legacy unsupported agreement warns and preserves mode on unrelated edit", async () => {
+  handlers();
+  const legacy = {
+    id: 41,
+    employee_id: 7,
+    pay_type: "monthly_timesheet_hours",
+    rate_minor: 500000,
+    currency: "KWD",
+    overtime_rate_minor: 0,
+    overtime_multiplier: 1.5,
+    standard_hours_per_day: 8,
+    standard_hours_per_week: 40,
+    status: "ACTIVE",
+    effective_from: "2025-01-01",
+    notes: "Legacy note",
+    meta_json: { prorate_by_hours: true },
+    components: [],
+    calculation_supported: false,
+    calculation_support_reason: "Pay type 'monthly_timesheet_hours' is not supported.",
+  };
+  let saved: Record<string, unknown> | undefined;
+  server.use(
+    http.get(`${base}/organizations/21/employees/7/compensations`, () =>
+      HttpResponse.json([legacy]),
+    ),
+    http.put(
+      `${base}/organizations/21/employees/7/compensations/41`,
+      async ({ request }) => {
+        saved = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...legacy, ...saved });
+      },
+    ),
+  );
+  const { user } = await coreSetup("/org/21/employees/7", "owner", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("tab", { name: "Compensation & Pay" }));
+  expect(
+    (await screen.findAllByText("Payroll: requires review")).length,
+  ).toBeGreaterThan(0);
+  expect(
+    screen.getAllByText("Timesheet costing: needs an explicit rate").length,
+  ).toBeGreaterThan(0);
+  expect(screen.queryByText(/\brole rate\b|\brole override\b/i)).not.toBeInTheDocument();
+  await user.click(
+    await screen.findByRole("button", { name: /^Edit monthly timesheet hours revision/ }),
+  );
+  await user.clear(screen.getByLabelText("Revision notes"));
+  await user.type(screen.getByLabelText("Revision notes"), "Reviewed");
+  await user.click(screen.getByRole("button", { name: "Save revision" }));
+  await waitFor(() => expect(saved?.notes).toBe("Reviewed"));
+  expect(saved?.pay_type).toBe("monthly_timesheet_hours");
+  expect(saved?.meta_json).toMatchObject({ prorate_by_hours: true });
+});
+test("legacy daily proportional option can be explicitly switched to Threshold mode", async () => {
+  handlers();
+  const legacyDaily = {
+    id: 42,
+    employee_id: 7,
+    pay_type: "daily",
+    rate_minor: 15000,
+    currency: "KWD",
+    overtime_rate_minor: 0,
+    overtime_multiplier: 1.5,
+    standard_hours_per_day: 8,
+    standard_hours_per_week: 40,
+    status: "ACTIVE",
+    effective_from: "2025-06-01",
+    notes: "Legacy daily",
+    meta_json: { daily_method: "PROPORTIONAL" },
+    components: [],
+    calculation_supported: false,
+  };
+  let saved: Record<string, unknown> | undefined;
+  server.use(
+    http.get(`${base}/organizations/21/employees/7/compensations`, () =>
+      HttpResponse.json([legacyDaily]),
+    ),
+    http.put(
+      `${base}/organizations/21/employees/7/compensations/42`,
+      async ({ request }) => {
+        saved = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...legacyDaily, ...saved, calculation_supported: true });
+      },
+    ),
+  );
+  const { user } = await coreSetup("/org/21/employees/7", "owner", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("tab", { name: "Compensation & Pay" }));
+  await user.click(await screen.findByRole("button", { name: /^Edit daily revision/ }));
+  expect(await screen.findByText(/Unsupported daily option/i)).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Switch to supported Threshold mode" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save revision" }));
+  await waitFor(() => expect(saved?.meta_json).toEqual({ daily_method: "THRESHOLD" }));
+});
+test("commission shows payroll supported separately from automatic timesheet costing", async () => {
+  handlers();
+  const commission = {
+    id: 43,
+    employee_id: 7,
+    pay_type: "commission",
+    rate_minor: 200000,
+    currency: "KWD",
+    overtime_rate_minor: 0,
+    overtime_multiplier: 1.5,
+    standard_hours_per_day: 8,
+    standard_hours_per_week: 40,
+    status: "ACTIVE",
+    effective_from: "2026-01-01",
+    notes: "",
+    meta_json: {},
+    components: [],
+    calculation_supported: true,
+    payroll_calculation_supported: true,
+    automatic_timesheet_costing_supported: false,
+  };
+  server.use(
+    http.get(`${base}/organizations/21/employees/7/compensations`, () =>
+      HttpResponse.json([commission]),
+    ),
+  );
+  const { user } = await coreSetup("/org/21/employees/7", "owner", [
+    "employees",
+  ]);
+  await user.click(await screen.findByRole("tab", { name: "Compensation & Pay" }));
+  expect(
+    (await screen.findAllByText("Payroll: supported")).length,
+  ).toBeGreaterThan(0);
+  expect(
+    screen.getAllByText("Timesheet costing: needs an explicit rate").length,
+  ).toBeGreaterThan(0);
+  expect(screen.getByText(/not linked to sales/i)).toBeVisible();
+  expect(
+    screen.getByText(/does not check individual project, site, or date overrides/i),
+  ).toBeVisible();
+  expect(screen.queryByText(/\brole rate\b|\brole override\b/i)).not.toBeInTheDocument();
+  await user.click(
+    await screen.findByRole("button", { name: /^Edit commission revision/ }),
+  );
+  expect(
+    await screen.findByText(/owner\/admin manual cost rate/i),
+  ).toBeVisible();
+  expect(screen.queryByText(/\brole rate\b|\brole override\b/i)).not.toBeInTheDocument();
 });

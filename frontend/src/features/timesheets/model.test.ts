@@ -39,7 +39,7 @@ test("Monday calendar ordering across month/year and Dart half-away working-day 
   expect(workingDays({ daily: 0, weekly: 40 })).toBe(5);
   expect(workingDays({ daily: 8, weekly: 0 })).toBe(1);
 });
-test("positive compensation overrides numeric organization defaults including zero and ignores text", () => {
+test("positive compensation overrides organization defaults including zero and parses valid numeric strings", () => {
   expect(
     standards(
       { standard_hours_per_day: 0, standard_hours_per_week: 0 },
@@ -54,22 +54,75 @@ test("positive compensation overrides numeric organization defaults including ze
   ).toEqual({ daily: 0, weekly: 0 });
   expect(
     standards({ standard_hours_per_day: "7", standard_hours_per_week: null }),
-  ).toEqual({ daily: 8, weekly: 40 });
+  ).toEqual({ daily: 7, weekly: 40 });
 });
 test.each([
   [48, ["8", "8", "8", "8", "8", "8", "4"], 48, 4],
   [40, ["8", "8", "8", "8", "8", "4", ""], 40, 4],
   [48, ["8", "9", "8", "8", "8", "9", ""], 48, 2],
 ])(
-  "workweek %s preserves rest days and weekly excess",
+  "workweek %s preserves rest days and weekly excess under combined mode",
   (weekly, hours, regular, overtime) => {
-    expect(previewWeek([row(hours)], { daily: 8, weekly })).toMatchObject({
+    expect(
+      previewWeek([row(hours)], { daily: 8, weekly, overtimeMode: "both" }),
+    ).toMatchObject({
       regular,
       overtime,
     });
   },
 );
-test("save allocates day first and visible row order then remaining weekly quota; sends zero splits", () => {
+test("B2 overtime modes split daily, weekly, and combined thresholds accurately across multiple projects", () => {
+  const sixByEight = ["8", "8", "8", "8", "8", "8", ""];
+  expect(
+    previewWeek([row(sixByEight)], {
+      daily: 8,
+      weekly: 40,
+      workDays: [0, 1, 2, 3, 4, 5],
+      overtimeMode: "daily",
+    }),
+  ).toMatchObject({ total: 48, regular: 48, overtime: 0 });
+  expect(
+    previewWeek([row(["10", "10", "10", "10", "", "", ""])], {
+      daily: 8,
+      weekly: 40,
+      overtimeMode: "weekly",
+    }),
+  ).toMatchObject({ total: 40, regular: 40, overtime: 0 });
+  expect(
+    previewWeek([row(["10", "10", "10", "10", "10", "", ""])], {
+      daily: 8,
+      weekly: 40,
+      overtimeMode: "weekly",
+    }),
+  ).toMatchObject({ total: 50, regular: 40, overtime: 10 });
+  expect(
+    previewWeek([row(sixByEight)], {
+      daily: 8,
+      weekly: 40,
+      workDays: [0, 1, 2, 3, 4, 5],
+      overtimeMode: "both",
+    }),
+  ).toMatchObject({ total: 48, regular: 40, overtime: 8 });
+  const multiOps = weekOperations(
+    7,
+    "2026-10-12",
+    [row(["6", "", "", "", "", "", ""], 5), row(["4", "", "", "", "", "", ""], 6)],
+    [],
+    { daily: 8, weekly: 40, overtimeMode: "daily" },
+    "",
+  ).filter((o) => o.kind === "save");
+  expect(
+    multiOps.map((o) => [
+      o.body.project_id,
+      o.body.regular_hours,
+      o.body.overtime_hours,
+    ]),
+  ).toEqual([
+    [5, 6, 0],
+    [6, 2, 2],
+  ]);
+});
+test("save allocates day first and visible row order then remaining weekly quota under combined mode; sends zero splits", () => {
   const ops = weekOperations(
     7,
     "2026-10-12",
@@ -78,7 +131,7 @@ test("save allocates day first and visible row order then remaining weekly quota
       row(["4", "", "", "", "", "", ""], 6),
     ],
     [],
-    { daily: 8, weekly: 44 },
+    { daily: 8, weekly: 44, overtimeMode: "both" },
     " note ",
   );
   const saves = ops.filter((o) => o.kind === "save");
@@ -303,4 +356,132 @@ test("clipboard sanitization strips units and whitespace", () => {
     ["8", "7.5"],
     ["6", "4"],
   ]);
+});
+
+test("standards parses backend-compatible numeric strings identically to JSON numbers", () => {
+  const fromNumbers = standards({
+    standard_hours_per_day: 8,
+    standard_hours_per_week: 48,
+    max_hours_per_day: 12,
+    max_hours_per_week: 60,
+    overtime_multiplier: 1.5,
+  });
+  const fromStrings = standards({
+    standard_hours_per_day: " 8 ",
+    standard_hours_per_week: "48",
+    max_hours_per_day: "12.0",
+    max_hours_per_week: "6e1",
+    overtime_multiplier: "1.5",
+  });
+  expect(fromStrings).toEqual(fromNumbers);
+
+  // Decimal and explicit-zero string values match numeric behavior.
+  expect(
+    standards({
+      standard_hours_per_day: "7.5",
+      standard_hours_per_week: "37.5",
+    }),
+  ).toEqual({ daily: 7.5, weekly: 37.5 });
+  expect(
+    standards({
+      standard_hours_per_day: "0",
+      standard_hours_per_week: "0",
+    }),
+  ).toEqual({ daily: 0, weekly: 0 });
+  expect(
+    standards({
+      standard_hours_per_day: "-0",
+      standard_hours_per_week: ".5",
+    }),
+  ).toEqual({ daily: 0, weekly: 0.5 });
+
+  // Positive worker agreement still takes precedence over numeric-string org defaults.
+  expect(
+    standards(
+      { standard_hours_per_day: "8", standard_hours_per_week: "48" },
+      { standard_hours_per_day: 8, standard_hours_per_week: 40 },
+    ),
+  ).toEqual({ daily: 8, weekly: 40 });
+
+  // Schedule-derived fallback uses parsed daily numeric string when weekly is absent.
+  expect(
+    standards({
+      work_week_schedule: "mon_sat",
+      standard_hours_per_day: "8",
+    }),
+  ).toMatchObject({ daily: 8, weekly: 48 });
+
+  // Absent optional keys omit maxDaily/maxWeekly/overtimeMultiplier while defaulting daily/weekly.
+  expect(
+    standards({
+      standard_hours_per_day: undefined,
+      standard_hours_per_week: undefined,
+      max_hours_per_day: undefined,
+      max_hours_per_week: undefined,
+      overtime_multiplier: undefined,
+    }),
+  ).toEqual({ daily: 8, weekly: 40 });
+
+  // Blank, wrong-type, non-finite, trailing-junk, and backend-incompatible formats fall back.
+  for (const bad of [
+    null,
+    "",
+    "   ",
+    true,
+    false,
+    [8],
+    { value: 8 },
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    "NaN",
+    "Infinity",
+    "-Infinity",
+    "inf",
+    "1e309",
+    "48h",
+    "8 hrs",
+    "0x10",
+    "0b1010",
+    "0o10",
+    "1,000",
+    "48_0",
+    ".",
+    "e5",
+  ]) {
+    expect(
+      standards({
+        standard_hours_per_day: bad,
+        standard_hours_per_week: bad,
+        max_hours_per_day: bad,
+        max_hours_per_week: bad,
+        overtime_multiplier: bad,
+      }),
+    ).toEqual({
+      daily: 8,
+      weekly: 40,
+      maxDaily: 24,
+      maxWeekly: 0,
+      overtimeMultiplier: 1.5,
+    });
+  }
+
+  // Timesheet preview resolves identical regular/overtime split for "8"/"48" and 8/48.
+  const weekHours = row(["8", "8", "8", "8", "8", "8", "4"]);
+  expect(
+    previewWeek(
+      [weekHours],
+      standards({
+        standard_hours_per_day: "8",
+        standard_hours_per_week: "48",
+      }),
+    ),
+  ).toEqual(
+    previewWeek(
+      [weekHours],
+      standards({
+        standard_hours_per_day: 8,
+        standard_hours_per_week: 48,
+      }),
+    ),
+  );
 });

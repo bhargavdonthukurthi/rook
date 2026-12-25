@@ -203,7 +203,15 @@ export const employeesApi = {
     a: ApiClient,
     c: RequestContext,
     id: number,
-    body: CompensationPayload,
+    body: CompensationPayload & {
+      working_hours_basis?: "INHERIT_ORG" | "OVERRIDE" | "LEGACY_PINNED";
+      overtime_rates_basis?: "INHERIT_ORG" | "OVERRIDE" | "LEGACY_PINNED";
+      policy_reason?: string | null;
+      half_day_hours_threshold?: number | null;
+      overtime_calculation_mode?: string | null;
+      weekend_overtime_multiplier?: number | null;
+      close_previous_open?: boolean;
+    },
     comp?: number,
   ) =>
     a.request(

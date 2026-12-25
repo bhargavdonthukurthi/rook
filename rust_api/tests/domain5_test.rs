@@ -2967,3 +2967,2805 @@ async fn archived_compensation_keeps_historical_pay_and_cannot_be_deleted() {
             .is_none()
     );
 }
+
+async fn b10_seed_employees(conn: &libsql::Connection) -> (i64, i64, i64, i64) {
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date) VALUES (101, 1, 'Alice', '2026-01-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date) VALUES (102, 1, 'Bob', '2026-01-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date) VALUES (103, 1, 'FutureHire', '2026-06-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date) VALUES (201, 2, 'ForeignWorker', '2026-01-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    for (emp_id, org_id, currency, rate) in [
+        (101_i64, 1_i64, "USD", 100_000_i64),
+        (102, 1, "USD", 200_000),
+        (103, 1, "USD", 150_000),
+        (201, 2, "EUR", 100_000),
+    ] {
+        conn.execute(
+            "INSERT INTO employee_compensation (org_id, employee_id, pay_type, rate_minor, currency, effective_from) \
+             VALUES (?, ?, 'monthly_salary', ?, ?, '2026-01-01')",
+            [
+                libsql::Value::Integer(org_id),
+                libsql::Value::Integer(emp_id),
+                libsql::Value::Integer(rate),
+                libsql::Value::Text(currency.to_string()),
+            ],
+        )
+        .await
+        .unwrap();
+    }
+    (101, 102, 103, 201)
+}
+
+async fn b10_raw_run_scope(conn: &libsql::Connection, run_id: i64) -> Option<String> {
+    let mut rows = conn
+        .query(
+            "SELECT employee_ids_json FROM payroll_runs WHERE id = ?",
+            [run_id],
+        )
+        .await
+        .unwrap();
+    let val = rows
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get::<Option<String>>(0)
+        .unwrap();
+    drop(rows);
+    val
+}
+
+async fn b10_payslip_count(conn: &libsql::Connection, org_id: i64, run_id: i64) -> i64 {
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM payslips WHERE org_id = ? AND payroll_run_id = ?",
+            [org_id, run_id],
+        )
+        .await
+        .unwrap();
+    let count = rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+    drop(rows);
+    count
+}
+
+async fn b10_run_count(conn: &libsql::Connection, org_id: i64) -> i64 {
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM payroll_runs WHERE org_id = ?",
+            [org_id],
+        )
+        .await
+        .unwrap();
+    let count = rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+    drop(rows);
+    count
+}
+
+async fn b10_latest_update_event(conn: &libsql::Connection, org_id: i64, run_id: i64) -> Value {
+    let mut rows = conn
+        .query(
+            "SELECT payload_json FROM events \
+             WHERE org_id = ? AND event_type = 'payroll.run_updated' AND entity_id = ? \
+             ORDER BY id DESC LIMIT 1",
+            [org_id, run_id],
+        )
+        .await
+        .unwrap();
+    let payload = rows
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get::<String>(0)
+        .unwrap();
+    drop(rows);
+    serde_json::from_str(&payload).unwrap()
+}
+
+#[tokio::test]
+async fn b10_payroll_selection_create_update_preserve_reset_and_reject_invalid() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, emp2, future_emp, foreign_emp) = b10_seed_employees(&conn).await;
+
+    // Create with omitted employee_ids retains NULL (all eligible).
+    let run_omitted = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "All Eligible Omitted",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD"
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let omitted_id = run_omitted["id"].as_i64().unwrap();
+    assert_eq!(b10_raw_run_scope(&conn, omitted_id).await, None);
+    assert!(run_omitted["employee_ids"].is_null());
+    assert_eq!(run_omitted["employee_ids_invalid"], false);
+
+    // Create with explicit null retains NULL.
+    let run_null = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "All Eligible Null",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": null
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        b10_raw_run_scope(&conn, run_null["id"].as_i64().unwrap()).await,
+        None
+    );
+
+    // Invalid selections on create are rejected without inserting rows.
+    let count_before_invalid = b10_run_count(&conn, 1).await;
+    for bad in [
+        json!([]),
+        json!("101"),
+        json!(101),
+        json!({}),
+        json!([0]),
+        json!([-1]),
+        json!([101.5]),
+        json!([101.0]),
+        json!(["101"]),
+        json!([true]),
+        json!([null]),
+        json!([emp1, foreign_emp]),
+    ] {
+        let res = rust_api::db::payroll::save_payroll_run(
+            &conn,
+            1,
+            &json!({
+                "title": "Bad Create",
+                "period_start": "2026-03-01",
+                "period_end": "2026-03-31",
+                "pay_date": "2026-03-31",
+                "currency": "USD",
+                "employee_ids": bad
+            }),
+            None,
+            Some(1),
+        )
+        .await;
+        assert!(res.is_err(), "expected create failure for {bad}");
+    }
+    assert_eq!(b10_run_count(&conn, 1).await, count_before_invalid);
+
+    // Valid non-empty selection is stored sorted and deduplicated.
+    let selected = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Selected Run",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp2, emp1, emp2]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let sel_id = selected["id"].as_i64().unwrap();
+    assert_eq!(
+        b10_raw_run_scope(&conn, sel_id).await.as_deref(),
+        Some("[101,102]")
+    );
+    assert_eq!(selected["employee_ids"], json!([emp1, emp2]));
+    assert_eq!(selected["employee_ids_invalid"], false);
+
+    // Update with omitted employee_ids preserves explicit selection verbatim.
+    let updated = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Selected Run Renamed",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "notes": "Updated note"
+        }),
+        Some(sel_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated["title"], "Selected Run Renamed");
+    assert_eq!(
+        b10_raw_run_scope(&conn, sel_id).await.as_deref(),
+        Some("[101,102]")
+    );
+
+    // Update with empty array, bad elements, foreign ID, or ineligible ID fails atomically.
+    let foreign_err = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Should Not Persist",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp1, foreign_emp]
+        }),
+        Some(sel_id),
+        Some(1),
+    )
+    .await
+    .unwrap_err();
+    let ineligible_err = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Should Not Persist",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp1, future_emp]
+        }),
+        Some(sel_id),
+        Some(1),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(foreign_err.to_string(), ineligible_err.to_string());
+
+    for bad in [json!([]), json!("101"), json!([0]), json!([emp1, "102"])] {
+        assert!(
+            rust_api::db::payroll::save_payroll_run(
+                &conn,
+                1,
+                &json!({
+                    "title": "Should Not Persist",
+                    "period_start": "2026-03-01",
+                    "period_end": "2026-03-31",
+                    "pay_date": "2026-03-31",
+                    "currency": "USD",
+                    "employee_ids": bad
+                }),
+                Some(sel_id),
+                Some(1),
+            )
+            .await
+            .is_err()
+        );
+    }
+    let unchanged = rust_api::db::payroll::get_payroll_run(&conn, 1, sel_id)
+        .await
+        .unwrap();
+    assert_eq!(unchanged["title"], "Selected Run Renamed");
+    assert_eq!(
+        b10_raw_run_scope(&conn, sel_id).await.as_deref(),
+        Some("[101,102]")
+    );
+
+    // Tenant isolation: org 2 cannot update org 1's run.
+    assert!(
+        rust_api::db::payroll::save_payroll_run(
+            &conn,
+            2,
+            &json!({
+                "title": "Cross Org Attempt",
+                "period_start": "2026-03-01",
+                "period_end": "2026-03-31",
+                "pay_date": "2026-03-31",
+                "currency": "EUR",
+                "employee_ids": [foreign_emp]
+            }),
+            Some(sel_id),
+            Some(4),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        rust_api::db::payroll::get_payroll_run(&conn, 1, sel_id)
+            .await
+            .unwrap()["title"],
+        "Selected Run Renamed"
+    );
+
+    // Explicit period change with omitted selection rejects when preserved worker is ineligible.
+    assert!(
+        rust_api::db::payroll::save_payroll_run(
+            &conn,
+            1,
+            &json!({
+                "title": "Too Early",
+                "period_start": "2025-12-01",
+                "period_end": "2025-12-31",
+                "pay_date": "2025-12-31",
+                "currency": "USD"
+            }),
+            Some(sel_id),
+            Some(1),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        rust_api::db::payroll::get_payroll_run(&conn, 1, sel_id)
+            .await
+            .unwrap()["period_start"],
+        "2026-03-01"
+    );
+
+    // Explicit null resets selection back to default all-eligible scope.
+    let reset = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Selected Run Reset",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": null
+        }),
+        Some(sel_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(b10_raw_run_scope(&conn, sel_id).await, None);
+    assert!(reset["employee_ids"].is_null());
+}
+
+#[tokio::test]
+async fn b10_payroll_selection_invalidation_reorder_and_unrelated_edits() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, emp2, _future_emp, foreign_emp) = b10_seed_employees(&conn).await;
+
+    let created = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "March Scope Test",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "meta_json": { "keep": "yes" },
+            "employee_ids": [emp2, emp1]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let run_id = created["id"].as_i64().unwrap();
+
+    let calc = rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(calc["status"], "CALCULATED");
+    assert_eq!(calc["employees_count"], 2);
+    assert_eq!(calc["total_gross_minor"], 300_000);
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 2);
+
+    // Unrelated edit with omitted employee_ids and meta_json preserves results and metadata.
+    let same_meta = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "March Scope Test Renamed",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "notes": "note"
+        }),
+        Some(run_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(same_meta["status"], "CALCULATED");
+    assert_eq!(same_meta["total_gross_minor"], 300_000);
+    assert_eq!(same_meta["meta_json"]["keep"], "yes");
+    assert!(
+        same_meta["meta_json"]
+            .get("timesheet_fingerprints")
+            .is_some()
+    );
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 2);
+
+    // Equivalent reordered/duplicate selection does not invalidate calculated results.
+    let reordered = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "March Scope Test Reordered",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp2, emp1, emp1]
+        }),
+        Some(run_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reordered["status"], "CALCULATED");
+    assert_eq!(reordered["total_gross_minor"], 300_000);
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 2);
+    assert_eq!(
+        b10_raw_run_scope(&conn, run_id).await.as_deref(),
+        Some("[101,102]")
+    );
+    let reorder_event = b10_latest_update_event(&conn, 1, run_id).await;
+    assert_eq!(reorder_event["employee_scope_changed"], false);
+    assert_eq!(reorder_event["invalidated"], false);
+
+    // Failed scope update rolls back without disturbing existing calculated results.
+    assert!(
+        rust_api::db::payroll::save_payroll_run(
+            &conn,
+            1,
+            &json!({
+                "title": "Should Roll Back",
+                "period_start": "2026-03-01",
+                "period_end": "2026-03-31",
+                "pay_date": "2026-03-31",
+                "currency": "USD",
+                "employee_ids": [emp1, foreign_emp]
+            }),
+            Some(run_id),
+            Some(1),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        rust_api::db::payroll::get_payroll_run(&conn, 1, run_id)
+            .await
+            .unwrap()["status"],
+        "CALCULATED"
+    );
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 2);
+
+    // Genuine scope narrowing clears payslips, zeroes totals, resets status, and strips stale meta
+    // even when the caller echoes back the prior meta_json.
+    let narrowed = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "March Scope Narrowed",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "meta_json": {
+                "keep": "still-here",
+                "exceptions": [{ "type": "STALE" }],
+                "overrides": [{ "reason": "stale" }],
+                "timesheet_fingerprints": { "1": "stale" }
+            },
+            "employee_ids": [emp1]
+        }),
+        Some(run_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(narrowed["status"], "DRAFT");
+    assert_eq!(narrowed["total_gross_minor"], 0);
+    assert_eq!(narrowed["total_deductions_minor"], 0);
+    assert_eq!(narrowed["total_reimbursements_minor"], 0);
+    assert_eq!(narrowed["total_net_minor"], 0);
+    assert_eq!(narrowed["employees_count"], 0);
+    assert_eq!(narrowed["meta_json"]["keep"], "still-here");
+    assert!(narrowed["meta_json"].get("exceptions").is_none());
+    assert!(narrowed["meta_json"].get("overrides").is_none());
+    assert!(
+        narrowed["meta_json"]
+            .get("timesheet_fingerprints")
+            .is_none()
+    );
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 0);
+    let narrow_event = b10_latest_update_event(&conn, 1, run_id).await;
+    assert_eq!(narrow_event["employee_scope_changed"], true);
+    assert_eq!(narrow_event["invalidated"], true);
+    assert_eq!(
+        narrow_event["employee_scope"],
+        json!({ "mode": "selected", "count": 1 })
+    );
+
+    // Recalculate for [emp1], then explicit null reset invalidates again.
+    let calc_one = rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(calc_one["employees_count"], 1);
+    let reset_all = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "March Scope All",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": null
+        }),
+        Some(run_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reset_all["status"], "DRAFT");
+    assert_eq!(reset_all["total_net_minor"], 0);
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 0);
+    assert_eq!(b10_raw_run_scope(&conn, run_id).await, None);
+    let reset_event = b10_latest_update_event(&conn, 1, run_id).await;
+    assert_eq!(reset_event["employee_scope_changed"], true);
+    assert_eq!(reset_event["invalidated"], true);
+    assert_eq!(reset_event["employee_scope"], json!({ "mode": "all" }));
+}
+
+#[tokio::test]
+async fn b10_malformed_stored_employee_ids_fail_closed() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, _emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+
+    let run = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Corrupt Scope Run",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp1]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let run_id = run["id"].as_i64().unwrap();
+    rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 1);
+
+    for bad_raw in [
+        "{bad",
+        "",
+        "   ",
+        "[]",
+        "{}",
+        "123",
+        "null",
+        "[0]",
+        "[-1]",
+        "[101.5]",
+        "[101.0]",
+        "[\"101\"]",
+        "[true]",
+        "[null]",
+    ] {
+        conn.execute(
+            "UPDATE payroll_runs SET employee_ids_json = ? WHERE id = ?",
+            [
+                libsql::Value::Text(bad_raw.to_string()),
+                libsql::Value::Integer(run_id),
+            ],
+        )
+        .await
+        .unwrap();
+
+        let shaped = rust_api::db::payroll::get_payroll_run(&conn, 1, run_id)
+            .await
+            .unwrap();
+        assert!(shaped["employee_ids"].is_null(), "for {bad_raw}");
+        assert_eq!(shaped["employee_ids_invalid"], true, "for {bad_raw}");
+
+        assert!(
+            rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+                .await
+                .is_err(),
+            "calculate must fail closed for {bad_raw}"
+        );
+        assert!(
+            rust_api::db::payroll::approve_payroll_run(&conn, 1, run_id, Some(1))
+                .await
+                .is_err(),
+            "approve must fail closed for {bad_raw}"
+        );
+        assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 1);
+        assert_eq!(
+            b10_raw_run_scope(&conn, run_id).await.as_deref(),
+            Some(bad_raw)
+        );
+    }
+
+    // Same-period edit with omitted employee_ids preserves corrupt value verbatim.
+    conn.execute(
+        "UPDATE payroll_runs SET employee_ids_json = '{bad' WHERE id = ?",
+        [run_id],
+    )
+    .await
+    .unwrap();
+    rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Corrupt Scope Title Edit",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD"
+        }),
+        Some(run_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        b10_raw_run_scope(&conn, run_id).await.as_deref(),
+        Some("{bad")
+    );
+    assert_eq!(
+        b10_latest_update_event(&conn, 1, run_id).await["employee_scope"],
+        json!({ "mode": "invalid" })
+    );
+
+    // Period change with omitted selection fails closed on corrupt stored scope.
+    assert!(
+        rust_api::db::payroll::save_payroll_run(
+            &conn,
+            1,
+            &json!({
+                "title": "Corrupt Period Change",
+                "period_start": "2026-04-01",
+                "period_end": "2026-04-30",
+                "pay_date": "2026-04-30",
+                "currency": "USD"
+            }),
+            Some(run_id),
+            Some(1),
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        b10_raw_run_scope(&conn, run_id).await.as_deref(),
+        Some("{bad")
+    );
+
+    // Explicit null reset recovers the run and invalidates stale results.
+    let recovered = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Recovered Run",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": null
+        }),
+        Some(run_id),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(recovered["status"], "DRAFT");
+    assert_eq!(recovered["employee_ids_invalid"], false);
+    assert_eq!(b10_raw_run_scope(&conn, run_id).await, None);
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 0);
+}
+
+#[tokio::test]
+async fn b10_locked_payroll_runs_reject_scope_edits_and_recalc() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let app = create_router(state.clone());
+    let token = create_auth_token(1, &state.config.jwt_secret);
+    let (emp1, emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+
+    let run = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Locked Run",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp1]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let run_id = run["id"].as_i64().unwrap();
+    rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+        .await
+        .unwrap();
+    rust_api::db::payroll::approve_payroll_run(&conn, 1, run_id, Some(1))
+        .await
+        .unwrap();
+
+    for locked_status in ["APPROVED", "PAID", "REVERSED", "CANCELLED"] {
+        conn.execute(
+            "UPDATE payroll_runs SET status = ? WHERE id = ?",
+            [
+                libsql::Value::Text(locked_status.to_string()),
+                libsql::Value::Integer(run_id),
+            ],
+        )
+        .await
+        .unwrap();
+        for patch in [json!([emp2]), json!(null)] {
+            assert!(
+                rust_api::db::payroll::save_payroll_run(
+                    &conn,
+                    1,
+                    &json!({
+                        "title": "Mutate Locked",
+                        "period_start": "2026-03-01",
+                        "period_end": "2026-03-31",
+                        "pay_date": "2026-03-31",
+                        "currency": "USD",
+                        "employee_ids": patch
+                    }),
+                    Some(run_id),
+                    Some(1),
+                )
+                .await
+                .is_err(),
+                "save must reject {locked_status}"
+            );
+        }
+        assert!(
+            rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+                .await
+                .is_err(),
+            "calculate must reject {locked_status}"
+        );
+        let after = rust_api::db::payroll::get_payroll_run(&conn, 1, run_id)
+            .await
+            .unwrap();
+        assert_eq!(after["status"], locked_status);
+        assert_eq!(after["total_gross_minor"], 100_000);
+        assert_eq!(
+            b10_raw_run_scope(&conn, run_id).await.as_deref(),
+            Some("[101]")
+        );
+        assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 1);
+    }
+
+    // HTTP check: CANCELLED rejects PUT/calculate with 400 and GET exposes employee_ids_invalid.
+    let put_req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/payroll-runs/{run_id}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "title": "HTTP Mutate Cancelled",
+                "period_start": "2026-03-01",
+                "period_end": "2026-03-31",
+                "pay_date": "2026-03-31",
+                "currency": "USD",
+                "employee_ids": [emp2]
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(put_req).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    let calc_req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{run_id}/calculate"
+        ))
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(calc_req).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+    conn.execute(
+        "UPDATE payroll_runs SET status = 'DRAFT', employee_ids_json = '{bad' WHERE id = ?",
+        [run_id],
+    )
+    .await
+    .unwrap();
+    let get_req = Request::builder()
+        .method("GET")
+        .uri(format!("/api/v1/organizations/1/payroll-runs/{run_id}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .body(Body::empty())
+        .unwrap();
+    let get_res = app.clone().oneshot(get_req).await.unwrap();
+    assert_eq!(get_res.status(), StatusCode::OK);
+    let get_body: Value =
+        serde_json::from_slice(&get_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(get_body["employee_ids"].is_null());
+    assert_eq!(get_body["employee_ids_invalid"], true);
+    let bad_put_req = Request::builder()
+        .method("PUT")
+        .uri(format!("/api/v1/organizations/1/payroll-runs/{run_id}"))
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({
+                "title": "HTTP Empty Selection",
+                "period_start": "2026-03-01",
+                "period_end": "2026-03-31",
+                "pay_date": "2026-03-31",
+                "currency": "USD",
+                "employee_ids": []
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.oneshot(bad_put_req).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn b1_compensation_safeguards_block_new_unsupported_and_preserve_legacy() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, _emp2, _future_emp, foreign_emp) = b10_seed_employees(&conn).await;
+
+    let comp_payload = |v: Value| -> rust_api::db::employees::CompensationPayload {
+        serde_json::from_value(v).unwrap()
+    };
+
+    // Supported modes remain accepted on non-overlapping windows (including threshold daily).
+    for (pt, meta, eff_from, eff_to) in [
+        ("monthly_salary", json!({}), "2026-02-01", "2026-02-28"),
+        (
+            "monthly_with_lop",
+            json!({ "lop_divisor": "26" }),
+            "2026-03-01",
+            "2026-03-31",
+        ),
+        ("annual_salary", json!({}), "2026-04-01", "2026-04-30"),
+        ("hourly", json!({}), "2026-05-01", "2026-05-31"),
+        (
+            "daily",
+            json!({ "daily_method": "THRESHOLD", "daily_full_threshold": 8, "daily_half_threshold": 4 }),
+            "2026-06-01",
+            "2026-06-30",
+        ),
+        ("commission", json!({}), "2026-07-01", "2026-07-31"),
+        ("hybrid", json!({}), "2026-08-01", "2026-08-31"),
+    ] {
+        let saved = rust_api::db::employees::save_compensation(
+            &conn,
+            1,
+            emp1,
+            comp_payload(json!({
+                "pay_type": pt,
+                "rate_minor": 100_000,
+                "currency": "USD",
+                "effective_from": eff_from,
+                "effective_to": eff_to,
+                "standard_hours_per_day": 8.0,
+                "meta_json": meta
+            })),
+            None,
+            Some(1),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("expected supported pay_type {pt} to save, got {e:?}"));
+        assert_eq!(saved["calculation_supported"], true, "for {pt}");
+        assert_eq!(saved["payroll_calculation_supported"], true, "for {pt}");
+        assert!(
+            saved["payroll_calculation_support_reason"].is_null(),
+            "for {pt}"
+        );
+        let expects_auto_cost = !matches!(pt, "commission" | "hybrid");
+        assert_eq!(
+            saved["automatic_timesheet_costing_supported"], expects_auto_cost,
+            "for {pt}"
+        );
+        if expects_auto_cost {
+            assert!(saved["automatic_timesheet_costing_support_reason"].is_null());
+        } else {
+            let reason = saved["automatic_timesheet_costing_support_reason"]
+                .as_str()
+                .unwrap();
+            assert!(
+                reason.contains("project or site")
+                    && reason.contains("assignment cost override")
+                    && reason.contains("owners and admins only")
+                    && !reason.to_lowercase().contains("role"),
+                "unexpected costing guidance for {pt}: {reason}"
+            );
+        }
+    }
+
+    // New unsupported agreements (including aliases, unknown modes, and unsupported daily options) are rejected.
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM employee_compensation WHERE org_id = 1 AND employee_id = ?",
+            [emp1],
+        )
+        .await
+        .unwrap();
+    let count_before = rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap();
+    drop(rows);
+
+    for (pt, meta) in [
+        (
+            "monthly_timesheet_hours",
+            json!({ "prorate_by_hours": true }),
+        ),
+        ("monthly_hourly_prorated", json!({})),
+        ("shift", json!({ "night_shift_rate": 50 })),
+        ("piece_rate", json!({})),
+        ("project_fixed", json!({})),
+        ("unknown_mode", json!({})),
+        ("daily", json!({ "daily_method": "PROPORTIONAL" })),
+        ("daily", json!({ "daily_full_threshold": 10 })),
+        ("daily", json!({ "daily_half_threshold": 5 })),
+    ] {
+        let err = rust_api::db::employees::save_compensation(
+            &conn,
+            1,
+            emp1,
+            comp_payload(json!({
+                "pay_type": pt,
+                "rate_minor": 100_000,
+                "currency": "USD",
+                "effective_from": "2026-03-01",
+                "standard_hours_per_day": 8.0,
+                "meta_json": meta
+            })),
+            None,
+            Some(1),
+        )
+        .await;
+        assert!(err.is_err(), "expected rejection for new {pt} / {meta}");
+    }
+    let mut rows = conn
+        .query(
+            "SELECT COUNT(*) FROM employee_compensation WHERE org_id = 1 AND employee_id = ?",
+            [emp1],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        count_before
+    );
+    drop(rows);
+
+    // Changing an existing supported agreement into an unsupported mode is rejected.
+    let existing_supported = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        emp1,
+        comp_payload(json!({
+            "pay_type": "monthly_salary",
+            "rate_minor": 120_000,
+            "currency": "USD",
+            "effective_from": "2026-09-01"
+        })),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let sup_id = existing_supported["id"].as_i64().unwrap();
+    assert!(
+        rust_api::db::employees::save_compensation(
+            &conn,
+            1,
+            emp1,
+            comp_payload(json!({
+                "pay_type": "monthly_timesheet_hours",
+                "rate_minor": 120_000,
+                "currency": "USD",
+                "effective_from": "2026-09-01"
+            })),
+            Some(sup_id),
+            Some(1),
+        )
+        .await
+        .is_err()
+    );
+
+    // Seed a legacy unsupported agreement directly; verify readability, unrelated-edit preservation,
+    // no rewrite of pay_type, tenant isolation, and blocking of new revision copies.
+    conn.execute(
+        "INSERT INTO employee_compensation \
+         (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, effective_to, notes, meta_json) \
+         VALUES (701, 1, ?, 'monthly_timesheet_hours', 500000, 'USD', '2025-01-01', '2025-05-31', 'Old note', '{\"prorate_by_hours\":true}')",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    let listed = rust_api::db::employees::list_compensations(&conn, 1, emp1)
+        .await
+        .unwrap();
+    let legacy = listed.iter().find(|r| r["id"] == 701).unwrap();
+    assert_eq!(legacy["pay_type"], "monthly_timesheet_hours");
+    assert_eq!(legacy["calculation_supported"], false);
+    assert!(legacy["calculation_support_reason"].is_string());
+    assert_eq!(legacy["payroll_calculation_supported"], false);
+    assert!(legacy["payroll_calculation_support_reason"].is_string());
+    assert_eq!(legacy["automatic_timesheet_costing_supported"], false);
+    let legacy_cost_reason = legacy["automatic_timesheet_costing_support_reason"]
+        .as_str()
+        .unwrap();
+    assert!(!legacy_cost_reason.to_lowercase().contains("role"));
+
+    // Unrelated notes edit on the same legacy mode preserves pay_type and meta verbatim.
+    let edited = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        emp1,
+        comp_payload(json!({
+            "pay_type": "monthly_timesheet_hours",
+            "rate_minor": 500_000,
+            "currency": "USD",
+            "effective_from": "2025-01-01",
+            "effective_to": "2025-05-31",
+            "notes": "Reviewed note",
+            "meta_json": { "prorate_by_hours": true }
+        })),
+        Some(701),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(edited["pay_type"], "monthly_timesheet_hours");
+    assert_eq!(edited["notes"], "Reviewed note");
+    assert_eq!(edited["meta_json"]["prorate_by_hours"], true);
+    assert_eq!(edited["calculation_supported"], false);
+
+    // Changing legacy agreement to another unsupported mode is blocked.
+    assert!(
+        rust_api::db::employees::save_compensation(
+            &conn,
+            1,
+            emp1,
+            comp_payload(json!({
+                "pay_type": "piece_rate",
+                "rate_minor": 500_000,
+                "currency": "USD",
+                "effective_from": "2025-01-01"
+            })),
+            Some(701),
+            Some(1),
+        )
+        .await
+        .is_err()
+    );
+
+    // Creating a new revision copying the unsupported arrangement is blocked.
+    assert!(
+        rust_api::db::employees::save_compensation(
+            &conn,
+            1,
+            emp1,
+            comp_payload(json!({
+                "pay_type": "monthly_timesheet_hours",
+                "rate_minor": 550_000,
+                "currency": "USD",
+                "effective_from": "2026-05-01"
+            })),
+            None,
+            Some(1),
+        )
+        .await
+        .is_err()
+    );
+
+    // Tenant isolation: org 2 cannot edit org 1's legacy agreement.
+    assert!(
+        rust_api::db::employees::save_compensation(
+            &conn,
+            2,
+            foreign_emp,
+            comp_payload(json!({
+                "pay_type": "monthly_salary",
+                "rate_minor": 500_000,
+                "currency": "EUR",
+                "effective_from": "2025-01-01"
+            })),
+            Some(701),
+            Some(4),
+        )
+        .await
+        .is_err()
+    );
+
+    // Legacy daily agreement with PROPORTIONAL preserves option on unrelated edit,
+    // rejects switching into a different unsupported option, and allows switching to THRESHOLD.
+    conn.execute(
+        "INSERT INTO employee_compensation \
+         (id, org_id, employee_id, pay_type, rate_minor, currency, standard_hours_per_day, effective_from, effective_to, meta_json) \
+         VALUES (702, 1, ?, 'daily', 15000, 'USD', 8.0, '2025-06-01', '2025-12-31', '{\"daily_method\":\"PROPORTIONAL\"}')",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    let kept_daily = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        emp1,
+        comp_payload(json!({
+            "pay_type": "daily",
+            "rate_minor": 15_000,
+            "currency": "USD",
+            "standard_hours_per_day": 8.0,
+            "effective_from": "2025-06-01",
+            "effective_to": "2025-12-31",
+            "notes": "Keep proportional",
+            "meta_json": { "daily_method": "PROPORTIONAL" }
+        })),
+        Some(702),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept_daily["meta_json"]["daily_method"], "PROPORTIONAL");
+    assert_eq!(kept_daily["calculation_supported"], false);
+    assert!(
+        rust_api::db::employees::save_compensation(
+            &conn,
+            1,
+            emp1,
+            comp_payload(json!({
+                "pay_type": "daily",
+                "rate_minor": 15_000,
+                "currency": "USD",
+                "standard_hours_per_day": 8.0,
+                "effective_from": "2025-06-01",
+                "meta_json": { "daily_method": "PROPORTIONAL", "daily_full_threshold": 10 }
+            })),
+            Some(702),
+            Some(1),
+        )
+        .await
+        .is_err()
+    );
+    let fixed_daily = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        emp1,
+        comp_payload(json!({
+            "pay_type": "daily",
+            "rate_minor": 15_000,
+            "currency": "USD",
+            "standard_hours_per_day": 8.0,
+            "effective_from": "2025-06-01",
+            "effective_to": "2025-12-31",
+            "meta_json": { "daily_method": "THRESHOLD" }
+        })),
+        Some(702),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixed_daily["calculation_supported"], true);
+}
+
+#[tokio::test]
+async fn b1_payroll_blocks_unsupported_modes_preserves_results_and_respects_b10_scope_and_roles() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let app = create_router(state.clone());
+    let member_token = create_auth_token(3, &state.config.jwt_secret);
+    let (emp1, emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+
+    // Create and calculate a valid run scoped to [emp1, emp2].
+    let run = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "March B1 Run",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp1, emp2]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let run_id = run["id"].as_i64().unwrap();
+    let calc = rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(calc["status"], "CALCULATED");
+    assert_eq!(calc["total_gross_minor"], 300_000);
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 2);
+
+    // Insert a newer legacy unsupported agreement for emp2 in March 2026.
+    conn.execute(
+        "INSERT INTO employee_compensation \
+         (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, meta_json) \
+         VALUES (710, 1, ?, 'monthly_timesheet_hours', 900000, 'USD', '2026-03-01', '{}')",
+        [emp2],
+    )
+    .await
+    .unwrap();
+
+    // Owner/admin recalculation fails before deleting payslips or altering totals, and identifies mode.
+    let owner_err = rust_api::db::payroll::calculate_payroll_run_with_access(
+        &conn,
+        1,
+        run_id,
+        None,
+        Some(1),
+        true,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        owner_err.to_string().contains("Bob")
+            && owner_err.to_string().contains("monthly_timesheet_hours"),
+        "unexpected owner error: {owner_err}"
+    );
+    let after = rust_api::db::payroll::get_payroll_run(&conn, 1, run_id)
+        .await
+        .unwrap();
+    assert_eq!(after["status"], "CALCULATED");
+    assert_eq!(after["total_gross_minor"], 300_000);
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 2);
+
+    // Restricted member HTTP calculation fails closed without disclosing worker name, pay_type, or rate.
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!(
+            "/api/v1/organizations/1/payroll-runs/{run_id}/calculate"
+        ))
+        .header("Authorization", format!("Bearer {member_token}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("Bob"), "leaked worker name: {text}");
+    assert!(
+        !text.contains("monthly_timesheet_hours"),
+        "leaked pay_type: {text}"
+    );
+    assert!(!text.contains("900000"), "leaked rate: {text}");
+
+    // B10 scope isolation: a run scoped only to emp1 ignores emp2's unsupported agreement.
+    let emp1_run = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Emp1 Only",
+            "period_start": "2026-03-01",
+            "period_end": "2026-03-31",
+            "pay_date": "2026-03-31",
+            "currency": "USD",
+            "employee_ids": [emp1]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let emp1_run_id = emp1_run["id"].as_i64().unwrap();
+    let emp1_calc =
+        rust_api::db::payroll::calculate_payroll_run(&conn, 1, emp1_run_id, None, Some(1))
+            .await
+            .unwrap();
+    assert_eq!(emp1_calc["status"], "CALCULATED");
+    assert_eq!(emp1_calc["total_gross_minor"], 100_000);
+
+    // Locked historical runs remain untouched and readable even when an unsupported agreement exists.
+    conn.execute(
+        "UPDATE payroll_runs SET status = 'PAID' WHERE id = ?",
+        [run_id],
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::db::payroll::calculate_payroll_run(&conn, 1, run_id, None, Some(1))
+            .await
+            .is_err()
+    );
+    let paid_after = rust_api::db::payroll::get_payroll_run(&conn, 1, run_id)
+        .await
+        .unwrap();
+    assert_eq!(paid_after["status"], "PAID");
+    assert_eq!(paid_after["total_gross_minor"], 300_000);
+    assert_eq!(b10_payslip_count(&conn, 1, run_id).await, 2);
+}
+
+#[tokio::test]
+async fn b1_timesheet_costing_blocks_unsupported_fallbacks_and_allows_explicit_overrides() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, _emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+
+    conn.execute(
+        "INSERT INTO projects (id, org_id, name) VALUES (501, 1, 'Site Alpha')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Test both an unimplemented mode (monthly_timesheet_hours) and a payroll-only mode (commission).
+    for (comp_id, pt, date) in [
+        (720_i64, "monthly_timesheet_hours", "2026-03-10"),
+        (721, "commission", "2026-04-10"),
+        (722, "shift", "2026-05-10"),
+    ] {
+        conn.execute(
+            "INSERT INTO employee_compensation \
+             (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, effective_to, meta_json) \
+             VALUES (?, 1, ?, ?, 500000, 'USD', ?, ?, '{}')",
+            [
+                libsql::Value::Integer(comp_id),
+                libsql::Value::Integer(emp1),
+                libsql::Value::Text(pt.to_string()),
+                libsql::Value::Text(date.to_string()),
+                libsql::Value::Text(date.to_string()),
+            ],
+        )
+        .await
+        .unwrap();
+
+        // Admin blocked before persisting any fabricated cost.
+        let admin_err = rust_api::db::timesheets::save_timesheet(
+            &conn,
+            1,
+            1,
+            &json!({
+                "employee_id": emp1,
+                "work_date": date,
+                "total_hours": 8.0
+            }),
+            None,
+            true,
+        )
+        .await
+        .unwrap_err();
+        let admin_text = admin_err.to_string();
+        assert!(
+            admin_text.contains(pt),
+            "expected pay type {pt} in admin error: {admin_text}"
+        );
+        assert!(
+            admin_text.contains("project or site")
+                && admin_text.contains("assignment cost override")
+                && admin_text.contains("owners and admins only")
+                && !admin_text.to_lowercase().contains("role"),
+            "override guidance must match resolver precedence for {pt}: {admin_text}"
+        );
+
+        // Restricted member/portal user blocked without disclosing pay_type or rate.
+        let member_err = rust_api::db::timesheets::save_timesheet(
+            &conn,
+            1,
+            3,
+            &json!({
+                "employee_id": emp1,
+                "work_date": date,
+                "total_hours": 8.0
+            }),
+            None,
+            false,
+        )
+        .await
+        .unwrap_err();
+        let member_text = member_err.to_string();
+        assert!(!member_text.contains(pt), "leaked pay_type: {member_text}");
+        assert!(
+            !member_text.contains("500000"),
+            "leaked rate: {member_text}"
+        );
+        assert!(
+            !member_text.to_lowercase().contains("manual cost rate"),
+            "leaked admin-only action: {member_text}"
+        );
+    }
+
+    let mut ts_rows = conn
+        .query("SELECT COUNT(*) FROM timesheets WHERE org_id = 1", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        ts_rows
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<i64>(0)
+            .unwrap(),
+        0
+    );
+    drop(ts_rows);
+
+    // Explicit admin manual cost override succeeds without falling back to the period salary.
+    let manual = rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "work_date": "2026-04-10",
+            "total_hours": 8.0,
+            "cost_rate_minor": 2500,
+            "cost_currency": "USD"
+        }),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(manual["cost_rate_minor"], 2500);
+    assert_eq!(manual["cost_amount_minor"], 20_000);
+
+    // Trade/role rate sits below PAY_AGREEMENT and therefore cannot replace an unsupported agreement.
+    conn.execute(
+        "UPDATE employees SET role = 'Electrician' WHERE id = ?",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO pay_rate_rules \
+         (org_id, rule_type, employee_id, role, rate_minor, currency, effective_from) \
+         VALUES (1, 'TRADE_ROLE', NULL, 'Electrician', 2800, 'USD', '2026-03-01')",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::db::timesheets::save_timesheet(
+            &conn,
+            1,
+            1,
+            &json!({
+                "employee_id": emp1,
+                "work_date": "2026-03-10",
+                "total_hours": 8.0
+            }),
+            None,
+            true,
+        )
+        .await
+        .is_err(),
+        "trade/role rate must not supersede an active unsupported pay agreement"
+    );
+
+    // Explicit project hourly rate rule takes precedence over PAY_AGREEMENT and remains usable.
+    conn.execute(
+        "INSERT INTO pay_rate_rules \
+         (org_id, rule_type, employee_id, project_id, rate_minor, currency, effective_from) \
+         VALUES (1, 'WORKER_PROJECT', ?, 501, 3000, 'USD', '2026-03-01')",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    let overridden = rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        3,
+        &json!({
+            "employee_id": emp1,
+            "project_id": 501,
+            "work_date": "2026-03-10",
+            "total_hours": 8.0
+        }),
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(overridden["id"].is_i64(), true);
+}
+
+#[tokio::test]
+async fn b2_b3_timesheet_overtime_modes_multi_project_edit_and_spoofed_splits() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, _emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+
+    // Org: 6-day Mon-Sat schedule, 8h/day, 40h/week, daily OT mode.
+    conn.execute(
+        "UPDATE orgs SET meta_json = ? WHERE id = 1",
+        [r#"{"work_week_schedule":"mon_sat","week_start_day":0,"work_days_of_week":[0,1,2,3,4,5],"standard_hours_per_day":8,"standard_hours_per_week":40,"overtime_calculation_mode":"daily"}"#],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE employee_compensation SET pay_type = 'hourly', rate_minor = 1000, standard_hours_per_day = 8.0, standard_hours_per_week = 40.0 WHERE org_id = 1 AND employee_id = ?",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO projects (id, org_id, name) VALUES (601, 1, 'Proj A'), (602, 1, 'Proj B')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Unit checks for daily / weekly / both split rules.
+    assert_eq!(
+        rust_api::db::timesheets::split_hours_for_policy(8.0, "daily", 8.0, 40.0, 0.0, 40.0),
+        (8.0, 0.0),
+        "daily mode must not apply weekly cap"
+    );
+    assert_eq!(
+        rust_api::db::timesheets::split_hours_for_policy(10.0, "weekly", 8.0, 40.0, 0.0, 0.0),
+        (10.0, 0.0),
+        "weekly mode must not apply daily cap"
+    );
+    assert_eq!(
+        rust_api::db::timesheets::split_hours_for_policy(10.0, "weekly", 8.0, 40.0, 0.0, 35.0),
+        (5.0, 5.0)
+    );
+    assert_eq!(
+        rust_api::db::timesheets::split_hours_for_policy(8.0, "both", 8.0, 40.0, 0.0, 40.0),
+        (0.0, 8.0)
+    );
+
+    // Multi-project Monday (6h + 4h = 10h) with spoofed client regular/overtime split ignored.
+    let saved_week = rust_api::db::timesheets::save_timesheet_week(
+        &conn,
+        1,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "week_start": "2026-10-12",
+            "entries": [
+                { "project_id": 601, "work_date": "2026-10-12", "total_hours": 6.0, "regular_hours": 0.0, "overtime_hours": 6.0 },
+                { "project_id": 602, "work_date": "2026-10-12", "total_hours": 4.0, "regular_hours": 4.0, "overtime_hours": 0.0 },
+                { "project_id": 601, "work_date": "2026-10-13", "total_hours": 8.0 },
+                { "project_id": 601, "work_date": "2026-10-14", "total_hours": 8.0 },
+                { "project_id": 601, "work_date": "2026-10-15", "total_hours": 8.0 },
+                { "project_id": 601, "work_date": "2026-10-16", "total_hours": 8.0 },
+                { "project_id": 601, "work_date": "2026-10-17", "total_hours": 8.0 }
+            ]
+        }),
+        true,
+    )
+    .await
+    .unwrap();
+    let entries = saved_week["entries"].as_array().unwrap();
+    let mon_a = entries
+        .iter()
+        .find(|e| e["work_date"] == "2026-10-12" && e["project_id"] == 601)
+        .unwrap();
+    let mon_b = entries
+        .iter()
+        .find(|e| e["work_date"] == "2026-10-12" && e["project_id"] == 602)
+        .unwrap();
+    let sat = entries
+        .iter()
+        .find(|e| e["work_date"] == "2026-10-17")
+        .unwrap();
+    assert_eq!(mon_a["regular_hours"].as_f64().unwrap(), 6.0);
+    assert_eq!(mon_a["overtime_hours"].as_f64().unwrap(), 0.0);
+    assert_eq!(mon_b["regular_hours"].as_f64().unwrap(), 2.0);
+    assert_eq!(mon_b["overtime_hours"].as_f64().unwrap(), 2.0);
+    assert_eq!(sat["regular_hours"].as_f64().unwrap(), 8.0);
+    assert_eq!(sat["overtime_hours"].as_f64().unwrap(), 0.0);
+
+    // Editing Monday row B replaces its prior 4h instead of double-counting (6 + 2 = 8 reg, 0 OT).
+    let mon_b_id = mon_b["id"].as_i64().unwrap();
+    let edited = rust_api::db::timesheets::save_timesheet_week(
+        &conn,
+        1,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "week_start": "2026-10-12",
+            "entries": [
+                { "id": mon_b_id, "project_id": 602, "work_date": "2026-10-12", "total_hours": 2.0 }
+            ]
+        }),
+        true,
+    )
+    .await
+    .unwrap();
+    let edited_b = edited["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == mon_b_id)
+        .unwrap();
+    assert_eq!(edited_b["regular_hours"].as_f64().unwrap(), 2.0);
+    assert_eq!(edited_b["overtime_hours"].as_f64().unwrap(), 0.0);
+
+    // Read-only preview matches server split without mutating rows.
+    let preview = rust_api::db::timesheets::preview_timesheet_week(
+        &conn,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "week_start": "2026-10-12",
+            "entries": [
+                { "id": mon_b_id, "project_id": 602, "work_date": "2026-10-12", "total_hours": 3.0 }
+            ]
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        preview["entries"][0]["regular_hours"].as_f64().unwrap(),
+        2.0
+    );
+    assert_eq!(
+        preview["entries"][0]["overtime_hours"].as_f64().unwrap(),
+        1.0
+    );
+}
+
+#[tokio::test]
+async fn b4_b5_b6_rest_day_cost_lop_divisor_and_location_rate() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+
+    // B4: sunday_multiplier = 2.0 persists in cost_amount_minor unless manual override replaces it.
+    conn.execute(
+        "UPDATE employee_compensation SET pay_type = 'hourly', rate_minor = 1000, meta_json = '{\"sunday_multiplier\":2.0}' WHERE org_id = 1 AND employee_id = ?",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    let sun_ts = rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "work_date": "2026-10-18",
+            "total_hours": 4.0
+        }),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sun_ts["cost_amount_minor"], 8000);
+
+    let manual_ts = rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "work_date": "2026-10-25",
+            "total_hours": 4.0,
+            "cost_rate_minor": 1200,
+            "cost_overtime_rate_minor": 1200
+        }),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(manual_ts["cost_amount_minor"], 4800);
+
+    // B6: hourly payroll passes timesheet location to WORKER_SITE override.
+    conn.execute(
+        "INSERT INTO pay_rate_rules \
+         (org_id, rule_type, employee_id, location, rate_minor, overtime_rate_minor, currency, effective_from) \
+         VALUES (1, 'WORKER_SITE', ?, 'Site North', 2500, 3750, 'USD', '2026-10-01')",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "work_date": "2026-10-19",
+            "total_hours": 4.0,
+            "location": "Site North",
+            "status": "APPROVED"
+        }),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    let run_b6 = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "B6 Site Run",
+            "period_start": "2026-10-19",
+            "period_end": "2026-10-23",
+            "pay_date": "2026-10-23",
+            "currency": "USD",
+            "employee_ids": [emp1]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let calc_b6 = rust_api::db::payroll::calculate_payroll_run(
+        &conn,
+        1,
+        run_b6["id"].as_i64().unwrap(),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calc_b6["total_gross_minor"], 10_000,
+        "4h × 2500 Site North rate"
+    );
+
+    // B5: string lop_divisor "30" vs "period_workdays".
+    conn.execute(
+        "UPDATE employee_compensation SET pay_type = 'monthly_with_lop', rate_minor = 300_000, meta_json = '{\"lop_divisor\":\"30\"}' WHERE org_id = 1 AND employee_id = ?",
+        [emp2],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employee_leaves \
+         (org_id, employee_id, leave_type, start_date, end_date, days_count, hours_count, status) \
+         VALUES (1, ?, 'UNPAID', '2026-06-03', '2026-06-03', 1.0, 8.0, 'APPROVED')",
+        [emp2],
+    )
+    .await
+    .unwrap();
+    let run_b5 = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "B5 LOP 30",
+            "period_start": "2026-06-01",
+            "period_end": "2026-06-30",
+            "pay_date": "2026-06-30",
+            "currency": "USD",
+            "employee_ids": [emp2]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let calc_b5 = rust_api::db::payroll::calculate_payroll_run(
+        &conn,
+        1,
+        run_b5["id"].as_i64().unwrap(),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calc_b5["total_deductions_minor"], 10_000,
+        "300000 / 30 string lop_divisor should deduct 10000"
+    );
+}
+
+#[tokio::test]
+async fn b8_agreement_overlap_explicit_close_archived_history_and_cancelled_exclusion() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, _emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+
+    let comp_payload = |v: Value| -> rust_api::db::employees::CompensationPayload {
+        serde_json::from_value(v).unwrap()
+    };
+
+    // Overlapping insert rejected without explicit close_previous_open.
+    let err = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        emp1,
+        comp_payload(json!({
+            "pay_type": "monthly_salary",
+            "rate_minor": 150_000,
+            "currency": "USD",
+            "effective_from": "2026-06-01"
+        })),
+        None,
+        Some(1),
+    )
+    .await;
+    assert!(matches!(err, Err(rust_api::error::AppError::Conflict(_))));
+
+    // Explicit close_previous_open atomically closes prior open row on effective_from - 1 day.
+    let new_rev = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        emp1,
+        comp_payload(json!({
+            "pay_type": "monthly_salary",
+            "rate_minor": 150_000,
+            "currency": "USD",
+            "effective_from": "2026-06-01",
+            "close_previous_open": true
+        })),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(new_rev["rate_minor"], 150_000);
+    let prior =
+        rust_api::db::employees::get_active_compensation(&conn, 1, emp1, Some("2026-05-31"))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(prior["effective_to"], "2026-05-31");
+
+    // Archived historical agreement still explains past work date; CANCELLED row is excluded.
+    let prior_id = prior["id"].as_i64().unwrap();
+    conn.execute(
+        "UPDATE employee_compensation SET archived_at = datetime('now') WHERE org_id = 1 AND id = ?",
+        [prior_id],
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::db::employees::get_active_compensation(&conn, 1, emp1, Some("2026-05-15"))
+            .await
+            .unwrap()
+            .is_some(),
+        "archived agreement must remain selectable for past work dates"
+    );
+
+    conn.execute(
+        "INSERT INTO employee_compensation \
+         (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, effective_to, status) \
+         VALUES (910, 1, ?, 'monthly_salary', 999_999, 'USD', '2026-06-01', '2026-06-30', 'CANCELLED')",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    let june = rust_api::db::employees::get_active_compensation(&conn, 1, emp1, Some("2026-06-15"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        june["rate_minor"], 150_000,
+        "CANCELLED revision must be excluded"
+    );
+
+    // Archived draft timesheet must not count toward weekly_totals_excluding in preview.
+    conn.execute(
+        "INSERT INTO timesheets \
+         (org_id, employee_id, work_date, total_hours, regular_hours, overtime_hours, status, archived_at) \
+         VALUES (1, ?, '2026-11-02', 40.0, 40.0, 0.0, 'DRAFT', datetime('now'))",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    let preview = rust_api::db::timesheets::preview_timesheet_week(
+        &conn,
+        1,
+        &json!({
+            "employee_id": emp1,
+            "week_start": "2026-11-02",
+            "entries": [{ "work_date": "2026-11-03", "total_hours": 8.0 }]
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        preview["entries"][0]["regular_hours"].as_f64().unwrap(),
+        8.0
+    );
+    assert_eq!(
+        preview["entries"][0]["overtime_hours"].as_f64().unwrap(),
+        0.0
+    );
+}
+
+#[test]
+fn b9_org_timezone_calendar_date_and_invalid_fallback() {
+    let (utc_date, utc_tz, utc_ok) = rust_api::db::customer_accounts::org_today_for_tz(Some("UTC"));
+    assert_eq!(utc_tz, "UTC");
+    assert!(utc_ok);
+    assert_eq!(utc_date.len(), 10);
+
+    let (_ist_date, ist_tz, ist_ok) =
+        rust_api::db::customer_accounts::org_today_for_tz(Some("Asia/Kolkata"));
+    assert_eq!(ist_tz, "Asia/Kolkata");
+    assert!(ist_ok);
+
+    let (_ny_date, ny_tz, ny_ok) =
+        rust_api::db::customer_accounts::org_today_for_tz(Some("America/New_York"));
+    assert_eq!(ny_tz, "America/New_York");
+    assert!(ny_ok);
+
+    let (miss_date, miss_tz, miss_ok) = rust_api::db::customer_accounts::org_today_for_tz(None);
+    assert_eq!(miss_tz, "UTC");
+    assert!(!miss_ok);
+    assert_eq!(miss_date, utc_date);
+
+    let (bad_date, bad_tz, bad_ok) =
+        rust_api::db::customer_accounts::org_today_for_tz(Some("Not/A_Zone"));
+    assert_eq!(bad_tz, "UTC");
+    assert!(!bad_ok);
+    assert_eq!(bad_date, utc_date);
+}
+
+#[tokio::test]
+async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_provenance() {
+    let db = libsql::Builder::new_local(":memory:")
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    rust_api::migrations::migrate(&conn).await.unwrap();
+    rust_api::migrations::migrate(&conn).await.unwrap();
+
+    // Verify migration 94 is recorded once.
+    let mut m_rows = conn
+        .query(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = 94",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        m_rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+        1
+    );
+    drop(m_rows);
+
+    // Seed org (8h/day, 48h/week, Mon-Sat) and 3 employees:
+    // - legacy_emp (NULL basis, 40h/wk — must become LEGACY_PINNED, never 48h)
+    // - inherit_emp (explicit INHERIT_ORG — resolves 8/48)
+    // - override_emp (explicit OVERRIDE 40h/wk ending 2026-10-18 -> resumes INHERIT_ORG 2026-10-19)
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, currency, timezone, meta_json) \
+         VALUES (1, 'wf-mig-org', 'Migration Test Co', 'USD', 'UTC', ?)",
+        [r#"{"work_week_schedule":"mon_sat","week_start_day":0,"work_days_of_week":[0,1,2,3,4,5],"standard_hours_per_day":8,"standard_hours_per_week":48,"overtime_calculation_mode":"daily"}"#],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date, status) VALUES \
+         (10, 1, 'Legacy Worker', '2025-01-01', 'Active'), \
+         (11, 1, 'Inherit Worker', '2026-01-01', 'Active'), \
+         (12, 1, 'Override Worker', '2026-01-01', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employee_compensation \
+         (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, standard_hours_per_day, standard_hours_per_week, working_hours_basis, overtime_rates_basis) VALUES \
+         (100, 1, 10, 'monthly_salary', 555000, 'USD', '2025-01-01', 8.0, 40.0, NULL, NULL), \
+         (101, 1, 11, 'monthly_salary', 400000, 'USD', '2026-01-01', 8.0, 40.0, 'INHERIT_ORG', 'INHERIT_ORG'), \
+         (102, 1, 12, 'monthly_salary', 420000, 'USD', '2026-01-01', 8.0, 40.0, 'OVERRIDE', 'OVERRIDE')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE employee_compensation SET effective_to = '2026-10-18' WHERE id = 102",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO payroll_runs \
+         (id, org_id, run_number, title, period_start, period_end, pay_date, currency, total_gross_minor, total_net_minor, employees_count, status) \
+         VALUES (200, 1, 'PR-OLD', 'Historical Paid', '2026-01-01', '2026-01-31', '2026-01-31', 'USD', 555000, 555000, 1, 'PAID')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO payslips \
+         (id, org_id, payroll_run_id, employee_id, payslip_number, period_start, period_end, pay_date, currency, basic_salary_minor, gross_pay_minor, net_pay_minor, status) \
+         VALUES (300, 1, 200, 10, 'PS-OLD', '2026-01-01', '2026-01-31', '2026-01-31', 'USD', 555000, 555000, 555000, 'PAID')",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Dry-run report contains counts/IDs only (zero salaries/PII).
+    let dry = rust_api::db::workforce_policy::dry_run_workforce_policy_backfill(&conn, 1)
+        .await
+        .unwrap();
+    let dry_text = dry.to_string();
+    assert!(!dry_text.contains("555000"), "dry run leaked salary");
+    assert!(
+        !dry_text.contains("Legacy Worker"),
+        "dry run leaked worker name"
+    );
+    assert_eq!(
+        dry["compensations_40h_in_non_40h_org_ids"],
+        json!([100, 101, 102])
+    );
+
+    // Backfill twice (idempotent); legacy stays LEGACY_PINNED at 40h and PAID run stays unchanged.
+    rust_api::db::workforce_policy::backfill_org_workforce_policy(&conn, 1, Some(1))
+        .await
+        .unwrap();
+    let second = rust_api::db::workforce_policy::backfill_org_workforce_policy(&conn, 1, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(second["org_seeded"], false);
+    assert_eq!(second["compensations_marked_legacy_pinned"], 0);
+
+    let legacy_res = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(10),
+        "2026-10-12",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(legacy_res.working_hours.source, "LEGACY_PINNED");
+    assert_eq!(legacy_res.working_hours.standard_hours_per_week, 40.0);
+
+    // Non-salary explanation omits overtime_rates and compensation_id.
+    let safe_res = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(11),
+        "2026-10-12",
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(safe_res.working_hours.source, "INHERIT_ORG");
+    assert_eq!(safe_res.working_hours.standard_hours_per_week, 48.0);
+    assert!(safe_res.overtime_rates.is_none());
+    assert!(safe_res.compensation_id.is_none());
+
+    // Ending override resumes INHERIT_ORG (48h) the following day.
+    let ov_active = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(12),
+        "2026-10-15",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(ov_active.working_hours.source, "OVERRIDE");
+    assert_eq!(ov_active.working_hours.standard_hours_per_week, 40.0);
+    let ov_ended = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(12),
+        "2026-10-19",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(ov_ended.working_hours.source, "INHERIT_ORG");
+    assert_eq!(ov_ended.working_hours.standard_hours_per_week, 48.0);
+
+    // Salary-only edit on legacy agreement carries LEGACY_PINNED forward.
+    let edited_legacy = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        10,
+        serde_json::from_value(json!({
+            "pay_type": "monthly_salary",
+            "rate_minor": 600000,
+            "currency": "USD",
+            "effective_from": "2025-01-01",
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 40.0
+        }))
+        .unwrap(),
+        Some(100),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(edited_legacy["working_hours_basis"], "LEGACY_PINNED");
+    assert_eq!(edited_legacy["standard_hours_per_week"], 40.0);
+
+    // D2: block week_start_day transition and non-boundary effective dates.
+    let d2_err = rust_api::db::workforce_policy::save_org_workforce_policy_version(
+        &conn,
+        1,
+        serde_json::from_value(json!({
+            "effective_from": "2030-01-07",
+            "week_start_day": 6,
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 48.0
+        }))
+        .unwrap(),
+        Some(1),
+    )
+    .await;
+    assert!(matches!(
+        d2_err,
+        Err(rust_api::error::AppError::Conflict(_))
+    ));
+    let non_boundary = rust_api::db::workforce_policy::save_org_workforce_policy_version(
+        &conn,
+        1,
+        serde_json::from_value(json!({
+            "effective_from": "2030-01-08",
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 44.0
+        }))
+        .unwrap(),
+        Some(1),
+    )
+    .await;
+    assert!(matches!(
+        non_boundary,
+        Err(rust_api::error::AppError::BadRequest(_))
+    ));
+
+    // Schedule future v2 on Monday 2030-01-07; inheriting worker gets 44h, override keeps 40h.
+    let v2 = rust_api::db::workforce_policy::save_org_workforce_policy_version(
+        &conn,
+        1,
+        serde_json::from_value(json!({
+            "effective_from": "2030-01-07",
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 44.0
+        }))
+        .unwrap(),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let v2_id = v2["id"].as_i64().unwrap();
+    assert_eq!(
+        rust_api::db::workforce_policy::resolve_workforce_policy(
+            &conn,
+            1,
+            Some(11),
+            "2030-01-07",
+            false
+        )
+        .await
+        .unwrap()
+        .working_hours
+        .standard_hours_per_week,
+        44.0
+    );
+
+    // D3: payroll run spanning v1 -> v2 is blocked before mutating payslips.
+    let span_run = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Spanning Run",
+            "period_start": "2030-01-01",
+            "period_end": "2030-01-31",
+            "pay_date": "2030-01-31",
+            "currency": "USD",
+            "employee_ids": [11]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let span_err = rust_api::db::payroll::calculate_payroll_run(
+        &conn,
+        1,
+        span_run["id"].as_i64().unwrap(),
+        None,
+        Some(1),
+    )
+    .await;
+    assert!(matches!(
+        span_err,
+        Err(rust_api::error::AppError::Conflict(_))
+    ));
+
+    // Cancel future v2 and verify v1 reopens.
+    rust_api::db::workforce_policy::cancel_org_workforce_policy_version(&conn, 1, v2_id, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        rust_api::db::workforce_policy::resolve_workforce_policy(
+            &conn,
+            1,
+            Some(11),
+            "2030-01-07",
+            false
+        )
+        .await
+        .unwrap()
+        .working_hours
+        .standard_hours_per_week,
+        48.0
+    );
+
+    // Stale expected_policy_token fails with 409 POLICY_CHANGED.
+    let stale_err = rust_api::db::timesheets::save_timesheet_week(
+        &conn,
+        1,
+        1,
+        &json!({
+            "employee_id": 11,
+            "week_start": "2026-10-12",
+            "expected_policy_token": "stale-token",
+            "entries": [{ "work_date": "2026-10-12", "total_hours": 8.0 }]
+        }),
+        true,
+    )
+    .await;
+    match stale_err {
+        Err(rust_api::error::AppError::ConflictDetail(d)) => {
+            assert_eq!(d["code"], "POLICY_CHANGED");
+        }
+        other => panic!("expected ConflictDetail POLICY_CHANGED, got {other:?}"),
+    }
+
+    // New calculated payroll run records policy_provenance; historical PAID run remains unchanged.
+    let ok_run = rust_api::db::payroll::save_payroll_run(
+        &conn,
+        1,
+        &json!({
+            "title": "Oct Provenance Run",
+            "period_start": "2026-10-01",
+            "period_end": "2026-10-31",
+            "pay_date": "2026-10-31",
+            "currency": "USD",
+            "employee_ids": [11]
+        }),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let calc_ok = rust_api::db::payroll::calculate_payroll_run(
+        &conn,
+        1,
+        ok_run["id"].as_i64().unwrap(),
+        None,
+        Some(1),
+    )
+    .await
+    .unwrap();
+    assert!(calc_ok["meta_json"]["policy_provenance"]["org_policy_version_number"].is_number());
+    let mut old_paid = conn
+        .query(
+            "SELECT status, total_gross_minor, total_net_minor FROM payroll_runs WHERE id = 200",
+            (),
+        )
+        .await
+        .unwrap();
+    let old_row = old_paid.next().await.unwrap().unwrap();
+    assert_eq!(old_row.get::<String>(0).unwrap(), "PAID");
+    assert_eq!(old_row.get::<i64>(1).unwrap(), 555000);
+    assert_eq!(old_row.get::<i64>(2).unwrap(), 555000);
+}
+
+#[tokio::test]
+async fn integration_pre_backfill_explicit_route_conflicts_and_repeat_idempotency() {
+    let db_path = std::env::temp_dir().join(format!("test_pre_bf_{}.db", uuid::Uuid::new_v4()));
+    let db = libsql::Builder::new_local(db_path.to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    rust_api::migrations::migrate(&conn).await.unwrap();
+
+    // Seed org 1 (48h/wk) and org 2 (foreign tenant) + users (owner=1, member=2, viewer=3).
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, currency, timezone, enabled_modules, meta_json) VALUES \
+         (1, 'pre-bf-1', 'Pre Backfill 1', 'USD', 'UTC', '[\"employees\",\"timesheets\",\"payroll\"]', ?), \
+         (2, 'pre-bf-2', 'Pre Backfill 2', 'USD', 'UTC', '[\"employees\",\"timesheets\",\"payroll\"]', '{}')",
+        [r#"{"work_week_schedule":"mon_sat","week_start_day":0,"work_days_of_week":[0,1,2,3,4,5],"standard_hours_per_day":8,"standard_hours_per_week":48,"overtime_calculation_mode":"daily"}"#],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO users (id, username, email, display_name, password_hash) VALUES \
+         (1, 'owner1', 'owner1@test.local', 'Owner 1', 'hash'), \
+         (2, 'member1', 'member1@test.local', 'Member 1', 'hash'), \
+         (3, 'viewer1', 'viewer1@test.local', 'Viewer 1', 'hash')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES \
+         (1, 1, 'owner'), (1, 2, 'member'), (1, 3, 'viewer')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date, status) VALUES \
+         (10, 1, 'Legacy Worker', '2025-01-01', 'Active'), \
+         (11, 1, 'Explicit Worker', '2026-01-01', 'Active'), \
+         (12, 1, 'Overlap Worker', '2026-01-01', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employee_compensation \
+         (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, effective_to, standard_hours_per_day, standard_hours_per_week, working_hours_basis, overtime_rates_basis) VALUES \
+         (100, 1, 10, 'monthly_salary', 500000, 'USD', '2025-01-01', NULL, 8.0, 40.0, NULL, NULL), \
+         (101, 1, 11, 'monthly_salary', 400000, 'USD', '2026-01-01', NULL, 8.0, 48.0, 'INHERIT_ORG', 'INHERIT_ORG'), \
+         (102, 1, 12, 'monthly_salary', 400000, 'USD', '2026-01-01', '2026-06-30', 8.0, 40.0, NULL, NULL), \
+         (103, 1, 12, 'monthly_salary', 450000, 'USD', '2026-06-01', NULL, 8.0, 40.0, NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+
+    // Pre-backfill read reports uninitialized fallback with ZERO lazy writes.
+    assert!(
+        !rust_api::db::workforce_policy::org_policy_initialized(&conn, 1)
+            .await
+            .unwrap()
+    );
+    let pre = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(11),
+        "2026-10-12",
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(!pre.policy_initialized);
+    assert_eq!(
+        pre.working_hours.source_label.as_deref(),
+        Some("Workspace fallback (uninitialized)")
+    );
+    let mut vc = conn
+        .query(
+            "SELECT COUNT(*) FROM org_workforce_policies WHERE org_id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(vc.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+    drop(vc);
+
+    // Dry-run detects overlap without writing anything.
+    let dry = rust_api::db::workforce_policy::dry_run_workforce_policy_backfill(&conn, 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        dry["overlapping_compensation_windows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut vc2 = conn
+        .query(
+            "SELECT COUNT(*) FROM org_workforce_policies WHERE org_id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(vc2.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+    drop(vc2);
+
+    // Strict backfill blocks on overlap without mutating org_workforce_policies or agreements.
+    let conflict =
+        rust_api::db::workforce_policy::backfill_org_workforce_policy(&conn, 1, Some(1)).await;
+    match conflict {
+        Err(rust_api::error::AppError::ConflictDetail(d)) => {
+            assert_eq!(d["code"], "BACKFILL_CONFLICTS");
+        }
+        other => panic!("expected ConflictDetail BACKFILL_CONFLICTS, got {other:?}"),
+    }
+    let mut vc3 = conn
+        .query(
+            "SELECT COUNT(*) FROM org_workforce_policies WHERE org_id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(vc3.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+    drop(vc3);
+
+    // Build router to verify no blanket allow_conflicts bypass AND RBAC/foreign-org isolation.
+    let config = Config {
+        database_url: "libsql://default.turso.io".to_string(),
+        database_token: "test_token".to_string(),
+        local_db_path: None,
+        port: 8081,
+        rust_log: "info".to_string(),
+        jwt_secret: "test_jwt_secret_workforce_domain5".to_string(),
+        jwt_issuer: "solohq-api".to_string(),
+        jwt_audience: "solohq-web".to_string(),
+        oci_par_url: None,
+        backup_encryption_key: None,
+    };
+    let state = AppState::new(
+        Arc::new(db),
+        Arc::new(config),
+        Arc::new(rust_api::storage::ObjectStorage::new(None)),
+    );
+    let app = create_router(state.clone());
+    let owner_token = create_auth_token(1, &state.config.jwt_secret);
+    let member_token = create_auth_token(2, &state.config.jwt_secret);
+    let viewer_token = create_auth_token(3, &state.config.jwt_secret);
+
+    let bypass_req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/organizations/1/workforce-policies/backfill")
+        .header("Authorization", format!("Bearer {owner_token}"))
+        .header("Content-Type", "application/json")
+        .body(Body::from(r#"{"allow_conflicts":true}"#))
+        .unwrap();
+    let bypass_res = app.clone().oneshot(bypass_req).await.unwrap();
+    assert_eq!(bypass_res.status(), StatusCode::CONFLICT);
+    let mut vc4 = conn
+        .query(
+            "SELECT COUNT(*) FROM org_workforce_policies WHERE org_id = 1",
+            (),
+        )
+        .await
+        .unwrap();
+    assert_eq!(vc4.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+    drop(vc4);
+
+    // Explicitly resolve overlap, then run backfill twice (idempotent).
+    conn.execute(
+        "UPDATE employee_compensation SET effective_to = '2026-05-31' WHERE org_id = 1 AND id = 102",
+        (),
+    )
+    .await
+    .unwrap();
+    let tx1 = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await
+        .unwrap();
+    let res1 = rust_api::db::workforce_policy::backfill_org_workforce_policy(&tx1, 1, Some(1))
+        .await
+        .unwrap();
+    tx1.commit().await.unwrap();
+    assert_eq!(res1["org_seeded"], true);
+    assert_eq!(res1["compensations_marked_legacy_pinned"], 3);
+
+    // Repeat execution is a safe idempotent no-op.
+    let tx2 = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await
+        .unwrap();
+    let res2 = rust_api::db::workforce_policy::backfill_org_workforce_policy(&tx2, 1, Some(1))
+        .await
+        .unwrap();
+    tx2.commit().await.unwrap();
+    assert_eq!(res2["org_seeded"], false);
+    assert_eq!(res2["compensations_marked_legacy_pinned"], 0);
+
+    // Verify explicit INHERIT_ORG stayed intact and legacy 40h stayed LEGACY_PINNED at 40h.
+    let legacy = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(10),
+        "2026-10-12",
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(legacy.policy_initialized);
+    assert_eq!(legacy.working_hours.source, "LEGACY_PINNED");
+    assert_eq!(legacy.working_hours.standard_hours_per_week, 40.0);
+    let explicit = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(11),
+        "2026-10-12",
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(explicit.working_hours.source, "INHERIT_ORG");
+    assert_eq!(explicit.working_hours.standard_hours_per_week, 48.0);
+    assert_ne!(pre.policy_token, explicit.policy_token);
+
+    // range_policy_varies detects differing worker policies across leave ranges.
+    conn.execute(
+        "UPDATE employee_compensation SET standard_hours_per_day = 6.0 WHERE org_id = 1 AND id = 103",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !rust_api::db::workforce_policy::check_range_policy_variation(
+            &conn,
+            1,
+            Some(12),
+            "2026-04-01",
+            "2026-04-05"
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        rust_api::db::workforce_policy::check_range_policy_variation(
+            &conn,
+            1,
+            Some(12),
+            "2026-05-29",
+            "2026-06-03"
+        )
+        .await
+        .unwrap()
+    );
+
+    // RBAC & foreign-org HTTP enforcement on backfill routes.
+
+    for (method, path, tok) in [
+        (
+            "POST",
+            "/api/v1/organizations/1/workforce-policies/backfill",
+            &member_token,
+        ),
+        (
+            "POST",
+            "/api/v1/organizations/1/workforce-policies/backfill",
+            &viewer_token,
+        ),
+        (
+            "GET",
+            "/api/v1/organizations/1/workforce-policies/backfill-dry-run",
+            &member_token,
+        ),
+        (
+            "POST",
+            "/api/v1/organizations/2/workforce-policies/backfill",
+            &owner_token,
+        ),
+    ] {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Authorization", format!("Bearer {tok}"))
+            .header("Content-Type", "application/json")
+            .body(Body::from(if method == "POST" { "{}" } else { "" }))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert!(
+            matches!(res.status(), StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+            "expected 403/404 for {method} {path}, got {}",
+            res.status()
+        );
+    }
+}
+
+#[tokio::test]
+async fn integration_scheduled_activation_reader_consistency_and_policy_token() {
+    let db = libsql::Builder::new_local(":memory:")
+        .build()
+        .await
+        .unwrap();
+    let conn = db.connect().unwrap();
+    rust_api::migrations::migrate(&conn).await.unwrap();
+
+    conn.execute(
+        "INSERT INTO orgs (id, slug, name, currency, timezone, enabled_modules, meta_json) \
+         VALUES (1, 'sched-org', 'Scheduled Org', 'USD', 'UTC', '[\"employees\",\"timesheets\",\"payroll\"]', ?)",
+        [r#"{"work_week_schedule":"mon_sat","week_start_day":0,"work_days_of_week":[0,1,2,3,4,5],"standard_hours_per_day":8,"standard_hours_per_week":48,"overtime_calculation_mode":"weekly"}"#],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date, status) VALUES (10, 1, 'Worker A', '2026-01-01', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employee_compensation (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, standard_hours_per_day, standard_hours_per_week, working_hours_basis, overtime_rates_basis) \
+         VALUES (100, 1, 10, 'hourly', 1000, 'USD', '2026-01-01', 8.0, 40.0, 'INHERIT_ORG', 'INHERIT_ORG')",
+        (),
+    )
+    .await
+    .unwrap();
+    rust_api::db::workforce_policy::backfill_org_workforce_policy(&conn, 1, Some(1))
+        .await
+        .unwrap();
+
+    // Schedule future v2 on Monday 2031-02-03 reducing weekly threshold from 48h to 44h.
+    let v2 = rust_api::db::workforce_policy::save_org_workforce_policy_version(
+        &conn,
+        1,
+        serde_json::from_value(json!({
+            "effective_from": "2031-02-03",
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 44.0,
+            "overtime_calculation_mode": "weekly"
+        }))
+        .unwrap(),
+        Some(1),
+    )
+    .await
+    .unwrap();
+    let v2_id = v2["id"].as_i64().unwrap();
+
+    // Compatibility mirror orgs.meta_json MUST remain at 48h (future version not mirrored on save).
+    let mut meta_r = conn
+        .query("SELECT meta_json FROM orgs WHERE id = 1", ())
+        .await
+        .unwrap();
+    let meta_s: String = meta_r.next().await.unwrap().unwrap().get(0).unwrap();
+    drop(meta_r);
+    assert!(meta_s.contains("\"standard_hours_per_week\":48"));
+
+    // Resolver activates v2 automatically on 2031-02-03 and changes policy_token.
+    let before = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(10),
+        "2031-02-02",
+        false,
+    )
+    .await
+    .unwrap();
+    let on = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(10),
+        "2031-02-03",
+        false,
+    )
+    .await
+    .unwrap();
+    let after = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(10),
+        "2031-02-10",
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(before.working_hours.standard_hours_per_week, 48.0);
+    assert_eq!(on.working_hours.standard_hours_per_week, 44.0);
+    assert_eq!(after.working_hours.standard_hours_per_week, 44.0);
+    assert_ne!(before.policy_token, on.policy_token);
+
+    // Single-entry save_timesheet honors v2 (44h/week) on 2031-02-03..2031-02-08 without changing orgs.meta_json.
+    for d in [
+        "2031-02-03",
+        "2031-02-04",
+        "2031-02-05",
+        "2031-02-06",
+        "2031-02-07",
+    ] {
+        rust_api::db::timesheets::save_timesheet(
+            &conn,
+            1,
+            1,
+            &json!({ "employee_id": 10, "work_date": d, "total_hours": 8.0 }),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    }
+    let sat = rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        1,
+        &json!({ "employee_id": 10, "work_date": "2031-02-08", "total_hours": 8.0 }),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(sat["regular_hours"].as_f64().unwrap(), 4.0);
+    assert_eq!(sat["overtime_hours"].as_f64().unwrap(), 4.0);
+
+    // Pre-existing policy_snapshot is preserved across submit_timesheets.
+    let sat_id = sat["id"].as_i64().unwrap();
+    conn.execute(
+        "UPDATE timesheets SET meta_json = ? WHERE id = ?",
+        [
+            libsql::Value::Text(
+                r#"{"policy_snapshot":{"std_weekly":99,"sentinel":"kept"}}"#.to_string(),
+            ),
+            libsql::Value::Integer(sat_id),
+        ],
+    )
+    .await
+    .unwrap();
+    rust_api::db::timesheets::submit_timesheets(&conn, 1, 1, &[sat_id])
+        .await
+        .unwrap();
+    let mut snap_r = conn
+        .query("SELECT meta_json FROM timesheets WHERE id = ?", [sat_id])
+        .await
+        .unwrap();
+    let snap_s: String = snap_r.next().await.unwrap().unwrap().get(0).unwrap();
+    drop(snap_r);
+    assert!(snap_s.contains("\"sentinel\":\"kept\""));
+
+    // list_open_payroll_periods returns open runs and excludes CANCELLED rows.
+    conn.execute(
+        "INSERT INTO payroll_runs (org_id, run_number, title, period_start, period_end, pay_date, status) VALUES \
+         (1, 'PR-OPEN', 'Open', '2031-02-01', '2031-02-28', '2031-02-28', 'CALCULATED'), \
+         (1, 'PR-CANC', 'Cancelled', '2031-02-01', '2031-02-28', '2031-02-28', 'CANCELLED')",
+        (),
+    )
+    .await
+    .unwrap();
+    let (open_periods, truncated) =
+        rust_api::db::workforce_policy::list_open_payroll_periods(&conn, 1, "2026-12-25")
+            .await
+            .unwrap();
+    assert!(!truncated);
+    assert_eq!(open_periods.len(), 1);
+    assert_eq!(open_periods[0]["run_number"], "PR-OPEN");
+
+    // Cancelling v2 reopens v1 (48h) cleanly.
+    rust_api::db::workforce_policy::cancel_org_workforce_policy_version(&conn, 1, v2_id, Some(1))
+        .await
+        .unwrap();
+    let reverted = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(10),
+        "2031-02-03",
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reverted.working_hours.standard_hours_per_week, 48.0);
+    assert_eq!(reverted.org_policy_version_number, Some(1));
+    assert_ne!(reverted.policy_token, on.policy_token);
+}

@@ -98,6 +98,25 @@ export const compensationSchema = z.object({
   notes: rowText,
   components: z.array(componentSchema).default([]),
   meta_json: metadataSchema,
+  /** Existing fields represent payroll calculation support for this agreement. */
+  calculation_supported: z.boolean().optional(),
+  calculation_support_reason: z.string().nullish(),
+  payroll_calculation_supported: z.boolean().optional(),
+  payroll_calculation_support_reason: z.string().nullish(),
+  /** Whether the agreement itself provides an automatic timesheet cost basis (does not check per-project/site/date overrides). */
+  automatic_timesheet_costing_supported: z.boolean().optional(),
+  automatic_timesheet_costing_support_reason: z.string().nullish(),
+  working_hours_basis: z
+    .enum(["INHERIT_ORG", "OVERRIDE", "LEGACY_PINNED"])
+    .optional(),
+  overtime_rates_basis: z
+    .enum(["INHERIT_ORG", "OVERRIDE", "LEGACY_PINNED"])
+    .optional(),
+  policy_reason: z.string().nullish(),
+  org_policy_version_id: idSchema.nullish(),
+  half_day_hours_threshold: z.number().finite().nullish(),
+  overtime_calculation_mode: z.string().nullish(),
+  weekend_overtime_multiplier: z.number().finite().nullish(),
 });
 export type Compensation = z.infer<typeof compensationSchema>;
 export const employeeSchema = z.object({
@@ -426,15 +445,16 @@ export function compensationWindow(
     return { error: "End date must be on or after start date.", effect: "" };
   let effect = "";
   for (const r of rows.filter((r) => r.id !== id)) {
-    if (r.effective_from === from) {
-      effect =
-        "Saving will replace the existing revision with the same start date.";
-      continue;
-    }
+    if (r.effective_from === from)
+      return {
+        error:
+          "An active revision already starts on this date. Choose another start date or edit that revision.",
+        effect: "",
+      };
     if (!r.effective_to && r.effective_from < from) {
       effect =
         effect ||
-        "The previous open agreement will end the day before this revision.";
+        "Select the checkbox below to end the previous open agreement the day before this revision.";
       continue;
     }
     if (
@@ -487,6 +507,13 @@ export const compensationFormSchema = z
     overtime_multiplier: numberText,
     standard_hours_per_day: numberText,
     standard_hours_per_week: numberText,
+    working_hours_basis: z.enum(["INHERIT_ORG", "OVERRIDE", "LEGACY_PINNED"]),
+    overtime_rates_basis: z.enum(["INHERIT_ORG", "OVERRIDE", "LEGACY_PINNED"]),
+    policy_reason: z.string(),
+    half_day_hours_threshold: decimal,
+    overtime_calculation_mode: z.string(),
+    weekend_overtime_multiplier: decimal,
+    close_previous_open: z.boolean(),
     pay_group_id: z.string(),
     status: z.string(),
     effective_from: z
@@ -499,8 +526,8 @@ export const compensationFormSchema = z
     notes: z.string(),
     lop_divisor: z.string(),
     daily_method: z.string(),
-    daily_full_threshold: numberText,
-    daily_half_threshold: numberText,
+    daily_full_threshold: decimal,
+    daily_half_threshold: decimal,
     night_shift_rate: decimal,
     components: z.array(componentFormSchema),
   })
@@ -514,6 +541,139 @@ export const compensationFormSchema = z
   });
 export type CompensationForm = z.infer<typeof compensationFormSchema>;
 
+export const SUPPORTED_NEW_PAY_TYPES = [
+  "monthly_salary",
+  "monthly_with_lop",
+  "annual_salary",
+  "hourly",
+  "daily",
+  "commission",
+  "hybrid",
+] as const;
+
+export const SUPPORTED_TIMESHEET_COST_PAY_TYPES = [
+  "hourly",
+  "daily",
+  "monthly_salary",
+  "monthly_with_lop",
+  "annual_salary",
+] as const;
+
+const supportedNewPayTypeSet = new Set<string>(SUPPORTED_NEW_PAY_TYPES);
+const supportedTimesheetCostPayTypeSet = new Set<string>(
+  SUPPORTED_TIMESHEET_COST_PAY_TYPES,
+);
+
+export function isSupportedNewPayType(type: string): boolean {
+  return supportedNewPayTypeSet.has(type.trim().toLowerCase());
+}
+
+export function isSupportedTimesheetCostPayType(type: string): boolean {
+  return supportedTimesheetCostPayTypeSet.has(type.trim().toLowerCase());
+}
+
+export function unsupportedDailyOptionReason(
+  meta: Record<string, unknown> | undefined,
+  stdHoursDay: number,
+): string | null {
+  if (!meta) return null;
+  const rawMethod = meta.daily_method;
+  if (rawMethod != null) {
+    const method = String(rawMethod).trim().toUpperCase();
+    if (method && method !== "THRESHOLD")
+      return `Daily qualification method "${method}" is not supported in payroll yet. Switch to Threshold mode before calculating.`;
+  }
+  const effectiveStdDay =
+    Number.isFinite(stdHoursDay) && stdHoursDay > 0 ? stdHoursDay : 8;
+  const effectiveHalf = Math.max(effectiveStdDay / 2, 0.5);
+  const parseOpt = (val: unknown): number | null | "invalid" => {
+    if (val == null || String(val).trim() === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : "invalid";
+  };
+  const full = parseOpt(meta.daily_full_threshold);
+  if (
+    full === "invalid" ||
+    (full !== null && (full <= 0 || Math.abs(full - effectiveStdDay) > 1e-6))
+  )
+    return "Custom daily full-day threshold is not supported in payroll yet. Leave it unset or match standard hours per day.";
+  const half = parseOpt(meta.daily_half_threshold);
+  if (
+    half === "invalid" ||
+    (half !== null && (half <= 0 || Math.abs(half - effectiveHalf) > 1e-6))
+  )
+    return "Custom daily half-day threshold is not supported in payroll yet. Leave it unset or match half of standard hours per day.";
+  return null;
+}
+
+export function payrollSupportIssue(
+  comp: Pick<
+    Compensation,
+    | "pay_type"
+    | "meta_json"
+    | "standard_hours_per_day"
+    | "calculation_supported"
+    | "calculation_support_reason"
+    | "payroll_calculation_supported"
+    | "payroll_calculation_support_reason"
+  >,
+): string | null {
+  const explicitSupported =
+    comp.payroll_calculation_supported ?? comp.calculation_supported;
+  if (explicitSupported === false)
+    return (
+      comp.payroll_calculation_support_reason?.trim() ||
+      comp.calculation_support_reason?.trim() ||
+      "Payroll calculation requires review before running payroll."
+    );
+  const norm = comp.pay_type.trim().toLowerCase();
+  if (!isSupportedNewPayType(norm))
+    return (
+      payTypeInfo[norm]?.help ??
+      "Payroll and automatic timesheet costing are not supported. Existing records remain readable; review before new calculations."
+    );
+  if (norm === "daily")
+    return unsupportedDailyOptionReason(
+      comp.meta_json,
+      comp.standard_hours_per_day,
+    );
+  return null;
+}
+
+/** Whether the agreement itself lacks an automatic timesheet cost basis (ignores project/site/assignment/manual overrides). */
+export function automaticCostingSupportIssue(
+  comp: Pick<
+    Compensation,
+    | "pay_type"
+    | "automatic_timesheet_costing_supported"
+    | "automatic_timesheet_costing_support_reason"
+  >,
+): string | null {
+  if (comp.automatic_timesheet_costing_supported === false)
+    return (
+      comp.automatic_timesheet_costing_support_reason?.trim() ||
+      "This pay agreement does not support automatic timesheet costing. Use an effective project or site override for this worker, an assignment cost override, or an owner/admin manual cost rate."
+    );
+  if (!isSupportedTimesheetCostPayType(comp.pay_type))
+    return "This pay agreement does not support automatic timesheet costing. Use an effective project or site override for this worker, an assignment cost override, or an owner/admin manual cost rate.";
+  return null;
+}
+
+export function compensationSupportIssue(
+  comp: Pick<
+    Compensation,
+    | "pay_type"
+    | "meta_json"
+    | "standard_hours_per_day"
+    | "calculation_supported"
+    | "calculation_support_reason"
+    | "payroll_calculation_supported"
+    | "payroll_calculation_support_reason"
+  >,
+): string | null {
+  return payrollSupportIssue(comp);
+}
+
 /** What each pay type means to the person filling the form: wording, the unit the rate is quoted in, and whether overtime applies. */
 export const payTypeInfo: Record<
   string,
@@ -521,16 +681,16 @@ export const payTypeInfo: Record<
 > = {
   monthly_salary: { label: "Monthly salary", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "A fixed amount every month." },
   monthly_with_lop: { label: "Monthly salary, deduct unpaid leave", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "A fixed monthly amount, reduced for unpaid days off." },
-  monthly_timesheet_hours: { label: "Monthly salary, paid by timesheet hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Monthly salary spread over standard hours and paid for approved timesheet hours." },
-  monthly_hourly_prorated: { label: "Monthly salary, prorated by hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Monthly salary spread over standard hours and paid for approved timesheet hours." },
+  monthly_timesheet_hours: { label: "Monthly salary, paid by timesheet hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Payroll and automatic timesheet costing are not supported. Existing records remain readable; review before new calculations." },
+  monthly_hourly_prorated: { label: "Monthly salary, prorated by hours", rateLabel: "Monthly salary", unit: "month", overtime: true, help: "Payroll and automatic timesheet costing are not supported. Existing records remain readable; review before new calculations." },
   annual_salary: { label: "Annual salary", rateLabel: "Annual salary", unit: "year", overtime: true, help: "A yearly amount, paid in twelve equal parts." },
   hourly: { label: "Hourly", rateLabel: "Hourly rate", unit: "hour", overtime: true, help: "Paid for approved timesheet hours." },
-  daily: { label: "Daily", rateLabel: "Daily rate", unit: "day", overtime: true, help: "Paid per day worked." },
-  shift: { label: "Per shift", rateLabel: "Rate per shift", unit: "shift", overtime: true, help: "Paid per shift worked." },
-  piece_rate: { label: "Per piece", rateLabel: "Rate per piece", unit: "piece", overtime: false, help: "Log the pieces completed as hours in the timesheet; every approved one is paid at this rate." },
-  project_fixed: { label: "Fixed project fee", rateLabel: "Project fee", unit: "project", overtime: false, help: "Paid once, in the pay run that contains this agreement's end date. Set an end date." },
-  commission: { label: "Commission", rateLabel: "Base pay per period", unit: "period", overtime: true, help: "A fixed base each period (can be 0). Add the commission as extra pay below: a fixed amount or a percentage of base pay." },
-  hybrid: { label: "Hybrid", rateLabel: "Base pay per period", unit: "period", overtime: true, help: "A fixed base each period plus overtime and any extra pay you add below." },
+  daily: { label: "Daily", rateLabel: "Daily rate", unit: "day", overtime: true, help: "Paid per day worked in Threshold mode (full day = standard hours/day, half day = half). Overtime is not calculated in daily payroll." },
+  shift: { label: "Per shift", rateLabel: "Rate per shift", unit: "shift", overtime: true, help: "Payroll and automatic timesheet costing are not supported. Existing records remain readable; review before new calculations." },
+  piece_rate: { label: "Per piece", rateLabel: "Rate per piece", unit: "piece", overtime: false, help: "Payroll and automatic timesheet costing are not supported. Existing records remain readable; review before new calculations." },
+  project_fixed: { label: "Fixed project fee", rateLabel: "Project fee", unit: "project", overtime: false, help: "Payroll and automatic timesheet costing are not supported. Existing records remain readable; review before new calculations." },
+  commission: { label: "Commission", rateLabel: "Base pay per period", unit: "period", overtime: true, help: "Payroll supports a fixed base each period plus extra pay below (fixed amount or percentage of base pay; not linked to sales). Automatic timesheet costing needs an explicit rate override." },
+  hybrid: { label: "Hybrid", rateLabel: "Base pay per period", unit: "period", overtime: true, help: "Payroll supports a fixed base each period plus overtime and any extra pay below. Automatic timesheet costing needs an explicit rate override." },
 };
 export function payTypeLabel(type: string): string {
   return payTypeInfo[type.toLowerCase()]?.label ?? type.replaceAll("_", " ");
@@ -589,6 +749,23 @@ export function compensationDefaults(
     overtime_multiplier: String(r?.overtime_multiplier ?? 1.5),
     standard_hours_per_day: String(r?.standard_hours_per_day ?? 8),
     standard_hours_per_week: String(r?.standard_hours_per_week ?? 40),
+    working_hours_basis: r
+      ? (r.working_hours_basis ?? "LEGACY_PINNED")
+      : "INHERIT_ORG",
+    overtime_rates_basis: r
+      ? (r.overtime_rates_basis ?? "LEGACY_PINNED")
+      : "INHERIT_ORG",
+    policy_reason: r?.policy_reason ?? "",
+    half_day_hours_threshold:
+      r?.half_day_hours_threshold != null
+        ? String(r.half_day_hours_threshold)
+        : "",
+    overtime_calculation_mode: r?.overtime_calculation_mode ?? "",
+    weekend_overtime_multiplier:
+      r?.weekend_overtime_multiplier != null
+        ? String(r.weekend_overtime_multiplier)
+        : "",
+    close_previous_open: false,
     pay_group_id: r?.pay_group_id ? String(r.pay_group_id) : "",
     status: r?.status ?? "ACTIVE",
     effective_from:
@@ -596,9 +773,18 @@ export function compensationDefaults(
     effective_to: r?.effective_to?.slice(0, 10) ?? "",
     notes: r?.notes ?? "",
     lop_divisor: String(r?.meta_json.lop_divisor ?? "period_workdays"),
-    daily_method: String(r?.meta_json.daily_method ?? "THRESHOLD"),
-    daily_full_threshold: String(r?.meta_json.daily_full_threshold ?? 8),
-    daily_half_threshold: String(r?.meta_json.daily_half_threshold ?? 4),
+    daily_method:
+      r?.meta_json.daily_method != null
+        ? String(r.meta_json.daily_method)
+        : "THRESHOLD",
+    daily_full_threshold:
+      r?.meta_json.daily_full_threshold != null
+        ? String(r.meta_json.daily_full_threshold)
+        : "",
+    daily_half_threshold:
+      r?.meta_json.daily_half_threshold != null
+        ? String(r.meta_json.daily_half_threshold)
+        : "",
     night_shift_rate: String(r?.meta_json.night_shift_rate ?? ""),
     components:
       r?.components.map((c) => ({
@@ -608,27 +794,46 @@ export function compensationDefaults(
       })) ?? [],
   };
 }
+export function compensationRevisionDefaults(
+  from: Compensation,
+  currency: string,
+): CompensationForm {
+  return {
+    ...compensationDefaults(from, currency),
+    effective_from: localCalendarDate(new Date()),
+    effective_to: "",
+    close_previous_open: false,
+    notes: "",
+  };
+}
+export type CompensationSavePayload = CompensationPayload & {
+  working_hours_basis?: "INHERIT_ORG" | "OVERRIDE" | "LEGACY_PINNED";
+  overtime_rates_basis?: "INHERIT_ORG" | "OVERRIDE" | "LEGACY_PINNED";
+  policy_reason?: string | null;
+  half_day_hours_threshold?: number | null;
+  overtime_calculation_mode?: string | null;
+  weekend_overtime_multiplier?: number | null;
+  close_previous_open?: boolean;
+};
+
 export function compensationPayload(
   v: CompensationForm,
   r?: Compensation,
-): CompensationPayload {
+): CompensationSavePayload {
   const exp = exponentForCurrency(v.currency);
   const meta = { ...r?.meta_json };
   if (v.pay_type.toLowerCase() === "monthly_with_lop")
     meta.lop_divisor = v.lop_divisor;
-  else if (
-    v.pay_type.toLowerCase() === "monthly_timesheet_hours" ||
-    v.pay_type.toLowerCase() === "monthly_hourly_prorated"
-  )
-    meta.prorate_by_hours = true;
-  else if (v.pay_type.toLowerCase() === "daily")
-    Object.assign(meta, {
-      daily_method: v.daily_method,
-      daily_full_threshold: Number(v.daily_full_threshold),
-      daily_half_threshold: Number(v.daily_half_threshold),
-    });
-  else if (v.pay_type.toLowerCase() === "shift" && v.night_shift_rate)
-    meta.night_shift_rate = Number(v.night_shift_rate);
+  else if (v.pay_type.toLowerCase() === "daily") {
+    const method = v.daily_method.trim() || "THRESHOLD";
+    meta.daily_method = method;
+    if (v.daily_full_threshold.trim() !== "")
+      meta.daily_full_threshold = Number(v.daily_full_threshold);
+    else delete meta.daily_full_threshold;
+    if (v.daily_half_threshold.trim() !== "")
+      meta.daily_half_threshold = Number(v.daily_half_threshold);
+    else delete meta.daily_half_threshold;
+  }
   if (Number(v.sunday_multiplier) > 0)
     meta.sunday_multiplier = Number(v.sunday_multiplier);
   else delete meta.sunday_multiplier;
@@ -642,6 +847,19 @@ export function compensationPayload(
     overtime_multiplier: Number(v.overtime_multiplier),
     standard_hours_per_day: Number(v.standard_hours_per_day),
     standard_hours_per_week: Number(v.standard_hours_per_week),
+    working_hours_basis: v.working_hours_basis,
+    overtime_rates_basis: v.overtime_rates_basis,
+    policy_reason: v.policy_reason.trim() || null,
+    half_day_hours_threshold:
+      v.half_day_hours_threshold.trim() !== ""
+        ? Number(v.half_day_hours_threshold)
+        : null,
+    overtime_calculation_mode: v.overtime_calculation_mode.trim() || null,
+    weekend_overtime_multiplier:
+      v.weekend_overtime_multiplier.trim() !== ""
+        ? Number(v.weekend_overtime_multiplier)
+        : null,
+    ...(v.close_previous_open ? { close_previous_open: true } : {}),
     pay_group_id: v.pay_group_id ? Number(v.pay_group_id) : null,
     status: v.status,
     effective_from: v.effective_from,

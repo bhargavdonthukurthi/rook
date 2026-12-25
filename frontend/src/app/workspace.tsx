@@ -28,6 +28,7 @@ import {
 } from "../layouts";
 import { useAuth } from "../auth/provider";
 import { queryKey } from "../auth/session";
+import { OrgMidnightWatcher } from "./use-org-midnight-refresh";
 import { organizationsApi } from "../api/organizations";
 import { safeMessage } from "../api/errors";
 import { reportFrontendException } from "../observability/telemetry";
@@ -305,9 +306,11 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
           </DashboardPage>
         ) : (
           <WorkspaceContext.Provider value={workspaceValue}>
-            <DocumentImportWatcherProvider>
-              <Outlet />
-            </DocumentImportWatcherProvider>
+            <OrgMidnightWatcher>
+              <DocumentImportWatcherProvider>
+                <Outlet />
+              </DocumentImportWatcherProvider>
+            </OrgMidnightWatcher>
           </WorkspaceContext.Provider>
         )}
       </AppShell>

@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  automaticCostingSupportIssue,
   employeeSchema,
   employeeDefaults,
   employeePayload,
@@ -10,9 +11,14 @@ import {
   compensationSchema,
   compensationPayload,
   compensationDefaults,
+  compensationSupportIssue,
   compensationWindow,
+  isSupportedNewPayType,
+  isSupportedTimesheetCostPayType,
   overtimeBasisMinor,
   overtimeModeFor,
+  payrollSupportIssue,
+  unsupportedDailyOptionReason,
 } from "./model";
 const employee = () =>
   employeeSchema.parse({
@@ -172,15 +178,15 @@ test("revision payload uses currency exponent and preserves every component and 
     ],
   });
 });
-test("window check describes auto-close and same-start replacement and rejects closed overlap", () => {
+test("window check rejects same-start duplicate and asks for explicit close on open prior", () => {
   const old = comp(1, "2026-01-01", null);
   expect(compensationWindow([old], "2026-02-01", null)).toEqual({
     error: "",
     effect:
-      "The previous open agreement will end the day before this revision.",
+      "Select the checkbox below to end the previous open agreement the day before this revision.",
   });
-  expect(compensationWindow([old], "2026-01-01", null).effect).toContain(
-    "replace",
+  expect(compensationWindow([old], "2026-01-01", null).error).toContain(
+    "already starts on this date",
   );
   expect(
     compensationWindow(
@@ -283,4 +289,73 @@ test("sunday multiplier is stored in the agreement meta, kept when set and remov
   expect(cleared).toMatchObject({ keep: 1 });
   expect(cleared).not.toHaveProperty("sunday_multiplier");
   expect(compensationDefaults(undefined, "AED").sunday_multiplier).toBe("");
+});
+
+test("pay mode safeguards classify supported, costing-restricted, and unsupported modes accurately", () => {
+  expect(isSupportedNewPayType("monthly_salary")).toBe(true);
+  expect(isSupportedNewPayType("daily")).toBe(true);
+  expect(isSupportedNewPayType("commission")).toBe(true);
+  expect(isSupportedNewPayType("monthly_timesheet_hours")).toBe(false);
+  expect(isSupportedNewPayType("monthly_hourly_prorated")).toBe(false);
+  expect(isSupportedNewPayType("shift")).toBe(false);
+  expect(isSupportedNewPayType("piece_rate")).toBe(false);
+  expect(isSupportedNewPayType("project_fixed")).toBe(false);
+  expect(isSupportedTimesheetCostPayType("commission")).toBe(false);
+  expect(isSupportedTimesheetCostPayType("hybrid")).toBe(false);
+  expect(isSupportedTimesheetCostPayType("hourly")).toBe(true);
+  expect(
+    unsupportedDailyOptionReason({ daily_method: "PROPORTIONAL" }, 8),
+  ).toMatch(/PROPORTIONAL/i);
+  expect(
+    unsupportedDailyOptionReason({ daily_full_threshold: 10 }, 8),
+  ).toMatch(/full-day threshold/i);
+  expect(
+    unsupportedDailyOptionReason({ daily_method: "THRESHOLD" }, 8),
+  ).toBeNull();
+  const legacy = compensationSchema.parse({
+    id: 5,
+    employee_id: 7,
+    pay_type: "monthly_timesheet_hours",
+    rate_minor: 500000,
+    currency: "AED",
+    effective_from: "2025-01-01",
+    meta_json: { prorate_by_hours: true },
+  });
+  expect(payrollSupportIssue(legacy)).toMatch(/not supported/i);
+  expect(compensationSupportIssue(legacy)).toMatch(/not supported/i);
+  expect(automaticCostingSupportIssue(legacy)).toMatch(/project or site/i);
+  expect(automaticCostingSupportIssue(legacy)).not.toMatch(/role/i);
+  const commission = compensationSchema.parse({
+    id: 6,
+    employee_id: 7,
+    pay_type: "commission",
+    rate_minor: 500000,
+    currency: "AED",
+    effective_from: "2026-01-01",
+    payroll_calculation_supported: true,
+    automatic_timesheet_costing_supported: false,
+    calculation_supported: true,
+  });
+  expect(payrollSupportIssue(commission)).toBeNull();
+  expect(automaticCostingSupportIssue(commission)).toMatch(/project or site/i);
+  expect(automaticCostingSupportIssue(commission)).not.toMatch(/role/i);
+  const hourly = compensationSchema.parse({
+    id: 7,
+    employee_id: 7,
+    pay_type: "hourly",
+    rate_minor: 5000,
+    currency: "AED",
+    effective_from: "2026-01-01",
+  });
+  expect(payrollSupportIssue(hourly)).toBeNull();
+  expect(automaticCostingSupportIssue(hourly)).toBeNull();
+  const form = compensationDefaults(legacy, "AED");
+  expect(compensationPayload(form, legacy).meta_json).toMatchObject({
+    prorate_by_hours: true,
+  });
+  expect(compensationDefaults(undefined, "AED")).toMatchObject({
+    daily_method: "THRESHOLD",
+    daily_full_threshold: "",
+    daily_half_threshold: "",
+  });
 });

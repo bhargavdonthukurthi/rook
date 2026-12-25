@@ -46,6 +46,7 @@ pub mod tax_rates;
 pub mod tenant;
 pub mod timesheets;
 pub mod workflows;
+pub mod workforce_policy;
 
 use crate::{
     rate_limit::{RateLimiter, rate_limit_middleware},
@@ -765,6 +766,31 @@ pub fn create_router(state: AppState) -> Router {
             post(timesheets::save_timesheet_week_handler),
         )
         .route(
+            "/api/v1/organizations/{org_id}/timesheets/preview",
+            post(timesheets::preview_timesheet_week_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies",
+            get(workforce_policy::list_workforce_policies_handler)
+                .post(workforce_policy::create_workforce_policy_version_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/effective",
+            get(workforce_policy::get_effective_workforce_policy_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/backfill-dry-run",
+            get(workforce_policy::backfill_dry_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/backfill",
+            post(workforce_policy::execute_backfill_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/{version_id}/cancel",
+            post(workforce_policy::cancel_workforce_policy_version_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/timesheets/client-sign",
             post(timesheets::client_sign_timesheets_handler),
         )
@@ -794,6 +820,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/me/timesheets/week",
             post(employee_portal::my_save_week_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/me/workforce-policy",
+            get(workforce_policy::my_workforce_policy_handler),
         )
         .route(
             "/api/v1/organizations/{org_id}/me/timesheets/submit",

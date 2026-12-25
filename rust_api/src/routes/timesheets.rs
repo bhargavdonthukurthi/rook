@@ -287,6 +287,18 @@ pub async fn update_timesheet_status_handler(
     })))
 }
 
+pub async fn preview_timesheet_week_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member"])?;
+    ctx.require_timesheets(&conn).await?;
+    let res = crate::db::timesheets::preview_timesheet_week(&conn, ctx.org_id, &payload).await?;
+    Ok(Json(res))
+}
+
 pub async fn save_timesheet_week_handler(
     State(state): State<AppState>,
     ctx: OrgContext,

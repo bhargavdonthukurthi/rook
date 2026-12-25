@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
   BulkActionBar,
@@ -49,6 +49,7 @@ import { localCalendarDate } from "../../domain/dates";
 import { useEmployees } from "../employees/public";
 import { useProjectSearch } from "../../api/record-search";
 import { timesheetsApi } from "../../api/timesheets";
+import { workforcePolicyApi } from "../../api/workforce-policy";
 import { safeMessage } from "../../api/errors";
 import { useWriteRecovery } from "../../api/write-recovery";
 import { useMonthlyTimesheets, timesheetResources } from "./hooks";
@@ -165,7 +166,44 @@ export function MonthlyTimesheets({
     !roster.isFetching &&
     (!modules.includes("projects") ||
       (!projects.isPending && !projects.isError));
-  const orgStandards = standards(organization.meta_json);
+  const baseOrgStandards = standards(organization.meta_json);
+  const effectivePolicy = useQuery({
+    queryKey: queryKey(context, "workforce-policy", "org", range.start),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.effective(
+        store.api,
+        context,
+        { date: range.start },
+        signal,
+      ),
+    retry: false,
+  });
+  const orgStandards = effectivePolicy.data
+    ? {
+        ...baseOrgStandards,
+        daily: effectivePolicy.data.working_hours.standard_hours_per_day,
+        weekly: effectivePolicy.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: effectivePolicy.data.workweek
+          .schedule as typeof baseOrgStandards.workWeekSchedule,
+        weekStartDay: (effectivePolicy.data.workweek.week_start_day === 6
+          ? 6
+          : 0) as 0 | 6,
+        workDays: effectivePolicy.data.workweek.work_days_of_week,
+        maxDaily: effectivePolicy.data.safety_limits.max_daily,
+        maxWeekly: effectivePolicy.data.safety_limits.max_weekly,
+        maxEnforcement: (effectivePolicy.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging:
+          effectivePolicy.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (effectivePolicy.data.working_hours
+          .overtime_calculation_mode === "weekly" ||
+        effectivePolicy.data.working_hours.overtime_calculation_mode === "both"
+          ? effectivePolicy.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : baseOrgStandards;
   const rows = buildMonthlyRoster(roster.data ?? [], query.data ?? []);
   const submittedIds = submittedEntryIds(rows, selectedIds);
   const submitted = new Set(submittedIds);

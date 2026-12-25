@@ -454,6 +454,50 @@ function PayslipDetail({ row }: { row: Payslip }) {
         </TabsContent>
 
         <TabsContent value="trace">
+          {(() => {
+            const prov =
+              row.meta_json &&
+              typeof row.meta_json === "object" &&
+              "policy_provenance" in row.meta_json &&
+              row.meta_json.policy_provenance &&
+              typeof row.meta_json.policy_provenance === "object"
+                ? (row.meta_json.policy_provenance as Record<string, unknown>)
+                : null;
+            return (
+              <DetailPanel title="Policy provenance">
+                {prov ? (
+                  <DetailGrid
+                    aria-label="Policy provenance"
+                    items={[
+                      {
+                        label: "Business default",
+                        value:
+                          typeof prov.org_policy_version_number === "number"
+                            ? `Version ${prov.org_policy_version_number}`
+                            : "Workspace settings fallback",
+                      },
+                      {
+                        label: "Working hours basis",
+                        value: String(prov.working_hours_source ?? "Not recorded"),
+                      },
+                      {
+                        label: "Standard hours",
+                        value: `${String(prov.standard_hours_per_day ?? "—")}h/day · ${String(prov.standard_hours_per_week ?? "—")}h/wk`,
+                      },
+                      {
+                        label: "Overtime mode",
+                        value: String(prov.overtime_calculation_mode ?? "—"),
+                      },
+                    ]}
+                  />
+                ) : (
+                  <p className="text-secondary">
+                    Policy source not recorded (legacy run).
+                  </p>
+                )}
+              </DetailPanel>
+            );
+          })()}
           <DetailPanel title="Calculation trace" count={row.line_items.length}>
             <p className="text-secondary">
               How each line was calculated: rates, multipliers, rules and the

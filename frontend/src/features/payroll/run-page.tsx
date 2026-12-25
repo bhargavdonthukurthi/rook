@@ -238,10 +238,24 @@ function RunOwner({ id }: { id: number }) {
     }
   };
 
-  const scope =
-    run.employee_ids === null
+  const scope = run.employee_ids_invalid
+    ? "Invalid saved selection"
+    : run.employee_ids === null
       ? "All eligible employees"
       : `Selected employees (${run.employee_ids.length})`;
+  const policyProv =
+    run.meta_json &&
+    typeof run.meta_json === "object" &&
+    "policy_provenance" in run.meta_json &&
+    run.meta_json.policy_provenance &&
+    typeof run.meta_json.policy_provenance === "object"
+      ? (run.meta_json.policy_provenance as Record<string, unknown>)
+      : null;
+  const policyLabel = policyProv
+    ? typeof policyProv.org_policy_version_number === "number"
+      ? `Business default · v${policyProv.org_policy_version_number} (as of ${String(policyProv.as_of_date ?? run.period_start)})`
+      : `Workspace settings fallback (as of ${String(policyProv.as_of_date ?? run.period_start)})`
+    : "Not recorded (legacy run)";
   const runsPath = `/org/${context.orgId}/payroll`;
 
   const exceptionRows = run.exceptions.map((e, key) => ({
@@ -419,6 +433,13 @@ function RunOwner({ id }: { id: number }) {
       )}
       {review && <InlineAlert>{review}</InlineAlert>}
       {cmd.error && <InlineAlert tone="error">{cmd.error}</InlineAlert>}
+      {run.employee_ids_invalid && (
+        <InlineAlert tone="warning">
+          This pay run has an invalid saved employee selection and cannot be
+          calculated or approved. Open Edit to select valid employees or reset
+          the selection to all eligible employees.
+        </InlineAlert>
+      )}
 
       {exceptionRows.length > 0 && (
         <DetailPanel
@@ -660,6 +681,7 @@ function RunOwner({ id }: { id: number }) {
           items={[
             { label: "Run number", value: run.run_number, mono: true },
             { label: "Employee scope", value: scope },
+            { label: "Policy version", value: policyLabel },
             {
               label: "Payment reference",
               value: run.payment_reference,

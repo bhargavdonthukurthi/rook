@@ -177,10 +177,171 @@ pub struct CompensationPayload {
     pub status: String,
     #[serde(default)]
     pub meta_json: Value,
+    #[serde(default)]
+    pub working_hours_basis: Option<String>,
+    #[serde(default)]
+    pub overtime_rates_basis: Option<String>,
+    #[serde(default)]
+    pub policy_reason: Option<String>,
+    #[serde(default)]
+    pub org_policy_version_id: Option<i64>,
+    #[serde(default)]
+    pub half_day_hours_threshold: Option<f64>,
+    #[serde(default)]
+    pub overtime_calculation_mode: Option<String>,
+    #[serde(default)]
+    pub weekend_overtime_multiplier: Option<f64>,
+    #[serde(default)]
+    pub close_previous_open: bool,
 }
 
 fn default_pay_type() -> String {
     "monthly_salary".to_string()
+}
+
+pub const SUPPORTED_NEW_PAY_TYPES: &[&str] = &[
+    "monthly_salary",
+    "monthly_with_lop",
+    "annual_salary",
+    "hourly",
+    "daily",
+    "commission",
+    "hybrid",
+];
+
+pub const SUPPORTED_TIMESHEET_COST_PAY_TYPES: &[&str] = &[
+    "hourly",
+    "daily",
+    "monthly_salary",
+    "monthly_with_lop",
+    "annual_salary",
+];
+
+pub fn is_supported_new_pay_type(pay_type: &str) -> bool {
+    let norm = pay_type.trim().to_lowercase();
+    SUPPORTED_NEW_PAY_TYPES.contains(&norm.as_str())
+}
+
+pub fn is_supported_timesheet_cost_pay_type(pay_type: &str) -> bool {
+    let norm = pay_type.trim().to_lowercase();
+    SUPPORTED_TIMESHEET_COST_PAY_TYPES.contains(&norm.as_str())
+}
+
+pub fn unsupported_pay_type_message(pay_type: &str) -> String {
+    let shown = pay_type.trim();
+    match shown.to_lowercase().as_str() {
+        "monthly_timesheet_hours" | "monthly_hourly_prorated" => format!(
+            "Pay type '{shown}' is not supported because hourly proration of monthly salary is not implemented. Choose a supported pay type instead."
+        ),
+        "shift" => "Pay type 'shift' is not supported because per-shift and night-shift calculations are not implemented. Choose a supported pay type instead.".to_string(),
+        "piece_rate" => "Pay type 'piece_rate' is not supported because piece-rate payroll calculations are not implemented. Choose a supported pay type instead.".to_string(),
+        "project_fixed" => "Pay type 'project_fixed' is not supported because one-time end-date project fee calculations are not implemented. Choose a supported pay type instead.".to_string(),
+        _ => format!(
+            "Pay type '{shown}' is not supported. Choose a supported pay type instead."
+        ),
+    }
+}
+
+fn meta_daily_method_norm(meta: &Value) -> Option<String> {
+    meta.get("daily_method").filter(|v| !v.is_null()).map(|v| {
+        v.as_str()
+            .map(|s| s.trim().to_uppercase())
+            .unwrap_or_else(|| v.to_string())
+    })
+}
+
+fn meta_opt_number(val: Option<&Value>) -> Result<Option<f64>, ()> {
+    match val {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => n.as_f64().filter(|x| x.is_finite()).map(Some).ok_or(()),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                trimmed
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|x| x.is_finite())
+                    .map(Some)
+                    .ok_or(())
+            }
+        }
+        Some(_) => Err(()),
+    }
+}
+
+pub fn unsupported_daily_option_reason(meta: &Value, std_hours_day: f64) -> Option<String> {
+    let obj = meta.as_object()?;
+    if let Some(method) = meta_daily_method_norm(meta)
+        && !method.is_empty()
+        && method != "THRESHOLD"
+    {
+        return Some(format!(
+            "Daily qualification method '{method}' is not supported in payroll yet. Use 'THRESHOLD' instead."
+        ));
+    }
+    let effective_std_day = if std_hours_day.is_finite() && std_hours_day > 0.0 {
+        std_hours_day
+    } else {
+        8.0
+    };
+    let effective_half_day = (effective_std_day / 2.0).max(0.5);
+    match meta_opt_number(obj.get("daily_full_threshold")) {
+        Ok(None) => {}
+        Ok(Some(v)) if v > 0.0 && (v - effective_std_day).abs() <= 1e-6 => {}
+        _ => {
+            return Some(
+                "Custom daily full-day threshold is not supported in payroll yet. Leave it unset or match it to standard hours per day."
+                    .to_string(),
+            );
+        }
+    }
+    match meta_opt_number(obj.get("daily_half_threshold")) {
+        Ok(None) => {}
+        Ok(Some(v)) if v > 0.0 && (v - effective_half_day).abs() <= 1e-6 => {}
+        _ => {
+            return Some(
+                "Custom daily half-day threshold is not supported in payroll yet. Leave it unset or set it to half of standard hours per day."
+                    .to_string(),
+            );
+        }
+    }
+    None
+}
+
+fn daily_options_equal(a_meta: &Value, a_std_day: f64, b_meta: &Value, b_std_day: f64) -> bool {
+    meta_daily_method_norm(a_meta) == meta_daily_method_norm(b_meta)
+        && a_meta.get("daily_full_threshold").filter(|v| !v.is_null())
+            == b_meta.get("daily_full_threshold").filter(|v| !v.is_null())
+        && a_meta.get("daily_half_threshold").filter(|v| !v.is_null())
+            == b_meta.get("daily_half_threshold").filter(|v| !v.is_null())
+        && (a_std_day - b_std_day).abs() <= 1e-6
+}
+
+pub fn compensation_payroll_block_reason(
+    pay_type: &str,
+    meta: &Value,
+    std_hours_day: f64,
+) -> Option<String> {
+    let norm = pay_type.trim().to_lowercase();
+    if !is_supported_new_pay_type(&norm) {
+        return Some(unsupported_pay_type_message(pay_type));
+    }
+    if norm == "daily" {
+        return unsupported_daily_option_reason(meta, std_hours_day);
+    }
+    None
+}
+
+pub fn compensation_timesheet_costing_block_reason(pay_type: &str) -> Option<String> {
+    if is_supported_timesheet_cost_pay_type(pay_type) {
+        return None;
+    }
+    Some(format!(
+        "Pay type '{}' does not support automatic timesheet costing. Switch to a supported pay type, add an effective project or site rate override for this worker, use an assignment cost override, or enter a manual cost rate (owners and admins only).",
+        pay_type.trim()
+    ))
 }
 fn default_currency() -> String {
     "₹".to_string()
@@ -569,10 +730,12 @@ pub async fn list_employees(
     let mut components_by_comp: std::collections::HashMap<i64, Vec<Value>> =
         std::collections::HashMap::new();
     if can_view_compensation && !raw_rows.is_empty() {
-        let today = Utc::now().format("%Y-%m-%d").to_string();
+        let today = crate::db::customer_accounts::org_today(db, org_id).await?;
         let comp_sql = r#"
             SELECT * FROM employee_compensation
-            WHERE org_id = ? AND archived_at IS NULL AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+            WHERE org_id = ? AND archived_at IS NULL
+              AND (status IS NULL OR UPPER(status) != 'CANCELLED')
+              AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
             ORDER BY effective_from DESC, id DESC
         "#;
         let comp_stmt = db.prepare(comp_sql).await?;
@@ -928,7 +1091,7 @@ async fn save_employee_in_transaction(
             .unwrap_or("")
             .to_string()
     } else {
-        Utc::now().format("%Y-%m-%d").to_string()
+        crate::db::customer_accounts::org_today(db, org_id).await?
     };
 
     let meta_str = serde_json::to_string(&clean_meta).unwrap_or_else(|_| "{}".to_string());
@@ -1075,6 +1238,7 @@ async fn save_employee_in_transaction(
                     }
                 }
 
+                let org_today = crate::db::customer_accounts::org_today(db, org_id).await?;
                 emit_event(
                     db,
                     org_id,
@@ -1086,7 +1250,7 @@ async fn save_employee_in_transaction(
                         "old_manager_name": old_name,
                         "new_manager_id": payload.manager_id,
                         "new_manager_name": new_name,
-                        "effective_date": Utc::now().format("%Y-%m-%d").to_string(),
+                        "effective_date": org_today,
                     })),
                     user_id,
                 )
@@ -1836,6 +2000,58 @@ async fn shape_compensation_row(
                 map.insert("meta_json".to_string(), parsed);
             }
         }
+        let pay_type_str = map.get("pay_type").and_then(Value::as_str).unwrap_or("");
+        let std_day = map
+            .get("standard_hours_per_day")
+            .and_then(Value::as_f64)
+            .unwrap_or(8.0);
+        let meta_val = map.get("meta_json").cloned().unwrap_or(json!({}));
+        let block_reason = compensation_payroll_block_reason(pay_type_str, &meta_val, std_day);
+        let costing_block_reason = compensation_timesheet_costing_block_reason(pay_type_str);
+        // Existing calculation_supported / calculation_support_reason represent payroll calculation
+        // support only; keep them stable for backward compatibility alongside the explicit fields.
+        map.insert(
+            "calculation_supported".to_string(),
+            Value::Bool(block_reason.is_none()),
+        );
+        map.insert(
+            "calculation_support_reason".to_string(),
+            block_reason
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
+        );
+        map.insert(
+            "payroll_calculation_supported".to_string(),
+            Value::Bool(block_reason.is_none()),
+        );
+        map.insert(
+            "payroll_calculation_support_reason".to_string(),
+            block_reason.map(Value::String).unwrap_or(Value::Null),
+        );
+        map.insert(
+            "automatic_timesheet_costing_supported".to_string(),
+            Value::Bool(costing_block_reason.is_none()),
+        );
+        map.insert(
+            "automatic_timesheet_costing_support_reason".to_string(),
+            costing_block_reason
+                .map(Value::String)
+                .unwrap_or(Value::Null),
+        );
+        // Surface explicit policy intent without inferring INHERIT_ORG from 40h or matching defaults.
+        if map.get("working_hours_basis").is_none_or(|v| v.is_null()) {
+            map.insert(
+                "working_hours_basis".to_string(),
+                Value::String(crate::db::workforce_policy::BASIS_LEGACY_PINNED.to_string()),
+            );
+        }
+        if map.get("overtime_rates_basis").is_none_or(|v| v.is_null()) {
+            map.insert(
+                "overtime_rates_basis".to_string(),
+                Value::String(crate::db::workforce_policy::BASIS_LEGACY_PINNED.to_string()),
+            );
+        }
     }
 
     let comp_items = if let Some(cs) = components {
@@ -1889,13 +2105,17 @@ pub async fn get_active_compensation(
     employee_id: i64,
     target_date: Option<&str>,
 ) -> Result<Option<Value>, AppError> {
-    let date_str = target_date
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| Utc::now().format("%Y-%m-%d").to_string());
+    let date_str = match target_date {
+        Some(s) => s.to_string(),
+        None => crate::db::customer_accounts::org_today(db, org_id).await?,
+    };
 
+    // Preserves archived rows covering past work dates; excludes CANCELLED revisions.
     let sql = r#"
         SELECT * FROM employee_compensation
-        WHERE org_id = ? AND employee_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+        WHERE org_id = ? AND employee_id = ?
+          AND (status IS NULL OR UPPER(status) != 'CANCELLED')
+          AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
         ORDER BY effective_from DESC, id DESC LIMIT 1
     "#;
     let stmt = db.prepare(sql).await?;
@@ -1927,8 +2147,12 @@ pub async fn save_compensation(
 ) -> Result<Value, AppError> {
     let _ = get_employee(db, org_id, employee_id, false, false).await?;
 
-    if let Some(id) = comp_id {
+    let existing_comp = if let Some(id) = comp_id {
         let comp = crate::db::verify_child(db, org_id, "employee_compensation", id).await?;
+        let eid = comp.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+        if eid != employee_id {
+            return Err(AppError::NotFound);
+        }
         if comp
             .get("archived_at")
             .is_some_and(|value| !value.is_null())
@@ -1937,7 +2161,77 @@ pub async fn save_compensation(
                 "Restore this compensation revision before editing it.".into(),
             ));
         }
-    }
+        Some(comp)
+    } else {
+        None
+    };
+
+    let incoming_pt_norm = payload.pay_type.trim().to_lowercase();
+    let effective_pay_type = if let Some(ref existing) = existing_comp {
+        let existing_pt = existing
+            .get("pay_type")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let existing_pt_norm = existing_pt.trim().to_lowercase();
+        let existing_std_day = existing
+            .get("standard_hours_per_day")
+            .and_then(Value::as_f64)
+            .unwrap_or(8.0);
+        let existing_meta = match existing.get("meta_json") {
+            Some(Value::Object(_)) => existing.get("meta_json").cloned().unwrap_or(json!({})),
+            Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(json!({})),
+            _ => json!({}),
+        };
+        if incoming_pt_norm != existing_pt_norm {
+            if !is_supported_new_pay_type(&incoming_pt_norm) {
+                return Err(AppError::BadRequest(unsupported_pay_type_message(
+                    &payload.pay_type,
+                )));
+            }
+            if incoming_pt_norm == "daily"
+                && let Some(reason) = unsupported_daily_option_reason(
+                    &payload.meta_json,
+                    payload.standard_hours_per_day,
+                )
+            {
+                return Err(AppError::BadRequest(reason));
+            }
+            incoming_pt_norm
+        } else if !is_supported_new_pay_type(&existing_pt_norm) {
+            // Preserve legacy unsupported mode verbatim on unrelated edits; never silently remap.
+            existing_pt.to_string()
+        } else {
+            if incoming_pt_norm == "daily"
+                && !daily_options_equal(
+                    &existing_meta,
+                    existing_std_day,
+                    &payload.meta_json,
+                    payload.standard_hours_per_day,
+                )
+                && let Some(reason) = unsupported_daily_option_reason(
+                    &payload.meta_json,
+                    payload.standard_hours_per_day,
+                )
+            {
+                return Err(AppError::BadRequest(reason));
+            }
+            incoming_pt_norm
+        }
+    } else {
+        if !is_supported_new_pay_type(&incoming_pt_norm) {
+            return Err(AppError::BadRequest(unsupported_pay_type_message(
+                &payload.pay_type,
+            )));
+        }
+        if incoming_pt_norm == "daily"
+            && let Some(reason) =
+                unsupported_daily_option_reason(&payload.meta_json, payload.standard_hours_per_day)
+        {
+            return Err(AppError::BadRequest(reason));
+        }
+        incoming_pt_norm
+    };
+
     if let Some(group_id) = payload.pay_group_id {
         let group = crate::db::verify_child(db, org_id, "pay_groups", group_id).await?;
         if group
@@ -1955,6 +2249,260 @@ pub async fn save_compensation(
                 ));
             }
         }
+    }
+
+    let eff_from_date =
+        crate::db::workforce_policy::parse_ymd(&payload.effective_from, "effective_from")?;
+    let eff_from_str = eff_from_date.format("%Y-%m-%d").to_string();
+    let eff_to_str: Option<String> = match payload
+        .effective_to
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(s) => {
+            let d = crate::db::workforce_policy::parse_ymd(s, "effective_to")?;
+            if d < eff_from_date {
+                return Err(AppError::BadRequest(
+                    "effective_to must be on or after effective_from.".to_string(),
+                ));
+            }
+            Some(d.format("%Y-%m-%d").to_string())
+        }
+        None => None,
+    };
+
+    let has_policy_cols = crate::db::workforce_policy::table_has_column(
+        db,
+        "employee_compensation",
+        "working_hours_basis",
+    )
+    .await?;
+
+    let (
+        eff_wh_basis,
+        eff_ot_basis,
+        eff_policy_reason,
+        eff_org_policy_ver_id,
+        eff_half_day,
+        eff_ot_mode,
+        eff_weekend_mult,
+    ) = if let Some(ref existing) = existing_comp {
+        // Carry forward existing policy intent & values verbatim on unrelated salary/note edits.
+        let prev_wh = existing
+            .get("working_hours_basis")
+            .and_then(Value::as_str)
+            .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+            .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+        let prev_ot = existing
+            .get("overtime_rates_basis")
+            .and_then(Value::as_str)
+            .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+            .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+        let wh = match payload.working_hours_basis.as_deref() {
+            Some(s) if !s.trim().is_empty() => {
+                crate::db::workforce_policy::normalize_policy_basis(Some(s)).ok_or_else(|| {
+                    AppError::BadRequest(
+                        "working_hours_basis must be INHERIT_ORG, OVERRIDE, or LEGACY_PINNED."
+                            .to_string(),
+                    )
+                })?
+            }
+            _ => prev_wh,
+        };
+        let ot = match payload.overtime_rates_basis.as_deref() {
+            Some(s) if !s.trim().is_empty() => {
+                crate::db::workforce_policy::normalize_policy_basis(Some(s)).ok_or_else(|| {
+                    AppError::BadRequest(
+                        "overtime_rates_basis must be INHERIT_ORG, OVERRIDE, or LEGACY_PINNED."
+                            .to_string(),
+                    )
+                })?
+            }
+            _ => prev_ot,
+        };
+        let reason = payload.policy_reason.clone().or_else(|| {
+            existing
+                .get("policy_reason")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        let ver_id = payload.org_policy_version_id.or_else(|| {
+            existing
+                .get("org_policy_version_id")
+                .and_then(Value::as_i64)
+        });
+        let hd = payload.half_day_hours_threshold.or_else(|| {
+            existing
+                .get("half_day_hours_threshold")
+                .and_then(Value::as_f64)
+        });
+        let om = payload.overtime_calculation_mode.clone().or_else(|| {
+            existing
+                .get("overtime_calculation_mode")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        let wm = payload.weekend_overtime_multiplier.or_else(|| {
+            existing
+                .get("weekend_overtime_multiplier")
+                .and_then(Value::as_f64)
+        });
+        (wh, ot, reason, ver_id, hd, om, wm)
+    } else {
+        // New agreements inherit eligible business defaults unless explicitly overridden or carried forward.
+        let wh = match payload.working_hours_basis.as_deref() {
+            Some(s) if !s.trim().is_empty() => {
+                crate::db::workforce_policy::normalize_policy_basis(Some(s)).ok_or_else(|| {
+                    AppError::BadRequest(
+                        "working_hours_basis must be INHERIT_ORG, OVERRIDE, or LEGACY_PINNED."
+                            .to_string(),
+                    )
+                })?
+            }
+            _ => crate::db::workforce_policy::BASIS_INHERIT_ORG,
+        };
+        let ot = match payload.overtime_rates_basis.as_deref() {
+            Some(s) if !s.trim().is_empty() => {
+                crate::db::workforce_policy::normalize_policy_basis(Some(s)).ok_or_else(|| {
+                    AppError::BadRequest(
+                        "overtime_rates_basis must be INHERIT_ORG, OVERRIDE, or LEGACY_PINNED."
+                            .to_string(),
+                    )
+                })?
+            }
+            _ => crate::db::workforce_policy::BASIS_INHERIT_ORG,
+        };
+        let ver_id = match payload.org_policy_version_id {
+            Some(id) => Some(id),
+            None => crate::db::workforce_policy::load_active_org_policy_version_for_date(
+                db,
+                org_id,
+                &eff_from_str,
+            )
+            .await?
+            .map(|v| v.id),
+        };
+        (
+            wh,
+            ot,
+            payload.policy_reason.clone(),
+            ver_id,
+            payload.half_day_hours_threshold,
+            payload.overtime_calculation_mode.clone(),
+            payload.weekend_overtime_multiplier,
+        )
+    };
+
+    if let Some(ref mode) = eff_ot_mode
+        && !mode.trim().is_empty()
+        && !matches!(mode.trim(), "daily" | "weekly" | "both")
+    {
+        return Err(AppError::BadRequest(
+            "overtime_calculation_mode must be daily, weekly, or both.".to_string(),
+        ));
+    }
+    if let Some(hd) = eff_half_day
+        && !(hd.is_finite() && hd > 0.0 && hd <= payload.standard_hours_per_day.max(0.5))
+    {
+        return Err(AppError::BadRequest(
+            "half_day_hours_threshold must be between 0 and standard_hours_per_day.".to_string(),
+        ));
+    }
+    if let Some(wm) = eff_weekend_mult
+        && !(wm.is_finite() && (1.0..=5.0).contains(&wm))
+    {
+        return Err(AppError::BadRequest(
+            "weekend_overtime_multiplier must be between 1.0 and 5.0.".to_string(),
+        ));
+    }
+
+    // Block backdating across APPROVED/PAID payroll runs for this worker.
+    if payload.status.trim().to_uppercase() != "CANCELLED" {
+        crate::db::workforce_policy::ensure_no_locked_payroll_overlap(
+            db,
+            org_id,
+            Some(employee_id),
+            &eff_from_str,
+            eff_to_str.as_deref(),
+        )
+        .await?;
+    }
+
+    // B8 overlap safety: prevent conflicting active revisions; closing one open prior revision requires explicit close_previous_open=true.
+    let mut to_close_prev_id: Option<(i64, String)> = None;
+    if payload.status.trim().to_uppercase() != "CANCELLED" {
+        let mut ov_rows = db
+            .query(
+                "SELECT id, effective_from, effective_to FROM employee_compensation \
+                 WHERE org_id = ? AND employee_id = ? AND archived_at IS NULL \
+                   AND (status IS NULL OR UPPER(status) != 'CANCELLED') \
+                   AND (? IS NULL OR id != ?) \
+                 ORDER BY effective_from ASC, id ASC",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(employee_id),
+                    comp_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    comp_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                ],
+            )
+            .await?;
+        let mut conflicts: Vec<(i64, String, Option<String>)> = Vec::new();
+        while let Some(r) = ov_rows.next().await? {
+            let id: i64 = r.get(0)?;
+            let ef: String = r.get(1).unwrap_or_default();
+            let et: Option<String> = r.get(2).ok().flatten().filter(|s: &String| !s.is_empty());
+            if crate::db::workforce_policy::ranges_overlap(
+                &ef,
+                et.as_deref(),
+                &eff_from_str,
+                eff_to_str.as_deref(),
+            ) {
+                conflicts.push((id, ef, et));
+            }
+        }
+        drop(ov_rows);
+
+        if !conflicts.is_empty() {
+            if comp_id.is_none()
+                && payload.close_previous_open
+                && conflicts.len() == 1
+                && conflicts[0].2.is_none()
+                && conflicts[0].1.as_str() < eff_from_str.as_str()
+            {
+                let prev_end = (eff_from_date - chrono::Duration::days(1))
+                    .format("%Y-%m-%d")
+                    .to_string();
+                to_close_prev_id = Some((conflicts[0].0, prev_end));
+            } else {
+                let first = &conflicts[0];
+                let range_text = match first.2.as_deref() {
+                    Some(end) => format!("{} to {end}", first.1),
+                    None => format!("{} (ongoing)", first.1),
+                };
+                return Err(AppError::Conflict(format!(
+                    "Compensation dates overlap existing revision #{} ({range_text}). Set an end date or choose to close the prior open revision explicitly.",
+                    first.0
+                )));
+            }
+        }
+    }
+
+    if let Some((prev_id, prev_end)) = to_close_prev_id {
+        db.execute(
+            "UPDATE employee_compensation SET effective_to = ?, updated_at = datetime('now') \
+             WHERE org_id = ? AND id = ?",
+            [
+                LibsqlValue::Text(prev_end),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(prev_id),
+            ],
+        )
+        .await?;
     }
 
     let rate_minor = if let Some(m) = payload.rate_minor {
@@ -1976,57 +2524,98 @@ pub async fn save_compensation(
     let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
 
     let target_comp_id = if let Some(cid) = comp_id {
-        let chk = db
-            .prepare("SELECT employee_id FROM employee_compensation WHERE org_id = ? AND id = ?")
+        if has_policy_cols {
+            let upd = r#"
+                UPDATE employee_compensation SET
+                    pay_type = ?, rate_minor = ?, currency = ?, overtime_rate_minor = ?,
+                    overtime_multiplier = ?, effective_from = ?, effective_to = ?,
+                    notes = ?, meta_json = ?, standard_hours_per_day = ?, standard_hours_per_week = ?,
+                    pay_group_id = ?, status = ?,
+                    working_hours_basis = ?, overtime_rates_basis = ?, policy_reason = ?,
+                    org_policy_version_id = ?, half_day_hours_threshold = ?,
+                    overtime_calculation_mode = ?, weekend_overtime_multiplier = ?,
+                    updated_at = datetime('now')
+                WHERE org_id = ? AND id = ?
+            "#;
+            db.execute(
+                upd,
+                [
+                    LibsqlValue::Text(effective_pay_type),
+                    LibsqlValue::Integer(rate_minor),
+                    LibsqlValue::Text(payload.currency),
+                    LibsqlValue::Integer(ot_minor),
+                    LibsqlValue::Real(payload.overtime_multiplier),
+                    LibsqlValue::Text(eff_from_str),
+                    eff_to_str
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.notes),
+                    LibsqlValue::Text(meta_str),
+                    LibsqlValue::Real(payload.standard_hours_per_day),
+                    LibsqlValue::Real(payload.standard_hours_per_week),
+                    payload
+                        .pay_group_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.status),
+                    LibsqlValue::Text(eff_wh_basis.to_string()),
+                    LibsqlValue::Text(eff_ot_basis.to_string()),
+                    eff_policy_reason
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_org_policy_ver_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_half_day
+                        .map(LibsqlValue::Real)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_ot_mode
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_weekend_mult
+                        .map(LibsqlValue::Real)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(cid),
+                ],
+            )
             .await?;
-        let mut crows = chk
-            .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(cid)])
-            .await?;
-        if let Some(r) = crows.next().await? {
-            let eid = r.get::<i64>(0).unwrap_or(0);
-            if eid != employee_id {
-                return Err(AppError::NotFound);
-            }
         } else {
-            return Err(AppError::NotFound);
+            let upd = r#"
+                UPDATE employee_compensation SET
+                    pay_type = ?, rate_minor = ?, currency = ?, overtime_rate_minor = ?,
+                    overtime_multiplier = ?, effective_from = ?, effective_to = ?,
+                    notes = ?, meta_json = ?, standard_hours_per_day = ?, standard_hours_per_week = ?,
+                    pay_group_id = ?, status = ?, updated_at = datetime('now')
+                WHERE org_id = ? AND id = ?
+            "#;
+            db.execute(
+                upd,
+                [
+                    LibsqlValue::Text(effective_pay_type),
+                    LibsqlValue::Integer(rate_minor),
+                    LibsqlValue::Text(payload.currency),
+                    LibsqlValue::Integer(ot_minor),
+                    LibsqlValue::Real(payload.overtime_multiplier),
+                    LibsqlValue::Text(eff_from_str),
+                    eff_to_str
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.notes),
+                    LibsqlValue::Text(meta_str),
+                    LibsqlValue::Real(payload.standard_hours_per_day),
+                    LibsqlValue::Real(payload.standard_hours_per_week),
+                    payload
+                        .pay_group_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.status),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(cid),
+                ],
+            )
+            .await?;
         }
-        drop(crows);
-
-        let upd = r#"
-            UPDATE employee_compensation SET
-                pay_type = ?, rate_minor = ?, currency = ?, overtime_rate_minor = ?,
-                overtime_multiplier = ?, effective_from = ?, effective_to = ?,
-                notes = ?, meta_json = ?, standard_hours_per_day = ?, standard_hours_per_week = ?,
-                pay_group_id = ?, status = ?, updated_at = datetime('now')
-            WHERE org_id = ? AND id = ?
-        "#;
-        db.execute(
-            upd,
-            [
-                LibsqlValue::Text(payload.pay_type),
-                LibsqlValue::Integer(rate_minor),
-                LibsqlValue::Text(payload.currency),
-                LibsqlValue::Integer(ot_minor),
-                LibsqlValue::Real(payload.overtime_multiplier),
-                LibsqlValue::Text(payload.effective_from),
-                payload
-                    .effective_to
-                    .map(LibsqlValue::Text)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(payload.notes),
-                LibsqlValue::Text(meta_str),
-                LibsqlValue::Real(payload.standard_hours_per_day),
-                LibsqlValue::Real(payload.standard_hours_per_week),
-                payload
-                    .pay_group_id
-                    .map(LibsqlValue::Integer)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(payload.status),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(cid),
-            ],
-        )
-        .await?;
 
         db.execute(
             "DELETE FROM compensation_components WHERE org_id = ? AND compensation_id = ?",
@@ -2036,40 +2625,95 @@ pub async fn save_compensation(
 
         cid
     } else {
-        let ins = r#"
-            INSERT INTO employee_compensation (
-                org_id, employee_id, pay_type, rate_minor, currency, overtime_rate_minor,
-                overtime_multiplier, effective_from, effective_to, notes, meta_json,
-                standard_hours_per_day, standard_hours_per_week, pay_group_id, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        "#;
-        db.execute(
-            ins,
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(employee_id),
-                LibsqlValue::Text(payload.pay_type),
-                LibsqlValue::Integer(rate_minor),
-                LibsqlValue::Text(payload.currency),
-                LibsqlValue::Integer(ot_minor),
-                LibsqlValue::Real(payload.overtime_multiplier),
-                LibsqlValue::Text(payload.effective_from),
-                payload
-                    .effective_to
-                    .map(LibsqlValue::Text)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(payload.notes),
-                LibsqlValue::Text(meta_str),
-                LibsqlValue::Real(payload.standard_hours_per_day),
-                LibsqlValue::Real(payload.standard_hours_per_week),
-                payload
-                    .pay_group_id
-                    .map(LibsqlValue::Integer)
-                    .unwrap_or(LibsqlValue::Null),
-                LibsqlValue::Text(payload.status),
-            ],
-        )
-        .await?;
+        if has_policy_cols {
+            let ins = r#"
+                INSERT INTO employee_compensation (
+                    org_id, employee_id, pay_type, rate_minor, currency, overtime_rate_minor,
+                    overtime_multiplier, effective_from, effective_to, notes, meta_json,
+                    standard_hours_per_day, standard_hours_per_week, pay_group_id, status,
+                    working_hours_basis, overtime_rates_basis, policy_reason,
+                    org_policy_version_id, half_day_hours_threshold,
+                    overtime_calculation_mode, weekend_overtime_multiplier
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#;
+            db.execute(
+                ins,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(employee_id),
+                    LibsqlValue::Text(effective_pay_type),
+                    LibsqlValue::Integer(rate_minor),
+                    LibsqlValue::Text(payload.currency),
+                    LibsqlValue::Integer(ot_minor),
+                    LibsqlValue::Real(payload.overtime_multiplier),
+                    LibsqlValue::Text(eff_from_str),
+                    eff_to_str
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.notes),
+                    LibsqlValue::Text(meta_str),
+                    LibsqlValue::Real(payload.standard_hours_per_day),
+                    LibsqlValue::Real(payload.standard_hours_per_week),
+                    payload
+                        .pay_group_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.status),
+                    LibsqlValue::Text(eff_wh_basis.to_string()),
+                    LibsqlValue::Text(eff_ot_basis.to_string()),
+                    eff_policy_reason
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_org_policy_ver_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_half_day
+                        .map(LibsqlValue::Real)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_ot_mode
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    eff_weekend_mult
+                        .map(LibsqlValue::Real)
+                        .unwrap_or(LibsqlValue::Null),
+                ],
+            )
+            .await?;
+        } else {
+            let ins = r#"
+                INSERT INTO employee_compensation (
+                    org_id, employee_id, pay_type, rate_minor, currency, overtime_rate_minor,
+                    overtime_multiplier, effective_from, effective_to, notes, meta_json,
+                    standard_hours_per_day, standard_hours_per_week, pay_group_id, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#;
+            db.execute(
+                ins,
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(employee_id),
+                    LibsqlValue::Text(effective_pay_type),
+                    LibsqlValue::Integer(rate_minor),
+                    LibsqlValue::Text(payload.currency),
+                    LibsqlValue::Integer(ot_minor),
+                    LibsqlValue::Real(payload.overtime_multiplier),
+                    LibsqlValue::Text(eff_from_str),
+                    eff_to_str
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.notes),
+                    LibsqlValue::Text(meta_str),
+                    LibsqlValue::Real(payload.standard_hours_per_day),
+                    LibsqlValue::Real(payload.standard_hours_per_week),
+                    payload
+                        .pay_group_id
+                        .map(LibsqlValue::Integer)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(payload.status),
+                ],
+            )
+            .await?;
+        }
 
         db.last_insert_rowid()
     };

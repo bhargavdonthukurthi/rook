@@ -52,6 +52,7 @@ pub mod timesheets;
 pub mod tx;
 pub mod uow;
 pub mod workflows;
+pub mod workforce_policy;
 
 pub use events::emit_event;
 pub use row::row_to_json;
@@ -91,6 +92,7 @@ pub async fn verify_child(
         "employee_reimbursements",
         "employee_ledger",
         "payroll_runs",
+        "org_workforce_policies",
         "payslips",
         "employee_documents",
         "employee_assignments",
