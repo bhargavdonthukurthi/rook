@@ -170,6 +170,8 @@ async fn explain_query_plan_uses_sargable_session_family_index() {
 
 #[tokio::test]
 async fn immediate_access_token_revocation_across_auth_lifecycles() {
+    // Hold ENV_LOCK so parallel tests setting ENVIRONMENT=production cannot flip auth_cookie_name().
+    let _env_guard = ENV_LOCK.lock().await;
     let (state, app, _) = setup_app().await;
     seed_user(&state, 1, "alice", "StrongPass123!").await;
 
