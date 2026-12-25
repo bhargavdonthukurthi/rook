@@ -412,7 +412,8 @@ async fn setup_domain5_test_db() -> AppState {
     conn.execute(
         r#"CREATE TABLE contracts (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, project_id INTEGER,
-            title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ACTIVE',
+            title TEXT NOT NULL, contract_type TEXT NOT NULL DEFAULT 'CLIENT',
+            status TEXT NOT NULL DEFAULT 'ACTIVE', archived_at TEXT,
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
         (),
@@ -3859,6 +3860,13 @@ async fn b1_compensation_safeguards_block_new_unsupported_and_preserve_legacy() 
     let state = setup_domain5_test_db().await;
     let conn = state.conn().unwrap();
     let (emp1, _emp2, _future_emp, foreign_emp) = b10_seed_employees(&conn).await;
+    // Close seeded ongoing comp row so the 2026-02..2026-08 windows below do not overlap it.
+    conn.execute(
+        "UPDATE employee_compensation SET effective_to = '2026-01-31' WHERE org_id = 1 AND employee_id = ?",
+        [emp1],
+    )
+    .await
+    .unwrap();
 
     let comp_payload = |v: Value| -> rust_api::db::employees::CompensationPayload {
         serde_json::from_value(v).unwrap()
@@ -5096,8 +5104,8 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
     assert_eq!(ov_ended.working_hours.source, "INHERIT_ORG");
     assert_eq!(ov_ended.working_hours.standard_hours_per_week, 48.0);
 
-    // Salary-only edit on legacy agreement carries LEGACY_PINNED forward.
-    let edited_legacy = rust_api::db::employees::save_compensation(
+    // Editing a legacy agreement overlapping a PAID payroll run is rejected by the lock guard.
+    let locked_edit_err = rust_api::db::employees::save_compensation(
         &conn,
         1,
         10,
@@ -5111,6 +5119,43 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
         }))
         .unwrap(),
         Some(100),
+        Some(1),
+    )
+    .await;
+    assert!(matches!(
+        locked_edit_err,
+        Err(rust_api::error::AppError::Conflict(_))
+    ));
+
+    // Salary-only edit on an unlocked legacy agreement carries LEGACY_PINNED forward.
+    conn.execute(
+        "INSERT INTO employees (id, org_id, name, joining_date, status) VALUES (13, 1, 'Unlocked Legacy', '2026-02-01', 'Active')",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO employee_compensation \
+         (id, org_id, employee_id, pay_type, rate_minor, currency, effective_from, standard_hours_per_day, standard_hours_per_week, working_hours_basis, overtime_rates_basis) \
+         VALUES (103, 1, 13, 'monthly_salary', 555000, 'USD', '2026-02-01', 8.0, 40.0, 'LEGACY_PINNED', 'LEGACY_PINNED')",
+        (),
+    )
+    .await
+    .unwrap();
+    let edited_legacy = rust_api::db::employees::save_compensation(
+        &conn,
+        1,
+        13,
+        serde_json::from_value(json!({
+            "pay_type": "monthly_salary",
+            "rate_minor": 600000,
+            "currency": "USD",
+            "effective_from": "2026-02-01",
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 40.0
+        }))
+        .unwrap(),
+        Some(103),
         Some(1),
     )
     .await
@@ -5305,10 +5350,18 @@ async fn integration_pre_backfill_explicit_route_conflicts_and_repeat_idempotenc
 
     // Seed org 1 (48h/wk) and org 2 (foreign tenant) + users (owner=1, member=2, viewer=3).
     conn.execute(
-        "INSERT INTO orgs (id, slug, name, currency, timezone, enabled_modules, meta_json) VALUES \
-         (1, 'pre-bf-1', 'Pre Backfill 1', 'USD', 'UTC', '[\"employees\",\"timesheets\",\"payroll\"]', ?), \
-         (2, 'pre-bf-2', 'Pre Backfill 2', 'USD', 'UTC', '[\"employees\",\"timesheets\",\"payroll\"]', '{}')",
+        "INSERT INTO orgs (id, slug, name, currency, timezone, meta_json) VALUES \
+         (1, 'pre-bf-1', 'Pre Backfill 1', 'USD', 'UTC', ?), \
+         (2, 'pre-bf-2', 'Pre Backfill 2', 'USD', 'UTC', '{}')",
         [r#"{"work_week_schedule":"mon_sat","week_start_day":0,"work_days_of_week":[0,1,2,3,4,5],"standard_hours_per_day":8,"standard_hours_per_week":48,"overtime_calculation_mode":"daily"}"#],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES \
+         (1, 'employees', 1), (1, 'timesheets', 1), (1, 'payroll', 1), \
+         (2, 'employees', 1), (2, 'timesheets', 1), (2, 'payroll', 1)",
+        (),
     )
     .await
     .unwrap();
@@ -5597,9 +5650,16 @@ async fn integration_scheduled_activation_reader_consistency_and_policy_token() 
     rust_api::migrations::migrate(&conn).await.unwrap();
 
     conn.execute(
-        "INSERT INTO orgs (id, slug, name, currency, timezone, enabled_modules, meta_json) \
-         VALUES (1, 'sched-org', 'Scheduled Org', 'USD', 'UTC', '[\"employees\",\"timesheets\",\"payroll\"]', ?)",
+        "INSERT INTO orgs (id, slug, name, currency, timezone, meta_json) \
+         VALUES (1, 'sched-org', 'Scheduled Org', 'USD', 'UTC', ?)",
         [r#"{"work_week_schedule":"mon_sat","week_start_day":0,"work_days_of_week":[0,1,2,3,4,5],"standard_hours_per_day":8,"standard_hours_per_week":48,"overtime_calculation_mode":"weekly"}"#],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO org_modules (org_id, module_id, enabled) VALUES \
+         (1, 'employees', 1), (1, 'timesheets', 1), (1, 'payroll', 1)",
+        (),
     )
     .await
     .unwrap();

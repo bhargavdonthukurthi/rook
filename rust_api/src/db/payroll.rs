@@ -1623,9 +1623,11 @@ pub async fn calculate_payroll_run_with_access(
                     .filter(|v| *v > 0.0)
                     .unwrap_or(org_policy.std_daily)
             };
-            if let Some(Value::String(s)) = c.get("meta_json") {
-                comp_meta = serde_json::from_str(s).unwrap_or(json!({}));
-            }
+            comp_meta = match c.get("meta_json") {
+                Some(Value::Object(_)) => c.get("meta_json").cloned().unwrap_or(json!({})),
+                Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(json!({})),
+                _ => json!({}),
+            };
             if let Some(cid) = c.get("id").and_then(|v| v.as_i64()) {
                 components = components_by_comp_id.get(&cid).cloned().unwrap_or_default();
             }
