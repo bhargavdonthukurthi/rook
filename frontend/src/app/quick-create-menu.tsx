@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus } from "lucide-react";
 import type { Organization, Role } from "../api/contracts";
@@ -7,22 +7,66 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
   TextTooltip,
 } from "../design-system";
 import { moduleIcons, moduleVisible } from "./module-registry";
 
+type QuickActionCategoryId = "billing" | "business" | "workforce" | "documents";
+
 type QuickAction = {
   id: string;
   label: string;
-  description: string;
   to: string;
   icon: typeof Plus;
-  group: "retail" | "subcontracting";
+  category: QuickActionCategoryId;
 };
+
+type QuickActionGroup = {
+  id: QuickActionCategoryId;
+  title: string;
+  items: QuickAction[];
+};
+
+const MOBILE_QUERY = "(max-width: 767px)";
+
+function subscribeMobile(onChange: () => void) {
+  const media = window.matchMedia(MOBILE_QUERY);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+
+function isMobileViewport() {
+  return typeof window !== "undefined" && window.matchMedia(MOBILE_QUERY).matches;
+}
+
+const CATEGORY_ORDER: ReadonlyArray<{
+  id: QuickActionCategoryId;
+  title: string;
+}> = [
+  { id: "billing", title: "Billing" },
+  { id: "business", title: "Business" },
+  { id: "workforce", title: "Workforce" },
+  { id: "documents", title: "Documents" },
+];
+
+/**
+ * Splits non-empty categories into at most 3 balanced columns.
+ * When 4 categories are visible, the last two share column 3 so there is no orphan row.
+ */
+function buildColumns(groups: QuickActionGroup[]): QuickActionGroup[][] {
+  if (groups.length <= 3) return groups.map((group) => [group]);
+  return [groups.slice(0, 1), groups.slice(1, 2), groups.slice(2)];
+}
 
 export function QuickCreateMenu({
   orgId,
@@ -36,209 +80,313 @@ export function QuickCreateMenu({
   role: Role | undefined;
 }) {
   const navigate = useNavigate();
+  const isMobile = useSyncExternalStore(
+    subscribeMobile,
+    isMobileViewport,
+    () => false,
+  );
+  const [sheetOpen, setSheetOpen] = useState(false);
   const base = `/org/${orgId}`;
   const isRetailOrg = organization.business_type === "retail";
 
-  const { primary, secondary } = useMemo(() => {
+  const groups = useMemo<QuickActionGroup[]>(() => {
     const canRetail = role ? canEditRecords(role) : false;
     const canBackOffice = role ? canEditNonRetail(role) : false;
     const has = (mod: string) => moduleVisible(mod, modules, role);
     const iconFor = (mod: string) => moduleIcons[mod] ?? Plus;
 
-    const retailItems: QuickAction[] = [];
-    if (canRetail && (has("sales") || has("customer_accounts"))) {
-      retailItems.push({
-        id: "pos-sale",
-        label: "New POS Sale",
-        description: "Open counter billing",
-        to: `${base}/sales/new`,
-        icon: iconFor("sales"),
-        group: "retail",
+    const actions: QuickAction[] = [];
+
+    const addRetailBilling = () => {
+      if (canRetail && (has("sales") || has("customer_accounts"))) {
+        actions.push({
+          id: "pos-sale",
+          label: "New POS Sale",
+          to: `${base}/sales/new`,
+          icon: iconFor("sales"),
+          category: "billing",
+        });
+      }
+      if (canRetail && has("customer_accounts")) {
+        actions.push({
+          id: "customer-account",
+          label: "Customer Account",
+          to: `${base}/customer_accounts`,
+          icon: iconFor("customer_accounts"),
+          category: "billing",
+        });
+      }
+    };
+
+    const addBackOfficeBilling = () => {
+      if (canBackOffice && has("quotes")) {
+        actions.push({
+          id: "quote",
+          label: "New Quote",
+          to: `${base}/quotes/new`,
+          icon: iconFor("quotes"),
+          category: "billing",
+        });
+      }
+      if (canBackOffice && has("invoices")) {
+        actions.push({
+          id: "invoice",
+          label: "New Invoice",
+          to: `${base}/invoices/new`,
+          icon: iconFor("invoices"),
+          category: "billing",
+        });
+      }
+      if (canBackOffice && has("payment_applications")) {
+        actions.push({
+          id: "payment-application",
+          label: "Payment Application",
+          to: `${base}/payment-applications/new`,
+          icon: iconFor("payment_applications"),
+          category: "billing",
+        });
+      }
+      if (canBackOffice && has("payments")) {
+        actions.push({
+          id: "payment",
+          label: "Payments Received",
+          to: `${base}/payments`,
+          icon: iconFor("payments"),
+          category: "billing",
+        });
+      }
+    };
+
+    const addRetailBusiness = () => {
+      if (canRetail && has("price_book")) {
+        actions.push({
+          id: "price-book",
+          label: "Price Book Item",
+          to: `${base}/price_book?new=1`,
+          icon: iconFor("price_book"),
+          category: "business",
+        });
+      }
+      if (canRetail && has("suppliers")) {
+        actions.push({
+          id: "supplier-bill",
+          label: "New Supplier",
+          to: `${base}/suppliers?new=1`,
+          icon: iconFor("suppliers"),
+          category: "business",
+        });
+      }
+      if (canRetail && has("inventory")) {
+        actions.push({
+          id: "inventory",
+          label: "Stock Adjustment",
+          to: `${base}/inventory`,
+          icon: iconFor("inventory"),
+          category: "business",
+        });
+      }
+    };
+
+    const addBackOfficeBusiness = () => {
+      if (canBackOffice && has("clients")) {
+        actions.push({
+          id: "client",
+          label: "New Client",
+          to: `${base}/clients?new=1`,
+          icon: iconFor("clients"),
+          category: "business",
+        });
+      }
+      if (canBackOffice && has("projects")) {
+        actions.push({
+          id: "project",
+          label: "New Project",
+          to: `${base}/projects?new=1`,
+          icon: iconFor("projects"),
+          category: "business",
+        });
+      }
+    };
+
+    if (isRetailOrg) {
+      addRetailBilling();
+      addBackOfficeBilling();
+      addRetailBusiness();
+      addBackOfficeBusiness();
+    } else {
+      addBackOfficeBilling();
+      addRetailBilling();
+      addBackOfficeBusiness();
+      addRetailBusiness();
+    }
+
+    if (canBackOffice && has("employees")) {
+      actions.push({
+        id: "employee",
+        label: "Add Employee",
+        to: `${base}/employees`,
+        icon: iconFor("employees"),
+        category: "workforce",
       });
     }
-    if (canRetail && has("customer_accounts")) {
-      retailItems.push({
-        id: "customer-account",
-        label: "Customer Account",
-        description: "Record payment or credit sale",
-        to: `${base}/customer_accounts`,
-        icon: iconFor("customer_accounts"),
-        group: "retail",
+    if (canBackOffice && has("timesheets")) {
+      actions.push({
+        id: "timesheet",
+        label: "Log Timesheet",
+        to: `${base}/timesheets`,
+        icon: iconFor("timesheets"),
+        category: "workforce",
       });
     }
-    if (canRetail && has("price_book")) {
-      retailItems.push({
-        id: "price-book",
-        label: "Price Book Item",
-        description: "Add product or service",
-        to: `${base}/price_book?new=1`,
-        icon: iconFor("price_book"),
-        group: "retail",
-      });
-    }
-    if (canRetail && has("suppliers")) {
-      retailItems.push({
-        id: "supplier-bill",
-        label: "New Supplier",
-        description: "Add vendor & record bills",
-        to: `${base}/suppliers?new=1`,
-        icon: iconFor("suppliers"),
-        group: "retail",
-      });
-    }
-    if (canRetail && has("inventory")) {
-      retailItems.push({
-        id: "inventory",
-        label: "Stock Adjustment",
-        description: "Add or adjust stock levels",
-        to: `${base}/inventory`,
-        icon: iconFor("inventory"),
-        group: "retail",
+    if (canBackOffice && has("payroll")) {
+      actions.push({
+        id: "payroll",
+        label: "New Pay Run",
+        to: `${base}/payroll`,
+        icon: iconFor("payroll"),
+        category: "workforce",
       });
     }
 
-    const subItems: QuickAction[] = [];
-    if (canBackOffice && has("quotes")) {
-      subItems.push({
-        id: "quote",
-        label: "New Quote",
-        description: "Draft a client estimate",
-        to: `${base}/quotes/new`,
-        icon: iconFor("quotes"),
-        group: "subcontracting",
-      });
-    }
-    if (canBackOffice && has("invoices")) {
-      subItems.push({
-        id: "invoice",
-        label: "New Invoice",
-        description: "Bill a client or project",
-        to: `${base}/invoices/new`,
-        icon: iconFor("invoices"),
-        group: "subcontracting",
-      });
-    }
-    if (canBackOffice && has("payment_applications")) {
-      subItems.push({
-        id: "payment-application",
-        label: "Payment Application",
-        description: "Progress billing / IPC",
-        to: `${base}/payment-applications/new`,
-        icon: iconFor("payment_applications"),
-        group: "subcontracting",
-      });
-    }
-    if (canBackOffice && has("projects")) {
-      subItems.push({
-        id: "project",
-        label: "New Project",
-        description: "Create or manage jobs",
-        to: `${base}/projects?new=1`,
-        icon: iconFor("projects"),
-        group: "subcontracting",
-      });
-    }
-    if (canBackOffice && has("clients")) {
-      subItems.push({
-        id: "client",
-        label: "New Client",
-        description: "Add a client record",
-        to: `${base}/clients?new=1`,
-        icon: iconFor("clients"),
-        group: "subcontracting",
-      });
-    }
-    if (canBackOffice && has("payments")) {
-      subItems.push({
-        id: "payment",
-        label: "Payments Received",
-        description: "Log an invoice payment",
-        to: `${base}/payments`,
-        icon: iconFor("payments"),
-        group: "subcontracting",
+    if (canBackOffice && has("letters")) {
+      actions.push({
+        id: "letter",
+        label: "New Document",
+        to: `${base}/letters/compose?template=starter-letter-other`,
+        icon: iconFor("letters"),
+        category: "documents",
       });
     }
     if (canBackOffice && has("doc_stamper")) {
-      subItems.push({
+      actions.push({
         id: "doc-stamper",
         label: "Doc Stamper",
-        description: "Apply official seal & stamp",
         to: `${base}/doc_stamper`,
         icon: iconFor("doc_stamper"),
-        group: "subcontracting",
+        category: "documents",
       });
     }
 
-    return isRetailOrg
-      ? {
-          primary: { title: "Retail & POS", items: retailItems },
-          secondary: { title: "Billing & Projects", items: subItems },
-        }
-      : {
-          primary: { title: "Billing & Projects", items: subItems },
-          secondary: { title: "Retail & POS", items: retailItems },
-        };
+    return CATEGORY_ORDER.map((category) => ({
+      id: category.id,
+      title: category.title,
+      items: actions.filter((action) => action.category === category.id),
+    })).filter((group) => group.items.length > 0);
   }, [base, isRetailOrg, modules, role]);
 
-  if (primary.items.length === 0 && secondary.items.length === 0) {
+  if (groups.length === 0) {
     return null;
+  }
+
+  const columns = buildColumns(groups);
+
+  const triggerButton = (
+    <Button
+      type="button"
+      variant="primary"
+      size="md"
+      className="header-quick-create"
+      aria-label="Create new"
+    >
+      <Plus size={16} strokeWidth={2.25} aria-hidden="true" />
+    </Button>
+  );
+
+  if (isMobile) {
+    return (
+      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+        <TextTooltip text="Quick create" side="bottom" sideOffset={6}>
+          <SheetTrigger asChild>{triggerButton}</SheetTrigger>
+        </TextTooltip>
+        <SheetContent side="bottom" className="quick-create-sheet">
+          <SheetHeader className="quick-create-sheet-header">
+            <SheetTitle>Quick create</SheetTitle>
+            <SheetDescription className="sr-only">
+              Choose an item to create in this workspace.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="quick-create-sheet-body" role="menu" aria-label="Quick create">
+            {groups.map((group) => (
+              <section
+                key={group.id}
+                className="quick-create-section"
+                aria-labelledby={`quick-create-mobile-${group.id}`}
+              >
+                <div
+                  id={`quick-create-mobile-${group.id}`}
+                  className="quick-create-heading"
+                >
+                  {group.title}
+                </div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      className="quick-create-sheet-item"
+                      onClick={() => {
+                        setSheetOpen(false);
+                        void navigate(item.to);
+                      }}
+                    >
+                      <Icon size={16} aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </section>
+            ))}
+          </div>
+        </SheetContent>
+      </Sheet>
+    );
   }
 
   return (
     <DropdownMenu>
-      <TextTooltip text="Create new" side="bottom" sideOffset={6}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            variant="secondary"
-            size="md"
-            className="header-quick-create"
-            aria-label="Create new"
-          >
-            <Plus size={18} strokeWidth={2} aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
+      <TextTooltip text="Quick create" side="bottom" sideOffset={6}>
+        <DropdownMenuTrigger asChild>{triggerButton}</DropdownMenuTrigger>
       </TextTooltip>
-      <DropdownMenuContent align="end" className="w-64">
-        {primary.items.length > 0 && (
-          <>
-            <DropdownMenuLabel>{primary.title}</DropdownMenuLabel>
-            {primary.items.map((item) => {
-              const Icon = item.icon;
-              return (
-                <DropdownMenuItem
-                  key={item.id}
-                  icon={<Icon size={15} />}
-                  description={item.description}
-                  onSelect={() => void navigate(item.to)}
+      <DropdownMenuContent
+        align="end"
+        sideOffset={8}
+        collisionPadding={12}
+        className="quick-create-popover"
+      >
+        <div
+          className="quick-create-grid"
+          data-columns={columns.length}
+        >
+          {columns.map((column, colIdx) => (
+            <div key={colIdx} className="quick-create-column">
+              {column.map((group) => (
+                <DropdownMenuGroup
+                  key={group.id}
+                  className="quick-create-section"
                 >
-                  {item.label}
-                </DropdownMenuItem>
-              );
-            })}
-          </>
-        )}
-        {primary.items.length > 0 && secondary.items.length > 0 && (
-          <DropdownMenuSeparator />
-        )}
-        {secondary.items.length > 0 && (
-          <>
-            <DropdownMenuLabel>{secondary.title}</DropdownMenuLabel>
-            {secondary.items.map((item) => {
-              const Icon = item.icon;
-              return (
-                <DropdownMenuItem
-                  key={item.id}
-                  icon={<Icon size={15} />}
-                  description={item.description}
-                  onSelect={() => void navigate(item.to)}
-                >
-                  {item.label}
-                </DropdownMenuItem>
-              );
-            })}
-          </>
-        )}
+                  <DropdownMenuLabel className="quick-create-heading">
+                    {group.title}
+                  </DropdownMenuLabel>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <DropdownMenuItem
+                        key={item.id}
+                        className="quick-create-item"
+                        icon={<Icon size={15} />}
+                        onSelect={() => void navigate(item.to)}
+                      >
+                        {item.label}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuGroup>
+              ))}
+            </div>
+          ))}
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );

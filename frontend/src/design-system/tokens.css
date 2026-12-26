@@ -1714,7 +1714,7 @@ object.document-preview > iframe {
 .header-org-sizer {
   display: inline-grid;
   align-items: center;
-  min-width: 112px;
+  min-width: 72px;
   max-width: var(--workspace-switcher-max);
 }
 .header-org-sizer-ghost {
@@ -1724,8 +1724,8 @@ object.document-preview > iframe {
   white-space: nowrap;
   font-size: var(--font-body);
   font-weight: 600;
-  padding-inline-start: var(--space-12);
-  padding-inline-end: calc(var(--space-32) + var(--space-8));
+  padding-inline-start: var(--space-8);
+  padding-inline-end: var(--space-32);
   overflow: hidden;
 }
 .header-org-sizer .combobox {
@@ -1784,6 +1784,7 @@ object.document-preview > iframe {
   min-height: var(--touch-target);
   height: var(--touch-target);
   padding: 0;
+  border-radius: var(--radius-control);
   flex-shrink: 0;
 }
 @media (min-width: 768px) and (pointer: fine) {
@@ -1793,6 +1794,12 @@ object.document-preview > iframe {
   .app-shell .header-disabled-utility .icon-button {
     min-height: 36px;
     height: 36px;
+  }
+  .app-shell .header-actions .button.header-quick-create {
+    width: var(--control-md);
+    min-width: var(--control-md);
+    height: var(--control-md);
+    min-height: var(--control-md);
   }
   .app-shell .header-utility-link,
   .app-shell .header-disabled-utility .icon-button {
