@@ -13,6 +13,7 @@ import {
   MoneyText,
   InlineAlert,
   Dialog,
+  Popover,
   Select,
   cn,
 } from "../../design-system";
@@ -32,6 +33,7 @@ import {
   AlignLeft,
   Eye,
   EyeOff,
+  Keyboard,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -392,6 +394,7 @@ export function DocumentTableEditor({
   const [selected, setSelected] = useState<[number, number]>([0, 0]);
   const [importing, setImporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [selectionAnchor, setSelectionAnchor] = useState<[number, number]>([
     0, 0,
   ]);
@@ -1185,6 +1188,40 @@ export function DocumentTableEditor({
                 : "Hide Headers in PDF"}
             </span>
           </Button>
+          <Popover
+            open={shortcutsOpen}
+            onOpenChange={setShortcutsOpen}
+            label="Keyboard shortcuts"
+            constrainHeight
+            className="document-table-shortcuts-popover"
+            trigger={
+              <Button
+                type="button"
+                variant={shortcutsOpen ? "secondary" : "ghost"}
+                size="sm"
+                className="document-table-shortcuts-trigger"
+                aria-label="Keyboard shortcuts"
+                aria-expanded={shortcutsOpen}
+                title="Keyboard shortcuts"
+                onClick={() => setShortcutsOpen((open) => !open)}
+              >
+                <Keyboard aria-hidden="true" />
+                <span>Shortcuts</span>
+              </Button>
+            }
+          >
+            <div className="document-table-shortcuts-content">
+              <p className="document-table-shortcuts-title">
+                Keyboard shortcuts
+              </p>
+              <p className="document-table-instructions">
+                Tab or Enter moves between cells. Shift+Enter adds a line.
+                Shift-click or Shift+Arrow Up/Down selects rows in one column;
+                use its column menu to merge. Focus the grid for Ctrl/Cmd+Z to
+                undo; Ctrl/Cmd+Shift+Z or Ctrl+Y redoes.
+              </p>
+            </div>
+          </Popover>
           <Button
             type="button"
             disabled={disabled}
@@ -1212,15 +1249,12 @@ export function DocumentTableEditor({
           </Button>
         </div>
       </div>
-      <details className="document-table-shortcuts">
-        <summary>Keyboard shortcuts</summary>
-        <p id={`${id}-instructions`} className="document-table-instructions">
-          Tab or Enter moves between cells. Shift+Enter adds a line. Shift-click
-          or Shift+Arrow Up/Down selects rows in one column; use its column menu
-          to merge. Focus the grid for Ctrl/Cmd+Z to undo; Ctrl/Cmd+Shift+Z or
-          Ctrl+Y redoes.
-        </p>
-      </details>
+      <p id={`${id}-instructions`} className="sr-only">
+        Tab or Enter moves between cells. Shift+Enter adds a line. Shift-click
+        or Shift+Arrow Up/Down selects rows in one column; use its column menu
+        to merge. Focus the grid for Ctrl/Cmd+Z to undo; Ctrl/Cmd+Shift+Z or
+        Ctrl+Y redoes.
+      </p>
       {metricsFailure && (
         <InlineAlert tone="warning">
           Document font measurements are unavailable. Column proportions are

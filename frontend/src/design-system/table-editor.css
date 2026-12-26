@@ -102,28 +102,26 @@
   color: var(--text-primary);
   box-shadow: var(--shadow-control);
 }
-.document-table-shortcuts {
-  color: var(--text-secondary);
-  font-size: var(--font-small);
-  padding: var(--space-4) var(--space-10);
-  border-radius: var(--radius-control);
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
+.document-table-shortcuts-trigger {
+  min-height: var(--control-sm);
+  font-size: 0.8125rem;
 }
-.document-table-shortcuts summary {
-  display: inline-flex;
-  align-items: center;
+.document-table-shortcuts-popover {
+  width: min(22rem, calc(100vw - var(--space-24)));
+  max-width: min(22rem, calc(100vw - var(--space-24)));
+  overflow-y: auto;
+  padding: var(--space-12) var(--space-16);
+}
+.document-table-shortcuts-content {
+  display: grid;
   gap: var(--space-6);
-  cursor: pointer;
-  font-weight: 500;
-  color: var(--text-secondary);
-  transition: color var(--motion-normal);
+  text-align: start;
 }
-.document-table-shortcuts summary:hover {
+.document-table-shortcuts-title {
+  margin: 0;
   color: var(--text-primary);
-}
-.document-table-shortcuts[open] summary {
-  margin-bottom: var(--space-6);
+  font-size: var(--font-small);
+  font-weight: 600;
 }
 .document-table-instructions,
 .document-table-selection {
@@ -428,14 +426,10 @@
 .document-table-density .document-table-select {
   width: calc(var(--space-64) * 2);
 }
-.document-table-shortcuts {
-  color: var(--text-secondary);
-  font-size: var(--font-small);
-}
-.document-table-shortcuts summary {
-  cursor: pointer;
-}
 @media (pointer: coarse) {
+  .document-table-shortcuts-trigger {
+    min-height: var(--touch-target);
+  }
   .document-table-header-tools {
     opacity: 1;
   }
