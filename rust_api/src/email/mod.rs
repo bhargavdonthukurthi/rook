@@ -3478,6 +3478,28 @@ pub async fn list_document_deliveries(
     Ok(out)
 }
 
+/// Checks whether at least one confirmed successful send exists for the document
+/// across all persisted delivery rows (not capped by `list_document_deliveries`'s LIMIT).
+pub async fn has_document_sent_email(
+    conn: &Connection,
+    org_id: i64,
+    document_id: i64,
+) -> Result<bool, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT EXISTS(SELECT 1 FROM email_deliveries WHERE org_id = ? AND entity_type = 'document' AND entity_id = ? AND LOWER(status) IN ('sent', 'delivered', 'opened'))",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(document_id)],
+        )
+        .await?;
+    let found = rows
+        .next()
+        .await?
+        .and_then(|r| r.get::<i64>(0).ok())
+        .unwrap_or(0)
+        != 0;
+    Ok(found)
+}
+
 pub async fn list_document_follow_ups(
     conn: &Connection,
     org_id: i64,

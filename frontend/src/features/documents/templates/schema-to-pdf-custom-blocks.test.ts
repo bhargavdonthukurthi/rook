@@ -120,7 +120,7 @@ describe("custom table in the layout report", () => {
       tableStyle: { ...spec.tableStyle!, showSubtotals: true, subtotalLabel: "Subtotal" },
     };
     const layout = await layoutOf(withSubtotals);
-    // the items table is the last table the design counts, so it gets no Subtotal row; the custom table has none either
+    // the standalone custom table still gets no automatic Subtotal row; the item table follows its own showSubtotal flag
     const rowsOf = (id: string) => layout.regions.filter((r) => r.kind === "table_row" && r.id === id).length;
     expect(rowsOf("ct")).toBe(3);
     expect(itemTable && rowsOf(sourceOf(itemTable).sourceId!)).toBe(

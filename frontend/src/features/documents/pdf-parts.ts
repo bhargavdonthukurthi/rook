@@ -162,7 +162,7 @@ export function tableBlocks(
   d: DocumentDraft,
   tables: CustomTable[],
 ): PdfBlock[] {
-  return tables.map((t, i) => {
+  return tables.map((t) => {
     const columnAlign = moneyColumnAlign(t.headers);
     return {
       type: "table" as const,
@@ -170,10 +170,7 @@ export function tableBlocks(
       table: {
         ...t,
         showTotal: false,
-        showSubtotal:
-          d.showSubtotal &&
-          t.showSubtotal &&
-          !(i === tables.length - 1 && t.showTotal),
+        showSubtotal: d.showSubtotal && t.showSubtotal,
       },
       ...(columnAlign ? { columnAlign } : {}),
     };

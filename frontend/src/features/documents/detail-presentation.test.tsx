@@ -293,3 +293,102 @@ test("hides Retention status Held on zero-retention invoice, structures & masks 
     }),
   ).toBeVisible();
 });
+
+test("invoice email action shows Send email when only failed or queued records exist", async () => {
+  handlers("invoice", { status: "approved" });
+  server.use(
+    http.get(`${base}/organizations/21/documents/8/timeline`, () =>
+      HttpResponse.json({
+        has_sent_email: false,
+        deliveries: [
+          {
+            id: 101,
+            recipient_email: "client@example.test",
+            subject: "Invoice DOC-8",
+            provider: "resend",
+            status: "failed",
+            created_at: "2026-10-11T10:00:00Z",
+          },
+          {
+            id: 102,
+            recipient_email: "client@example.test",
+            subject: "Invoice DOC-8",
+            provider: "resend",
+            status: "queued",
+            created_at: "2026-10-12T10:00:00Z",
+          },
+        ],
+        follow_ups: [],
+        quote_responses: [],
+      }),
+    ),
+  );
+
+  await coreSetup("/org/21/invoices/8", "owner", ["invoices", "payments"]);
+  await screen.findByRole("heading", { name: "DOC-8" });
+  const sendEmailLink = await screen.findByRole("link", { name: "Send email" });
+  expect(sendEmailLink).toHaveAttribute(
+    "href",
+    "/org/21/invoices/8/compose-email",
+  );
+});
+
+test("invoice email action shows Send again after an older confirmed send even with a newer failure and dispatches nothing", async () => {
+  let sendPosts = 0;
+  handlers("invoice", { status: "approved" });
+  server.use(
+    http.post(`${base}/organizations/21/documents/8/email`, () => {
+      sendPosts++;
+      return HttpResponse.json({ ok: true });
+    }),
+    http.get(`${base}/organizations/21/documents/8/timeline`, () =>
+      HttpResponse.json({
+        has_sent_email: true,
+        deliveries: [
+          {
+            id: 201,
+            recipient_email: "client@example.test",
+            subject: "Invoice DOC-8",
+            provider: "resend",
+            status: "failed",
+            created_at: "2026-10-13T10:00:00Z",
+          },
+        ],
+        follow_ups: [],
+        quote_responses: [],
+      }),
+    ),
+  );
+
+  await coreSetup("/org/21/invoices/8", "owner", ["invoices", "payments"]);
+  await screen.findByRole("heading", { name: "DOC-8" });
+  const sendAgainLink = await screen.findByRole("link", { name: "Send again" });
+  expect(sendAgainLink).toHaveAttribute(
+    "href",
+    "/org/21/invoices/8/compose-email",
+  );
+  expect(sendPosts).toBe(0);
+});
+
+test("invoice email action falls back to Send email when timeline fails", async () => {
+  handlers("invoice", { status: "approved" });
+  server.use(
+    http.get(`${base}/organizations/21/documents/8/timeline`, () =>
+      HttpResponse.json({ detail: "Temporary error" }, { status: 500 }),
+    ),
+  );
+
+  await coreSetup("/org/21/invoices/8", "owner", ["invoices", "payments"]);
+  await screen.findByRole("heading", { name: "DOC-8" });
+  expect(await screen.findByRole("link", { name: "Send email" })).toHaveAttribute(
+    "href",
+    "/org/21/invoices/8/compose-email",
+  );
+});
+
+test("invoice email action stays hidden for viewers", async () => {
+  handlers("invoice", { status: "approved" });
+  await coreSetup("/org/21/invoices/8", "viewer", ["invoices", "payments"]);
+  await screen.findByRole("heading", { name: "DOC-8" });
+  expect(screen.queryByRole("link", { name: /Send email|Send again/ })).toBeNull();
+});

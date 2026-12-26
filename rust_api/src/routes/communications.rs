@@ -20,11 +20,12 @@ use crate::{
         SendEmailInput, SetEmailTemplateDefaultPayload, UpdateEmailTemplatePayload,
         add_document_follow_up, archive_email_template_instance, create_email_template_instance,
         delete_email_template_instance, duplicate_email_template_instance, get_org_email_settings,
-        handle_email_webhook, list_document_deliveries, list_document_follow_ups,
-        list_email_template_instances, list_email_template_versions, list_email_templates,
-        preview_email_template, restore_archived_email_template_instance, restore_email_template,
-        restore_email_template_version, save_org_email_settings, send_test_email,
-        set_email_template_default, update_email_template, update_email_template_instance,
+        handle_email_webhook, has_document_sent_email, list_document_deliveries,
+        list_document_follow_ups, list_email_template_instances, list_email_template_versions,
+        list_email_templates, preview_email_template, restore_archived_email_template_instance,
+        restore_email_template, restore_email_template_version, save_org_email_settings,
+        send_test_email, set_email_template_default, update_email_template,
+        update_email_template_instance,
     },
     error::AppError,
     routes::documents::document_module,
@@ -579,6 +580,7 @@ pub async fn get_document_timeline(
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
 
     let deliveries = list_document_deliveries(&conn, ctx.org_id, document_id).await?;
+    let has_sent_email = has_document_sent_email(&conn, ctx.org_id, document_id).await?;
     let follow_ups = list_document_follow_ups(&conn, ctx.org_id, document_id).await?;
     let quote_responses = crate::db::portal::list_quote_responses(&conn, ctx.org_id, document_id)
         .await
@@ -586,6 +588,7 @@ pub async fn get_document_timeline(
 
     Ok(Json(json!({
         "deliveries": deliveries,
+        "has_sent_email": has_sent_email,
         "follow_ups": follow_ups,
         "quote_responses": quote_responses
     })))

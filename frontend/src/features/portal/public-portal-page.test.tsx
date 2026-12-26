@@ -563,3 +563,113 @@ test("public portal renders approval confirmation receipt on approved quote", as
   expect(screen.getAllByText(/ACK-2026-0099/)[0]).toBeVisible();
   expect(screen.getAllByText(/Tariq Al Mansoor/)[0]).toBeVisible();
 });
+
+test("renders auto-calculated line amounts for custom invoice tables including zero, fractional, and multiple tables", async () => {
+  server.use(
+    http.get(`${base}/public/portal/auto-amount-token-1234`, () =>
+      HttpResponse.json({
+        entity_type: "document",
+        allow_payment: false,
+        stripe_enabled: false,
+        organization: { name: "Acme UAE LLC", currency: "AED" },
+        document: {
+          id: 88,
+          kind: "invoice",
+          reference: "INV-0088",
+          recipient: "Marina Client",
+          status: "open",
+          issue_date: "2026-12-01",
+          due_date: "2026-12-30",
+          currency: "AED",
+          subtotal_minor: 58_334,
+          tax_percent: 0,
+          tax_amount_minor: 0,
+          total_minor: 58_334,
+          balance_due_minor: 58_334,
+          items_json: JSON.stringify({
+            isCustomTable: true,
+            label: "Primary Works",
+            headers: ["#", "Description", "Qty", "Rate", "Amount"],
+            amountColumnIndex: 4,
+            quantityColumnIndex: 2,
+            rateColumnIndex: 3,
+            rows: [
+              ["1", "Main installation", "2", "150", ""],
+              ["2", "Zero-cost warranty", "1", "0", ""],
+              ["3", "Fractional labor", "2.5", "33.335", ""],
+              ["4", "Blank spacer", "", "", ""],
+            ],
+            additional_tables: [
+              {
+                label: "Additional Works",
+                headers: ["Description", "Qty", "Rate", "Amount"],
+                amount_column_index: 3,
+                quantity_column_index: 1,
+                rate_column_index: 2,
+                rows: [["Site visit", "2", "100", ""]],
+              },
+            ],
+          }),
+        },
+      }),
+    ),
+  );
+
+  renderPortal("auto-amount-token-1234");
+
+  expect(await screen.findByText("INV-0088")).toBeVisible();
+  expect(screen.getByText("Primary Works")).toBeVisible();
+  expect(screen.getByText("Additional Works")).toBeVisible();
+  expect(screen.getByText(/300\.00/)).toBeVisible();
+  expect(screen.getByText(/0\.00/)).toBeVisible();
+  expect(screen.getByText(/83\.34/)).toBeVisible();
+  expect(screen.getAllByText(/200\.00/).length).toBeGreaterThanOrEqual(2);
+  // Both tables show their own subtotal (including the last table), while document subtotal stays separate.
+  expect(screen.getAllByText("Table subtotal:")).toHaveLength(2);
+  expect(screen.getByText(/383\.34/)).toBeVisible();
+  expect(screen.getAllByText(/583\.34/).length).toBeGreaterThanOrEqual(2);
+});
+
+test("suppresses amount column for hidden columns and rates-only quotes in custom tables", async () => {
+  server.use(
+    http.get(`${base}/public/portal/rates-only-token-1234`, () =>
+      HttpResponse.json({
+        entity_type: "document",
+        allow_payment: false,
+        stripe_enabled: false,
+        organization: { name: "Acme UAE LLC", currency: "KWD" },
+        document: {
+          id: 89,
+          kind: "quote",
+          reference: "QUO-0089",
+          recipient: "Rates Client",
+          status: "open",
+          issue_date: "2026-12-01",
+          due_date: "2026-12-30",
+          currency: "KWD",
+          subtotal_minor: 0,
+          tax_percent: 0,
+          tax_amount_minor: 0,
+          total_minor: 0,
+          balance_due_minor: 0,
+          meta_json: JSON.stringify({ quote_pricing_mode: "rates_only" }),
+          items_json: JSON.stringify({
+            isCustomTable: true,
+            headers: ["Description", "Qty", "Rate", "Amount"],
+            amountColumnIndex: 3,
+            quantityColumnIndex: 1,
+            rateColumnIndex: 2,
+            rows: [["Cable tray", "10", "5.5", ""]],
+          }),
+        },
+      }),
+    ),
+  );
+
+  renderPortal("rates-only-token-1234");
+
+  expect(await screen.findByText("QUO-0089")).toBeVisible();
+  expect(screen.getByText("Cable tray")).toBeVisible();
+  expect(screen.queryByRole("columnheader", { name: "Amount" })).toBeNull();
+  expect(screen.queryByText(/55\.000/)).toBeNull();
+});

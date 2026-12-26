@@ -995,9 +995,9 @@ export const DynamicTableBlockView: FC<{
   const banner = block.bannerRows === true && visibleCols.length > 1;
   const bannerFill = block.bannerFill ?? "grey100";
 
-  // Subtotal row (opt-in): every table but the last of the design ends with one; a single table gets none. The label sits
-  // right aligned across the cells before the amount column, the sum under the amount column (the PDF's rule: the
-  // amount column cannot be the first one).
+  // Subtotal row (opt-in): every table of the design with showSubtotals enabled ends with one, including the last and
+  // single tables. The label sits right aligned across the cells before the amount column, the sum under the amount
+  // column (the PDF's rule: the amount column cannot be the first one).
   const tableIds = context.tableBlockIds ?? [];
   const tablePosition = tableIds.indexOf(block.id);
   const amountAt = (() => {
@@ -1008,7 +1008,6 @@ export const DynamicTableBlockView: FC<{
   const subtotal =
     block.showSubtotals === true &&
     tablePosition >= 0 &&
-    tablePosition < tableIds.length - 1 &&
     amountAt >= 1 &&
     sampleRows.length > 0;
   const subtotalValue = (() => {

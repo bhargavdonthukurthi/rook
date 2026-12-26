@@ -221,6 +221,7 @@ export type QuoteResponseRow = z.infer<typeof quoteResponseSchema>;
 
 export const documentTimelineSchema = z.object({
   deliveries: z.array(emailDeliverySchema).default([]),
+  has_sent_email: z.boolean().optional(),
   follow_ups: z.array(followUpSchema).default([]),
   quote_responses: z.array(quoteResponseSchema).default([]),
 });

@@ -230,9 +230,11 @@ describe("in-grid subtotal rows", () => {
 
   const subtotalRows = (out: Op[]) => texts(out).filter((t) => t.text === "Subtotal");
 
-  it("a single table gets no in-grid row", async () => {
+  it("a single table ends with its Subtotal row when showSubtotals is enabled", async () => {
     const out = await ops([t1], { showSubtotals: true });
-    expect(subtotalRows(out)).toHaveLength(0);
+    const rows = subtotalRows(out);
+    expect(rows).toHaveLength(1);
+    expect(run(out, "15.50")).toBeDefined();
   });
 
   it("off by default: two tables print no in-grid row", async () => {
@@ -240,31 +242,36 @@ describe("in-grid subtotal rows", () => {
     expect(subtotalRows(out)).toHaveLength(0);
   });
 
-  it("two tables: the first ends with its Subtotal row, the last does not", async () => {
+  it("two tables: both tables end with their own Subtotal row, including the last", async () => {
     const out = await ops([t1, t2], { showSubtotals: true });
     const rows = subtotalRows(out);
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
     expect(rows[0]!.bold).toBe(true);
+    expect(rows[1]!.bold).toBe(true);
     // the amount sits on the same baseline, bold, in the amount column
     const amount = run(out, "15.50")!;
     expect(amount.bold).toBe(true);
     expect(amount.y).toBeCloseTo(rows[0]!.y, 3);
     expect(amount.x).toBeGreaterThan(rows[0]!.x);
-    // the second table's figures print as ordinary cells
-    expect(run(out, "22.25")).toBeUndefined();
+    const lastAmount = run(out, "22.25")!;
+    expect(lastAmount.bold).toBe(true);
+    expect(lastAmount.y).toBeCloseTo(rows[1]!.y, 3);
+    expect(lastAmount.x).toBeGreaterThan(rows[1]!.x);
     expect(run(out, "2.25")!.bold).toBe(false);
   });
 
-  it("three tables: the first two end with their own subtotals, in table order", async () => {
+  it("three tables: all three end with their own subtotals, in table order", async () => {
     const out = await ops([t1, t2, t3], { showSubtotals: true });
     const rows = subtotalRows(out);
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(run(out, "15.50")).toBeDefined();
     expect(run(out, "22.25")).toBeDefined();
-    expect(run(out, "100.00")).toBeUndefined();
-    // first table's subtotal is above the second's
+    expect(run(out, "100.00")).toBeDefined();
+    // each table's subtotal sits below its preceding table's subtotal
     expect(rows[0]!.y).toBeGreaterThan(rows[1]!.y);
+    expect(rows[1]!.y).toBeGreaterThan(rows[2]!.y);
     expect(run(out, "15.50")!.y).toBeGreaterThan(run(out, "22.25")!.y);
+    expect(run(out, "22.25")!.y).toBeGreaterThan(run(out, "100.00")!.y);
     // and each is the row right under its table's last data row
     expect(rows[0]!.y).toBeLessThan(run(out, "Cable")!.y);
     expect(rows[0]!.y).toBeGreaterThan(run(out, "Conduit")!.y);
@@ -325,7 +332,8 @@ describe("in-grid subtotal rows", () => {
     const noAmount = table([["1", "x", "1"]], { amountColumnIndex: null });
     const flagOff = table([["1", "x", "1"]], { showSubtotal: false });
     const out = await ops([noAmount, flagOff, t3], { showSubtotals: true });
-    expect(subtotalRows(out)).toHaveLength(0);
+    expect(subtotalRows(out)).toHaveLength(1);
+    expect(run(out, "100.00")).toBeDefined();
   });
 });
 

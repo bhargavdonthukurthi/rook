@@ -1,4 +1,19 @@
-import { exponentForCurrency, lineTotalMinor } from "../../domain/money";
+import {
+  computedAmountForRow,
+  customTable,
+  hasAutoAmount,
+  isHeaderRow,
+  subtotalMinor,
+  visibleCustomTable,
+  type CustomTable,
+} from "../../domain/custom-table";
+import {
+  exponentForCurrency,
+  formatMoney,
+  lineTotalMinor,
+  toMinor,
+} from "../../domain/money";
+import { isRatesOnly, ratesOnlyTable } from "../../domain/quote-pricing";
 import { parseBankDetails, type BankDetailRow } from "../../design-system";
 
 export type PortalLine = {
@@ -23,6 +38,7 @@ export type PortalCustomTable = {
   headers: string[];
   rows: PortalCustomTableRow[];
   hideHeaders?: boolean;
+  subtotalMinor: number | null;
 };
 
 export type ParsedPortalLines = {
@@ -88,25 +104,141 @@ export function safeBrandColor(raw: string): string | undefined {
     : undefined;
 }
 
+function parseColumnIndex(
+  rawTable: Record<string, unknown>,
+  camelKey: string,
+  snakeKey: string,
+  headersLength: number,
+): number | null {
+  const raw =
+    camelKey in rawTable
+      ? rawTable[camelKey]
+      : snakeKey in rawTable
+        ? rawTable[snakeKey]
+        : null;
+  if (
+    typeof raw !== "number" ||
+    !Number.isInteger(raw) ||
+    raw < 0 ||
+    raw >= headersLength
+  ) {
+    return null;
+  }
+  return raw;
+}
+
+function parseHiddenColumns(
+  rawTable: Record<string, unknown>,
+): number[] | undefined {
+  const raw = rawTable.hiddenColumns ?? rawTable.hidden_columns;
+  if (!Array.isArray(raw)) return undefined;
+  const cols = raw.filter(
+    (col): col is number =>
+      typeof col === "number" && Number.isInteger(col) && col >= 0,
+  );
+  return cols.length > 0 ? cols : undefined;
+}
+
 function normalizeCustomTable(
   rawTable: Record<string, unknown>,
   index: number,
+  options: { currency: string; ratesOnly: boolean; docShowSubtotal: boolean },
 ): PortalCustomTable | null {
   const headers = Array.isArray(rawTable.headers)
     ? rawTable.headers.map((h) => String(h ?? ""))
     : [];
   const rawRows = Array.isArray(rawTable.rows) ? rawTable.rows : [];
   if (headers.length === 0 && rawRows.length === 0) return null;
-  const rows: PortalCustomTableRow[] = rawRows.map((row, rowIdx) => ({
-    id: `custom-${index}-row-${rowIdx}`,
-    cells: Array.isArray(row) ? row.map((cell) => String(cell ?? "")) : [],
-  }));
+
+  const baseRows = rawRows.map((row) =>
+    Array.isArray(row) ? row.map((cell) => String(cell ?? "")) : [],
+  );
+  const amountColumnIndex = parseColumnIndex(
+    rawTable,
+    "amountColumnIndex",
+    "amount_column_index",
+    headers.length,
+  );
+  const quantityColumnIndex = parseColumnIndex(
+    rawTable,
+    "quantityColumnIndex",
+    "quantity_column_index",
+    headers.length,
+  );
+  const rateColumnIndex = parseColumnIndex(
+    rawTable,
+    "rateColumnIndex",
+    "rate_column_index",
+    headers.length,
+  );
+  const hiddenColumns = parseHiddenColumns(rawTable);
+
+  const tableShowSubtotal =
+    rawTable.showSubtotal !== false && rawTable.show_subtotal !== false;
+  const normalized: CustomTable = customTable({
+    headers,
+    rows: baseRows,
+    amountColumnIndex,
+    quantityColumnIndex,
+    rateColumnIndex,
+    hiddenColumns,
+    label: typeof rawTable.label === "string" ? rawTable.label : null,
+    hideHeaders: rawTable.hideHeaders === true,
+    showSubtotal: tableShowSubtotal,
+  });
+
+  const visible = visibleCustomTable(normalized);
+  const projected = options.ratesOnly ? ratesOnlyTable(visible) : visible;
+  if (projected.headers.length === 0 && projected.rows.length === 0) {
+    return null;
+  }
+
+  const exp = exponentForCurrency(options.currency);
+  const amountIdx = projected.amountColumnIndex;
+  const qtyIdx = projected.quantityColumnIndex;
+  const rateIdx = projected.rateColumnIndex;
+  const autoAmount =
+    hasAutoAmount(projected) &&
+    amountIdx !== null &&
+    amountIdx >= 0 &&
+    amountIdx < projected.headers.length;
+
+  const rows: PortalCustomTableRow[] = projected.rows.map((row, rowIdx) => {
+    const cells = [...row];
+    if (autoAmount && !isHeaderRow(projected, rowIdx)) {
+      const existing = (cells[amountIdx] ?? "").trim();
+      if (existing !== "<<" && existing !== "^^") {
+        const qtyRaw = qtyIdx !== null ? (cells[qtyIdx] ?? "").trim() : "";
+        const rateRaw = rateIdx !== null ? (cells[rateIdx] ?? "").trim() : "";
+        if (qtyRaw !== "" || rateRaw !== "") {
+          const minor = toMinor(computedAmountForRow(projected, rowIdx), exp);
+          cells[amountIdx] = formatMoney(minor, options.currency);
+        }
+      }
+    }
+    return {
+      id: `custom-${index}-row-${rowIdx}`,
+      cells,
+    };
+  });
+
+  const hasValidAmountCol =
+    amountIdx !== null &&
+    amountIdx >= 0 &&
+    amountIdx < projected.headers.length;
+  const showTableSubtotal =
+    !options.ratesOnly &&
+    options.docShowSubtotal &&
+    projected.showSubtotal &&
+    hasValidAmountCol;
+
   return {
     id: `custom-table-${index}`,
-    label: typeof rawTable.label === "string" ? rawTable.label : undefined,
-    headers,
+    label: projected.label ?? undefined,
+    headers: projected.headers,
     rows,
-    hideHeaders: rawTable.hideHeaders === true,
+    hideHeaders: projected.hideHeaders,
+    subtotalMinor: showTableSubtotal ? subtotalMinor(projected, exp) : null,
   };
 }
 
@@ -127,15 +259,26 @@ export function parsePortalLineTables(
   if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
     const tableObj = parsed as Record<string, unknown>;
     if (tableObj.isCustomTable === true || Array.isArray(tableObj.rows)) {
+      const docKind = strVal(doc, "kind", "invoice");
+      const meta = parseJsonRecord(doc.meta_json);
+      const docShowSubtotal = meta.show_subtotal !== false;
+      const tableOptions = {
+        currency,
+        ratesOnly: isRatesOnly(docKind, meta),
+        docShowSubtotal,
+      };
       const customTables: PortalCustomTable[] = [];
-      const mainTable = normalizeCustomTable(tableObj, 0);
+      const mainTable = normalizeCustomTable(tableObj, 0, tableOptions);
       if (mainTable) customTables.push(mainTable);
-      if (Array.isArray(tableObj.additionalTables)) {
-        tableObj.additionalTables.forEach((extra, idx) => {
+      const extraTables =
+        tableObj.additionalTables ?? tableObj.additional_tables;
+      if (Array.isArray(extraTables)) {
+        extraTables.forEach((extra, idx) => {
           if (extra && typeof extra === "object" && !Array.isArray(extra)) {
             const parsedExtra = normalizeCustomTable(
               extra as Record<string, unknown>,
               idx + 1,
+              tableOptions,
             );
             if (parsedExtra) customTables.push(parsedExtra);
           }

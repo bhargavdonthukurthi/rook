@@ -428,6 +428,14 @@ export function PortalQuoteView({
                       </div>
                     ))}
                   </div>
+                  {table.subtotalMinor !== null && (
+                    <div className="flex items-baseline justify-end gap-1.5 pt-2 text-xs text-muted-foreground portal-tabular">
+                      <span>Table subtotal:</span>
+                      <span className="font-mono text-sm font-semibold text-foreground">
+                        <MoneyText minor={table.subtotalMinor} currency={currency} />
+                      </span>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

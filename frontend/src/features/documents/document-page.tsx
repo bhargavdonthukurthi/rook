@@ -175,12 +175,22 @@ function DocumentDetail({
     queryFn: ({ signal }) => documentsApi.listRevisions(store.api, context, id, signal),
     enabled: valid && kind === "quote" && query.data?.kind === "quote",
   });
+  const EMAIL_SUCCESS_STATUSES = new Set(["sent", "delivered", "opened"]);
+  const canCheckEmailHistory =
+    valid &&
+    canEditNonRetail(role) &&
+    ((kind === "quote" &&
+      (query.data?.status === "open" || Boolean(query.data?.issued_at))) ||
+      (kind === "invoice" &&
+        !["draft", "open", "pending_approval", "void"].includes(
+          query.data?.status ?? "draft",
+        )) ||
+      kind === "credit_note");
   const deliveryTimeline = useQuery({
     queryKey: queryKey(context, "doc-timeline", String(id)),
     queryFn: ({ signal }) =>
       communicationsApi.getDocumentTimeline(store.api, context, id, signal),
-    enabled: valid && ((kind === "quote" && query.data?.status === "open") ||
-      (kind === "invoice" && canEditNonRetail(role) && !["draft", "open", "pending_approval", "void"].includes(query.data?.status ?? "draft"))),
+    enabled: canCheckEmailHistory,
   });
   const approvalPolicy = useQuery({
     queryKey: queryKey(context, "quote-approval-policy"),
@@ -468,6 +478,14 @@ function DocumentDetail({
   if (canIssueQuote && moves?.primary && moves.primary.target !== "open") overflow.push({
     label: moves.primary.label, onSelect: () => setTarget(moves.primary!.target),
   });
+  const hasSuccessfulEmail =
+    deliveryTimeline.isSuccess &&
+    (typeof deliveryTimeline.data.has_sent_email === "boolean"
+      ? deliveryTimeline.data.has_sent_email
+      : deliveryTimeline.data.deliveries.some((delivery) =>
+          EMAIL_SUCCESS_STATUSES.has(delivery.status.toLowerCase()),
+        ));
+  const emailActionLabel = hasSuccessfulEmail ? "Send again" : "Send email";
   const conversionPrimary = kind === "quote" && row.status === "approved" && canEdit && (capabilities.invoices || (capabilities.projects && !row.project_id));
   let primary: RowActionItem | undefined;
   if (!conversionPrimary) {
@@ -480,7 +498,7 @@ function DocumentDetail({
       } else if (row.status === "open" && canRecordCustomerDecision) {
         primary = { label: "Record decision", disabled: action.pending, onSelect: () => setManualDecisionOpen(true) };
       } else if (row.status === "open" && canEmailRevision) {
-        primary = { label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` };
+        primary = { label: emailActionLabel, icon: <Mail />, href: `${base}/${id}/compose-email` };
       } else if (["changes_requested", "rejected", "expired"].includes(row.status) && canCreateRevision) {
         primary = workflow.find((item) => item.label === "Revise");
       }
@@ -491,10 +509,10 @@ function DocumentDetail({
     } else {
       const invoiceNeedsSending = canEmailInvoice && ["approved", "overdue"].includes(row.status) &&
         deliveryTimeline.isSuccess &&
-        !deliveryTimeline.data.deliveries.some((delivery) => ["sent", "delivered", "opened"].includes(delivery.status.toLowerCase())) &&
+        !hasSuccessfulEmail &&
         !deliveryTimeline.data.follow_ups.some((followUp) => ["call", "whatsapp", "email"].includes(followUp.channel.toLowerCase()));
       primary = invoiceNeedsSending
-        ? { label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` }
+        ? { label: emailActionLabel, icon: <Mail />, href: `${base}/${id}/compose-email` }
         : workflow.shift();
     }
   }
@@ -539,7 +557,7 @@ function DocumentDetail({
   const headerOverflow: RowActionItem[] = [
     ...overflow,
     ...(kind === "credit_note" && canEmailRevision && primary?.href !== `${base}/${id}/compose-email`
-      ? [{ label: "Send", icon: <Mail />, href: `${base}/${id}/compose-email` }]
+      ? [{ label: emailActionLabel, icon: <Mail />, href: `${base}/${id}/compose-email` }]
       : []),
   ];
   const breakdown: DetailGridItem[] = ratesOnly ? [] : [
@@ -683,7 +701,7 @@ function DocumentDetail({
         )}
         {canSendFromToolbar && primary?.href !== `${base}/${id}/compose-email` && (
           <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/compose-email`}>
-            <Mail aria-hidden="true" /> Send
+            <Mail aria-hidden="true" /> {emailActionLabel}
           </Link>
         )}
         {canManagePortalLink && (

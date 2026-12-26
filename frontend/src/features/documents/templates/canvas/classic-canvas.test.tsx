@@ -449,7 +449,7 @@ describe("the table on the classic canvas", () => {
     expect(container.querySelector(".doc-table-banner")).toBeNull();
   });
 
-  it("showSubtotals ends every table but the last with a Subtotal row under the amount column", () => {
+  it("showSubtotals ends every enabled table with a Subtotal row under the amount column, including the last and single tables", () => {
     const context = classic({ tableBlockIds: ["a", "b"] });
     const first = show(table({ showSubtotals: true }), context);
     const row = first.container.querySelector(".doc-table-subtotal") as HTMLElement;
@@ -462,14 +462,15 @@ describe("the table on the classic canvas", () => {
     // It is the last row of the table.
     expect(first.container.querySelector("tbody tr:last-child")).toBe(row);
     first.unmount();
-    // The last table has none ...
+    // The last table also shows its Subtotal row when enabled ...
     const last = show(table({ id: "b", showSubtotals: true }), context);
-    expect(last.container.querySelector(".doc-table-subtotal")).toBeNull();
+    expect(last.container.querySelector(".doc-table-subtotal")).not.toBeNull();
     last.unmount();
-    // ... nor does a single table, nor one that did not ask.
+    // ... as does a single table when enabled ...
     const single = show(table({ showSubtotals: true }), classic({ tableBlockIds: ["a"] }));
-    expect(single.container.querySelector(".doc-table-subtotal")).toBeNull();
+    expect(single.container.querySelector(".doc-table-subtotal")).not.toBeNull();
     single.unmount();
+    // ... while a table that did not ask stays without one.
     const off = show(table(), context);
     expect(off.container.querySelector(".doc-table-subtotal")).toBeNull();
   });
