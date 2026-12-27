@@ -393,9 +393,13 @@ pub async fn export_goods_held(
 #[derive(Debug, Deserialize, Default)]
 pub struct DateRangeExportQuery {
     pub status: Option<String>,
+    pub archived: Option<bool>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
     pub supplier_id: Option<i64>,
+    pub client_name: Option<String>,
+    pub q: Option<String>,
+    pub today: Option<String>,
 }
 
 pub async fn export_invoices(
@@ -406,13 +410,19 @@ pub async fn export_invoices(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "invoices").await?;
-    let res = exports::export_documents(
+    let res = exports::export_documents_filtered(
         &conn,
         ctx.org_id,
         "invoice",
-        params.status.as_deref(),
-        params.date_from.as_deref(),
-        params.date_to.as_deref(),
+        &exports::DocumentExportFilters {
+            status: params.status.as_deref(),
+            date_from: params.date_from.as_deref(),
+            date_to: params.date_to.as_deref(),
+            archived: Some(params.archived.unwrap_or(false)),
+            client_name: params.client_name.as_deref(),
+            search: params.q.as_deref(),
+            today: params.today.as_deref(),
+        },
     )
     .await?;
     deliver_export(&conn, &ctx, res).await
@@ -426,13 +436,19 @@ pub async fn export_quotes(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "quotes").await?;
-    let res = exports::export_documents(
+    let res = exports::export_documents_filtered(
         &conn,
         ctx.org_id,
         "quote",
-        params.status.as_deref(),
-        params.date_from.as_deref(),
-        params.date_to.as_deref(),
+        &exports::DocumentExportFilters {
+            status: params.status.as_deref(),
+            date_from: params.date_from.as_deref(),
+            date_to: params.date_to.as_deref(),
+            archived: Some(params.archived.unwrap_or(false)),
+            client_name: params.client_name.as_deref(),
+            search: params.q.as_deref(),
+            today: params.today.as_deref(),
+        },
     )
     .await?;
     deliver_export(&conn, &ctx, res).await
@@ -446,13 +462,19 @@ pub async fn export_credit_notes(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_module(&conn, "invoices").await?;
-    let res = exports::export_documents(
+    let res = exports::export_documents_filtered(
         &conn,
         ctx.org_id,
         "credit_note",
-        params.status.as_deref(),
-        params.date_from.as_deref(),
-        params.date_to.as_deref(),
+        &exports::DocumentExportFilters {
+            status: params.status.as_deref(),
+            date_from: params.date_from.as_deref(),
+            date_to: params.date_to.as_deref(),
+            archived: Some(params.archived.unwrap_or(false)),
+            client_name: params.client_name.as_deref(),
+            search: params.q.as_deref(),
+            today: params.today.as_deref(),
+        },
     )
     .await?;
     deliver_export(&conn, &ctx, res).await

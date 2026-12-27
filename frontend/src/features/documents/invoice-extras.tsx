@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
   Button,
@@ -38,6 +38,13 @@ const EXTRA_NAMES = {
   roundOff: "round off",
 } as const;
 
+/** Keep deliberately written terms; only refresh text that still matches the generated suggestion. */
+function updateSuggestedTerms(form: UseFormReturn<DocumentForm>, oldDays: number | null, oldRetention: number, nextDays: number, nextRetention: number) {
+  const current = form.getValues("paymentTerms").trim();
+  if (!current || (oldDays !== null && current === suggestedTerms(oldDays, oldRetention)))
+    form.setValue("paymentTerms", suggestedTerms(nextDays, nextRetention), { shouldDirty: true });
+}
+
 export function InvoiceExtras({
   form,
   locked,
@@ -74,6 +81,10 @@ export function InvoiceExtras({
     (t) => Math.abs(t.percent - Number(currentTaxStr)) < 0.001,
   );
   const isNoTax = Number(currentTaxStr) === 0;
+  const [customTax, setCustomTax] = useState(() =>
+    Number(form.getValues("taxPercent")) !== 0 &&
+    !taxes.some((tax) => Math.abs(tax.percent - Number(form.getValues("taxPercent"))) < 0.001),
+  );
 
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
@@ -91,9 +102,37 @@ export function InvoiceExtras({
     if (Number(form.getValues("roundOff")) !== 0) s.add("roundOff");
     return s;
   });
-  const [extrasOpen, setExtrasOpen] = useState(false);
+  const [extrasOpen, setExtrasOpen] = useState(() =>
+    Number(form.getValues("retentionPercent")) !== 0 ||
+    Boolean(form.getValues("retentionReleaseDate")) ||
+    Number(form.getValues("discountValue")) !== 0 ||
+    Number(form.getValues("shippingCharges")) !== 0 ||
+    Number(form.getValues("adjustment")) !== 0 ||
+    Number(form.getValues("roundOff")) !== 0,
+  );
+  const retentionValue = form.watch("retentionPercent");
+  const retentionDate = form.watch("retentionReleaseDate");
+  const discountValue = form.watch("discountValue");
+  const shippingValue = form.watch("shippingCharges");
+  const adjustmentValue = form.watch("adjustment");
+  const roundOffValue = form.watch("roundOff");
+  useEffect(() => {
+    const present: ExtraKey[] = [];
+    if (Number(retentionValue) !== 0 || retentionDate) present.push("retention");
+    if (Number(discountValue) !== 0) present.push("discount");
+    if (Number(shippingValue) !== 0) present.push("shipping");
+    if (Number(adjustmentValue) !== 0) present.push("adjustment");
+    if (Number(roundOffValue) !== 0) present.push("roundOff");
+    if (!present.length) return;
+    setExtras((previous) => {
+      if (present.every((key) => previous.has(key))) return previous;
+      return new Set([...previous, ...present]);
+    });
+    setExtrasOpen(true);
+  }, [retentionValue, retentionDate, discountValue, shippingValue, adjustmentValue, roundOffValue]);
 
   function handleTaxSelect(val: string) {
+    setCustomTax(val === "custom");
     if (val === "0") {
       form.setValue("taxPercent", "0", { shouldDirty: true });
     } else if (val !== "custom") {
@@ -113,9 +152,7 @@ export function InvoiceExtras({
         });
       }
       if (diffDays !== null) {
-        form.setValue("paymentTerms", suggestedTerms(diffDays, next), {
-          shouldDirty: true,
-        });
+        updateSuggestedTerms(form, diffDays, current || 0, diffDays, next);
       }
     }
   }
@@ -128,13 +165,10 @@ export function InvoiceExtras({
     });
     switch (key) {
       case "retention":
+        if (diffDays !== null)
+          updateSuggestedTerms(form, diffDays, Number(form.getValues("retentionPercent")) || 0, diffDays, 0);
         form.setValue("retentionPercent", "0", { shouldDirty: true });
         form.setValue("retentionReleaseDate", "", { shouldDirty: true });
-        if (diffDays !== null) {
-          form.setValue("paymentTerms", suggestedTerms(diffDays, 0), {
-            shouldDirty: true,
-          });
-        }
         break;
       case "discount":
         form.setValue("discountValue", "0", { shouldDirty: true });
@@ -180,7 +214,7 @@ export function InvoiceExtras({
           <Select
             aria-label="Tax rate preset"
             value={
-              isNoTax ? "0" : matchedTax ? String(matchedTax.percent) : "custom"
+              customTax || (!isNoTax && !matchedTax) ? "custom" : isNoTax ? "0" : String(matchedTax!.percent)
             }
             onChange={(e) => handleTaxSelect(e.target.value)}
             disabled={locked}
@@ -191,11 +225,10 @@ export function InvoiceExtras({
                 {t.name} ({t.percent}%)
               </option>
             ))}
-            {!isNoTax && !matchedTax && (
-              <option value="custom">Custom tax ({currentTaxStr}%)</option>
-            )}
+            <option value="custom">Custom tax</option>
           </Select>
         </FormField>
+        {(customTax || (!isNoTax && !matchedTax)) && <RHFField control={form.control} name="taxPercent" label="Custom tax rate (%)" inputProps={{ inputMode: "decimal", disabled: locked }} />}
         {!isNoTax && (
           <Checkbox
             checked={Boolean(form.watch("pricesIncludeTax"))}
@@ -262,11 +295,7 @@ export function InvoiceExtras({
                       );
                     }
                     if (kind === "invoice" && diffDays !== null) {
-                      form.setValue(
-                        "paymentTerms",
-                        suggestedTerms(diffDays, percent),
-                        { shouldDirty: true },
-                      );
+                      updateSuggestedTerms(form, diffDays, Number(retentionValue) || 0, diffDays, percent);
                     }
                   }}
                 />
@@ -410,8 +439,8 @@ export function DocumentDateFields({
     const nextDue = addDays(issueDate, days);
     form.setValue("dueDate", nextDue, { shouldDirty: true });
     if (kind === "invoice") {
-      const terms = suggestedTerms(days, Number(retentionPercentStr) || 0);
-      form.setValue("paymentTerms", terms, { shouldDirty: true });
+      const retention = Number(retentionPercentStr) || 0;
+      updateSuggestedTerms(form, diffDays, retention, days, retention);
     }
   }
 

@@ -13,6 +13,7 @@ export class DocumentWorkflow {
   saved: DocumentRow | null = null;
   private pending = false;
   private unfinished: "status" | "pdf" | null = null;
+  private issueAfterPdf = false;
   constructor(private readonly ports: Ports) {}
   async save(
     draft: DocumentDraft,
@@ -38,8 +39,10 @@ export class DocumentWorkflow {
       );
       if (!this.ports.current()) return { step: "inactive" };
       this.saved = saved;
-      if (mode === "issue" && manager) this.unfinished = "status";
-      else if (mode === "changes") this.unfinished = "pdf";
+      if (mode === "issue" && manager) {
+        this.issueAfterPdf = true;
+        this.unfinished = "pdf";
+      } else if (mode === "changes") this.unfinished = "pdf";
       return await this.finish();
     } catch (error) {
       return { step: "save", error };
@@ -54,14 +57,16 @@ export class DocumentWorkflow {
         const saved = await this.ports.status(this.saved, "approved");
         if (!this.ports.current()) return { step: "inactive" };
         this.saved = saved;
-        this.unfinished = "pdf";
+        this.unfinished = this.issueAfterPdf ? null : "pdf";
+        this.issueAfterPdf = false;
       }
       if (this.unfinished === "pdf" && this.saved) {
         const saved = await this.ports.pdf(this.saved);
         if (!this.ports.current()) return { step: "inactive" };
         this.saved = saved;
-        this.unfinished = null;
+        this.unfinished = this.issueAfterPdf ? "status" : null;
       }
+      if (this.unfinished === "status") return await this.finish();
       return { step: "complete" };
     } catch (error) {
       return { step: this.unfinished ?? "save", error };
@@ -72,12 +77,14 @@ export class DocumentWorkflow {
     if (this.pending || !this.ports.current()) return false;
     this.saved = null;
     this.unfinished = null;
+    this.issueAfterPdf = false;
     return true;
   }
   /** An explicit edit action may abandon a failed generated step, retaining the persisted identity. */
   continueEditing(): boolean {
     if (this.pending || !this.saved || !this.ports.current()) return false;
     this.unfinished = null;
+    this.issueAfterPdf = false;
     return true;
   }
   async retry(): Promise<SaveResult> {

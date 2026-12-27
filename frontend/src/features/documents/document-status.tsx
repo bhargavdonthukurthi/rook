@@ -10,6 +10,7 @@ import { documentsApi } from "../../api/documents";
 import { useResourceAction } from "../../api/resource-hooks";
 import { safeMessage } from "../../api/errors";
 import { useInvalidateDocuments } from "./hooks";
+import { issueInvoiceWithPdf } from "./issue-invoice";
 import type { AnyDocumentRow } from "./model";
 
 type Kind = "invoice" | "quote" | "credit_note";
@@ -58,6 +59,7 @@ export function documentPath(
         allowed !== undefined &&
         index > current &&
         !PAYMENT_DRIVEN.has(id) &&
+        !(kind === "quote" && (id === "open" || id === "approved")) &&
         !allowed.includes(id),
     })),
   };
@@ -149,7 +151,7 @@ export function StatusTransitionDialog({
   onClose: () => void;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, organization } = useWorkspace();
   const failure = useRef("");
   const action = useResourceAction((error) => {
     failure.current = safeMessage(error);
@@ -171,8 +173,12 @@ export function StatusTransitionDialog({
         failure.current = "";
         const saved = await action.run(
           async () => {
-            await documentsApi.status(store.api, context, row.id, target);
-            await invalidate(context);
+            if (row.kind === "invoice" && target === "approved" && ["draft", "open", "pending_approval"].includes(row.status)) {
+              await issueInvoiceWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), row.id);
+            } else {
+              await documentsApi.status(store.api, context, row.id, target);
+            }
+            void invalidate(context).catch(() => undefined);
           },
           [],
           "Status updated.",

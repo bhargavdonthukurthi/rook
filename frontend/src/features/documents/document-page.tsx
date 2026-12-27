@@ -58,10 +58,13 @@ import {
   currencyConflict,
   savedMinor,
   toDraft,
+  preIssue,
 } from "./model";
 import { PaymentDialog } from "./payment-dialog";
 import { PaymentsTable } from "./payments-table";
 import { createDocumentPdf } from "./pdf";
+import { issueQuoteWithPdf } from "./issue-quote";
+import { InternalRejectionDialog } from "./internal-rejection-dialog";
 import {
   documentPath,
   transitionActions,
@@ -191,6 +194,7 @@ function DocumentDetail({
   const [shareOpen, setShareOpen] = useState(false);
   const [manualDecisionOpen, setManualDecisionOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [internalRejectOpen, setInternalRejectOpen] = useState(false);
   const [creditOpen, setCreditOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
@@ -280,10 +284,13 @@ function DocumentDetail({
     canManage(role) &&
     !row.archived_at &&
     kind === "quote" &&
+    Boolean(row.issued_at) &&
     ["rejected", "changes_requested", "expired"].includes(row.status);
+  const canRecordDecision = canManage(role) && canEdit && kind === "quote" && Boolean(row.issued_at) && ["open", "pending_approval", "changes_requested"].includes(row.status);
   const policy = approvalPolicy.data;
   const approvalRequired = policy?.enabled && (currency !== organization.currency || (row.total_minor ?? 0) >= policy.threshold_minor);
-  const alreadyApproved = history.data?.internal_approvals.some((entry) => entry.document_id === id && entry.revision_number === row.revision_number && entry.decision === "approved");
+  const latestApproval = history.data?.internal_approvals.find((entry) => entry.document_id === id && entry.revision_number === row.revision_number && !entry.invalidated_at);
+  const alreadyApproved = latestApproval?.decision === "approved";
   const canReview = kind === "quote" && canManage(role) && !!policy && !!history.data && (role === "owner" || policy.required_role !== "owner") && !alreadyApproved && !row.archived_at && row.is_latest_revision && row.status === "pending_approval";
   const canIssueQuote =
     canManage(role) &&
@@ -321,10 +328,10 @@ function DocumentDetail({
   async function viewPdf() {
     const owner = abort.current;
     setBrandingWarning("");
+    const issued = kind === "quote" ? Boolean(row.issued_at) : kind === "invoice" && !preIssue(row.status);
     const blob =
-      row.storage_key &&
-      (row.pdf_reference === undefined || row.pdf_reference === row.reference) &&
-      !ratesOnly
+      issued || (row.storage_key &&
+      (row.pdf_reference === undefined || row.pdf_reference === row.reference))
         ? await documentsApi.downloadPdf(store.api, context, id, owner.signal)
         : await createDocumentPdf(
             organization,
@@ -403,7 +410,7 @@ function DocumentDetail({
   });
   if (canIssueQuote) workflow.push({
     label: "Issue quote", disabled: action.pending, icon: <Send />,
-    onSelect: () => void action.run(() => documentsApi.issueQuote(store.api, context, id), quoteKeys, "Quotation issued."),
+    onSelect: () => void action.run(() => issueQuoteWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), id), quoteKeys, "Quotation issued."),
   });
   if (canCreateRevision) workflow.push({
     label: "Revise", disabled: action.pending, icon: <GitBranch />,
@@ -453,13 +460,12 @@ function DocumentDetail({
     onSelect: () => void action.run(() => documentsApi.reopenQuote(store.api, context, id), quoteKeys, "Quotation reopened for approval."),
   });
   if (canManage(role) && canEdit && kind === "quote") {
-    if (["open", "pending_approval", "changes_requested"].includes(row.status)) overflow.push({label: "Record decision", onSelect: () => setManualDecisionOpen(true)});
     if (!["approved", "superseded", "withdrawn"].includes(row.status)) overflow.push({label: "Withdraw", destructive: true, onSelect: () => setWithdrawOpen(true)});
   }
   if (canEdit && kind === "invoice" && !["draft", "open", "pending_approval", "void"].includes(row.status)) overflow.push({
     label: "Issue credit note", icon: <ReceiptText />, onSelect: () => setCreditOpen(true),
   });
-  const editVisible = canEdit && kind !== "credit_note" && !quoteIssuedOrDecided;
+  const editVisible = canEdit && kind !== "credit_note" && !quoteIssuedOrDecided && (kind !== "invoice" || preIssue(row.status));
   if (canManage(role)) {
     overflow.push({ label: row.archived_at ? "Restore" : "Archive", onSelect: () => setLifecycle(row.archived_at ? "restore" : "archive") });
     if (row.archived_at && row.status === "draft") overflow.push({ label: "Delete permanently", destructive: true, onSelect: () => setLifecycle("delete") });
@@ -489,7 +495,7 @@ function DocumentDetail({
   ];
   const effectiveBankDetails =
     row.bank_details?.trim() ||
-    (kind === "invoice" && typeof organization.bank_details === "string"
+    (kind === "invoice" && preIssue(row.status) && typeof organization.bank_details === "string"
       ? organization.bank_details
       : "");
   const bankFields = parseBankDetails(effectiveBankDetails);
@@ -535,8 +541,9 @@ function DocumentDetail({
     toDraft(row, organization.currency),
     pdfRow,
   ).blocks.filter((b) => b.type === "table");
-  // The only stored cross-document link: a rates-only source quote on an invoice.
-  const sourceQuote = row.meta_json.source_rates_quote_id;
+  const sourceQuote = row.meta_json.source_quote_id ?? row.meta_json.source_rates_quote_id;
+  const sourceQuoteReference = typeof row.meta_json.source_quote_reference === "string"
+    ? row.meta_json.source_quote_reference.trim() : "";
   const payAppId =
     typeof row.meta_json?.payment_application_id === "number" ||
     typeof row.meta_json?.payment_application_id === "string"
@@ -566,10 +573,11 @@ function DocumentDetail({
     ...(kind === "invoice" &&
     typeof sourceQuote === "number" &&
     Number.isSafeInteger(sourceQuote) &&
+    sourceQuote > 0 &&
     modules.includes("quotes")
       ? [
           {
-            label: `Source quote #${sourceQuote}`,
+            label: `Source quote ${sourceQuoteReference || `#${sourceQuote}`}`,
             to: `/org/${context.orgId}/quotes/${sourceQuote}`,
           },
         ]
@@ -643,12 +651,14 @@ function DocumentDetail({
                   </Button>
                 ))}
                 {kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
+                {canReview && <Button variant="secondary" size="sm" onClick={() => setInternalRejectOpen(true)}>Return for changes</Button>}
+                {canRecordDecision && <Button variant="secondary" size="sm" onClick={() => setManualDecisionOpen(true)}>Record customer decision</Button>}
                 {editVisible && (
                   <Link className={buttonVariants({ variant: primary ? "secondary" : "primary", size: "sm" })} to={`${base}/${id}/edit`}>
                     <Pencil aria-hidden="true" /> Edit
                   </Link>
                 )}
-                {canEdit && !(contextualSend && primary?.href === `${base}/${id}/compose-email`) && (
+                {canEdit && (kind !== "quote" || Boolean(row.issued_at)) && (kind !== "invoice" || !preIssue(row.status)) && !(contextualSend && primary?.href === `${base}/${id}/compose-email`) && (
                   <>
                     <Link className={buttonVariants({variant: primary || conversionPrimary || editVisible ? "secondary" : "primary", size: "sm"})} to={`${base}/${id}/compose-email`}>
                       <Mail aria-hidden="true" /> Send
@@ -875,6 +885,7 @@ function DocumentDetail({
         </>
       )}
       {lifecycle && <ConfirmDialog open title={`${lifecycle === "delete" ? "Delete" : lifecycle === "archive" ? "Archive" : "Restore"} ${noun.toLowerCase()}?`} description={lifecycle === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle === "archive" ? "Archive" : "Restore"} ${row.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle === "delete" ? "Confirm deletion" : lifecycle === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await lifecycleAction.run(() => lifecycle === "delete" ? documentsApi.remove(store.api, context, id) : documentsApi[lifecycle](store.api, context, id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); if (lifecycle === "delete") navigate(base); setLifecycle(null); }} />}
+      {internalRejectOpen && <InternalRejectionDialog quoteId={id} close={() => setInternalRejectOpen(false)} />}
       {kind === "invoice" && (
         <IssueCreditNoteDialog
           open={creditOpen}

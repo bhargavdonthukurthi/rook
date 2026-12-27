@@ -50,6 +50,7 @@ import {
 } from "../../domain/table-commands";
 import {
   type CustomTable,
+  tableAmountIssue,
   hasAutoAmount,
   isHeaderRow,
   isEditable,
@@ -389,6 +390,7 @@ export function DocumentTableEditor({
   disabled?: boolean;
   printWidth?: number;
 }) {
+  const amountIssue = useMemo(() => tableAmountIssue(table), [table]);
   const [selected, setSelected] = useState<[number, number]>([0, 0]);
   const [importing, setImporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1234,6 +1236,7 @@ export function DocumentTableEditor({
         </InlineAlert>
       )}
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {amountIssue && <InlineAlert tone="error">{amountIssue.row === 0 ? "Check the table's numeric column settings before saving or previewing." : `Enter a valid number in row ${amountIssue.row}, column ${amountIssue.column} before saving or previewing.`}</InlineAlert>}
       {/* The focusable grid region owns table history shortcuts, while inputs retain native undo. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div

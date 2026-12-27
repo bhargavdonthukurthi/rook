@@ -660,9 +660,13 @@ pub fn line_total_minor(item_type: &str, quantity: f64, unit_price: f64, exponen
 }
 
 fn parse_table_number(raw: &str) -> f64 {
+    parse_table_number_checked(raw).unwrap_or(0.0)
+}
+
+fn parse_table_number_checked(raw: &str) -> Option<f64> {
     let mut s = raw.trim();
-    if s.is_empty() {
-        return 0.0;
+    if s.is_empty() || s == "^^" || s == "<<" {
+        return Some(0.0);
     }
     for sym in ['$', '€', '£', '¥', '₹'] {
         if let Some(rest) = s.strip_prefix(sym) {
@@ -682,7 +686,7 @@ fn parse_table_number(raw: &str) -> f64 {
         .collect();
     let unsigned = normalized.strip_prefix('-').unwrap_or(&normalized);
     if unsigned.is_empty() {
-        return 0.0;
+        return None;
     }
     let mut dot_count = 0usize;
     let mut digit_count = 0usize;
@@ -692,19 +696,113 @@ fn parse_table_number(raw: &str) -> f64 {
         } else if b == b'.' {
             dot_count += 1;
             if dot_count > 1 {
-                return 0.0;
+                return None;
             }
         } else {
-            return 0.0;
+            return None;
         }
     }
     if digit_count == 0 {
-        return 0.0;
+        return None;
     }
     match normalized.parse::<f64>() {
-        Ok(v) if v.is_finite() => v,
-        _ => 0.0,
+        Ok(v) if v.is_finite() => Some(v),
+        _ => None,
     }
+}
+
+/// Reject invalid financial cells before calculating: malformed values must never silently become zero.
+fn validate_custom_table_numbers(value: &Value, exponent: i32) -> Result<(), AppError> {
+    let root = value.as_object().ok_or_else(|| {
+        AppError::UnprocessableEntity("Invalid document table format".to_string())
+    })?;
+    let mut tables = vec![root];
+    if let Some(extra) = root
+        .get("additionalTables")
+        .or_else(|| root.get("additional_tables"))
+        .filter(|value| !value.is_null())
+    {
+        let extra = extra.as_array().ok_or_else(|| {
+            AppError::UnprocessableEntity("Invalid additional tables".to_string())
+        })?;
+        for table in extra {
+            tables.push(table.as_object().ok_or_else(|| {
+                AppError::UnprocessableEntity("Invalid additional table".to_string())
+            })?);
+        }
+    }
+    let mut subtotal = 0i64;
+    for (table_index, table) in tables.iter().enumerate() {
+        let headers = table.get("headers").and_then(Value::as_array).ok_or_else(|| {
+            AppError::UnprocessableEntity(format!("Table {} has invalid columns", table_index + 1))
+        })?;
+        let rows = table.get("rows").and_then(Value::as_array).ok_or_else(|| {
+            AppError::UnprocessableEntity(format!("Table {} has invalid rows", table_index + 1))
+        })?;
+        let index = |camel: &str, snake: &str| -> Result<Option<usize>, AppError> {
+            match table.get(camel).or_else(|| table.get(snake)) {
+                None | Some(Value::Null) => Ok(None),
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|i| usize::try_from(i).ok())
+                    .filter(|&i| i < headers.len())
+                    .map(Some)
+                    .ok_or_else(|| AppError::UnprocessableEntity(format!("Table {} has an invalid numeric column", table_index + 1))),
+            }
+        };
+        let amount = index("amountColumnIndex", "amount_column_index")?;
+        let quantity = index("quantityColumnIndex", "quantity_column_index")?;
+        let rate = index("rateColumnIndex", "rate_column_index")?;
+        let Some(amount_index) = amount else {
+            continue;
+        };
+        let auto = matches!((quantity, rate), (Some(q), Some(r)) if q != r);
+        let mut table_subtotal = 0i64;
+        for (row_index, row) in rows.iter().enumerate() {
+            let row = row.as_array().ok_or_else(|| {
+                AppError::UnprocessableEntity(format!("Table {} row {} is invalid", table_index + 1, row_index + 1))
+            })?;
+            let cell = |i: usize| -> &str { row.get(i).and_then(Value::as_str).unwrap_or("") };
+            let banner = row.len() > 1 && (row[1..].iter().all(|c| c.as_str() == Some("<<")) ||
+                (auto && amount_index > 0 && amount_index < row.len() && cell(amount_index).is_empty() && row.len() > 2 &&
+                 row.iter().enumerate().all(|(i, c)| i == 0 || i == amount_index || c.as_str() == Some("<<"))));
+            if banner {
+                continue;
+            }
+            let number = |i: usize| -> Result<f64, AppError> {
+                if row.get(i).is_some_and(|value| !value.is_string() && !value.is_null()) {
+                    return Err(AppError::UnprocessableEntity(format!("Enter a valid number in table {}, row {}, column {}", table_index + 1, row_index + 1, i + 1)));
+                }
+                parse_table_number_checked(cell(i)).ok_or_else(|| AppError::UnprocessableEntity(format!("Enter a valid number in table {}, row {}, column {}", table_index + 1, row_index + 1, i + 1)))
+            };
+            let line = if auto {
+                number(quantity.unwrap())? * number(rate.unwrap())?
+            } else {
+                number(amount_index)?
+            };
+            if !line.is_finite() || line.abs() * 10f64.powi(exponent) > MAX_MINOR as f64 {
+                return Err(AppError::UnprocessableEntity(format!("Table {} row {} exceeds the maximum allowed amount", table_index + 1, row_index + 1)));
+            }
+            let line_minor = to_minor(line, exponent);
+            table_subtotal = table_subtotal.checked_add(line_minor).ok_or_else(|| {
+                AppError::UnprocessableEntity("Document subtotal exceeds the maximum allowed limit".to_string())
+            })?;
+            subtotal = subtotal.checked_add(line_minor).ok_or_else(|| {
+                AppError::UnprocessableEntity("Document subtotal exceeds the maximum allowed limit".to_string())
+            })?;
+        }
+        if table_subtotal.unsigned_abs() > MAX_MINOR as u64 {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Table {} subtotal exceeds the maximum allowed limit", table_index + 1
+            )));
+        }
+    }
+    if subtotal.unsigned_abs() > MAX_MINOR as u64 {
+        return Err(AppError::UnprocessableEntity(
+            "Document subtotal exceeds the maximum allowed limit".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn single_custom_table_subtotal_minor(
@@ -1130,6 +1228,11 @@ pub fn allowed_transitions(
         targets.retain(|s| s != "void");
     }
 
+    // Quote issuance and customer decisions have dedicated audited workflows.
+    if kind == "quote" {
+        targets.retain(|status| !matches!(status.as_str(), "open" | "approved" | "rejected" | "changes_requested"));
+    }
+
     if !may_manage {
         targets.retain(|s| PRE_ISSUE_STATUSES.contains(&s.as_str()));
     }
@@ -1346,6 +1449,36 @@ pub fn issued_invoice_changes(
         .unwrap_or("");
     if prev_address != payload.client_address {
         changed.push("client_address".to_string());
+    }
+
+    // These customer-facing fields live in metadata but are part of the issued invoice's billing snapshot.
+    let previous_meta = previous
+        .get("meta_json")
+        .and_then(|value| match value {
+            Value::Object(map) => Some(map.clone()),
+            Value::String(raw) => serde_json::from_str::<Value>(raw)
+                .ok()
+                .and_then(|parsed| parsed.as_object().cloned()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    for key in ["client_tax_id", "client_display_name", "salutation", "source_quote_reference"] {
+        let before = previous_meta.get(key).and_then(Value::as_str).unwrap_or("");
+        let after = payload
+            .meta_json
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if before != after {
+            changed.push(key.to_string());
+        }
+    }
+    for key in ["source_quote_id", "source_rates_quote_id", "source_quote_revision"] {
+        let before = previous_meta.get(key).and_then(Value::as_i64);
+        let after = payload.meta_json.get(key).and_then(Value::as_i64);
+        if before != after {
+            changed.push(key.to_string());
+        }
     }
 
     let prev_tax = previous
@@ -1680,7 +1813,7 @@ pub async fn ensure_document_reference(
         .ok_or_else(|| AppError::Internal("Document is missing its kind".to_string()))?;
     let reference = claim_reference(db, org_id, kind, None).await?;
     db.execute(
-        "UPDATE documents SET reference = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+        "UPDATE documents SET reference = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Text(reference.clone()),
             LibsqlValue::Integer(org_id),
@@ -1725,7 +1858,141 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     retention_percent, retention_amount, retention_amount_minor, retention_release_date, \
     retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, \
     round_off, currency, total, total_minor, balance_due, balance_due_minor, subtotal_minor, \
-    discount_amount_minor, tax_amount_minor, meta_json, archived_at, created_at, updated_at";
+    discount_amount_minor, tax_amount_minor, \
+    CASE WHEN json_valid(meta_json) THEN json_remove(meta_json, '$.rook_editor_alternate_content') ELSE meta_json END AS meta_json, \
+    archived_at, revision_number, \
+    is_latest_revision, issued_at, content_revision, created_at, updated_at";
+
+#[derive(Debug, Default)]
+pub struct DocumentPageFilters {
+    pub status: Option<String>,
+    pub client_name: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub search: Option<String>,
+    pub archived: bool,
+    pub sort: Option<String>,
+    pub descending: bool,
+    pub today: Option<String>,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// A page, scoped tab counts and customer options from the complete tenant dataset.
+pub async fn list_document_page(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    filters: &DocumentPageFilters,
+) -> Result<Value, AppError> {
+    let client_expr = "CASE WHEN json_valid(meta_json) THEN CASE WHEN json_type(meta_json, '$.client_display_name') = 'text' THEN COALESCE(NULLIF(trim(json_extract(meta_json, '$.client_display_name')), ''), COALESCE(recipient, '')) ELSE COALESCE(recipient, '') END ELSE COALESCE(recipient, '') END";
+    let mut scoped = String::from(" WHERE org_id = ? AND kind = ?");
+    let mut args = vec![LibsqlValue::Integer(org_id), LibsqlValue::Text(kind.to_string())];
+    scoped.push_str(if filters.archived { " AND archived_at IS NOT NULL" } else { " AND archived_at IS NULL" });
+    if let Some(client) = filters.client_name.as_deref().filter(|value| !value.is_empty()) {
+        scoped.push_str(&format!(" AND ({client_expr}) = ?"));
+        args.push(LibsqlValue::Text(client.to_string()));
+    }
+    if let Some(from) = filters.date_from.as_deref().filter(|value| !value.is_empty()) {
+        scoped.push_str(" AND substr(COALESCE(issue_date, ''), 1, 10) >= ?");
+        args.push(LibsqlValue::Text(from.to_string()));
+    }
+    if let Some(to) = filters.date_to.as_deref().filter(|value| !value.is_empty()) {
+        scoped.push_str(" AND substr(COALESCE(issue_date, ''), 1, 10) <= ?");
+        args.push(LibsqlValue::Text(to.to_string()));
+    }
+    if let Some(search) = filters.search.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        let search = search.to_lowercase();
+        scoped.push_str(&format!(" AND (instr(lower(COALESCE(reference, '')), ?) > 0 OR instr(lower({client_expr}), ?) > 0 OR instr(lower(COALESCE(recipient, '')), ?) > 0 OR instr(lower(COALESCE(project, '')), ?) > 0 OR instr(lower(COALESCE(status, '')), ?) > 0 OR instr(COALESCE(issue_date, ''), ?) > 0 OR instr(COALESCE(due_date, ''), ?) > 0 OR instr(CAST(COALESCE(total_minor, total, 0) AS TEXT), ?) > 0 OR instr(CAST(COALESCE(balance_due_minor, balance_due, 0) AS TEXT), ?) > 0)"));
+        for _ in 0..9 { args.push(LibsqlValue::Text(search.clone())); }
+    }
+    let fallback_today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let today = filters.today.as_deref().filter(|value| value.len() == 10 && value.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })).unwrap_or(&fallback_today);
+    let stats_sql = format!("SELECT status, COUNT(*) AS n, SUM(CASE WHEN COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid') THEN 1 ELSE 0 END) AS unpaid, SUM(CASE WHEN status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0) THEN 1 ELSE 0 END) AS paid_count, SUM(CASE WHEN status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND due_date IS NOT NULL AND due_date != '' AND substr(due_date, 1, 10) < ? THEN 1 ELSE 0 END) AS overdue FROM documents {scoped} GROUP BY status");
+    let mut stat_args = vec![LibsqlValue::Text(today.to_string())];
+    stat_args.extend(args.clone());
+    let mut stats = db.query(&stats_sql, stat_args).await?;
+    let mut counts = serde_json::Map::new();
+    let mut all = 0_i64;
+    let mut unpaid = 0_i64;
+    let mut paid = 0_i64;
+    let mut overdue = 0_i64;
+    while let Some(row) = stats.next().await? {
+        let status = row.get::<String>(0).unwrap_or_default();
+        let count = row.get::<i64>(1).unwrap_or(0);
+        all += count;
+        unpaid += row.get::<i64>(2).unwrap_or(0);
+        paid += row.get::<i64>(3).unwrap_or(0);
+        overdue += row.get::<i64>(4).unwrap_or(0);
+        counts.insert(status, json!(count));
+    }
+    drop(stats);
+    counts.insert("all".to_string(), json!(all));
+    if kind == "invoice" {
+        counts.insert("unpaid".to_string(), json!(unpaid));
+        counts.insert("paid".to_string(), json!(paid));
+        counts.insert("overdue".to_string(), json!(overdue));
+    } else if kind == "quote" {
+        let get_count = |key: &str| counts.get(key).and_then(Value::as_i64).unwrap_or(0);
+        let pending = get_count("open") + get_count("pending_approval");
+        let approved = get_count("approved") + get_count("paid");
+        counts.insert("pending".to_string(), json!(pending));
+        counts.insert("approved".to_string(), json!(approved));
+    }
+    let mut filtered = scoped.clone();
+    let mut filtered_args = args;
+    match (kind, filters.status.as_deref().unwrap_or("all")) {
+        (_, "all") => (),
+        ("quote", "pending") => filtered.push_str(" AND status IN ('open', 'pending_approval')"),
+        ("quote", "approved") => filtered.push_str(" AND status IN ('approved', 'paid')"),
+        ("invoice", "unpaid") => filtered.push_str(" AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid')"),
+        ("invoice", "paid") => filtered.push_str(" AND (status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0))"),
+        ("invoice", "overdue") => {
+            filtered.push_str(" AND status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND due_date IS NOT NULL AND due_date != '' AND substr(due_date, 1, 10) < ?");
+            filtered_args.push(LibsqlValue::Text(today.to_string()));
+        }
+        (_, status) => {
+            filtered.push_str(" AND status = ?");
+            filtered_args.push(LibsqlValue::Text(status.to_string()));
+        }
+    }
+    let mut total_rows = db.query(&format!("SELECT COUNT(*) FROM documents {filtered}"), filtered_args.clone()).await?;
+    let total = match total_rows.next().await? { Some(row) => row.get::<i64>(0)?, None => 0 };
+    drop(total_rows);
+    let sort = match filters.sort.as_deref() {
+        Some("reference") => "reference",
+        Some("recipient") => client_expr,
+        Some("project") => "project",
+        Some("issue_date") => "issue_date",
+        Some("due_date") => "due_date",
+        Some("status") => "status",
+        Some("total") => "COALESCE(total_minor, total, 0)",
+        Some("balance_due") => "COALESCE(balance_due_minor, balance_due, 0)",
+        _ => "created_at",
+    };
+    let direction = if filters.sort.is_none() || filters.descending { "DESC" } else { "ASC" };
+    let limit = filters.limit.clamp(1, 100);
+    let offset = filters.offset.max(0);
+    let sql = format!("SELECT {DOCUMENT_LIST_SUMMARY_COLUMNS} FROM documents {filtered} ORDER BY {sort} {direction}, id DESC LIMIT ? OFFSET ?");
+    filtered_args.push(LibsqlValue::Integer(limit));
+    filtered_args.push(LibsqlValue::Integer(offset));
+    let mut result_rows = db.query(&sql, filtered_args).await?;
+    let mut data = Vec::new();
+    while let Some(row) = result_rows.next().await? { data.push(row_to_json(&row)?); }
+    drop(result_rows);
+    let clients_sql = format!("SELECT DISTINCT {client_expr} AS client FROM documents WHERE org_id = ? AND kind = ? ORDER BY client COLLATE NOCASE");
+    let mut client_rows = db.query(&clients_sql, [LibsqlValue::Integer(org_id), LibsqlValue::Text(kind.to_string())]).await?;
+    let mut clients = Vec::new();
+    while let Some(row) = client_rows.next().await? {
+        let name = row.get::<String>(0).unwrap_or_default();
+        if !name.is_empty() { clients.push(name); }
+    }
+    drop(client_rows);
+    let mut retention_rows = db.query("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND (COALESCE(retention_amount, 0) > 0 OR COALESCE(retention_amount_minor, 0) > 0 OR status = 'paid_retention') LIMIT 1", [LibsqlValue::Integer(org_id), LibsqlValue::Text(kind.to_string())]).await?;
+    let has_retention_history = retention_rows.next().await?.is_some();
+    drop(retention_rows);
+    Ok(json!({"data": data, "total": total, "limit": limit, "offset": offset, "counts": counts, "clients": clients, "has_retention_history": has_retention_history}))
+}
 
 pub async fn list_by_org_and_kind(
     db: &Connection,
@@ -2021,6 +2288,19 @@ pub async fn save_document_with_modules(
         }
     }
 
+    let previous = if let Some(id) = document_id {
+        Some(find_by_id(db, org_id, id).await?.ok_or(AppError::ResourceNotFound)?)
+    } else {
+        None
+    };
+    if previous.as_ref().and_then(|row| row.get("archived_at")).is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict("Restore this document before editing it.".into()));
+    }
+    let prev_meta_obj = previous.as_ref().and_then(|p| p.get("meta_json")).and_then(|v| match v {
+        Value::Object(m) => Some(m.clone()),
+        Value::String(s) => serde_json::from_str::<Value>(s).ok().and_then(|x| x.as_object().cloned()),
+        _ => None,
+    });
     let meta_obj = payload.meta_json.as_object();
     let mode = meta_obj
         .and_then(|m| m.get("quote_pricing_mode"))
@@ -2041,6 +2321,53 @@ pub async fn save_document_with_modules(
     let source_rates_id = meta_obj
         .and_then(|m| m.get("source_rates_quote_id"))
         .and_then(|v| v.as_i64());
+    if meta_obj.and_then(|m| m.get("source_rates_quote_id")).is_some_and(|value| !value.is_null() && value.as_i64().is_none()) {
+        return Err(AppError::UnprocessableEntity("Source rates quote must be a valid quote ID".to_string()));
+    }
+    let source_quote_value = meta_obj.and_then(|m| m.get("source_quote_id"));
+    if source_quote_value.is_some_and(|value| !value.is_null() && value.as_i64().is_none()) {
+        return Err(AppError::UnprocessableEntity("Source quote must be a valid quote ID".to_string()));
+    }
+    let source_quote_id = source_quote_value.and_then(Value::as_i64);
+    if source_quote_id.is_some() && source_rates_id.is_some() && source_quote_id != source_rates_id {
+        return Err(AppError::UnprocessableEntity("Source quote references do not match".to_string()));
+    }
+    let previous_source_id = prev_meta_obj.as_ref().and_then(|meta| {
+        meta.get("source_quote_id").and_then(Value::as_i64)
+            .or_else(|| meta.get("source_rates_quote_id").and_then(Value::as_i64))
+    });
+    let source_changed = source_quote_id.or(source_rates_id) != previous_source_id;
+    if source_changed && (source_quote_id.is_some() || source_rates_id.is_some())
+        && !has_module_cached(db, org_id, enabled_modules, &mut loaded_modules, "quotes").await?
+    {
+        return Err(AppError::ModuleNotEnabled("quotes".to_string()));
+    }
+    if let Some(sid) = source_quote_id {
+        if payload.kind != "invoice" || sid <= 0 {
+            return Err(AppError::UnprocessableEntity("Source quote must be a valid quote ID".to_string()));
+        }
+        let source = find_by_id(db, org_id, sid).await?.ok_or(AppError::ResourceNotFound)?;
+        if source.get("kind").and_then(Value::as_str) != Some("quote")
+            || (source_changed && source.get("status").and_then(Value::as_str) != Some("approved"))
+        {
+            return Err(AppError::UnprocessableEntity("Source quote must be approved before creating an invoice".to_string()));
+        }
+        if source_changed {
+            if let Some(revision) = meta_obj.and_then(|meta| meta.get("source_quote_revision"))
+                && revision.as_i64() != source.get("revision_number").and_then(Value::as_i64)
+            {
+                return Err(AppError::Conflict("The source quote revision changed. Reload it before converting.".to_string()));
+            }
+            if let Some(reference) = meta_obj.and_then(|meta| meta.get("source_quote_reference"))
+                && reference.as_str() != source.get("reference").and_then(Value::as_str)
+            {
+                return Err(AppError::Conflict("The source quote reference changed. Reload it before converting.".to_string()));
+            }
+        }
+        if source_changed && source.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict("Restore the source quote before creating an invoice.".to_string()));
+        }
+    }
     if let Some(sid) = source_rates_id {
         if payload.kind != "invoice" || sid <= 0 {
             return Err(AppError::UnprocessableEntity(
@@ -2052,7 +2379,7 @@ pub async fn save_document_with_modules(
             None => return Err(AppError::ResourceNotFound),
         };
         let skind = source.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        if source
+        if source_changed && source
             .get("archived_at")
             .is_some_and(|value| !value.is_null())
         {
@@ -2061,7 +2388,7 @@ pub async fn save_document_with_modules(
             ));
         }
         let sstatus = source.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        if skind != "quote" || sstatus != "approved" {
+        if skind != "quote" || (source_changed && sstatus != "approved") {
             return Err(AppError::UnprocessableEntity(
                 "Source quote must be approved before creating an invoice".to_string(),
             ));
@@ -2084,23 +2411,6 @@ pub async fn save_document_with_modules(
         return Err(AppError::ResourceNotFound);
     }
 
-    let previous = if let Some(id) = document_id {
-        match find_by_id(db, org_id, id).await? {
-            Some(doc) => Some(doc),
-            None => return Err(AppError::ResourceNotFound),
-        }
-    } else {
-        None
-    };
-    if previous
-        .as_ref()
-        .and_then(|row| row.get("archived_at"))
-        .is_some_and(|value| !value.is_null())
-    {
-        return Err(AppError::Conflict(
-            "Restore this document before editing it.".into(),
-        ));
-    }
 
     let prev_client_id = previous
         .as_ref()
@@ -2154,16 +2464,6 @@ pub async fn save_document_with_modules(
         return Err(AppError::ModuleNotEnabled("projects".to_string()));
     }
 
-    let prev_meta_obj = previous
-        .as_ref()
-        .and_then(|p| p.get("meta_json"))
-        .and_then(|v| match v {
-            Value::Object(m) => Some(m.clone()),
-            Value::String(s) => serde_json::from_str::<Value>(s)
-                .ok()
-                .and_then(|x| x.as_object().cloned()),
-            _ => None,
-        });
     let is_retention_release = payload.kind == "invoice"
         && ([meta_obj, prev_meta_obj.as_ref()]
             .into_iter()
@@ -2243,11 +2543,21 @@ pub async fn save_document_with_modules(
                     .to_string(),
             ));
         }
+        if prev_kind == "invoice"
+            && !PRE_ISSUE_STATUSES.contains(&prev_status)
+        {
+            return Err(AppError::Conflict(
+                "Issued invoices cannot be edited. Use a credit note or create a new invoice.".to_string(),
+            ));
+        }
         let target_status = normalize_status(&payload.status);
-        if prev_kind == "quote" && prev_status == "draft" && target_status != "draft" {
+        if prev_kind == "quote" && prev_status == "draft" && !matches!(target_status.as_str(), "draft" | "pending_approval") {
             return Err(AppError::Conflict(
                 "Use the Issue quotation endpoint to issue a draft quotation.".to_string(),
             ));
+        }
+        if prev_kind == "invoice" && PRE_ISSUE_STATUSES.contains(&prev_status) && target_status == "approved" {
+            return Err(AppError::Conflict("Use the invoice issue action after saving its PDF.".to_string()));
         }
     }
 
@@ -2267,6 +2577,14 @@ pub async fn save_document_with_modules(
     }
 
     let status = normalize_status(&payload.status);
+    if previous.is_none() && payload.kind == "quote" && !matches!(status.as_str(), "draft" | "pending_approval") {
+        return Err(AppError::UnprocessableEntity(
+            "Create a quotation as a draft or submit it for approval before issuing it".to_string(),
+        ));
+    }
+    if previous.is_none() && payload.kind == "invoice" && !PRE_ISSUE_STATUSES.contains(&status.as_str()) {
+        return Err(AppError::UnprocessableEntity("Create the invoice as a draft before issuing it.".to_string()));
+    }
     let valid_statuses = if payload.kind == "invoice" {
         INVOICE_STATUSES
     } else if payload.kind == "credit_note" {
@@ -2380,6 +2698,8 @@ pub async fn save_document_with_modules(
     let (items_json_val, subtotal_minor, parsed_lines) = {
         let items_array: Option<Vec<Value>> = if let Some(arr) = payload.items_json.as_array() {
             Some(arr.clone())
+        } else if payload.items_json.is_null() {
+            Some(Vec::new())
         } else if let Some(s) = payload.items_json.as_str() {
             serde_json::from_str::<Vec<Value>>(s).ok()
         } else {
@@ -2391,33 +2711,41 @@ pub async fn save_document_with_modules(
             let mut list = Vec::new();
             let mut tax_lines: Vec<(i64, String, Option<f64>)> = Vec::new();
             for item in arr {
+                if !item.is_object() {
+                    return Err(AppError::UnprocessableEntity("Each document line must be an object".to_string()));
+                }
+                if item.get("type").is_some_and(|value| !value.is_string() && !value.is_null()) {
+                    return Err(AppError::UnprocessableEntity("Invalid document line type".to_string()));
+                }
                 let itype = item
                     .get("type")
                     .and_then(|v| v.as_str())
                     .unwrap_or("standard");
+                if !matches!(itype, "standard" | "flatFee" | "descriptionOnly") {
+                    return Err(AppError::UnprocessableEntity("Invalid document line type".to_string()));
+                }
                 let desc = item
                     .get("description")
                     .or_else(|| item.get("desc"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
-                let qty = item
-                    .get("quantity")
-                    .or_else(|| item.get("qty"))
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(1.0);
-                let price = item
-                    .get("unitPrice")
-                    .or_else(|| item.get("unit_price"))
-                    .or_else(|| item.get("rate"))
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0);
+                let number = |value: Option<&Value>, default: f64| -> Result<f64, AppError> {
+                    match value {
+                        None => Ok(default),
+                        Some(value) => value.as_f64().filter(|number| number.is_finite()).ok_or_else(|| {
+                            AppError::UnprocessableEntity("Document line quantity and price must be finite numbers".to_string())
+                        }),
+                    }
+                };
+                let qty = number(item.get("quantity").or_else(|| item.get("qty")), 1.0)?;
+                let price = number(item.get("unitPrice").or_else(|| item.get("unit_price")).or_else(|| item.get("rate")), 0.0)?;
                 if !qty.is_finite() || !price.is_finite() {
                     return Err(AppError::UnprocessableEntity(
                         "Document line quantity and price must be finite numbers".to_string(),
                     ));
                 }
                 let line_minor = line_total_minor(itype, qty, price, exponent);
-                if line_minor.abs() > MAX_MINOR {
+                if line_minor.unsigned_abs() > MAX_MINOR as u64 {
                     return Err(AppError::UnprocessableEntity(
                         "Document line amount exceeds the maximum allowed limit".to_string(),
                     ));
@@ -2428,15 +2756,19 @@ pub async fn save_document_with_modules(
                     )
                 })?;
 
-                let raw_cat = item
-                    .get("taxCategory")
-                    .or_else(|| item.get("tax_category"))
-                    .and_then(|v| v.as_str());
+                let category_value = item.get("taxCategory").or_else(|| item.get("tax_category"));
+                if category_value.is_some_and(|value| !value.is_string() && !value.is_null()) {
+                    return Err(AppError::UnprocessableEntity("Invalid document line tax category".to_string()));
+                }
+                let raw_cat = category_value.and_then(Value::as_str);
+                if raw_cat.is_some_and(|category| !matches!(category.trim().to_ascii_lowercase().as_str(), "standard" | "zero_rated" | "zero-rated" | "zero" | "exempt" | "reverse_charge" | "reverse-charge" | "rcm")) {
+                    return Err(AppError::UnprocessableEntity("Invalid document line tax category".to_string()));
+                }
                 let tax_cat = normalize_tax_category(raw_cat).to_string();
-                let line_rate = item
-                    .get("taxRate")
-                    .or_else(|| item.get("tax_rate"))
-                    .and_then(|v| v.as_f64());
+                let line_rate = match item.get("taxRate").or_else(|| item.get("tax_rate")) {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(value.as_f64().filter(|rate| rate.is_finite() && (0.0..=100.0).contains(rate)).ok_or_else(|| AppError::UnprocessableEntity("Document line tax rate must be between 0 and 100".to_string()))?),
+                };
 
                 tax_lines.push((line_minor, tax_cat.clone(), line_rate));
 
@@ -2461,35 +2793,20 @@ pub async fn save_document_with_modules(
                 }
                 list.push(obj);
             }
-            if subtotal == 0 && payload.total > 0.0 {
-                subtotal = to_minor(payload.total, exponent);
-            }
             (json!(list), subtotal, Some(tax_lines))
         } else if let Some(s) = payload.items_json.as_str() {
-            let val = serde_json::from_str::<Value>(s).unwrap_or(json!([]));
+            let val = serde_json::from_str::<Value>(s).map_err(|_| AppError::UnprocessableEntity("Invalid document table format".to_string()))?;
+            validate_custom_table_numbers(&val, exponent)?;
             let computed = custom_table_subtotal_minor(&val, exponent);
-            let subtotal = if computed != 0 {
-                computed
-            } else if payload.total > 0.0 {
-                to_minor(payload.total, exponent)
-            } else {
-                0i64
-            };
-            (val, subtotal, None)
+            (val, computed, None)
         } else {
+            validate_custom_table_numbers(&payload.items_json, exponent)?;
             let computed = custom_table_subtotal_minor(&payload.items_json, exponent);
-            let subtotal = if computed != 0 {
-                computed
-            } else if payload.total > 0.0 {
-                to_minor(payload.total, exponent)
-            } else {
-                0i64
-            };
-            (payload.items_json.clone(), subtotal, None)
+            (payload.items_json.clone(), computed, None)
         }
     };
 
-    if subtotal_minor.abs() > MAX_MINOR {
+    if subtotal_minor.unsigned_abs() > MAX_MINOR as u64 {
         return Err(AppError::UnprocessableEntity(
             "Document subtotal exceeds the maximum allowed limit".to_string(),
         ));
@@ -2511,9 +2828,14 @@ pub async fn save_document_with_modules(
         pre_vat_retention,
     );
 
-    if b.total.abs() > MAX_MINOR || b.subtotal.abs() > MAX_MINOR {
+    if b.total.unsigned_abs() > MAX_MINOR as u64 || b.subtotal.unsigned_abs() > MAX_MINOR as u64 {
         return Err(AppError::UnprocessableEntity(
             "Document total exceeds the maximum allowed limit".to_string(),
+        ));
+    }
+    if payload.total != 0.0 && to_minor(payload.total, exponent) != b.total {
+        return Err(AppError::UnprocessableEntity(
+            "The supplied total does not match the calculated document total".to_string(),
         ));
     }
 
@@ -2870,11 +3192,7 @@ pub async fn save_document_with_modules(
         payload.bank_details.clone()
     };
 
-    let total = if payload.total > 0.0 && subtotal_minor == to_minor(payload.total, exponent) {
-        payload.total
-    } else {
-        from_minor(b.total, exponent)
-    };
+    let total = from_minor(b.total, exponent);
     let retention_amount = from_minor(b.retention, exponent);
     let balance_due = from_minor(balance_minor, exponent);
     let flat_discount = if discount_is_percent {
@@ -2933,8 +3251,13 @@ pub async fn save_document_with_modules(
             "total=?".to_string(),
             "balance_due=?".to_string(),
             "meta_json=?".to_string(),
-            "updated_at=datetime('now')".to_string(),
+            "updated_at=strftime('%Y-%m-%d %H:%M:%f', 'now')".to_string(),
         ];
+        // Any edit to an unissued quotation makes its previous rendered PDF stale.
+        // Keep the object key for cleanup when a fresh PDF replaces it.
+        if matches!(payload.kind.as_str(), "quote" | "invoice") && existing_columns.contains("pdf_reference") {
+            set_clauses.push("pdf_reference=NULL".to_string());
+        }
 
         let mut args: Vec<LibsqlValue> = vec![
             payload
@@ -3126,37 +3449,24 @@ pub async fn save_document_with_modules(
         }
         let invalidate_draft_approvals = previous.as_ref().is_some_and(|prev| {
             prev.get("kind").and_then(|v| v.as_str()) == Some("quote")
-                && prev
-                    .get("status")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("draft")
-                    == "draft"
+                && matches!(
+                    prev.get("status").and_then(Value::as_str).unwrap_or("draft"),
+                    "draft" | "pending_approval"
+                )
         });
         if invalidate_draft_approvals && let Some(doc_id) = document_id {
-            let mut table_rows = db
-                .query(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'quote_internal_approvals'",
-                    (),
-                )
-                .await?;
-            if table_rows.next().await?.is_some() {
-                let revision_number = previous
-                    .as_ref()
-                    .and_then(|p| p.get("revision_number"))
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(1);
-                db.execute(
-                    "DELETE FROM quote_internal_approvals \
-                     WHERE org_id = ? AND document_id = ? AND revision_number = ?",
-                    [
-                        LibsqlValue::Integer(org_id),
-                        LibsqlValue::Integer(doc_id),
-                        LibsqlValue::Integer(revision_number),
-                    ],
-                )
-                .await?;
-            }
+            let revision_number = previous.as_ref()
+                .and_then(|row| row.get("revision_number"))
+                .and_then(Value::as_i64)
+                .unwrap_or(1);
+            db.execute(
+                "UPDATE quote_internal_approvals SET invalidated_at = datetime('now'), invalidated_by_user_id = ? \
+                 WHERE org_id = ? AND document_id = ? AND revision_number = ? AND invalidated_at IS NULL",
+                [LibsqlValue::Integer(user_id), LibsqlValue::Integer(org_id),
+                 LibsqlValue::Integer(doc_id), LibsqlValue::Integer(revision_number)],
+            ).await?;
         }
+
         final_id = id;
     } else {
         let mut cols = vec![
@@ -3361,7 +3671,7 @@ pub async fn save_document_with_modules(
         db.execute(&sql, args).await?;
         final_id = db.last_insert_rowid();
         if payload.kind == "quote" && existing_columns.contains("quote_family_id") {
-            let set_issued = if final_status != "draft" && existing_columns.contains("issued_at") {
+            let set_issued = if final_status == "open" && existing_columns.contains("issued_at") {
                 ", issued_at = COALESCE(issued_at, datetime('now'))"
             } else {
                 ""
@@ -3405,6 +3715,23 @@ pub async fn save_document_with_modules(
         Some(user_id),
     )
     .await?;
+
+    if document_id.is_none() && let Some(quote_id) = source_quote_id.or(source_rates_id) {
+        emit_event(
+            db,
+            org_id,
+            "quote.converted_to_invoice",
+            "documents",
+            quote_id,
+            Some(&json!({
+                "quote_status_from": "approved",
+                "quote_revision": meta_obj.and_then(|meta| meta.get("source_quote_revision")).and_then(Value::as_i64).unwrap_or(1),
+                "invoice_id": final_id
+            })),
+            Some(user_id),
+        )
+        .await?;
+    }
 
     if let Some(prev) = &previous {
         let prev_status = prev
@@ -3779,6 +4106,19 @@ pub async fn set_document_status(
 
     check_transition(kind, current, &target, paid_total, may_manage)?;
 
+    let issuing_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
+    if issuing_invoice {
+        let reference = document.get("reference").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+        let key = document.get("storage_key").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+        if reference.is_none() || key.is_none() || document.get("pdf_reference").and_then(Value::as_str) != reference {
+            return Err(AppError::Conflict("Generate and save the invoice PDF before issuing it.".to_string()));
+        }
+        db.execute(
+            "UPDATE documents SET issued_pdf_storage_key = ? WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Text(key.unwrap_or_default().to_string()), LibsqlValue::Integer(org_id), LibsqlValue::Integer(document_id)],
+        ).await?;
+    }
+
     if matches!(kind, "quote" | "invoice") && matches!(target.as_str(), "open" | "approved") {
         ensure_document_reference(db, org_id, document_id, Some(user_id)).await?;
     }
@@ -3811,6 +4151,7 @@ pub async fn set_document_status(
             && kind == "invoice"
             && PRE_ISSUE_STATUSES.contains(&current)
             && !PRE_ISSUE_STATUSES.contains(&target.as_str())
+            && target != "approved"
             && current_bank.is_empty();
         let snapshot_bank = if should_snapshot_bank {
             fetch_org_bank_details(db, org_id).await?
@@ -3840,7 +4181,7 @@ pub async fn set_document_status(
             .await?;
         }
         if kind == "quote"
-            && matches!(target.as_str(), "open" | "pending_approval" | "approved")
+            && target == "open"
             && existing_columns.contains("issued_at")
         {
             db.execute(
@@ -4082,28 +4423,6 @@ pub async fn convert_quote_to_invoice(
             .await?;
         }
     }
-
-    ensure_document_reference(db, org_id, quote_id, Some(user_id)).await?;
-    db.execute(
-        "UPDATE documents SET status='approved', updated_at=datetime('now') WHERE id=? AND org_id=?",
-        [LibsqlValue::Integer(quote_id), LibsqlValue::Integer(org_id)],
-    )
-    .await?;
-
-    emit_event(
-        db,
-        org_id,
-        "quote.converted_to_invoice",
-        "documents",
-        quote_id,
-        Some(&json!({
-            "quote_status_from": quote_status,
-            "quote_revision": quote_rev,
-            "invoice_id": invoice_id
-        })),
-        Some(user_id),
-    )
-    .await?;
 
     let updated_invoice = if invoice_id > 0 {
         find_by_id_with_client(db, org_id, invoice_id)
@@ -4500,10 +4819,20 @@ pub async fn issue_quote_revision(
     quote_id: i64,
     expires_at: Option<&str>,
 ) -> Result<Value, AppError> {
-    let tx = db
-        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-        .await?;
-    let doc = find_by_id(&tx, org_id, quote_id)
+    let tx = db.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let result = issue_quote_revision_in_transaction(&tx, org_id, user_id, quote_id, expires_at).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+async fn issue_quote_revision_in_transaction(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    quote_id: i64,
+    expires_at: Option<&str>,
+) -> Result<Value, AppError> {
+    let doc = find_by_id(db, org_id, quote_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
     if doc.get("kind").and_then(|v| v.as_str()) != Some("quote") {
@@ -4516,10 +4845,29 @@ pub async fn issue_quote_revision(
             "Restore this quotation before issuing.".to_string(),
         ));
     }
+    if doc.get("is_latest_revision").and_then(Value::as_i64) == Some(0) {
+        return Err(AppError::Conflict(
+            "Only the latest quotation revision can be issued.".to_string(),
+        ));
+    }
     let current_status = doc
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("draft");
+    if doc.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+        if current_status == "open" {
+            if let Some(requested) = expires_at.map(str::trim).filter(|value| !value.is_empty())
+                && doc.get("quote_expires_at").and_then(Value::as_str) != Some(requested)
+            {
+                return Err(AppError::Conflict("This quotation has already been issued with a different expiry date.".to_string()));
+            }
+            // A retry after a lost response must not issue the revision or emit its event again.
+            return Ok(doc);
+        }
+        return Err(AppError::Conflict(
+            "This quotation revision has already been issued. Reopen it or create a revision.".to_string(),
+        ));
+    }
     if !matches!(
         current_status,
         "draft" | "open" | "pending_approval" | "changes_requested"
@@ -4541,16 +4889,24 @@ pub async fn issue_quote_revision(
         .filter(|&r| r > 0)
         .unwrap_or(1);
 
-    let reference = ensure_document_reference(&tx, org_id, quote_id, Some(user_id)).await?;
-    let pdf_key = doc
-        .get("pdf_storage_key")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let reference = ensure_document_reference(db, org_id, quote_id, Some(user_id)).await?;
+    let pdf_key = if doc.get("pdf_reference").and_then(Value::as_str) == Some(reference.as_str()) {
+        doc.get("storage_key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    } else {
+        None
+    };
+    if pdf_key.is_none() {
+        return Err(AppError::Conflict(
+            "Generate and save the quotation PDF before issuing this revision.".to_string(),
+        ));
+    }
 
     // Supersede all prior non-draft revisions in this family
-    tx.execute(
+    db.execute(
         "UPDATE documents SET status = 'superseded', is_latest_revision = 0, updated_at = datetime('now') \
          WHERE org_id = ? AND quote_family_id = ? AND id != ? AND status != 'draft'",
         [
@@ -4561,18 +4917,26 @@ pub async fn issue_quote_revision(
     )
     .await?;
 
-    let clean_exp = expires_at
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let valid_until = doc.get("due_date").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+    if let Some(date) = valid_until
+        && chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
+    {
+        return Err(AppError::UnprocessableEntity("Enter a valid quotation validity date.".to_string()));
+    }
+    if let Some(requested) = expires_at.map(str::trim).filter(|value| !value.is_empty())
+        && Some(requested) != valid_until
+    {
+        return Err(AppError::Conflict("Set the quotation validity date before generating its PDF.".to_string()));
+    }
+    let clean_exp = valid_until.map(str::to_string);
 
-    tx.execute(
+    db.execute(
         "UPDATE documents \
          SET status = 'open', \
              quote_family_id = ?, \
              is_latest_revision = 1, \
              issued_at = COALESCE(issued_at, datetime('now')), \
-             quote_expires_at = COALESCE(?, quote_expires_at), \
+             quote_expires_at = ?, \
              issued_pdf_storage_key = COALESCE(issued_pdf_storage_key, ?), \
              updated_at = datetime('now') \
          WHERE org_id = ? AND id = ?",
@@ -4589,7 +4953,7 @@ pub async fn issue_quote_revision(
     .await?;
 
     // Keep persistent portal share links aligned with the quote family
-    tx.execute(
+    db.execute(
         "UPDATE document_share_links SET quote_family_id = ? \
          WHERE org_id = ? AND entity_type = 'document' \
            AND (entity_id = ? OR quote_family_id = ?)",
@@ -4602,8 +4966,8 @@ pub async fn issue_quote_revision(
     )
     .await?;
 
-    let _ = record_quote_transition(
-        &tx,
+    record_quote_transition(
+        db,
         org_id,
         quote_id,
         current_status,
@@ -4613,10 +4977,10 @@ pub async fn issue_quote_revision(
         "",
         "",
     )
-    .await;
+    .await?;
 
     emit_event(
-        &tx,
+        db,
         org_id,
         "quote.revision_issued",
         "documents",
@@ -4630,7 +4994,6 @@ pub async fn issue_quote_revision(
     )
     .await?;
 
-    tx.commit().await?;
     find_by_id_with_client(db, org_id, quote_id)
         .await?
         .ok_or(AppError::ResourceNotFound)
@@ -4653,6 +5016,9 @@ pub async fn reopen_quote_for_round(
         return Err(AppError::UnprocessableEntity(
             "Only quotations can be reopened".to_string(),
         ));
+    }
+    if doc.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) {
+        return Err(AppError::Conflict("Only an issued quotation can be reopened.".to_string()));
     }
     let current = doc
         .get("status")
@@ -4808,7 +5174,7 @@ pub async fn list_quote_revisions(
 
         let app_sql = format!(
             "SELECT ia.id, ia.document_id, ia.revision_number, ia.decision, ia.approver_user_id, \
-             u.display_name AS approver_name, ia.required_role, ia.note, ia.created_at \
+             u.display_name AS approver_name, ia.required_role, ia.note, ia.created_at, ia.invalidated_at, ia.invalidated_by_user_id \
              FROM quote_internal_approvals ia \
              LEFT JOIN users u ON u.id = ia.approver_user_id \
              WHERE ia.org_id = ? AND ia.document_id IN ({placeholders}) \
@@ -5075,7 +5441,7 @@ async fn record_quote_transition(
     actor_name: &str,
     reason: &str,
 ) -> Result<(), AppError> {
-    let _ = db
+    db
         .execute(
             "INSERT INTO quote_status_transitions \
              (org_id, document_id, from_status, to_status, transition_kind, actor_user_id, actor_name, reason) \
@@ -5093,7 +5459,7 @@ async fn record_quote_transition(
                 LibsqlValue::Text(reason.to_string()),
             ],
         )
-        .await;
+        .await?;
     Ok(())
 }
 
@@ -5215,11 +5581,30 @@ pub async fn issue_quote_revision_with_role(
     quote_id: i64,
     expires_at: Option<&str>,
 ) -> Result<Value, AppError> {
-    let policy = get_quote_approval_policy(db, org_id).await?;
+    let tx = db.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let document = find_by_id(&tx, org_id, quote_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if document.get("kind").and_then(Value::as_str) != Some("quote") {
+        return Err(AppError::UnprocessableEntity("Only quotations can be issued".to_string()));
+    }
+    if document.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict("Restore this quotation before issuing.".to_string()));
+    }
+    if document.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+        let result = issue_quote_revision_in_transaction(&tx, org_id, user_id, quote_id, expires_at).await?;
+        tx.commit().await?;
+        return Ok(result);
+    }
+    if document.get("storage_key").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())
+        || document.get("reference").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())
+        || document.get("pdf_reference").and_then(Value::as_str) != document.get("reference").and_then(Value::as_str)
+    {
+        return Err(AppError::Conflict("Generate and save the quotation PDF before issuing this revision.".to_string()));
+    }
+    let policy = get_quote_approval_policy(&tx, org_id).await?;
     if policy.enabled {
-        let doc = find_by_id(db, org_id, quote_id)
-            .await?
-            .ok_or(AppError::ResourceNotFound)?;
+        let doc = document;
         let total_minor = doc.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0);
         let doc_currency = doc
             .get("currency")
@@ -5227,7 +5612,7 @@ pub async fn issue_quote_revision_with_role(
             .unwrap_or("")
             .trim()
             .to_ascii_uppercase();
-        let mut org_rows = db
+        let mut org_rows = tx
             .query(
                 "SELECT currency FROM orgs WHERE id = ?",
                 [LibsqlValue::Integer(org_id)],
@@ -5240,17 +5625,18 @@ pub async fn issue_quote_revision_with_role(
             .unwrap_or_else(|| "USD".to_string())
             .trim()
             .to_ascii_uppercase();
+        drop(org_rows);
         let rev_num = doc
             .get("revision_number")
             .and_then(|v| v.as_i64())
             .unwrap_or(1);
         let cross_currency = !doc_currency.is_empty() && doc_currency != org_currency;
         if cross_currency || total_minor >= policy.threshold_minor {
-            let mut app_rows = db
+            let mut app_rows = tx
                 .query(
-                    "SELECT id FROM quote_internal_approvals \
-                     WHERE org_id = ? AND document_id = ? AND revision_number = ? AND decision = 'approved' \
-                     LIMIT 1",
+                    "SELECT decision FROM quote_internal_approvals \
+                     WHERE org_id = ? AND document_id = ? AND revision_number = ? AND invalidated_at IS NULL \
+                     ORDER BY id DESC LIMIT 1",
                     [
                         LibsqlValue::Integer(org_id),
                         LibsqlValue::Integer(quote_id),
@@ -5258,10 +5644,14 @@ pub async fn issue_quote_revision_with_role(
                     ],
                 )
                 .await?;
-            let has_approval = app_rows.next().await?.is_some();
+            let has_approval = match app_rows.next().await? {
+                Some(row) => row.get::<String>(0)? == "approved",
+                None => false,
+            };
+            drop(app_rows);
             if !has_approval {
                 if role_satisfies_approval(user_role, &policy.required_role) {
-                    db.execute(
+                    tx.execute(
                         "INSERT INTO quote_internal_approvals \
                          (org_id, document_id, revision_number, decision, approver_user_id, required_role, note) \
                          VALUES (?, ?, ?, 'approved', ?, ?, 'Approved upon issuance')",
@@ -5283,7 +5673,9 @@ pub async fn issue_quote_revision_with_role(
             }
         }
     }
-    issue_quote_revision(db, org_id, user_id, quote_id, expires_at).await
+    let result = issue_quote_revision_in_transaction(&tx, org_id, user_id, quote_id, expires_at).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn internal_decide_quote(
@@ -5316,6 +5708,15 @@ pub async fn internal_decide_quote(
             "Only quotations support internal approval".to_string(),
         ));
     }
+    if doc.get("archived_at").is_some_and(|value| !value.is_null())
+        || doc.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
+        || doc.get("is_latest_revision").and_then(Value::as_i64) == Some(0)
+        || !matches!(doc.get("status").and_then(Value::as_str), Some("draft" | "pending_approval"))
+    {
+        return Err(AppError::Conflict(
+            "Internal approval is only available for an active, unissued quotation.".to_string(),
+        ));
+    }
     let rev_num = doc
         .get("revision_number")
         .and_then(|v| v.as_i64())
@@ -5342,20 +5743,20 @@ pub async fn internal_decide_quote(
             .and_then(|v| v.as_str())
             .unwrap_or("draft");
         if current_status == "pending_approval" {
-            let _ = record_quote_transition(
+            record_quote_transition(
                 db,
                 org_id,
                 quote_id,
                 current_status,
-                "changes_requested",
+                "draft",
                 "internal_approval",
                 Some(user_id),
                 "",
                 clean_note,
             )
-            .await;
+            .await?;
             db.execute(
-                "UPDATE documents SET status = 'changes_requested', updated_at = datetime('now') WHERE org_id = ? AND id = ?",
+                "UPDATE documents SET status = 'draft', updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE org_id = ? AND id = ?",
                 [LibsqlValue::Integer(org_id), LibsqlValue::Integer(quote_id)],
             )
             .await?;
@@ -5527,6 +5928,11 @@ pub async fn record_manual_quote_decision(
             "Cannot record a customer decision when quotation status is '{}'",
             current
         )));
+    }
+    if doc.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) {
+        return Err(AppError::Conflict(
+            "Issue the quotation before recording a customer decision.".to_string(),
+        ));
     }
     if let Some(att_id) = payload.evidence_attachment_id {
         let mut att_rows = tx

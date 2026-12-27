@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Button,
   Combobox,
@@ -15,6 +15,7 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { useClientSearch } from "../../api/record-search";
 import { paymentsApi } from "../../api/documents";
+import { useWriteKey } from "../../api/idempotency";
 import { safeMessage } from "../../api/errors";
 import { useDocuments, useInvalidateDocuments } from "./hooks";
 import {
@@ -38,9 +39,12 @@ export function AllocatePaymentDialog({
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const invalidate = useInvalidateDocuments();
+  const write = useWriteKey();
   const invoicesQuery = useDocuments("invoice", open);
 
   const [selectedClientId, setSelectedClientId] = useState<string>("");
+  const [selectedCurrency, setSelectedCurrency] = useState<string>("");
+  const inFlight = useRef(false);
   const clientId = defaultClientId ? String(defaultClientId) : selectedClientId;
   const clientsQuery = useClientSearch(open, Number(clientId) || undefined);
   const [totalAmount, setTotalAmount] = useState("");
@@ -51,7 +55,7 @@ export function AllocatePaymentDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const openInvoices = useMemo<DocumentRow[]>(() => {
+  const customerInvoices = useMemo<DocumentRow[]>(() => {
     const cid = Number(clientId);
     if (!Number.isFinite(cid) || cid <= 0) return [];
     return (invoicesQuery.data ?? [])
@@ -64,9 +68,18 @@ export function AllocatePaymentDialog({
       .sort((a, b) => (a.due_date || a.issue_date).localeCompare(b.due_date || b.issue_date));
   }, [clientId, invoicesQuery.data, organization.currency]);
 
-  const currency = openInvoices[0]
-    ? effectiveCurrency(openInvoices[0], organization.currency)
-    : organization.currency;
+  const currencies = [...new Set(customerInvoices.map((invoice) =>
+    effectiveCurrency(invoice, organization.currency),
+  ))];
+  const currency = currencies.includes(selectedCurrency)
+    ? selectedCurrency
+    : currencies[0] ?? organization.currency;
+  const openInvoices = useMemo(
+    () => customerInvoices.filter(
+      (invoice) => effectiveCurrency(invoice, organization.currency) === currency,
+    ),
+    [customerInvoices, currency, organization.currency],
+  );
   const exp = exponentForCurrency(currency);
 
   const totalMinor = useMemo(() => {
@@ -100,6 +113,7 @@ export function AllocatePaymentDialog({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (inFlight.current) return;
     setError(null);
     const cid = Number(clientId);
     if (!Number.isFinite(cid) || cid <= 0) {
@@ -124,7 +138,12 @@ export function AllocatePaymentDialog({
       setError("Allocated total cannot exceed total payment received.");
       return;
     }
+    if (allocatedMinor !== totalMinor) {
+      setError("Allocate the entire payment. Reusable customer advances are not yet available.");
+      return;
+    }
 
+    inFlight.current = true;
     setBusy(true);
     try {
       await paymentsApi.allocate(store.api, context, {
@@ -134,8 +153,11 @@ export function AllocatePaymentDialog({
         method,
         notes: notes.trim(),
         allocations,
-      });
-      await invalidate(context);
+      }, write.key());
+      write.renew();
+      // A refresh failure after a committed payment must not appear as a failed write.
+      void invalidate(context).catch(() => undefined);
+      if (!store.isCurrent(context)) return;
       setAllocMap({});
       setTotalAmount("");
       setNotes("");
@@ -143,6 +165,7 @@ export function AllocatePaymentDialog({
     } catch (err) {
       setError(safeMessage(err));
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -150,9 +173,9 @@ export function AllocatePaymentDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => { if (!busy) onOpenChange(next); }}
       title="Allocate Payment Across Invoices"
-      description="Split one customer payment across multiple open invoices."
+      description="Split one customer payment across open invoices. Allocate the full amount. If the request fails, retry unchanged or check payment history before starting again."
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
@@ -161,7 +184,7 @@ export function AllocatePaymentDialog({
             <Combobox
               aria-label="Client"
               value={clientId || null}
-              onValueChange={(value) => { setSelectedClientId(value ?? ""); setAllocMap({}); }}
+              onValueChange={(value) => { setSelectedClientId(value ?? ""); setSelectedCurrency(""); setAllocMap({}); }}
               options={clientsQuery.data.map((client) => ({ value: String(client.id), label: client.name }))}
               onQueryChange={clientsQuery.setQuery}
               filterOptions={false}
@@ -171,6 +194,13 @@ export function AllocatePaymentDialog({
               disabled={busy || Boolean(defaultClientId)}
             />
           </FormField>
+          {currencies.length > 1 && (
+            <FormField label="Currency">
+              <Select value={currency} onChange={(e) => { setSelectedCurrency(e.target.value); setAllocMap({}); setTotalAmount(""); }} disabled={busy}>
+                {currencies.map((value) => <option key={value} value={value}>{value}</option>)}
+              </Select>
+            </FormField>
+          )}
           <FormField label={`Total received (${currency})`} required>
             <Input
               inputMode="decimal"
@@ -212,7 +242,7 @@ export function AllocatePaymentDialog({
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-medium">Open Invoices</p>
             {openInvoices.length > 0 && totalMinor > 0 && (
-              <Button type="button" variant="secondary" size="sm" onClick={autoDistribute}>
+              <Button type="button" variant="secondary" size="sm" onClick={autoDistribute} disabled={busy}>
                 Auto-allocate oldest first
               </Button>
             )}

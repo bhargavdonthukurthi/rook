@@ -13,7 +13,7 @@ use subtle::ConstantTimeEq;
 
 use crate::config::Config;
 use crate::db::documents::{
-    currency_exponent, ensure_document_reference, find_by_id, from_minor, get_credited_minor,
+    PRE_ISSUE_STATUSES, currency_exponent, ensure_document_reference, find_by_id, from_minor, get_credited_minor,
 };
 use crate::db::events::emit_event_full;
 use crate::db::payments::get_paid_minor;
@@ -131,6 +131,16 @@ pub async fn create_share_link(
     let conn = &tx;
     let mut quote_family_id: Option<i64> = None;
     if et == "document" {
+        let doc = find_by_id(conn, org_id, payload.entity_id).await?.ok_or(AppError::ResourceNotFound)?;
+        if doc.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict("Restore the document before sharing it with a customer.".to_string()));
+        }
+        let kind = doc.get("kind").and_then(JsonValue::as_str).unwrap_or("");
+        if (kind == "quote" && doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty()))
+            || (kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")))
+        {
+            return Err(AppError::Conflict("Issue the document before sharing it with a customer.".to_string()));
+        }
         ensure_document_reference(conn, org_id, payload.entity_id, Some(user_id)).await?;
         let mut q_rows = conn
             .query(
@@ -558,7 +568,7 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    // Persistent quotation portal link: resolve the latest non-draft revision in the family.
+    // Persistent quotation portal link: resolve the latest issued revision in the family.
     // If that latest revision is archived or withdrawn/superseded, do NOT fall back to an older revision.
     if entity_type == "document"
         && let Some(fam_id) = quote_family_id
@@ -567,7 +577,7 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
             .query(
                 "SELECT id, status, archived_at FROM documents \
                  WHERE org_id = ? AND quote_family_id = ? AND kind = 'quote' \
-                   AND status != 'draft' \
+                   AND issued_at IS NOT NULL AND trim(issued_at) != '' \
                  ORDER BY revision_number DESC, id DESC \
                  LIMIT 1",
                 [LibsqlValue::Integer(org_id), LibsqlValue::Integer(fam_id)],
@@ -861,7 +871,7 @@ pub async fn get_public_portal(
                  items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
                  adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
                  retention_amount_minor, retention_status, payment_terms, bank_details, meta_json, \
-                 quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key \
+                 quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key, storage_key, pdf_reference \
                  FROM documents WHERE org_id = ? AND id = ?",
                 [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
             )
@@ -873,46 +883,45 @@ pub async fn get_public_portal(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        if doc_kind == "quote" && doc.get("status").and_then(|v| v.as_str()) == Some("draft") {
+        if doc_kind == "quote"
+            && doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty())
+        {
             return Err(AppError::CustomNotFound(
                 "This quotation revision is not available in the portal.".to_string(),
             ));
         }
+        if doc_kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")) {
+            return Err(AppError::CustomNotFound("This invoice is not available in the portal.".to_string()));
+        }
         let has_issued_pdf = doc
             .get("issued_pdf_storage_key")
             .and_then(|v| v.as_str())
-            .is_some_and(|s| !s.trim().is_empty());
+            .is_some_and(|s| !s.trim().is_empty())
+            || (doc.get("reference").and_then(JsonValue::as_str)
+                .is_some_and(|reference| doc.get("pdf_reference").and_then(JsonValue::as_str) == Some(reference))
+                && doc.get("storage_key").and_then(JsonValue::as_str)
+                    .is_some_and(|s| !s.trim().is_empty()));
         if let JsonValue::Object(ref mut map) = doc {
             map.remove("issued_pdf_storage_key");
+            map.remove("storage_key");
+            map.remove("pdf_reference");
+            if let Some(metadata) = map.get_mut("meta_json").and_then(JsonValue::as_object_mut) {
+                // Alternate editor data is not part of the issued document or customer-facing price.
+                metadata.remove("rook_editor_alternate_content");
+            }
             map.insert(
                 "has_issued_pdf".to_string(),
                 JsonValue::Bool(has_issued_pdf),
             );
         }
 
-        let client_id = doc.get("client_id").and_then(|v| v.as_i64());
-
-        let mut client_tax_id = JsonValue::Null;
-        if let Some(cid) = client_id {
-            let mut tax_rows = conn
-                .query(
-                    "SELECT tax_id FROM clients WHERE org_id = ? AND id = ? LIMIT 1",
-                    [
-                        LibsqlValue::Integer(target.org_id),
-                        LibsqlValue::Integer(cid),
-                    ],
-                )
-                .await?;
-            if let Some(tr) = tax_rows.next().await? {
-                let tax_val = tr.get_value(0)?;
-                client_tax_id = tax_val
-                    .as_text()
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| JsonValue::String(s.to_string()))
-                    .unwrap_or(JsonValue::Null);
-            }
-        }
+        let client_tax_id = doc.get("meta_json")
+            .and_then(|metadata| metadata.get("client_tax_id"))
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| JsonValue::String(value.to_string()))
+            .unwrap_or(JsonValue::Null);
 
         let mut payments = Vec::new();
         let mut paid_minor = 0_i64;
@@ -1128,7 +1137,7 @@ pub async fn respond_to_public_quote(
         .await?;
     let mut doc_rows = tx
         .query(
-            "SELECT id, kind, status, reference, revision_number, quote_family_id, quote_expires_at \
+            "SELECT id, kind, status, reference, revision_number, quote_family_id, quote_expires_at, issued_at \
              FROM documents WHERE org_id = ? AND id = ?",
             [
                 LibsqlValue::Integer(target.org_id),
@@ -1164,23 +1173,30 @@ pub async fn respond_to_public_quote(
         .as_text()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let issued_at = r.get_value(7)?.as_text().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
 
     if kind != "quote" {
         return Err(AppError::UnprocessableEntity(
             "Customer accept/reject is only available for quotes".to_string(),
         ));
     }
-    if let Some(exp) = quote_expires_at.as_deref()
-        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
-        && dt < chrono::Utc::now()
-    {
-        return Err(AppError::Conflict(
-            "This quotation has expired. Please request a revised quotation.".to_string(),
-        ));
+    if issued_at.is_none() {
+        return Err(AppError::Conflict("This quotation has not been issued yet.".to_string()));
+    }
+    if let Some(exp) = quote_expires_at.as_deref() {
+        let expired = chrono::DateTime::parse_from_rfc3339(exp)
+            .map(|date| date < chrono::Utc::now())
+            .or_else(|_| chrono::NaiveDate::parse_from_str(exp, "%Y-%m-%d").map(|date| date < chrono::Utc::now().date_naive()))
+            .unwrap_or(false);
+        if expired {
+            return Err(AppError::Conflict(
+                "This quotation has expired. Please request a revised quotation.".to_string(),
+            ));
+        }
     }
     if !matches!(
         status.as_str(),
-        "draft" | "open" | "pending_approval" | "changes_requested"
+        "open" | "pending_approval" | "changes_requested"
     ) {
         return Err(AppError::Conflict(format!(
             "Quote has already been marked as '{}'",
@@ -1702,10 +1718,28 @@ pub async fn get_public_portal_pdf(
     let doc = find_by_id(conn, target.org_id, target.entity_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
+    if doc.get("kind").and_then(JsonValue::as_str) == Some("quote")
+        && doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(AppError::ResourceNotFound);
+    }
+    if doc.get("kind").and_then(JsonValue::as_str) == Some("invoice")
+        && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft"))
+    {
+        return Err(AppError::ResourceNotFound);
+    }
     let key = doc
         .get("issued_pdf_storage_key")
         .and_then(|v| v.as_str())
-        .or_else(|| doc.get("pdf_storage_key").and_then(|v| v.as_str()))
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let reference = doc.get("reference").and_then(JsonValue::as_str)?;
+            if doc.get("pdf_reference").and_then(JsonValue::as_str) == Some(reference) {
+                doc.get("storage_key").and_then(JsonValue::as_str)
+            } else {
+                None
+            }
+        })
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or(AppError::ResourceNotFound)?;

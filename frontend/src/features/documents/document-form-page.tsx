@@ -128,6 +128,9 @@ export default function DocumentFormPage() {
       key={`${context.generation}:${context.orgId}:${id ?? "new"}:${duplicate}`}
       initial={initial}
       current={duplicate ? undefined : query.data}
+      initialNotice={duplicate && query.data?.kind === "invoice" && (query.data.meta_json.source_quote_id || query.data.meta_json.source_rates_quote_id)
+        ? "This copy is a new draft and is not linked to the original quotation. The original invoice keeps its quotation link."
+        : undefined}
       taxes={taxes.data ?? []}
       initialClientId={Number(search.get("clientId")) || undefined}
       clientDefaultDesign={

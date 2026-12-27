@@ -25,9 +25,8 @@ import { canManage } from "../../auth/permissions";
 import { communicationsApi, type EmailDelivery } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
-import { savedMinor, toDraft, type AnyDocumentRow, type DocumentRow } from "./model";
+import { savedMinor, type AnyDocumentRow } from "./model";
 import { useInvalidateDocuments } from "./hooks";
-import { createDocumentPdf } from "./pdf";
 import { Copy, Link2, Mail, MessageSquarePlus, Send, Trash2 } from "lucide-react";
 
 function deliveryTone(status: string): "success" | "danger" | "warning" | "info" | "neutral" {
@@ -94,23 +93,6 @@ export function SendDocumentEmailDialog({
     try {
       const current = await documentsApi.prepareReference(store.api, context, documentId);
       await invalidateDocuments(context);
-      if (!store.isCurrent(context)) return;
-      if (current.storage_key && current.pdf_reference !== current.reference) {
-        const pdfRow: DocumentRow = {
-          ...current,
-          kind: current.kind === "quote" ? "quote" : "invoice",
-        };
-        const pdf = await createDocumentPdf(
-          organization,
-          toDraft(current, organization.currency),
-          context,
-          (captured) => store.isCurrent(captured),
-          new AbortController().signal,
-          pdfRow,
-        );
-        if (!store.isCurrent(context)) return;
-        await documentsApi.uploadPdf(store.api, context, documentId, pdf, current.reference);
-      }
       if (!store.isCurrent(context)) return;
       const finalSubject = !defaultSubject && subject === defaultSubjectText
         ? `${label} ${current.reference} from ${organization.name}`

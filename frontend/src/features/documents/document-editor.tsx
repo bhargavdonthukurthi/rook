@@ -42,7 +42,7 @@ import {
 } from "../../domain/draft-store";
 import { readFlutterDraft } from "../../domain/legacy-draft";
 import { documentBreakdown, type DocumentDraft } from "../../domain/document";
-import { defaultTable, type CustomTable } from "../../domain/custom-table";
+import { defaultTable, tableAmountIssue, type CustomTable } from "../../domain/custom-table";
 import type { TaxRate } from "../../api/resource-schemas";
 import {
   documentFormSchema,
@@ -58,6 +58,8 @@ import {
   type DocumentRow,
 } from "./model";
 import { DocumentWorkflow, type SaveResult } from "./workflow";
+import { useWriteKey } from "../../api/idempotency";
+import { issueInvoiceWithPdf } from "./issue-invoice";
 import { createDocumentPdf } from "./pdf";
 import { useInvalidateDocuments, useTransitions } from "./hooks";
 import { mapDocumentError } from "./form-errors";
@@ -114,6 +116,16 @@ const ITEM_FIELD_LABELS: Readonly<Record<string, string>> = {
   type: "type",
 };
 
+function invalidTableMessage(tables: CustomTable[]): string | null {
+  for (const [index, table] of tables.entries()) {
+    const issue = tableAmountIssue(table);
+    if (issue) return issue.row === 0
+      ? `Check the numeric column settings in table ${index + 1}.`
+      : `Enter a valid number in table ${index + 1}, row ${issue.row}, column ${issue.column}.`;
+  }
+  return null;
+}
+
 /** Human label for a form error path, used by the error summary. */
 function errorLabel(path: string, kind: "quote" | "invoice"): string {
   const item = /^items\.(\d+)\.(\w+)$/.exec(path);
@@ -133,6 +145,7 @@ export function DocumentEditor({
   onSaved,
   finishAction,
   draftSourceKey,
+  initialNotice,
 }: {
   initial: DocumentDraft;
   current?: DocumentRow;
@@ -141,6 +154,7 @@ export function DocumentEditor({
   /** Present for a NEW quote or invoice: its design follows the customer's default template until the person picks a design. */
   clientDefaultDesign?: { startedFromClient: boolean };
   draftSourceKey?: string;
+  initialNotice?: string;
   onSaved?: (row: DocumentRow, ready: boolean) => void;
   finishAction?: { label: string; pending: boolean; onFinish: () => void };
 }) {
@@ -150,6 +164,7 @@ export function DocumentEditor({
   const initialClient = useClientSearch(loadInitialClient, initialClientId);
   const initialClientPending = loadInitialClient && initialClient.isPending;
   const invalidate = useInvalidateDocuments();
+  const creationKey = useWriteKey();
   const [base, setBase] = useState(initial);
   const [version, setVersion] = useState(
     current?.updated_at || current?.created_at || null,
@@ -160,7 +175,7 @@ export function DocumentEditor({
     ...(initial.additionalTables ?? []),
   ]);
   const [pending, setPending] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(initialNotice ?? "");
   const [failure, setFailure] = useState<SaveResult | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -184,9 +199,14 @@ export function DocumentEditor({
   });
   const values = form.watch();
   const transitions = useTransitions(saved?.id ?? null);
+  const recordLocked = Boolean(saved && (
+    initial.kind === "quote"
+      ? saved.issued_at || ["approved", "rejected", "changes_requested", "superseded", "expired"].includes(saved.status)
+      : !preIssue(saved.status)
+  ));
   const locked =
-    transitions.data?.money_locked ??
-    (initial.kind === "invoice" && !preIssue(saved?.status ?? base.status));
+    recordLocked || (transitions.data?.money_locked ??
+    (initial.kind === "invoice" && !preIssue(saved?.status ?? base.status)));
   const draftStore = useMemo(
     () =>
       new DraftStore(
@@ -217,20 +237,45 @@ export function DocumentEditor({
   const [workflow] = useState(
     () =>
       new DocumentWorkflow({
-        save: (d, v) =>
-          documentsApi.save(
+        save: async (d, v) => {
+          const result = await documentsApi.save(
             store.api,
             context,
             documentPayload(d, v),
             d.id ?? undefined,
-          ),
-        status: (row, target) =>
-          documentsApi.status(store.api, context, row.id, target),
+            d.id === null ? creationKey.key() : undefined,
+          );
+          if (d.id === null) creationKey.renew();
+          return result;
+        },
+        status: async (row, target) => {
+          if (row.kind === "quote" && target === "approved") {
+            const issued = await documentsApi.issueQuote(store.api, context, row.id);
+            if (issued.kind !== "quote") throw new Error("Unexpected document kind");
+            return { ...issued, kind: "quote" as const };
+          }
+          if (row.kind === "invoice" && target === "approved") {
+            const current = await documentsApi.get(store.api, context, row.id);
+            if (current.kind === "invoice" && ["approved", "overdue", "partially_paid", "paid", "paid_retention"].includes(current.status)) return current;
+          }
+          return documentsApi.status(store.api, context, row.id, target);
+        },
         pdf: async (row) => {
           setBrandingWarning("");
+          if (!row.reference.trim() || (row.kind === "invoice" && preIssue(row.status))) {
+            const prepared = await documentsApi.prepareReference(store.api, context, row.id);
+            if (prepared.kind === "credit_note" || prepared.kind !== row.kind) throw new Error("Unexpected document kind");
+            row = { ...prepared, kind: prepared.kind };
+          }
           const pdf = await createDocumentPdf(
-            organization,
-            toDraft(row, organization.currency),
+            row.kind === "invoice" && preIssue(row.status)
+              ? { ...organization, bank_details: row.bank_details }
+              : organization,
+            row.kind === "quote"
+              ? { ...toDraft(row, organization.currency), status: "open" }
+              : preIssue(row.status)
+                ? { ...toDraft(row, organization.currency), status: "approved" }
+                : toDraft(row, organization.currency),
             context,
             (c) => store.isCurrent(c),
             abort.current.signal,
@@ -240,7 +285,7 @@ export function DocumentEditor({
               if (active()) setBrandingWarning(message);
             },
           );
-          const uploaded = await documentsApi.uploadPdf(store.api, context, row.id, pdf, row.reference);
+          const uploaded = await documentsApi.uploadPdf(store.api, context, row.id, pdf, row.reference, row.updated_at ?? row.created_at, row.content_revision);
           if (uploaded.kind === "credit_note") throw new Error("Unexpected document kind");
           return { ...uploaded, kind: uploaded.kind };
         },
@@ -336,7 +381,7 @@ export function DocumentEditor({
           ? "Document saved."
           : result.step === "save"
             ? ""
-            : `Document saved${row && !preIssue(row.status) ? " and issued" : ""}. ${result.step === "status" ? "Status change" : "PDF creation or upload"} did not finish. Retry only this step.`,
+          : `Document saved${row && (row.kind === "quote" ? Boolean(row.issued_at) : !preIssue(row.status)) ? " and issued" : ""}. ${result.step === "status" ? "Status change" : "PDF creation or upload"} did not finish. Retry only this step.`,
       );
     },
     [
@@ -353,7 +398,12 @@ export function DocumentEditor({
   );
   const save = useCallback(
     async (v: DocumentForm, mode: "draft" | "issue" | "changes") => {
-      if (pending || !canEditNonRetail(role) || !active()) return;
+      if (pending || recordLocked || !canEditNonRetail(role) || !active()) return;
+      const invalidTable = v.isCustomTable ? invalidTableMessage(tables) : null;
+      if (invalidTable) {
+        setFailure({ step: "save", error: new Error(invalidTable) });
+        return;
+      }
       setPending(true);
       setNotice("");
       setFailure(null);
@@ -377,7 +427,7 @@ export function DocumentEditor({
         if (active()) setPending(false);
       }
     },
-    [pending, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind],
+    [pending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables],
   );
   async function previewPdf() {
     if (pending) return;
@@ -385,6 +435,8 @@ export function DocumentEditor({
     const owner = abort.current;
     setBrandingWarning("");
     try {
+      const invalidTable = form.getValues("isCustomTable") ? invalidTableMessage(tables) : null;
+      if (invalidTable) throw new Error(invalidTable);
       const d = composed(form.getValues());
       const pdf = await createDocumentPdf(
         organization,
@@ -417,11 +469,18 @@ export function DocumentEditor({
 
   let breakdown;
   try {
-    breakdown = documentBreakdown(composed(values));
+    const numericValues = [values.taxPercent, values.retentionPercent, values.discountValue, values.shippingCharges, values.adjustment, values.roundOff];
+    if (!values.isCustomTable)
+      for (const item of values.items) {
+        if (item.type !== "descriptionOnly") numericValues.push(item.unitPrice);
+        if (item.type === "standard") numericValues.push(item.quantity);
+      }
+    if ((!values.isCustomTable || !invalidTableMessage(tables)) && numericValues.every((value) => value.trim() !== "" && Number.isFinite(Number(value))))
+      breakdown = documentBreakdown(composed(values));
   } catch {
     /* Honest incomplete input state. */
   }
-  const pre = preIssue(saved?.status ?? base.status);
+  const pre = !recordLocked && preIssue(saved?.status ?? base.status);
   const unfinished = failure?.step === "status" || failure?.step === "pdf";
 
   // The command bar stays static (documented decision); a compact save strip takes over once it scrolls
@@ -448,22 +507,22 @@ export function DocumentEditor({
     const shortcut = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "s") {
         e.preventDefault();
-        if (canEditNonRetail(role) && !pending && !unfinished && !initialClientPending)
+        if (canEditNonRetail(role) && !recordLocked && !pending && !unfinished && !initialClientPending)
           void form.handleSubmit((v) => save(v, pre ? "draft" : "changes"))();
       }
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [form, pending, unfinished, pre, save, role, initialClientPending]);
+  }, [form, pending, unfinished, pre, save, role, initialClientPending, recordLocked]);
 
   const activeCurrency = values.currencyCode || organization.currency || "USD";
   const ratesOnly =
     base.kind === "quote" && values.quotePricingMode === "rates_only";
-  // Incomplete input has no breakdown yet: show a zero amount in the document currency and its exponent.
+  // Incomplete input has no trustworthy breakdown; never present it as a zero total.
   let formattedTotal = "Rates only";
   if (!ratesOnly) {
     try {
-      formattedTotal = formatMoney(breakdown?.total ?? 0, activeCurrency);
+      formattedTotal = breakdown ? formatMoney(breakdown.total, activeCurrency) : "Complete item details";
     } catch {
       formattedTotal = "Amount unavailable";
     }
@@ -486,7 +545,7 @@ export function DocumentEditor({
   /** Save, finish and issue actions; rendered in the command bar and again in the save strip. */
   const saveActions = (
     <>
-      {!viewer && (
+      {!viewer && !recordLocked && (
         <Button
           type="submit"
           variant={!pre && !finishAction ? "primary" : "secondary"}
@@ -497,6 +556,7 @@ export function DocumentEditor({
           {pre ? "Save draft" : "Save changes"}
         </Button>
       )}
+      {saved && recordLocked && <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/org/${context.orgId}/${saved.kind === "quote" ? "quotes" : "invoices"}/${saved.id}`}>View {saved.kind === "quote" ? "quotation" : "invoice"}</Link>}
       {initialClientPending && <span role="status" className="text-secondary text-sm">Loading selected client…</span>}
       {finishAction && (
         <Button
@@ -524,7 +584,7 @@ export function DocumentEditor({
             {canManage(role)
               ? base.kind === "invoice"
                 ? "Save & issue"
-                : "Approve quote"
+                : "Save & issue quote"
               : "Submit for approval"}
           </span>
         </Button>
@@ -538,7 +598,7 @@ export function DocumentEditor({
       wide={true}
       saveActions={null}
       unsaved={dirty}
-      onSubmit={form.handleSubmit((v) => { if (!initialClientPending) void save(v, pre ? "draft" : "changes"); })}
+      onSubmit={form.handleSubmit((v) => { if (!initialClientPending && !recordLocked) void save(v, pre ? "draft" : "changes"); })}
       actions={null}
     >
       <div className="document-editor-page">
@@ -669,9 +729,11 @@ export function DocumentEditor({
                 type="button"
                 variant="secondary"
                 size="sm"
-                disabled={pending}
+                disabled={pending || dirty || unfinished}
+                title={dirty ? "Save or discard changes before duplicating" : undefined}
                 onClick={() => {
                   try {
+                    if (!workflow.startNewDraft()) return;
                     const fresh = duplicateDocument(
                       toDraft(saved, organization.currency),
                     );
@@ -690,6 +752,9 @@ export function DocumentEditor({
                       paymentTerms: currentTerms,
                     });
                     setRecovery({ status: "missing" });
+                    setNotice(saved.kind === "invoice" && (saved.meta_json.source_quote_id || saved.meta_json.source_rates_quote_id)
+                      ? "This copy is a new draft and is not linked to the original quotation. The original invoice keeps its quotation link."
+                      : "A new draft has been created from this document.");
                   } catch (error) {
                     setFailure({ step: "save", error });
                   }
@@ -737,8 +802,9 @@ export function DocumentEditor({
           <InlineAlert tone="warning">
             <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
-              Issued invoice financial amounts are locked. Notes, payment terms
-              and PDF options remain editable.
+              {base.kind === "quote"
+                ? "This quotation is issued. Create a revision to make changes."
+                : "This invoice is issued. Use a credit note or create a new invoice to make changes."}
             </span>
           </InlineAlert>
         )}
@@ -761,7 +827,7 @@ export function DocumentEditor({
         )}
         {failure && (
           <InlineAlert tone="error">
-            {failure.error instanceof ApiError && failure.error.status === 409
+            {failure.step === "save" && failure.error instanceof ApiError && failure.error.status === 409
               ? "This document was changed by someone else. Reload it and compare before saving."
               : safeMessage(failure.error)}
             {unfinished && (
@@ -903,7 +969,7 @@ export function DocumentEditor({
           <DocumentDesignRow
             form={form}
             kind={base.kind}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || recordLocked}
             readOnly={viewer}
             followClient={saved ? undefined : clientDefaultDesign}
           />
@@ -918,6 +984,8 @@ export function DocumentEditor({
               kind={initial.kind}
               initialClientId={initialClientId}
               tables={tables}
+              hasSavedCustomTables={base.isCustomTable || (typeof base.metaJson.rook_editor_alternate_content === "object" && base.metaJson.rook_editor_alternate_content !== null && "kind" in base.metaJson.rook_editor_alternate_content && base.metaJson.rook_editor_alternate_content.kind === "tables")}
+              canRestoreOriginalBoq={base.isCustomTable}
               onTablesChange={setTables}
               currencyCode={activeCurrency}
               includeNotes={false}
@@ -968,7 +1036,9 @@ export function DocumentEditor({
         title={canManage(role) ? "Issue document" : "Submit for approval"}
         description={
           canManage(role)
-            ? "Save, issue and upload the PDF. Financial fields on issued invoices will be locked."
+            ? base.kind === "quote"
+              ? "Save and issue the quotation. Customer acceptance is recorded separately."
+              : "Save, issue and upload the PDF. Financial fields on issued invoices will be locked."
             : "Save this document as pending approval."
         }
         confirmLabel={canManage(role) ? "Confirm issue" : "Confirm submission"}
@@ -997,12 +1067,9 @@ export function DocumentEditor({
           setPending(true);
           setFailure(null);
           try {
-            const updated = await documentsApi.status(
-              store.api,
-              context,
-              saved.id,
-              statusTarget,
-            );
+            const updated = saved.kind === "invoice" && statusTarget === "approved" && preIssue(saved.status)
+              ? await issueInvoiceWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), saved.id)
+              : await documentsApi.status(store.api, context, saved.id, statusTarget);
             if (!store.isCurrent(context)) return;
             setSaved(updated);
             setVersion(updated.updated_at || updated.created_at || null);

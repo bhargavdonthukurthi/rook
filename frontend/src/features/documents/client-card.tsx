@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useFieldArray, type UseFormReturn } from "react-hook-form";
 import {
   Badge,
@@ -10,7 +10,9 @@ import {
   cn,
 } from "../../design-system";
 import type { Client, Project } from "../../api/resource-schemas";
-import { clientDisplayName } from "../clients/public";
+import { ClientDialog, clientDisplayName } from "../clients/public";
+import { useWorkspace } from "../../app/workspace-context";
+import { canEditNonRetail } from "../../auth/permissions";
 import type { DocumentForm } from "./schemas";
 import {
   Building2,
@@ -49,6 +51,10 @@ export function ClientCard({
   clientsLoading?: boolean;
   projectsLoading?: boolean;
 }) {
+  const { role } = useWorkspace();
+  const [creatingClient, setCreatingClient] = useState(false);
+  const [oneTimeComplete, setOneTimeComplete] = useState(() => !form.getValues("clientId") && !!form.getValues("clientName").trim());
+  const initialClientApplied = useRef(false);
   const customFields = useFieldArray({
     control: form.control,
     name: "customFields",
@@ -77,24 +83,31 @@ export function ClientCard({
   }));
   const selectedClient = clients.find((c) => String(c.id) === currentClientId);
   const [editDetails, setEditDetails] = useState(false);
+  const recipientHasErrors = Boolean(
+    form.formState.errors.clientName || form.formState.errors.clientEmail ||
+    form.formState.errors.clientAddress || form.formState.errors.clientTaxId ||
+    form.formState.errors.clientDisplayName || form.formState.errors.salutation,
+  );
 
-  function chooseClient(id: string) {
-    form.setValue("clientId", id, { shouldDirty: true });
+  function applyClient(c: Client) {
+    form.setValue("clientId", String(c.id), { shouldDirty: true });
+    initialClientApplied.current = true;
+    setOneTimeComplete(false);
     setEditDetails(false);
+    form.setValue("clientName", c.name, { shouldDirty: true });
+    form.setValue("clientDisplayName", clientDisplayName(c), { shouldDirty: true });
+    form.setValue("clientEmail", c.email ?? "", { shouldDirty: true });
+    form.setValue("clientAddress", c.address ?? "", { shouldDirty: true });
+    form.setValue("clientTaxId", c.tax_id ?? "", { shouldDirty: true });
+    form.setValue("salutation", typeof c.meta_json?.salutation === "string" ? c.meta_json.salutation : "", { shouldDirty: true });
+  }
+  function chooseClient(id: string) {
+    initialClientApplied.current = true;
     const c = clients.find((client) => String(client.id) === id);
-    if (c) {
-      form.setValue("clientName", c.name, { shouldDirty: true });
-      form.setValue("clientDisplayName", clientDisplayName(c), {
-        shouldDirty: true,
-      });
-      form.setValue("clientEmail", c.email ?? "", { shouldDirty: true });
-      form.setValue("clientAddress", c.address ?? "", { shouldDirty: true });
-      form.setValue("clientTaxId", c.tax_id ?? "", { shouldDirty: true });
-      if (typeof c.meta_json?.salutation === "string") {
-        form.setValue("salutation", c.meta_json.salutation, {
-          shouldDirty: true,
-        });
-      }
+    if (c) applyClient(c);
+    else {
+      form.setValue("clientId", id, { shouldDirty: true });
+      setEditDetails(false);
     }
   }
 
@@ -105,6 +118,11 @@ export function ClientCard({
 
   // Preload initial client from route query params if specified
   useEffect(() => {
+    if (initialClientApplied.current) return;
+    if (form.getValues("clientId")) {
+      initialClientApplied.current = true;
+      return;
+    }
     if (
       initialClientId &&
       clients.length > 0 &&
@@ -112,6 +130,7 @@ export function ClientCard({
     ) {
       const c = clients.find((cl) => cl.id === initialClientId);
       if (c) {
+        initialClientApplied.current = true;
         form.setValue("clientId", String(c.id));
         form.setValue("clientName", c.name);
         form.setValue("clientDisplayName", clientDisplayName(c));
@@ -153,6 +172,8 @@ export function ClientCard({
           </div>
         )}
       </div>
+      {hasClientsModule && !locked && canEditNonRetail(role) && <Button type="button" variant="ghost" size="sm" onClick={() => setCreatingClient(true)}><Plus aria-hidden="true" /> New customer</Button>}
+      {creatingClient && <ClientDialog quick close={() => setCreatingClient(false)} onSaved={applyClient} />}
 
       <fieldset
         disabled={locked}
@@ -171,7 +192,7 @@ export function ClientCard({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-semibold text-foreground text-sm">
-                      {form.watch("clientName") || selectedClient.name}
+                      {form.watch("clientName") || "Customer name required"}
                     </span>
                     <Badge tone="success">
                       <UserCheck className="h-3 w-3" aria-hidden="true" />
@@ -179,17 +200,17 @@ export function ClientCard({
                     </Badge>
                   </div>
 
-                  {(form.watch("clientEmail") || selectedClient.email) && (
+                  {form.watch("clientEmail") && (
                     <p className="text-xs text-muted-foreground flex items-center gap-1.5 mt-1">
                       <Mail className="h-3 w-3 text-muted-foreground" />
-                      {form.watch("clientEmail") || selectedClient.email}
+                      {form.watch("clientEmail")}
                     </p>
                   )}
-                  {(form.watch("clientAddress") || selectedClient.address) && (
+                  {form.watch("clientAddress") && (
                     <p className="text-xs text-muted-foreground flex items-start gap-1.5 mt-1">
                       <MapPin className="h-3 w-3 text-muted-foreground mt-0.5 shrink-0" />
                       <span className="whitespace-pre-line">
-                        {form.watch("clientAddress") || selectedClient.address}
+                        {form.watch("clientAddress")}
                       </span>
                     </p>
                   )}
@@ -223,18 +244,24 @@ export function ClientCard({
             </div>
           </div>
         )}
+        {!currentClientId && oneTimeComplete && <div className="document-editor-client-overview">
+          <div className="document-editor-client-summary flex items-start justify-between gap-4">
+            <div className="min-w-0"><div className="flex items-center gap-2 flex-wrap"><span className="font-semibold">{form.watch("clientName")}</span><Badge tone="neutral">One-time customer</Badge></div>{form.watch("clientEmail") && <p>{form.watch("clientEmail")}</p>}{form.watch("clientAddress") && <p className="whitespace-pre-line">{form.watch("clientAddress")}</p>}</div>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setOneTimeComplete(false)}>Edit details</Button>
+          </div>
+        </div>}
 
         {/* Recipient Details */}
         <div
           className={cn(
             "document-editor-recipient-fields space-y-3",
-            selectedClient && !editDetails && "hidden",
+            !recipientHasErrors && ((selectedClient && !editDetails) || (!currentClientId && oneTimeComplete)) && "hidden",
           )}
         >
           {selectedClient && (
             <div className="flex items-center justify-between pb-2 border-b border-border/50">
               <span className="text-xs font-medium text-muted-foreground">
-                Editing details for {selectedClient.name}
+                Editing details for this document. The saved customer will not be changed.
               </span>
             </div>
           )}
@@ -295,6 +322,7 @@ export function ClientCard({
               placeholder: "Building, street\nCity, State / Emirate, Postal code\nCountry",
             }}
           />
+          {!currentClientId && <Button type="button" variant="secondary" size="sm" disabled={!form.watch("clientName").trim()} onClick={() => setOneTimeComplete(true)}>Use one-time customer</Button>}
         </div>
 
         {/* Project Linker (only when Projects is enabled, or read/remove historical link) */}

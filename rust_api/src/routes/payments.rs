@@ -1,17 +1,19 @@
 use axum::{
     Json,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::Response,
 };
+use serde::Serialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::{
     audit::AuditContext,
     auth::OrgContext,
     db::documents::DocumentPayload,
     db::payments::{
-        AllocatePaymentPayload, PaymentPayload, add_payment as db_add_payment,
+        AllocatePaymentPayload, PaymentIdempotency, PaymentPayload, add_payment as db_add_payment,
         allocate_multi_invoice_payment, get_invoice_summary as db_get_summary,
         list_payment_allocations, list_payments as db_list_payments,
         release_retention as db_release_retention,
@@ -20,6 +22,31 @@ use crate::{
     error::AppError,
     state::AppState,
 };
+
+fn payment_idempotency<T: Serialize>(
+    headers: &HeaderMap,
+    user_id: i64,
+    path: String,
+    payload: &T,
+) -> Result<Option<PaymentIdempotency>, AppError> {
+    let Some(raw) = headers.get("idempotency-key") else { return Ok(None) };
+    let key = raw.to_str().map_err(|_| AppError::UnprocessableEntity(
+        "Idempotency-Key must be 1-200 characters".into(),
+    ))?.trim();
+    if key.is_empty() || key.len() > 200 {
+        return Err(AppError::UnprocessableEntity("Idempotency-Key must be 1-200 characters".into()));
+    }
+    let body = serde_json::to_string(payload)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize payment: {e}")))?;
+    let mut hasher = Sha256::new();
+    hasher.update(format!("POST\n{path}\n{body}").as_bytes());
+    Ok(Some(PaymentIdempotency {
+        principal: format!("user:{user_id}"),
+        key: key.to_string(),
+        path,
+        request_hash: format!("{:x}", hasher.finalize()),
+    }))
+}
 
 pub async fn list_invoice_payments(
     State(state): State<AppState>,
@@ -37,12 +64,15 @@ pub async fn record_payment(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, invoice_id)): Path<(i64, i64)>,
+    headers: HeaderMap,
     Json(payload): Json<PaymentPayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
     ctx.require_edit()?;
-    let payment = db_add_payment(&conn, ctx.org_id, ctx.user_id, invoice_id, payload).await?;
+    let idem = payment_idempotency(&headers, ctx.user_id,
+        format!("/organizations/{}/invoices/{invoice_id}/payments", ctx.org_id), &payload)?;
+    let payment = db_add_payment(&conn, ctx.org_id, ctx.user_id, invoice_id, payload, idem.as_ref()).await?;
     Ok(Json(payment))
 }
 
@@ -99,12 +129,15 @@ pub async fn invoice_summary(
 pub async fn allocate_payment(
     State(state): State<AppState>,
     ctx: OrgContext,
+    headers: HeaderMap,
     Json(payload): Json<AllocatePaymentPayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_invoice_payments(&conn).await?;
     ctx.require_edit()?;
-    let res = allocate_multi_invoice_payment(&conn, ctx.org_id, ctx.user_id, payload).await?;
+    let idem = payment_idempotency(&headers, ctx.user_id,
+        format!("/organizations/{}/payments/allocate", ctx.org_id), &payload)?;
+    let res = allocate_multi_invoice_payment(&conn, ctx.org_id, ctx.user_id, payload, idem.as_ref()).await?;
     Ok(Json(res))
 }
 

@@ -45,6 +45,36 @@ export const documentsApi = {
       signal,
       schema: z.array(anyDocumentRowSchema),
     }),
+  page: (
+    api: ApiClient,
+    context: RequestContext,
+    kind: "quote" | "invoice" | "credit_note",
+    filters: {
+      status: string;
+      client_name?: string;
+      date_from?: string;
+      date_to?: string;
+      archived: boolean;
+      q?: string;
+      sort?: string;
+      descending?: boolean;
+      today: string;
+      limit: number;
+      offset: number;
+    },
+    signal?: AbortSignal,
+  ) => api.request(`${orgPath(context)}/documents`, {
+    context,
+    query: { kind, paged: true, ...filters },
+    signal,
+    schema: z.object({
+      data: z.array(anyDocumentRowSchema),
+      total: z.number().int().nonnegative(),
+      counts: z.record(z.string(), z.number().int().nonnegative()),
+      clients: z.array(z.string()),
+      has_retention_history: z.boolean(),
+    }),
+  }),
   getAny: (
     api: ApiClient,
     context: RequestContext,
@@ -72,13 +102,14 @@ export const documentsApi = {
     context: RequestContext,
     body: SaveDocumentBody<"quote" | "invoice" | "credit_note">,
     id?: number,
+    idempotencyKey?: string,
   ) =>
     api.request(
       `${orgPath(context)}/documents${id === undefined ? "" : `/${id}`}`,
       {
         context,
         method: id === undefined ? "POST" : "PUT",
-        idempotencyKey: id === undefined ? crypto.randomUUID() : undefined,
+        idempotencyKey: id === undefined ? idempotencyKey ?? crypto.randomUUID() : undefined,
         body,
         schema: documentRowSchema,
         refresh: false,
@@ -125,9 +156,13 @@ export const documentsApi = {
     id: number,
     pdf: Blob,
     reference: string,
+    expectedUpdatedAt?: string | null,
+    expectedContentRevision?: number,
   ) => {
     const body = new FormData();
     body.append("reference", reference);
+    if (expectedUpdatedAt) body.append("expected_updated_at", expectedUpdatedAt);
+    if (expectedContentRevision !== undefined) body.append("expected_content_revision", String(expectedContentRevision));
     body.append("file", pdf, "document.pdf");
     return api.request(`${orgPath(context)}/documents/${id}/pdf`, {
       context,
@@ -277,6 +312,8 @@ export const documentsApi = {
               required_role: z.string().default("admin"),
               note: z.string().default(""),
               created_at: z.string(),
+              invalidated_at: z.string().nullish(),
+              invalidated_by_user_id: z.number().int().nullish(),
             }),
           )
           .default([]),
@@ -495,11 +532,12 @@ export const paymentsApi = {
     context: RequestContext,
     invoiceId: number,
     body: PaymentPayload,
+    idempotencyKey = crypto.randomUUID(),
   ) =>
     api.request(`${orgPath(context)}/invoices/${invoiceId}/payments`, {
       context,
       method: "POST",
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey,
       body,
       schema: paymentRowSchema,
       refresh: false,
@@ -522,11 +560,12 @@ export const paymentsApi = {
       notes?: string;
       allocations: Array<{ invoice_id: number; amount: number }>;
     },
+    idempotencyKey = crypto.randomUUID(),
   ) =>
     api.request(`${orgPath(context)}/payments/allocate`, {
       context,
       method: "POST",
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey,
       body,
       schema: z.record(z.string(), z.unknown()),
       refresh: false,

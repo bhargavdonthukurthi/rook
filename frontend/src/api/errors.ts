@@ -20,6 +20,35 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "PDF storage is unavailable; no PDF was saved. Try again when storage is configured",
+  "The issued quotation PDF is locked. Create a quotation revision to change it.",
+  "The document changed while its PDF was being prepared. Reload and try again.",
+  "Generate and save the quotation PDF before issuing this revision.",
+  "This quotation revision has already been issued. Reopen it or create a revision.",
+  "Internal approval is only available for an active, unissued quotation.",
+  "Only the latest quotation revision can be issued.",
+  "Issue the document before sharing it with a customer.",
+  "Issue the invoice before sending it to a customer.",
+  "A saved PDF is required before sending this document.",
+  "Restore the document before sending it to a customer.",
+  "Restore the document before sharing it with a customer.",
+  "Reload the quotation before creating its PDF.",
+  "Reload the document before creating its PDF.",
+  "The issued document PDF is locked. Create a new document to change it.",
+  "Generate and save the invoice PDF before issuing it.",
+  "Issued invoices cannot be edited. Use a credit note or create a new invoice.",
+  "Use the invoice issue action after saving its PDF.",
+  "Create the invoice as a draft before issuing it.",
+  "Set the quotation validity date before generating its PDF.",
+  "Enter a valid quotation validity date.",
+  "This Idempotency-Key was already used with a different request",
+  "Payments can only be recorded on an active issued invoice with an outstanding balance",
+  "Payments can only be allocated to active issued invoices with outstanding balances",
+  "Payment amount must be at least one minor currency unit",
+  "Each allocation must be at least one minor currency unit",
+  "Allocate the entire payment; reusable customer advances are not yet available.",
+  "Too many documents to export. Narrow the date range or filters.",
+  "Too many documents to export. Narrow the date range.",
   "An organization must keep at least one owner",
   "You cannot grant a role equal to or higher than your own",
   "You cannot manage a member whose role is equal to or higher than yours",
@@ -113,6 +142,10 @@ const publicDetails = new Set([
 ]);
 // A stale template (409) is worded for people instead of repeating the server's "reload it and try again".
 const rewrittenDetails = new Map<string, string>([
+  [
+    "This Idempotency-Key was already used with a different request",
+    "This request may already have been saved. Check the record before changing it or starting again.",
+  ],
   [TEMPLATE_STALE_DETAIL, TEMPLATE_CHANGED_MESSAGE],
   [
     TEMPLATE_CATEGORY_DETAIL,

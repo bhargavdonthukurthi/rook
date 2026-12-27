@@ -2,28 +2,29 @@ use axum::{
     Json,
     body::Body,
     extract::{Multipart, Path, Query, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::Response,
 };
 use libsql::Value as LibsqlValue;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
     audit::{AuditCategory, AuditContext, AuditEvent, diff_json_fields, persist_audit_event},
     auth::OrgContext,
     db::{
         documents::{
-            DocumentPayload, ManualQuoteDecisionPayload, QuoteApprovalPolicy,
+            DocumentPageFilters, DocumentPayload, ManualQuoteDecisionPayload, QuoteApprovalPolicy,
             QuoteCommercialPayload, compare_quote_revisions as db_compare_quote_revisions,
             convert_quote_to_invoice as db_convert_quote,
             create_quote_revision as db_create_quote_revision,
             document_transitions as db_document_transitions, ensure_document_reference, find_by_id,
-            find_by_id_with_client, get_quote_analytics as db_get_quote_analytics,
+            find_by_id_with_client, fetch_org_bank_details, get_quote_analytics as db_get_quote_analytics,
             get_quote_approval_policy as db_get_quote_approval_policy,
             internal_decide_quote as db_internal_decide_quote,
             issue_quote_revision_with_role as db_issue_quote_revision,
-            list_by_org_and_kind_filtered, list_quote_revisions as db_list_quote_revisions,
+            list_by_org_and_kind_filtered, list_document_page, list_quote_revisions as db_list_quote_revisions,
             pdf_matches_reference, record_manual_quote_decision as db_record_manual_quote_decision,
             reopen_quote_for_round as db_reopen_quote_for_round, save_document_with_modules,
             set_document_status, update_quote_approval_policy as db_update_quote_approval_policy,
@@ -48,6 +49,15 @@ pub struct DocumentQueryWithKind {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
     pub summary: Option<bool>,
+    pub paged: Option<bool>,
+    pub status: Option<String>,
+    pub client_name: Option<String>,
+    pub date_from: Option<String>,
+    pub date_to: Option<String>,
+    pub archived: Option<bool>,
+    pub sort: Option<String>,
+    pub descending: Option<bool>,
+    pub today: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -179,7 +189,7 @@ pub async fn list_documents(
     State(state): State<AppState>,
     ctx: OrgContext,
     Query(query): Query<DocumentQueryWithKind>,
-) -> Result<Json<Vec<Value>>, AppError> {
+) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     if !ctx.can_read() {
         return Err(AppError::Forbidden);
@@ -196,6 +206,23 @@ pub async fn list_documents(
 
     ctx.require_module(&conn, document_module(kind)).await?;
 
+    if query.paged.unwrap_or(false) {
+        let filters = DocumentPageFilters {
+            status: query.status,
+            client_name: query.client_name,
+            date_from: query.date_from,
+            date_to: query.date_to,
+            search: query.q,
+            archived: query.archived.unwrap_or(false),
+            sort: query.sort,
+            descending: query.descending.unwrap_or(false),
+            today: query.today,
+            limit: query.limit.unwrap_or(20),
+            offset: query.offset.unwrap_or(0),
+        };
+        return Ok(Json(list_document_page(&conn, ctx.org_id, kind, &filters).await?));
+    }
+
     let documents = list_by_org_and_kind_filtered(
         &conn,
         ctx.org_id,
@@ -208,7 +235,7 @@ pub async fn list_documents(
         query.summary.unwrap_or(false),
     )
     .await?;
-    Ok(Json(documents))
+    Ok(Json(json!(documents)))
 }
 
 pub async fn get_document(
@@ -292,6 +319,7 @@ pub async fn remove_document(
 pub async fn create_document(
     State(state): State<AppState>,
     ctx: OrgContext,
+    headers: HeaderMap,
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
@@ -299,6 +327,20 @@ pub async fn create_document(
         return Err(AppError::Forbidden);
     }
 
+    let key = headers.get("idempotency-key").map(|value| {
+        let key = value.to_str().map_err(|_| AppError::UnprocessableEntity("Idempotency-Key must be 1-200 characters".to_string()))?.trim();
+        if key.is_empty() || key.len() > 200 {
+            return Err(AppError::UnprocessableEntity("Idempotency-Key must be 1-200 characters".to_string()));
+        }
+        Ok(key.to_string())
+    }).transpose()?;
+    let path = format!("/organizations/{}/documents", ctx.org_id);
+    let principal = format!("user:{}", ctx.user_id);
+    let request_hash = if key.is_some() {
+        let mut hasher = Sha256::new();
+        hasher.update(format!("POST\n{}\n{}", path, raw).as_bytes());
+        Some(format!("{:x}", hasher.finalize()))
+    } else { None };
     let payload = value_to_payload(raw)?;
 
     if payload.kind != "quote" && payload.kind != "invoice" && payload.kind != "credit_note" {
@@ -313,6 +355,12 @@ pub async fn create_document(
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+    if let (Some(key), Some(hash)) = (key.as_deref(), request_hash.as_deref())
+        && let Some(previous) = crate::db::customer_accounts::lookup_idempotency_key(&tx, ctx.org_id, &principal, key, hash).await?
+    {
+        tx.commit().await?;
+        return Ok(Json(previous));
+    }
     let doc = save_document_with_modules(
         &tx,
         ctx.org_id,
@@ -323,6 +371,12 @@ pub async fn create_document(
         Some(&ctx.enabled_modules),
     )
     .await?;
+    if let (Some(key), Some(hash)) = (key, request_hash) {
+        tx.execute(
+            "INSERT INTO idempotency_keys (org_id, principal, idem_key, method, path, request_hash, status_code, response_json) VALUES (?, ?, ?, 'POST', ?, ?, 200, ?)",
+            [LibsqlValue::Integer(ctx.org_id), LibsqlValue::Text(principal), LibsqlValue::Text(key), LibsqlValue::Text(path), LibsqlValue::Text(hash), LibsqlValue::Text(doc.to_string())],
+        ).await?;
+    }
     tx.commit().await?;
 
     Ok(Json(doc))
@@ -400,6 +454,15 @@ pub async fn update_document_status(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
 
+    if kind == "invoice"
+        && crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft"))
+        && crate::db::documents::normalize_status(&payload.status) == "approved"
+        && let Some(key) = document.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
+    {
+        // Confirm the saved file is reachable before the database freezes this invoice.
+        drop(state.storage.download_response(key).await?);
+    }
+
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -466,6 +529,18 @@ pub async fn prepare_document_reference(
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::Internal("Document is missing its kind".to_string()))?;
     ctx.require_module(&tx, document_module(kind)).await?;
+    if kind == "invoice"
+        && crate::db::documents::PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(Value::as_str).unwrap_or("draft"))
+        && doc.get("bank_details").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())
+    {
+        let bank = fetch_org_bank_details(&tx, ctx.org_id).await?;
+        if !bank.trim().is_empty() {
+            tx.execute(
+                "UPDATE documents SET bank_details = ?, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE org_id = ? AND id = ?",
+                [LibsqlValue::Text(bank), LibsqlValue::Integer(ctx.org_id), LibsqlValue::Integer(document_id)],
+            ).await?;
+        }
+    }
     ensure_document_reference(&tx, ctx.org_id, document_id, Some(ctx.user_id)).await?;
     let result = find_by_id_with_client(&tx, ctx.org_id, document_id)
         .await?
@@ -594,6 +669,8 @@ pub async fn upload_document_pdf(
     let mut file_data: Option<Vec<u8>> = None;
     let mut content_type = "application/pdf".to_string();
     let mut expected_reference: Option<String> = None;
+    let mut expected_updated_at: Option<String> = None;
+    let mut expected_content_revision: Option<i64> = None;
 
     while let Some(field) = multipart
         .next_field()
@@ -607,6 +684,16 @@ pub async fn upload_document_pdf(
                     .await
                     .map_err(|e| AppError::BadRequest(e.to_string()))?,
             );
+            continue;
+        }
+        if field.name() == Some("expected_updated_at") {
+            expected_updated_at = Some(field.text().await.map_err(|e| AppError::BadRequest(e.to_string()))?);
+            continue;
+        }
+        if field.name() == Some("expected_content_revision") {
+            let value = field.text().await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+            expected_content_revision = Some(value.parse::<i64>().ok().filter(|value| *value > 0)
+                .ok_or_else(|| AppError::UnprocessableEntity("Invalid document revision.".to_string()))?);
             continue;
         }
         if let Some(ct) = field.content_type() {
@@ -637,20 +724,55 @@ pub async fn upload_document_pdf(
     let expected_reference = expected_reference.ok_or_else(|| {
         AppError::UnprocessableEntity("PDF upload requires its document reference".to_string())
     })?;
+    if ((kind == "quote" && document.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()))
+        || (kind == "invoice" && crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft"))))
+        && expected_content_revision.is_none()
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Reload the document before creating its PDF.".to_string(),
+        ));
+    }
     if expected_reference != reference {
         return Err(AppError::Conflict(
             "The document reference changed. Regenerate the PDF and try again".to_string(),
         ));
     }
-    if !state.storage.configured()
-        && document
-            .get("storage_key")
-            .and_then(Value::as_str)
-            .is_some_and(|key| !key.is_empty())
-    {
+    if !state.storage.configured() {
         return Err(AppError::ServiceUnavailable(
-            "PDF storage is unavailable; the existing file was not replaced".to_string(),
+            "PDF storage is unavailable; no PDF was saved. Try again when storage is configured".to_string(),
         ));
+    }
+    if matches!(kind, "quote" | "invoice")
+        && let Some(snapshot) = document.get("issued_pdf_storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
+    {
+        let (existing, _) = state.storage.download(snapshot).await?;
+        if existing == content {
+            return Ok(Json(document));
+        }
+        return Err(AppError::Conflict(
+            "The issued document PDF is locked. Create a new document to change it.".to_string(),
+        ));
+    }
+    let already_issued = (kind == "quote" && document.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()))
+        || (kind == "invoice" && !crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft")));
+    if already_issued
+        && let Some(existing_key) = document.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
+    {
+        let (existing, _) = state.storage.download(existing_key).await?;
+        if existing == content {
+            return Ok(Json(document));
+        }
+        return Err(AppError::Conflict("The issued document PDF is locked. Create a new document to change it.".to_string()));
+    }
+    if let Some(expected) = expected_updated_at.as_deref()
+        && document.get("updated_at").and_then(Value::as_str).or_else(|| document.get("created_at").and_then(Value::as_str)) != Some(expected)
+    {
+        return Err(AppError::Conflict("The document changed while its PDF was being prepared. Reload and try again.".to_string()));
+    }
+    if let Some(expected) = expected_content_revision
+        && document.get("content_revision").and_then(Value::as_i64) != Some(expected)
+    {
+        return Err(AppError::Conflict("The document changed while its PDF was being prepared. Reload and try again.".to_string()));
     }
     let ref_str = if reference.is_empty() {
         document_id.to_string()
@@ -686,18 +808,58 @@ pub async fn upload_document_pdf(
             "The document reference changed. Regenerate the PDF and try again".to_string(),
         ));
     }
+    if let Some(expected) = expected_updated_at.as_deref()
+        && current.get("updated_at").and_then(Value::as_str).or_else(|| current.get("created_at").and_then(Value::as_str)) != Some(expected)
+    {
+        tx.rollback().await?;
+        if let Some(ref uploaded) = key {
+            delete_replaced_object(&state.storage, Some(uploaded), None).await;
+        }
+        return Err(AppError::Conflict("The document changed while its PDF was being prepared. Reload and try again.".to_string()));
+    }
+    if let Some(expected) = expected_content_revision
+        && current.get("content_revision").and_then(Value::as_i64) != Some(expected)
+    {
+        tx.rollback().await?;
+        if let Some(ref uploaded) = key {
+            delete_replaced_object(&state.storage, Some(uploaded), None).await;
+        }
+        return Err(AppError::Conflict("The document changed while its PDF was being prepared. Reload and try again.".to_string()));
+    }
+    let issued_document = (kind == "quote" && current.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()))
+        || (kind == "invoice" && !crate::db::documents::PRE_ISSUE_STATUSES.contains(&current.get("status").and_then(Value::as_str).unwrap_or("draft")));
+    if issued_document && current.get("issued_pdf_storage_key").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+        tx.rollback().await?;
+        if let Some(ref uploaded) = key {
+            delete_replaced_object(&state.storage, Some(uploaded), None).await;
+        }
+        return Err(AppError::Conflict(
+            "The issued document PDF is locked. Create a new document to change it.".to_string(),
+        ));
+    }
+    if issued_document && current.get("storage_key").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
+        tx.rollback().await?;
+        if let Some(ref uploaded) = key {
+            delete_replaced_object(&state.storage, Some(uploaded), None).await;
+        }
+        return Err(AppError::Conflict("The issued document PDF is locked. Create a new document to change it.".to_string()));
+    }
     let previous_key = current
         .get("storage_key")
         .and_then(Value::as_str)
         .map(str::to_string);
     let mut uow = UnitOfWork::new(&tx, ctx.org_id);
     uow.add(
-        "UPDATE documents SET storage_key = ?, pdf_reference = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+        "UPDATE documents SET storage_key = ?, pdf_reference = ?, issued_pdf_storage_key = CASE WHEN ? THEN ? ELSE issued_pdf_storage_key END, updated_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = ? AND org_id = ?",
         vec![
             key.as_ref()
                 .map(|k| LibsqlValue::Text(k.clone()))
                 .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Text(expected_reference),
+            LibsqlValue::Integer(if issued_document { 1 } else { 0 }),
+            key.as_ref()
+                .map(|k| LibsqlValue::Text(k.clone()))
+                .unwrap_or(LibsqlValue::Null),
             LibsqlValue::Integer(document_id),
             LibsqlValue::Integer(ctx.org_id),
         ],
@@ -744,7 +906,12 @@ pub async fn get_document_pdf(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
 
-    let storage_key = match document.get("storage_key").and_then(|v| v.as_str()) {
+    let issued_quote_key = if matches!(kind, "quote" | "invoice") {
+        document.get("issued_pdf_storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
+    } else {
+        None
+    };
+    let storage_key = match issued_quote_key.or_else(|| document.get("storage_key").and_then(Value::as_str)) {
         Some(k) if !k.is_empty() => k,
         _ => {
             return Err(AppError::CustomNotFound(
@@ -752,7 +919,7 @@ pub async fn get_document_pdf(
             ));
         }
     };
-    if !pdf_matches_reference(&document) {
+    if issued_quote_key.is_none() && !pdf_matches_reference(&document) {
         return Err(AppError::Conflict(
             "The document reference changed. Regenerate the PDF before downloading it".to_string(),
         ));
@@ -824,6 +991,13 @@ pub async fn issue_quote_revision(
     let conn = state.conn()?;
     ctx.require_manage()?;
     ctx.require_module(&conn, "quotes").await?;
+    let current = find_by_id(&conn, ctx.org_id, quote_id).await?.ok_or(AppError::ResourceNotFound)?;
+    if current.get("kind").and_then(Value::as_str) == Some("quote")
+        && current.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())
+        && let Some(key) = current.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
+    {
+        drop(state.storage.download_response(key).await?);
+    }
     let expires_at = body.and_then(|b| b.0.expires_at);
     let issued = db_issue_quote_revision(
         &conn,
@@ -927,8 +1101,9 @@ pub async fn internal_approve_quote(
     ctx.require_manage()?;
     ctx.require_module(&conn, "quotes").await?;
     let note = body.and_then(|b| b.0.note);
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
     let doc = db_internal_decide_quote(
-        &conn,
+        &tx,
         ctx.org_id,
         ctx.user_id,
         &ctx.role,
@@ -937,6 +1112,7 @@ pub async fn internal_approve_quote(
         note.as_deref(),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(doc))
 }
 
@@ -950,8 +1126,9 @@ pub async fn internal_reject_quote(
     ctx.require_manage()?;
     ctx.require_module(&conn, "quotes").await?;
     let note = body.and_then(|b| b.0.note);
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
     let doc = db_internal_decide_quote(
-        &conn,
+        &tx,
         ctx.org_id,
         ctx.user_id,
         &ctx.role,
@@ -960,6 +1137,7 @@ pub async fn internal_reject_quote(
         note.as_deref(),
     )
     .await?;
+    tx.commit().await?;
     Ok(Json(doc))
 }
 

@@ -13,6 +13,7 @@ import { parseBankDetails } from "./bank-details";
 import type { TaxRate } from "../../api/resource-schemas";
 import type { MoneyBreakdown } from "../../domain/document";
 import { hasDocumentLineTaxOverrides } from "../../domain/document";
+import { useOptionalWorkspaceCapabilities } from "../../app/capabilities";
 import { currencyExponents } from "../../domain/money";
 import type { DocumentForm } from "./schemas";
 import { DocumentDateFields, InvoiceExtras } from "./invoice-extras";
@@ -43,6 +44,7 @@ export function DocumentMetadata({
   kind: "quote" | "invoice";
 }) {
   const paymentAppToggleId = useId();
+  const capabilities = useOptionalWorkspaceCapabilities();
   const currentCurrency = form.watch("currencyCode") || "";
   const documentTitle = form.watch("documentTitle") || "";
   const [headerFieldOpen, setHeaderFieldOpen] = useState(
@@ -109,7 +111,7 @@ export function DocumentMetadata({
           </div>
         </div>
         <DocumentDateFields form={form} locked={locked} kind={kind} />
-        {kind === "invoice" && (
+        {kind === "invoice" && (capabilities?.progressiveBilling || documentTitle.trim() !== "") && (
           <div className="pt-2 border-t border-border space-y-2">
             <label
               htmlFor={paymentAppToggleId}
@@ -194,21 +196,6 @@ export function DocumentFinancials({
       </section>
     );
 
-  const defaultBreakdown: MoneyBreakdown = {
-    subtotal: 0,
-    discount: 0,
-    net: 0,
-    tax: 0,
-    shipping: 0,
-    adjustment: 0,
-    roundOff: 0,
-    total: 0,
-    retention: 0,
-    balance: 0,
-  };
-
-  const activeBreakdown = breakdown ?? defaultBreakdown;
-
   return (
     <div className="document-editor-financial-grid">
       {/* Tax & Financial Adjustments */}
@@ -240,8 +227,8 @@ export function DocumentFinancials({
           <h3 className="document-editor-section-title">Summary</h3>
         </div>
         <div className="pt-1">
-          <InvoiceTotalsBox
-            breakdown={activeBreakdown}
+          {breakdown ? <InvoiceTotalsBox
+            breakdown={breakdown}
             currency={currencyCode}
             discountValue={Number(values.discountValue) || 0}
             discountIsPercent={values.discountIsPercent}
@@ -250,7 +237,7 @@ export function DocumentFinancials({
             adjustment={Number(values.adjustment) || 0}
             roundOff={Number(values.roundOff) || 0}
             retentionPercent={Number(values.retentionPercent) || 0}
-          />
+          /> : <p className="field-hint">Complete the amounts above to see the total.</p>}
         </div>
       </section>
     </div>

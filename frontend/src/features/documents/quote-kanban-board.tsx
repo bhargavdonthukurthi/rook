@@ -18,9 +18,11 @@ import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { type AnyDocumentRow } from "./model";
 import { deriveCommercialStage, isFollowUpOverdue } from "./quote-commercial-controls";
+import { issueQuoteWithPdf } from "./issue-quote";
 
 type KanbanColumnId =
   | "draft"
+  | "pending_approval"
   | "issued"
   | "under_negotiation"
   | "changes_requested"
@@ -31,6 +33,7 @@ type KanbanColumnId =
 
 const COLUMNS: { id: KanbanColumnId; title: string }[] = [
   { id: "draft", title: "Draft" },
+  { id: "pending_approval", title: "Awaiting approval" },
   { id: "issued", title: "Issued" },
   { id: "under_negotiation", title: "Under negotiation" },
   { id: "changes_requested", title: "Changes requested" },
@@ -44,6 +47,7 @@ function columnForQuote(row: AnyDocumentRow): KanbanColumnId {
   if (row.status === "withdrawn") return "withdrawn";
   if (row.status === "approved") return "won";
   if (row.status === "draft") return "draft";
+  if (row.status === "pending_approval" && !row.issued_at) return "pending_approval";
   if (row.status === "changes_requested") return "changes_requested";
   const stage = deriveCommercialStage(row);
   if (stage === "on_hold") return "on_hold";
@@ -66,7 +70,7 @@ export function QuoteKanbanBoard({
   canEdit: boolean;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, organization } = useWorkspace();
   const { notify } = useToast();
   const queryClient = useQueryClient();
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -155,7 +159,7 @@ export function QuoteKanbanBoard({
                           </div>
                         )}
                         <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border">
-                          {canManage && row.status === "draft" && (
+                          {canManage && (row.status === "draft" || (row.status === "pending_approval" && !row.issued_at)) && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -164,9 +168,11 @@ export function QuoteKanbanBoard({
                                 void runAction(
                                   row.id,
                                   () =>
-                                    documentsApi.issueQuote(
+                                    issueQuoteWithPdf(
                                       store.api,
                                       context,
+                                      organization,
+                                      (captured) => store.isCurrent(captured),
                                       row.id,
                                     ),
                                   "Quotation issued.",

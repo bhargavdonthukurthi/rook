@@ -22,10 +22,8 @@ import {
   type EmailTemplateInstance,
   type EmailTemplatePreview,
 } from "../../api/communications";
-import { documentsApi } from "../../api/documents";
 import { useAnyDocument } from "./hooks";
-import { createDocumentPdf } from "./pdf";
-import { effectiveCurrency, savedMinor, toDraft, type AnyDocumentRow, type DocumentRow } from "./model";
+import { effectiveCurrency, savedMinor, type AnyDocumentRow } from "./model";
 import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { decimalMoney, exponentForCurrency } from "../../domain/money";
@@ -198,22 +196,6 @@ function Composer({row, templates, instances, templateLoadError}: {
   const sendMutation = useMutation({
     mutationFn: async () => {
       if (!row) throw new Error("Document is unavailable.");
-      const current = await documentsApi.prepareReference(store.api, context, id);
-      if (current.storage_key && current.pdf_reference !== current.reference) {
-        const pdfRow: DocumentRow = {
-          ...current,
-          kind: current.kind === "quote" ? "quote" : "invoice",
-        };
-        const pdf = await createDocumentPdf(
-          organization,
-          toDraft(current, organization.currency),
-          context,
-          (captured) => store.isCurrent(captured),
-          new AbortController().signal,
-          pdfRow,
-        );
-        await documentsApi.uploadPdf(store.api, context, id, pdf, current.reference);
-      }
       return communicationsApi.sendDocumentEmail(store.api, context, id, {
         recipient_email: recipient.trim(),
         subject: subject.trim(),

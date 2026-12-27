@@ -14,7 +14,7 @@ use crate::{
     },
     auth::OrgContext,
     db::documents::{
-        currency_exponent, ensure_document_reference, find_by_id, pdf_matches_reference,
+        PRE_ISSUE_STATUSES, currency_exponent, ensure_document_reference, find_by_id, pdf_matches_reference,
     },
     db::portal::{CreateShareLinkPayload, create_share_link},
     email::{
@@ -526,6 +526,14 @@ pub async fn send_document_email(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
     ctx.require_role(&["owner", "admin", "member"])?;
+    if kind == "quote"
+        && doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty())
+    {
+        return Err(AppError::Conflict("Issue the quotation before sending it to a customer.".to_string()));
+    }
+    if kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")) {
+        return Err(AppError::Conflict("Issue the invoice before sending it to a customer.".to_string()));
+    }
 
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
@@ -534,7 +542,21 @@ pub async fn send_document_email(
     let doc = find_by_id(&tx, ctx.org_id, document_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    if doc
+    if doc.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict("Restore the document before sending it to a customer.".to_string()));
+    }
+    let issued_quote_key = if matches!(kind, "quote" | "invoice") {
+        doc.get("issued_pdf_storage_key").and_then(JsonValue::as_str).filter(|key| !key.trim().is_empty())
+    } else {
+        None
+    };
+    if matches!(kind, "quote" | "invoice")
+        && issued_quote_key.is_none()
+        && doc.get("storage_key").and_then(JsonValue::as_str).is_none_or(|key| key.trim().is_empty())
+    {
+        return Err(AppError::Conflict("A saved PDF is required before sending this document.".to_string()));
+    }
+    if issued_quote_key.is_none() && doc
         .get("storage_key")
         .and_then(JsonValue::as_str)
         .is_some_and(|key| !key.is_empty())
@@ -555,8 +577,10 @@ pub async fn send_document_email(
         .filter(|s| !s.is_empty())
         .unwrap_or("Document");
     let storage_key = doc
-        .get("storage_key")
-        .and_then(|v| v.as_str())
+        .get("issued_pdf_storage_key")
+        .and_then(|v| if matches!(kind, "quote" | "invoice") { v.as_str() } else { None })
+        .filter(|key| !key.trim().is_empty())
+        .or_else(|| doc.get("storage_key").and_then(JsonValue::as_str))
         .map(|s| s.to_string());
 
     let mut body = payload.message.trim().to_string();

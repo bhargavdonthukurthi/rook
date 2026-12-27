@@ -8,8 +8,8 @@ import {
 } from "../../api/resource-schemas";
 import { idSchema } from "../../api/contracts";
 import type { SaveDocumentBody } from "../../api/documents";
-import { documentDraft, type DocumentDraft } from "../../domain/document";
-import { customTable, type CustomTable } from "../../domain/custom-table";
+import { documentDraft, lineItemSchema, type DocumentDraft } from "../../domain/document";
+import { customTable, customTableSchema, defaultTable, type CustomTable } from "../../domain/custom-table";
 import { dateOnlySchema } from "../../domain/dates";
 import {
   normalizeCurrency,
@@ -18,6 +18,13 @@ import {
   sumMinor,
   safeMinor,
 } from "../../domain/money";
+
+// Editor-only recovery data. Only the active representation in items_json affects financials or PDFs.
+const alternateContentSchema = z.discriminatedUnion("kind", [
+  z.object({ version: z.literal(1), kind: z.literal("items"), items: z.array(lineItemSchema) }),
+  z.object({ version: z.literal(1), kind: z.literal("tables"), tables: z.array(customTableSchema) }),
+]);
+const ALTERNATE_CONTENT_KEY = "rook_editor_alternate_content";
 export const documentRowSchema = z.object({
   id: idSchema,
   org_id: idSchema,
@@ -106,6 +113,7 @@ export const documentRowSchema = z.object({
   meta_json: metadataSchema,
   created_at: rowText,
   updated_at: rowText,
+  content_revision: z.number().int().positive().safe().default(1),
 });
 export type DocumentRow = z.infer<typeof documentRowSchema>;
 export const anyDocumentRowSchema = documentRowSchema.omit({ kind: true }).extend({
@@ -236,6 +244,9 @@ export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
     row.kind === "credit_note" && !row.meta_json?.document_title
       ? { ...row.meta_json, document_title: "TAX CREDIT NOTE" }
       : row.meta_json;
+  const alternate = alternateContentSchema.safeParse(metaJson[ALTERNATE_CONTENT_KEY]);
+  const alternateItems = alternate.success && alternate.data.kind === "items" ? alternate.data.items : [];
+  const alternateTables = alternate.success && alternate.data.kind === "tables" ? alternate.data.tables : [];
   return documentDraft({
     id: row.id,
     orgId: row.org_id,
@@ -268,7 +279,7 @@ export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
             ? { taxRate: i.taxRate ?? i.tax_rate }
             : {}),
         }))
-      : [],
+      : alternateItems,
     project: row.project,
     paymentTerms: row.payment_terms,
     bankDetails: row.bank_details,
@@ -277,11 +288,11 @@ export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
     salutation: row.meta_json.salutation ?? "",
     metaJson,
     isCustomTable: !!object,
-    customTable: object ? customTable(object) : null,
+    customTable: object ? customTable(object) : (alternateTables[0] ?? null),
     additionalTables:
       object && Array.isArray(object.additionalTables)
         ? object.additionalTables.map((t) => customTable(t))
-        : null,
+        : alternateTables.length > 1 ? alternateTables.slice(1) : null,
     retentionPercent: row.retention_percent,
     retentionAmount: row.retention_amount,
     retentionReleaseDate: row.retention_release_date?.slice(0, 10) ?? null,
@@ -314,8 +325,16 @@ export function duplicateDocument(
         ),
       )
     : 15;
+  const copy = structuredClone(d);
+  if (copy.kind === "invoice") {
+    // A duplicate is a new draft, not another conversion of the source quotation.
+    delete copy.metaJson.source_quote_id;
+    delete copy.metaJson.source_quote_revision;
+    delete copy.metaJson.source_quote_reference;
+    delete copy.metaJson.source_rates_quote_id;
+  }
   return documentDraft({
-    ...structuredClone(d),
+    ...copy,
     id: null,
     reference: "",
     status: "draft",
@@ -366,6 +385,14 @@ export function documentPayload(
   d: DocumentDraft,
   version?: string | null,
 ): SaveDocumentBody {
+  const previousAlternate = d.metaJson[ALTERNATE_CONTENT_KEY];
+  if (previousAlternate !== undefined && !alternateContentSchema.safeParse(previousAlternate).success)
+    throw new Error("The saved alternate item format could not be read. Reload the document before saving to avoid losing it.");
+  const alternateContent = d.isCustomTable
+    ? { version: 1 as const, kind: "items" as const, items: d.items }
+    : { version: 1 as const, kind: "tables" as const, tables: [d.customTable, ...(d.additionalTables ?? [])].filter((table): table is CustomTable => table !== null) };
+  const hasAlternate = alternateContent.kind === "items" || alternateContent.tables.length > 1 ||
+    (alternateContent.tables.length === 1 && JSON.stringify(alternateContent.tables[0]) !== JSON.stringify(defaultTable()));
   const payload: SaveDocumentBody = {
     client_id: d.clientId,
     project_id: d.projectId,
@@ -414,6 +441,7 @@ export function documentPayload(
     expected_updated_at: version || null,
     meta_json: {
       ...d.metaJson,
+      ...(hasAlternate ? { [ALTERNATE_CONTENT_KEY]: alternateContent } : {}),
       subject: d.subject.trim(),
       salutation: d.salutation,
       show_subtotal: d.showSubtotal,
@@ -422,6 +450,7 @@ export function documentPayload(
       ...(d.clientTaxId.trim() ? { client_tax_id: d.clientTaxId.trim() } : {}),
     },
   };
+  if (!hasAlternate) delete payload.meta_json?.[ALTERNATE_CONTENT_KEY];
   if (!d.clientTaxId.trim()) delete payload.meta_json?.client_tax_id;
   return payload;
 }
@@ -543,17 +572,18 @@ export function filterDocuments(
     } else if (kind === "invoice") {
       if (filter === "unpaid")
         return (
-          (r.balance_due_minor ?? r.balance_due) > 0 && r.status !== "draft"
+          (r.balance_due_minor ?? r.balance_due) > 0 && !["draft", "open", "pending_approval", "void", "paid"].includes(r.status)
         );
       if (filter === "paid")
         return (
-          r.status === "paid" || (r.balance_due_minor ?? r.balance_due) === 0
+          r.status === "paid" || (!["draft", "open", "pending_approval", "void"].includes(r.status) && (r.balance_due_minor ?? r.balance_due) === 0)
         );
       if (filter === "overdue")
         return (
-          !["paid", "void"].includes(r.status) &&
+          !["draft", "open", "pending_approval", "paid", "void"].includes(r.status) &&
+          (r.balance_due_minor ?? r.balance_due) > 0 &&
           !!r.due_date &&
-          r.due_date.slice(0, 10) <= today
+          r.due_date.slice(0, 10) < today
         );
     }
     return r.status === filter;

@@ -10,6 +10,7 @@ import {
 } from "../../design-system";
 import { useResourceAction } from "../../api/resource-hooks";
 import { paymentsApi } from "../../api/documents";
+import { useWriteKey } from "../../api/idempotency";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import {
@@ -69,11 +70,12 @@ export function PaymentDialog({
     ]),
   );
   const invalidate = useInvalidateDocuments();
+  const write = useWriteKey();
   return (
     <FormDialog
       open
       title="Record payment"
-      description="The server checks the outstanding balance and updates the invoice."
+      description="The server checks the outstanding balance and updates the invoice. If the request fails, retry unchanged or check payment history before starting again."
       submitLabel="Save payment"
       dirty={form.formState.isDirty}
       pending={action.pending}
@@ -94,13 +96,15 @@ export function PaymentDialog({
                 method: v.method,
                 notes: v.notes,
                 meta_json: {},
-              });
-              await invalidate(context);
+              }, write.key());
+              // The payment is committed; a failed refresh must not invite another payment.
+              void invalidate(context).catch(() => undefined);
             },
             [],
             "Payment recorded.",
           )
         ) {
+          write.renew();
           form.reset(v);
           close();
         }

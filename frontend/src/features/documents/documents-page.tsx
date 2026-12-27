@@ -1,6 +1,6 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
 import { QuoteKanbanBoard } from "./quote-kanban-board";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChevronDown, Copy, Pencil, Plus, Upload } from "lucide-react";
@@ -8,6 +8,7 @@ import {
   Button,
   ButtonGroup,
   ConfirmDialog,
+  Combobox,
   buttonVariants,
   CurrencyAmount,
   DataTable,
@@ -42,18 +43,19 @@ import {
 import { ListPage } from "../../layouts";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { useAnyDocuments } from "./hooks";
+import { useAnyDocuments, useDocumentPage } from "./hooks";
 import {
   filterDocuments,
   effectiveCurrency,
   currencyConflict,
   savedMinor,
+  calendarToday,
   type AnyDocumentRow,
 } from "./model";
 import { safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
-import { canManage } from "../../auth/permissions";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
 import { ExportButton } from "../exports/public";
 import { documentReportRoutes } from "../reports/public";
@@ -151,7 +153,6 @@ export default function DocumentsPage() {
   const [lifecycle, setLifecycle] = useState<{doc: AnyDocumentRow; kind: "archive" | "restore" | "delete"} | null>(null);
   const capabilities = useWorkspaceCapabilities();
   const [importOpen, setImportOpen] = useState(false);
-  const query = useAnyDocuments(kind);
   const [params, setParams] = useSearchParams();
   const filters: Filters = {
     status: params.get(STATUS_PARAM) ?? ALL,
@@ -162,6 +163,39 @@ export default function DocumentsPage() {
   };
   const { status, client, from, to, archived } = filters;
   const showArchived = archived === "1";
+  const isKanban = kind === "quote" && params.get("view") === "kanban";
+  const rawTableState = readTableState(params);
+  const tableState = { ...rawTableState, sorting: rawTableState.sorting.slice(0, 1) };
+  const [searchQuery, setSearchQuery] = useState(tableState.globalFilter);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearchQuery(tableState.globalFilter), 250);
+    return () => window.clearTimeout(timer);
+  }, [tableState.globalFilter]);
+  const sort = tableState.sorting[0];
+  const pageQuery = useDocumentPage(kind, {
+    status,
+    client_name: client || undefined,
+    date_from: from || undefined,
+    date_to: to || undefined,
+    archived: showArchived,
+    q: searchQuery || undefined,
+    sort: sort?.id,
+    descending: sort?.desc,
+    today: calendarToday(),
+    limit: tableState.pagination.pageSize,
+    offset: tableState.pagination.pageIndex * tableState.pagination.pageSize,
+  }, !isKanban);
+  const boardQuery = useAnyDocuments(kind, isKanban);
+  const query = isKanban ? boardQuery : pageQuery;
+  useEffect(() => {
+    if (isKanban || !pageQuery.data || tableState.pagination.pageIndex === 0) return;
+    const lastPage = Math.max(0, Math.ceil(pageQuery.data.total / tableState.pagination.pageSize) - 1);
+    if (tableState.pagination.pageIndex > lastPage) {
+      const next = new URLSearchParams(params);
+      next.set("table.page", String(lastPage));
+      setParams(next, { replace: true });
+    }
+  }, [isKanban, pageQuery.data, tableState.pagination.pageIndex, tableState.pagination.pageSize, params, setParams]);
   function changeFilters(patch: Partial<Filters>) {
     const updated = applyFilters(new URLSearchParams(params), { ...filters, ...patch });
     // A different filter starts on the first page.
@@ -177,7 +211,7 @@ export default function DocumentsPage() {
         ? "credit-notes"
         : "invoices"
   }`;
-  const canEdit = role !== "viewer";
+  const canEdit = canEditNonRetail(role);
 
   const columns = useMemo<ColumnDef<AnyDocumentRow>[]>(
     () => [
@@ -282,14 +316,16 @@ export default function DocumentsPage() {
           enableHiding: false,
           cell: ({ row }) => {
             const doc = row.original;
+            const issuedQuote = kind === "quote" && (Boolean(doc.issued_at) || ["approved", "rejected", "changes_requested", "superseded", "expired"].includes(doc.status));
+            const issuedInvoice = kind === "invoice" && !["draft", "open", "pending_approval"].includes(doc.status);
             const items: RowActionItem[] =
               canEdit && !doc.archived_at && kind !== "credit_note"
                 ? [
-                    {
+                    ...(!issuedQuote && !issuedInvoice ? [{
                       label: `Edit ${noun}`,
                       icon: <Pencil />,
                       href: `${path}/${doc.id}/edit`,
-                    },
+                    }] : []),
                     {
                       label: "Duplicate as draft",
                       icon: <Copy />,
@@ -315,9 +351,8 @@ export default function DocumentsPage() {
     [path, kind, noun, organization.currency, canEdit, capabilities.projects, role],
   );
 
-  const rows = useMemo(() => query.data ?? [], [query.data]);
-  // Client and issue-date filters narrow the list before the status tabs count it, so a tab's
-  // count always matches the rows it shows.
+  const rows = useMemo(() => isKanban ? boardQuery.data ?? [] : pageQuery.data?.data ?? [], [isKanban, boardQuery.data, pageQuery.data]);
+  // The pipeline applies its filters locally; paged list counts come from the server.
   const scoped = useMemo(
     () =>
       rows.filter((r) => {
@@ -331,18 +366,18 @@ export default function DocumentsPage() {
     [rows, client, from, to, showArchived],
   );
   const data = useMemo(
-    () => filterDocuments(scoped, kind, status),
-    [scoped, kind, status],
+    () => isKanban ? filterDocuments(scoped, kind, status) : rows,
+    [scoped, kind, status, isKanban, rows],
   );
   const hasRetentionHistory = useMemo(
     () =>
-      rows.some(
+      isKanban ? rows.some(
         (r) =>
           r.retention_amount > 0 ||
           (r.retention_amount_minor ?? 0) > 0 ||
           r.status === "paid_retention",
-      ),
-    [rows],
+      ) : Boolean(pageQuery.data?.has_retention_history),
+    [rows, isKanban, pageQuery.data],
   );
   const tabValues: string[] = [...STATUS_TABS[kind]].filter(
     (tab) =>
@@ -354,10 +389,10 @@ export default function DocumentsPage() {
   // A status from an old link that has no tab still gets one so the active filter stays visible.
   if (!tabValues.includes(status)) tabValues.push(status);
   const clients = useMemo(() => {
-    const names = new Set(rows.map(clientName).filter(Boolean));
+    const names = new Set(isKanban ? rows.map(clientName).filter(Boolean) : pageQuery.data?.clients ?? []);
     if (client) names.add(client);
     return [...names].sort((a, b) => a.localeCompare(b));
-  }, [rows, client]);
+  }, [rows, client, isKanban, pageQuery.data]);
   const isFiltered = status !== ALL || !!client || !!from || !!to || showArchived;
   const chips: FilterChip[] = [
     ...(status !== ALL ? [{ id: STATUS_PARAM, label: `Status: ${tabLabel(kind, status)}`, onRemove: () => changeFilters({ status: ALL }) }] : []),
@@ -392,15 +427,14 @@ export default function DocumentsPage() {
   ];
 
   const exportQuery = {
-    status: status === ALL || status === "unpaid" || status === "pending" ? undefined : status,
+    status: status === ALL ? undefined : status,
     date_from: from || undefined,
     date_to: to || undefined,
+    archived: showArchived,
+    client_name: client || undefined,
+    q: isKanban ? undefined : tableState.globalFilter.trim() || undefined,
+    today: calendarToday(),
   };
-  const exportUnavailableReason = client
-    ? "Clear the client filter to export this document list."
-    : status === "unpaid" || status === "pending"
-      ? "Select All or a specific server status to export."
-      : undefined;
 
   const newDocument =
     kind === "credit_note" ? (
@@ -455,7 +489,6 @@ export default function DocumentsPage() {
         </Link>
       </div>
     ) : undefined;
-  const isKanban = kind === "quote" && params.get("view") === "kanban";
   const viewSwitcher = kind === "quote" && (
     <ButtonGroup label="Quote display">
       {(["list", "kanban"] as const).map((view) => {
@@ -500,13 +533,12 @@ export default function DocumentsPage() {
             {
                 kind === "invoice" ? (
                   <ExportButton
-                    unavailableReason={exportUnavailableReason}
                     spec={{
                       route: "invoices/export",
                       name: "invoices",
                       query: exportQuery,
                     }}
-                    variants={[
+                    variants={status === ALL && !showArchived && !client && !tableState.globalFilter.trim() ? [
                       {
                         id: "xero",
                         label: "Xero Invoices CSV",
@@ -538,11 +570,10 @@ export default function DocumentsPage() {
                           query: { date_from: from || undefined, date_to: to || undefined },
                         },
                       },
-                    ]}
+                    ] : undefined}
                   />
                 ) : (
                   <ExportButton
-                    unavailableReason={exportUnavailableReason}
                     spec={{
                       route: kind === "quote" ? "quotes/export" : "credit-notes/export",
                       name: kind === "quote" ? "quotes" : "credit-notes",
@@ -571,7 +602,7 @@ export default function DocumentsPage() {
                   value={value}
                   count={
                     query.isSuccess
-                      ? filterDocuments(scoped, kind, value).length
+                      ? isKanban ? filterDocuments(scoped, kind, value).length : pageQuery.data?.counts[value] ?? 0
                       : undefined
                   }
                 >
@@ -603,9 +634,10 @@ export default function DocumentsPage() {
             label={kind === "quote" ? "Quotes" : kind === "credit_note" ? "Credit notes" : "Invoices"}
             operational={{ userId: context.userId, orgId: context.orgId, tableId: `documents.${kind}` }}
             itemLabel={[noun, `${noun}s`]}
-            mode="client"
-            state={readTableState(params)}
-            onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
+            mode="server"
+            rowCount={pageQuery.data?.total ?? 0}
+            state={tableState}
+            onStateChange={(state) => setParams(writeTableState(params, { ...state, sorting: state.sorting.slice(0, 1) }), { replace: true })}
             onClearAllFilters={(state) => setParams(applyFilters(writeTableState(params, state), emptyFilters), { replace: true })}
             data={data}
             columns={columns}
@@ -613,19 +645,15 @@ export default function DocumentsPage() {
             filters={
               <>
                 <FilterField label="Client">
-                  <Select
-                    value={client}
-                    onChange={(event) =>
-                      changeFilters({ client: event.target.value })
-                    }
-                  >
-                    <option value="">All clients</option>
-                    {clients.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </Select>
+                  <Combobox
+                    aria-label="Client"
+                    value={client || null}
+                    clearable
+                    onValueChange={(value) => changeFilters({ client: value ?? "" })}
+                    options={clients.map((name) => ({ value: name, label: name }))}
+                    placeholder="Search clients"
+                    emptyText="No matching clients"
+                  />
                 </FilterField>
                 {viewSwitcher}
               </>
@@ -661,7 +689,7 @@ export default function DocumentsPage() {
                 : `${kind === "quote" ? "Quotes" : "Invoices"} will appear here when they are created.`
             }
             emptyAction={newDocument}
-            loading={query.isPending}
+            loading={query.isPending || searchQuery !== tableState.globalFilter}
             error={query.isError ? safeMessage(query.error) : undefined}
             onRetry={() => void query.refetch()}
           />

@@ -64,9 +64,13 @@ function FormGroup({
 export function ClientDialog({
   current,
   close,
+  onSaved,
+  quick = false,
 }: {
   current?: Client;
   close: () => void;
+  onSaved?: (client: Client) => void;
+  quick?: boolean;
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
@@ -91,7 +95,7 @@ export function ClientDialog({
       open
       size="lg"
       title={current ? "Edit client" : "Add client"}
-      description="Client legal name, contact and display preferences."
+      description={quick ? "Add a customer and use them on this document." : "Client legal name, contact and display preferences."}
       submitLabel="Save client"
       dirty={form.formState.isDirty}
       pending={action.pending}
@@ -99,24 +103,30 @@ export function ClientDialog({
       onOpenChange={(open) => {
         if (!open && !action.pending) close();
       }}
-      onSubmit={form.handleSubmit(async (v) => {
-        if (
-          await action.run(
-            () =>
-              clientsApi.save(
-                store.api,
-                context,
-                clientPayload(v, current),
-                current?.id,
-              ),
-            ["clients"],
-            current ? "Client updated." : "Client added.",
-          )
-        ) {
-          form.reset(v);
-          close();
-        }
-      })}
+      onSubmit={(event) => {
+        event.stopPropagation();
+        return form.handleSubmit(async (v) => {
+          const result: { client: Client | null } = { client: null };
+          if (
+            await action.run(
+              async () => {
+                result.client = await clientsApi.save(
+                  store.api,
+                  context,
+                  clientPayload(v, current),
+                  current?.id,
+                );
+              },
+              ["clients"],
+              current ? "Client updated." : "Client added.",
+            )
+          ) {
+            if (result.client && store.isCurrent(context)) onSaved?.(result.client);
+            form.reset(v);
+            close();
+          }
+        })(event);
+      }}
     >
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
@@ -131,7 +141,7 @@ export function ClientDialog({
           label={fieldLabels.name}
           required
         />
-        <RHFField
+        {!quick && <><RHFField
           control={form.control}
           name="display_name"
           label={fieldLabels.display_name}
@@ -153,13 +163,14 @@ export function ClientDialog({
           label={fieldLabels.status}
           options={statuses.map((value) => ({ value, label: value }))}
         />
+        </>}
       </FormGroup>
       <FormGroup title="Contact">
-        <RHFField
+        {!quick && <RHFField
           control={form.control}
           name="contact_name"
           label={fieldLabels.contact_name}
-        />
+        />}
         <RHFField
           control={form.control}
           name="email"
@@ -172,12 +183,12 @@ export function ClientDialog({
           label={fieldLabels.phone}
           inputProps={{ type: "tel", inputMode: "tel" }}
         />
-        <RHFField
+        {!quick && <RHFField
           control={form.control}
           name="website"
           label={fieldLabels.website}
           inputProps={{ inputMode: "url" }}
-        />
+        />}
         <RHFField
           control={form.control}
           name="tax_id"
@@ -198,15 +209,15 @@ export function ClientDialog({
           inputProps={{ maxLength: 50 }}
         />
         <div className="sm:col-span-2">
-          <RHFAddressFields
+          {quick ? <RHFTextarea control={form.control} name="address" label="Billing address" /> : <RHFAddressFields
             control={form.control}
             values={values}
             setValue={form.setValue}
             defaultCountry={orgCountry}
-          />
+          />}
         </div>
       </FormGroup>
-      <FormGroup title="Notes">
+      {!quick && <FormGroup title="Notes">
         <div className="sm:col-span-2">
           <RHFTextarea
             control={form.control}
@@ -214,7 +225,7 @@ export function ClientDialog({
             label={fieldLabels.notes}
           />
         </div>
-      </FormGroup>
+      </FormGroup>}
     </FormDialog>
   );
 }

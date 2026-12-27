@@ -1,6 +1,6 @@
 use crate::db::documents::{
     DocumentPayload, currency_exponent, derive_invoice_state_with_credit, find_by_id, from_minor,
-    get_credited_minor, save_document_with_opts, to_minor,
+    get_credited_minor, save_document_with_opts, to_minor, PAYABLE_STATUSES,
 };
 use crate::db::{emit_event, row_to_json};
 use crate::error::AppError;
@@ -8,6 +8,45 @@ use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+
+/// A payment request key and its fingerprint, scoped to the authenticated principal.
+#[derive(Debug, Clone)]
+pub struct PaymentIdempotency {
+    pub principal: String,
+    pub key: String,
+    pub path: String,
+    pub request_hash: String,
+}
+
+async fn replay_payment(
+    tx: &Connection,
+    org_id: i64,
+    idempotency: Option<&PaymentIdempotency>,
+) -> Result<Option<Value>, AppError> {
+    match idempotency {
+        Some(key) => crate::db::customer_accounts::lookup_idempotency_key(
+            tx, org_id, &key.principal, &key.key, &key.request_hash,
+        ).await,
+        None => Ok(None),
+    }
+}
+
+async fn remember_payment(
+    tx: &Connection,
+    org_id: i64,
+    idempotency: Option<&PaymentIdempotency>,
+    response: &Value,
+) -> Result<(), AppError> {
+    if let Some(key) = idempotency {
+        tx.execute(
+            "INSERT INTO idempotency_keys (org_id, principal, idem_key, method, path, request_hash, status_code, response_json) VALUES (?, ?, ?, 'POST', ?, ?, 200, ?)",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Text(key.principal.clone()),
+             LibsqlValue::Text(key.key.clone()), LibsqlValue::Text(key.path.clone()),
+             LibsqlValue::Text(key.request_hash.clone()), LibsqlValue::Text(response.to_string())],
+        ).await?;
+    }
+    Ok(())
+}
 
 fn default_payment_method() -> String {
     "Bank Transfer".to_string()
@@ -120,8 +159,9 @@ pub async fn add_payment(
     user_id: i64,
     invoice_id: i64,
     payload: PaymentPayload,
+    idempotency: Option<&PaymentIdempotency>,
 ) -> Result<Value, AppError> {
-    if payload.amount <= 0.0 {
+    if !payload.amount.is_finite() || payload.amount <= 0.0 {
         return Err(AppError::UnprocessableEntity(
             "amount must be greater than 0".to_string(),
         ));
@@ -130,6 +170,10 @@ pub async fn add_payment(
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+
+    if let Some(response) = replay_payment(&tx, org_id, idempotency).await? {
+        return Ok(response);
+    }
 
     let invoice = match find_by_id(&tx, org_id, invoice_id).await? {
         Some(doc) => doc,
@@ -143,6 +187,18 @@ pub async fn add_payment(
         ));
     }
 
+    let current_status = invoice
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("draft");
+    if !PAYABLE_STATUSES.contains(&current_status)
+        || invoice.get("archived_at").is_some_and(|value| !value.is_null())
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Payments can only be recorded on an active issued invoice with an outstanding balance".to_string(),
+        ));
+    }
+
     let currency = invoice
         .get("currency")
         .and_then(|v| v.as_str())
@@ -150,6 +206,11 @@ pub async fn add_payment(
         .to_string();
     let exp = currency_exponent(Some(&currency));
     let amount_minor = to_minor(payload.amount, exp);
+    if amount_minor <= 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Payment amount must be at least one minor currency unit".to_string(),
+        ));
+    }
 
     let paid = get_paid_minor(&tx, org_id, invoice_id).await?;
     let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await?;
@@ -169,10 +230,6 @@ pub async fn add_payment(
         ));
     }
 
-    let current_status = invoice
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("draft");
     let (balance_minor, new_status) = derive_invoice_state_with_credit(
         total_minor,
         retention_minor,
@@ -275,19 +332,22 @@ pub async fn add_payment(
         .await?;
     }
 
-    tx.commit().await?;
-
-    let p_stmt = db
+    let p_stmt = tx
         .prepare("SELECT * FROM invoice_payments WHERE org_id = ? AND id = ?")
         .await?;
     let mut p_rows = p_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(payment_id),
-        ])
+        .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(payment_id)])
         .await?;
-    let p_row = p_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
-    row_to_json(&p_row)
+    let response = match p_rows.next().await? {
+        Some(row) => row_to_json(&row)?,
+        None => return Err(AppError::ResourceNotFound),
+    };
+    while p_rows.next().await?.is_some() {}
+    drop(p_rows);
+    drop(p_stmt);
+    remember_payment(&tx, org_id, idempotency, &response).await?;
+    tx.commit().await?;
+    Ok(response)
 }
 
 pub async fn reverse_payment(
@@ -714,8 +774,9 @@ pub async fn allocate_multi_invoice_payment(
     org_id: i64,
     user_id: i64,
     payload: AllocatePaymentPayload,
+    idempotency: Option<&PaymentIdempotency>,
 ) -> Result<Value, AppError> {
-    if payload.total_amount <= 0.0 {
+    if !payload.total_amount.is_finite() || payload.total_amount <= 0.0 {
         return Err(AppError::UnprocessableEntity(
             "total_amount must be greater than 0".to_string(),
         ));
@@ -725,17 +786,10 @@ pub async fn allocate_multi_invoice_payment(
             "Select at least one invoice to allocate this payment".to_string(),
         ));
     }
-    if let Some(cid) = payload.client_id
-        && crate::db::clients::find_by_id(db, org_id, cid)
-            .await?
-            .is_none()
-    {
-        return Err(AppError::ResourceNotFound);
-    }
 
     let mut seen_invoices = HashSet::new();
     for target in &payload.allocations {
-        if target.amount <= 0.0 {
+        if !target.amount.is_finite() || target.amount <= 0.0 {
             return Err(AppError::UnprocessableEntity(
                 "Each invoice allocation amount must be greater than 0".to_string(),
             ));
@@ -750,6 +804,18 @@ pub async fn allocate_multi_invoice_payment(
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+
+    if let Some(response) = replay_payment(&tx, org_id, idempotency).await? {
+        return Ok(response);
+    }
+
+    if let Some(cid) = payload.client_id
+        && crate::db::clients::find_by_id(&tx, org_id, cid)
+            .await?
+            .is_none()
+    {
+        return Err(AppError::ResourceNotFound);
+    }
 
     let columns = get_payment_columns(&tx).await?;
     let mut common_currency: Option<String> = None;
@@ -770,9 +836,11 @@ pub async fn allocate_multi_invoice_payment(
             .get("status")
             .and_then(|v| v.as_str())
             .unwrap_or("draft");
-        if status == "draft" || status == "pending_approval" || status == "void" {
+        if !PAYABLE_STATUSES.contains(&status)
+            || invoice.get("archived_at").is_some_and(|value| !value.is_null())
+        {
             return Err(AppError::UnprocessableEntity(
-                "Payments cannot be allocated to draft or void invoices".to_string(),
+                "Payments can only be allocated to active issued invoices with outstanding balances".to_string(),
             ));
         }
         if let Some(cid) = payload.client_id
@@ -800,6 +868,11 @@ pub async fn allocate_multi_invoice_payment(
 
         let exp = currency_exponent(Some(&inv_currency));
         let alloc_minor = to_minor(target.amount, exp);
+        if alloc_minor <= 0 {
+            return Err(AppError::UnprocessableEntity(
+                "Each allocation must be at least one minor currency unit".to_string(),
+            ));
+        }
         let paid = get_paid_minor(&tx, org_id, target.invoice_id).await?;
         let credited_minor = get_credited_minor(&tx, org_id, target.invoice_id).await?;
         let total_minor = invoice
@@ -836,13 +909,19 @@ pub async fn allocate_multi_invoice_payment(
     let currency = common_currency.unwrap_or_else(|| "AED".to_string());
     let exp = currency_exponent(Some(&currency));
     let total_received_minor = to_minor(payload.total_amount, exp);
-    let allocated_total_minor: i64 = prepared.iter().map(|p| p.2).sum();
+    let allocated_total_minor = prepared.iter().try_fold(0_i64, |sum, item| sum.checked_add(item.2))
+        .ok_or_else(|| AppError::UnprocessableEntity("Allocated total is too large".to_string()))?;
     if allocated_total_minor > total_received_minor {
         return Err(AppError::UnprocessableEntity(
             "Allocated sum cannot exceed total payment amount".to_string(),
         ));
     }
     let unapplied_minor = total_received_minor - allocated_total_minor;
+    if unapplied_minor != 0 {
+        return Err(AppError::UnprocessableEntity(
+            "Allocate the entire payment; reusable customer advances are not yet available.".to_string(),
+        ));
+    }
     let group_id = format!("PAY-{}", uuid::Uuid::new_v4());
     let meta_str = serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
 
@@ -904,7 +983,7 @@ pub async fn allocate_multi_invoice_payment(
         }
         let payment_id = tx.last_insert_rowid();
 
-        let _ = tx
+        tx
             .execute(
                 "INSERT INTO payment_allocations (org_id, payment_id, invoice_id, amount_minor) VALUES (?, ?, ?, ?)",
                 [
@@ -914,7 +993,7 @@ pub async fn allocate_multi_invoice_payment(
                     LibsqlValue::Integer(alloc_minor),
                 ],
             )
-            .await;
+            .await?;
 
         tx.execute(
             "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
@@ -974,9 +1053,7 @@ pub async fn allocate_multi_invoice_payment(
         }));
     }
 
-    tx.commit().await?;
-
-    Ok(json!({
+    let response = json!({
         "payment_group_id": group_id,
         "currency": currency,
         "total_minor": total_received_minor,
@@ -984,7 +1061,10 @@ pub async fn allocate_multi_invoice_payment(
         "unapplied_minor": unapplied_minor,
         "payments": created_payments,
         "allocations": allocation_rows,
-    }))
+    });
+    remember_payment(&tx, org_id, idempotency, &response).await?;
+    tx.commit().await?;
+    Ok(response)
 }
 
 pub async fn list_payment_allocations(

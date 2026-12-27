@@ -16,6 +16,7 @@ import {
 } from "../../design-system";
 import { DetailPage } from "../../layouts";
 import { useAuth } from "../../auth/provider";
+import { canEditNonRetail } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { useTaxes } from "../../api/resource-hooks";
@@ -48,7 +49,7 @@ export default function LinkedInvoicePage() {
       : "retention";
   const id = Number(sourceId),
     projectId = Number(search.get("projectId"));
-  if (role === "viewer")
+  if (!canEditNonRetail(role))
     return <ErrorState description="Editing access is required." />;
   if (
     !Number.isSafeInteger(id) ||
@@ -200,8 +201,8 @@ function LinkedSource({
             </DetailPage>
           );
         initial = quoteInvoiceDraft(row, organization.currency, reference);
-        link = () =>
-          documentsApi.status(store.api, context, row.id, "approved");
+        // The invoice carries its source quotation in its saved metadata.
+        link = async () => undefined;
       } else {
         if (!retentionEligible(row, enteredAt))
           return (
@@ -362,9 +363,7 @@ function LinkedEditor({
   return (
     <>
       <InlineAlert tone="info">
-        Save and edit this invoice as needed. Finish links the latest saved
-        invoice to the source. A saved invoice remains committed if linkage
-        fails.
+        {workflow === "quote" ? "Save and edit this invoice as needed. Its source quotation is saved with it." : "Save and edit this invoice as needed. Finish links the latest saved invoice to the source. A saved invoice remains committed if linkage fails."}
       </InlineAlert>
       {controller.saved && (
         <InlineAlert tone="info">
@@ -379,7 +378,7 @@ function LinkedEditor({
         taxes={taxes}
         onSaved={adopt}
         finishAction={{
-          label: "Finish & link invoice",
+          label: workflow === "quote" ? "Finish invoice" : "Finish & link invoice",
           pending: false,
           onFinish: () => void finish(),
         }}

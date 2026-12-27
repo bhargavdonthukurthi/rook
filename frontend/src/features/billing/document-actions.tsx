@@ -115,11 +115,6 @@ function QuoteActions({
   const approved = row.status === "approved";
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const active = () => alive.current && store.isCurrent(context);
-  const approveSaved = async (invoice: DocumentRow) => {
-    await documentsApi.status(store.api, context, row.id, "approved");
-    await invalidate(context);
-    if (active()) void navigate(`/org/${context.orgId}/invoices/${invoice.id}`);
-  };
   async function convert() {
     if (
       busy.current ||
@@ -145,7 +140,7 @@ function QuoteActions({
       created = result.invoice;
       setSaved(created);
       await invalidate(context);
-      await approveSaved(created);
+      if (active()) void navigate(`/org/${context.orgId}/invoices/${created.id}/edit`);
     } catch (e) {
       if (active()) {
         setError(safeMessage(e));
@@ -204,7 +199,7 @@ function QuoteActions({
           description={
             ratesOnly
               ? "Review actual billable quantities and amounts. Reference quantities are copied for editing; confirm them before saving."
-              : "Create a new invoice deliberately. Repeated conversions create separate records."
+              : "Create a draft invoice to review before issuing. Repeated conversions create separate records."
           }
           onOpenChange={(value) => {
             if (!value && !pending) setOpen(false);
@@ -212,30 +207,9 @@ function QuoteActions({
         >
           {saved ? (
             <>
-              <InlineAlert tone="warning">
-                Invoice {saved.reference} is saved (#{saved.id}); the explicit
-                quote status update did not finish. Retry only the status step.
-              </InlineAlert>
-              <Button
-                pending={pending}
-                onClick={() => {
-                  if (busy.current) return;
-                  busy.current = true;
-                  setPending(true);
-                  void approveSaved(saved)
-                    .catch((e) => {
-                      if (active()) setError(safeMessage(e));
-                    })
-                    .finally(() => {
-                      busy.current = false;
-                      if (active()) setPending(false);
-                    });
-                }}
-              >
-                Retry quote status only
-              </Button>
-              <Link to={`/org/${context.orgId}/invoices/${saved.id}`}>
-                Open saved invoice
+              <InlineAlert tone="info">Draft invoice {saved.reference} is saved (#{saved.id}) and ready for review.</InlineAlert>
+              <Link to={`/org/${context.orgId}/invoices/${saved.id}/edit`}>
+                Review draft invoice
               </Link>
             </>
           ) : (
@@ -269,7 +243,7 @@ function QuoteActions({
                     disabled={uncertain || !approved}
                     onClick={() => void convert()}
                   >
-                    Convert Now
+                    Create draft invoice
                   </Button>
                 )}
               </div>

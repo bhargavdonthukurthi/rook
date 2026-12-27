@@ -29,6 +29,7 @@ import { useClientSearch, useProjectSearch } from "../../api/record-search";
 import type { TaxRate } from "../../api/resource-schemas";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
+import { canEditNonRetail } from "../../auth/permissions";
 import type { DocumentForm } from "./schemas";
 import { ClientCard } from "./client-card";
 import { DocumentTableEditor } from "./table-editor";
@@ -50,8 +51,9 @@ import {
   formatMoney,
   lineTotalMinor,
   normalizeCurrency,
+  toMinor,
 } from "../../domain/money";
-import { ItemPicker, type PickedItem } from "../price-book/public";
+import { ItemPicker, QuickItemDialog, type PickedItem } from "../price-book/public";
 
 type LineItem = DocumentForm["items"][number];
 type LineCell = "description" | "quantity" | "rate";
@@ -83,6 +85,8 @@ export function EditorFields({
   currencyCode = "USD",
   includeNotes = true,
   kind = "invoice",
+  hasSavedCustomTables = false,
+  canRestoreOriginalBoq = false,
 }: {
   form: UseFormReturn<DocumentForm>;
   locked: boolean;
@@ -94,22 +98,27 @@ export function EditorFields({
   onTablesChange?: (tables: CustomTable[]) => void;
   currencyCode?: string;
   includeNotes?: boolean;
+  hasSavedCustomTables?: boolean;
+  canRestoreOriginalBoq?: boolean;
 }) {
-  const { organization } = useWorkspace();
+  const { organization, role } = useWorkspace();
+  const [quickItemRow, setQuickItemRow] = useState<string | null>(null);
   const capabilities = useWorkspaceCapabilities();
   const hasPriceBook = capabilities.priceBook;
   const hasClients = capabilities.clients;
   const hasProjects = capabilities.projects;
-  const selectedClientId = Number(useWatch({ control: form.control, name: "clientId" })) || initialClientId;
+  const documentClientId = Number(useWatch({ control: form.control, name: "clientId" })) || undefined;
+  const selectedClientId = documentClientId || initialClientId;
   const selectedProjectId = Number(useWatch({ control: form.control, name: "projectId" })) || undefined;
   const clients = useClientSearch(hasClients, selectedClientId);
   const projects = useProjectSearch(hasProjects, selectedProjectId);
 
   const items = useFieldArray({ control: form.control, name: "items" });
+  const quickItemIndex = quickItemRow === null ? -1 : items.fields.findIndex((item) => item.id === quickItemRow);
   const watchedItems = useWatch({ control: form.control, name: "items" });
   const { errors } = useFormState({ control: form.control, name: "items" });
   const isCustomTable = form.watch("isCustomTable");
-  const showBoqMode = capabilities.multiColumnBoq || isCustomTable;
+  const showBoqMode = capabilities.multiColumnBoq || isCustomTable || hasSavedCustomTables;
   const pdfLayout = form.watch("pdfLayout") || "letterhead";
   const printWidth =
     (tables[0]?.orientation === "landscape" ? 841.89 : 595.28) -
@@ -135,6 +144,7 @@ export function EditorFields({
     run?.();
   });
   const [announcement, setAnnouncement] = useState("");
+  const [formatError, setFormatError] = useState("");
   const [removed, setRemoved] = useState<{
     key: number;
     index: number;
@@ -306,10 +316,10 @@ export function EditorFields({
             </div>
             <div>
               <h3 className="text-sm font-bold text-foreground">
-                Line items & Scope
+                Products and services
               </h3>
               <p className="text-xs text-muted-foreground">
-                Add products, services, or custom bill-of-quantities schedules
+                Add the work or products included in this document.
               </p>
             </div>
           </div>
@@ -388,7 +398,7 @@ export function EditorFields({
                   aria-pressed={!isCustomTable}
                   disabled={locked}
                   onClick={() =>
-                    form.setValue("isCustomTable", false, { shouldDirty: true })
+                    { setFormatError(""); form.setValue("isCustomTable", false, { shouldDirty: true }); }
                   }
                 >
                   <Rows aria-hidden="true" />
@@ -399,10 +409,16 @@ export function EditorFields({
                   variant="secondary"
                   size="sm"
                   aria-pressed={isCustomTable}
-                  disabled={locked}
-                  onClick={() =>
-                    form.setValue("isCustomTable", true, { shouldDirty: true })
-                  }
+                  disabled={locked || (!capabilities.multiColumnBoq && !canRestoreOriginalBoq && !isCustomTable)}
+                  onClick={() => void (async () => {
+                    if (isCustomTable) return;
+                    if (!(await form.trigger("items", { shouldFocus: true }))) {
+                      setFormatError("Complete the highlighted item fields before switching formats, so your entries are preserved.");
+                      return;
+                    }
+                    setFormatError("");
+                    form.setValue("isCustomTable", true, { shouldDirty: true });
+                  })()}
                 >
                   <FileSpreadsheet aria-hidden="true" />
                   <span>Multi-Column BOQ</span>
@@ -411,6 +427,9 @@ export function EditorFields({
             )}
           </div>
         </div>
+        {showBoqMode && <p className="field-hint">Only the selected table format is included in totals and the PDF. Your entries in the other format remain available if you switch back.</p>}
+        {showBoqMode && !capabilities.multiColumnBoq && <InlineAlert tone="warning">This document contains a contractor table. After saving in simple format, restoring the table requires the contractor billing capability.</InlineAlert>}
+        {formatError && <InlineAlert tone="warning">{formatError}</InlineAlert>}
 
         {/* MODE A: Standard Line Items Table */}
         {!isCustomTable && (
@@ -500,10 +519,14 @@ export function EditorFields({
                   {items.fields.map((item, index) => {
                     const row = watchedItems?.[index];
                     const itemType = row?.type ?? item.type;
-                    const qty = Number(row?.quantity) || 0;
-                    const price = Number(row?.unitPrice) || 0;
+                    const quantityText = row?.quantity ?? "";
+                    const priceText = row?.unitPrice ?? "";
+                    const qty = Number(quantityText);
+                    const price = Number(priceText);
+                    const validPrice = priceText.trim() !== "" && Number.isFinite(price);
+                    const validQuantity = quantityText.trim() !== "" && Number.isFinite(qty);
                     let lineAmount = "—";
-                    if (itemType !== "descriptionOnly") {
+                    if (itemType !== "descriptionOnly" && validPrice && (itemType === "flatFee" || validQuantity)) {
                       try {
                         lineAmount = formatMoney(
                           lineTotalMinor(
@@ -543,8 +566,9 @@ export function EditorFields({
                         {/* Description */}
                         <td className="py-1 px-1 border border-border/80 align-top">
                           {hasPriceBook ? (
-                            <ItemPicker
+                            <><ItemPicker
                               multiline
+                              clientId={documentClientId ?? null}
                               label={`Item ${number} description`}
                               value={row?.description ?? ""}
                               disabled={locked}
@@ -574,7 +598,7 @@ export function EditorFields({
                                 onKeyDown: (event) =>
                                   onCellKeyDown(event, index, "description"),
                               }}
-                            />
+                            />{!locked && canEditNonRetail(role) && !!row?.description.trim() && !row.itemId && <Button type="button" variant="ghost" size="sm" onClick={() => setQuickItemRow(item.id)}>Save as product or service</Button>}</>
                           ) : (
                             <AutoGrowTextarea
                               {...form.register(`items.${index}.description`)}
@@ -880,6 +904,20 @@ export function EditorFields({
           </div>
         )}
       </section>
+      {quickItemIndex >= 0 && <QuickItemDialog
+        name={form.getValues(`items.${quickItemIndex}.description`)}
+        priceMinor={(() => {
+          const price = Number(form.getValues(`items.${quickItemIndex}.unitPrice`));
+          return normalizeCurrency(organization.currency) === normalizeCurrency(currencyCode) && Number.isFinite(price) && price >= 0 && price <= 1_000_000_000
+            ? toMinor(price, exponentForCurrency(organization.currency)) : null;
+        })()}
+        close={() => setQuickItemRow(null)}
+        onSaved={(item) => {
+          const index = items.fields.findIndex((field) => field.id === quickItemRow);
+          if (index < 0) return;
+          pickItem(index, { id: item.id, name: item.name, sku: item.sku, barcode: item.barcode, unit: item.unit, price_minor: item.price_minor, price_source: null, price_list_id: null, track_stock: item.track_stock, stock_on_hand_milli: item.stock_on_hand_milli, tax_rate: item.tax_rate, meta_json: item.meta_json });
+        }}
+      />}
 
       {/* 3. Customer Notes Section (Optional fallback if not in footer) */}
       {includeNotes && (

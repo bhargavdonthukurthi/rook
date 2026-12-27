@@ -32,6 +32,20 @@ export function useAnyDocuments(
     retry: false,
   });
 }
+export function useDocumentPage(
+  kind: "invoice" | "quote" | "credit_note",
+  filters: Parameters<typeof documentsApi.page>[3],
+  enabled = true,
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useQuery({
+    queryKey: queryKey(context, "documents", kind, "page", filters),
+    queryFn: ({ signal }) => documentsApi.page(store.api, context, kind, filters, signal),
+    enabled,
+    retry: false,
+  });
+}
 export function useDocument(id: number | null) {
   const { store } = useAuth();
   const { context } = useWorkspace();

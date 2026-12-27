@@ -1,0 +1,115 @@
+# Invoice and quotation excellence V1
+
+Last updated: 2026-12-27. Working branch began at `9270754e`. Verification is pending; no tests have been run or added for this work.
+
+The work was prepared from `9270754e`. At publication, `origin/feature/business-documents-redesign` had advanced to `22fcd0a1` with six additional commits. Reconcile those commits with this branch before merging; do not overwrite either branch.
+
+## Direction
+
+Make everyday invoices and quotations simple while keeping contractor billing available in the same engine. Prioritize creation, customer selection, data preservation, editor clarity and routine operations before broader competitive features. Do not reset databases or delete data.
+
+## Current audit
+
+These are code observations, not end-to-end validation:
+
+| Capability | Current assessment | Evidence / next step |
+| --- | --- | --- |
+| Shared editor and drafts | Implemented; usability and recovery unverified | `documents/document-editor.tsx`, `domain/draft-store.ts` |
+| Existing and one-time customers | Implemented in code; unverified | Search, a compact one-time summary, and contextual customer creation now exist. Billing edits affect only document fields. |
+| Standard and multi-table items | Implemented in code; unverified | Inactive items/tables are stored as typed editor-only metadata; only the active `items_json` affects calculations and PDF. Review conversion, revisions, size limits and API behavior. |
+| Financials, retention, custom tables | Implemented in frontend and Rust; parity unverified | Trace totals, validation, persistence and PDF before changing calculations. |
+| Invoice payment and credit notes | Implemented in code; workflow unverified | Document detail and communications actions exist; backend derives balances and validates credits. |
+| Quote revisions, acceptance and conversion | Implemented in code; workflow unverified | Issuing now uses the dedicated endpoint, customer decisions use the portal/manual decision workflow, and invoice detail links ordinary and rates-only source quotes. |
+| Recurring invoices and reminders | Implemented in code; workflow unverified | Recurring page, API and worker exist; verify configuration and delivery. |
+| Templates, branding and PDF | Implemented in code; unverified | Issuance requires a stored PDF and retains its object key. The PDF captures branding, and issued copies are protected against replacement; legacy recovery and object storage behavior need review. |
+| Proforma, debit notes, reusable customer credits | Missing or incomplete | No proforma/debit-note implementation was found in the invoice/quote source search. Multi-invoice payments recorded unapplied amounts, but a reusable customer-credit workflow was not found; new allocations now require the full amount to be applied. Existing amounts are untouched. |
+| Refrens / Zoho comparison | Blocked | Public competitor websites returned proxy HTTP 403. Do not claim parity without sources. |
+
+### Capability checklist
+
+| Area | Assessment and evidence |
+| --- | --- |
+| Customer search and editable document billing details | Implemented in code; unverified. The document keeps `recipient`, `client_email`, `client_address` and `meta_json.client_tax_id`; saved customer records remain separate. |
+| Customer and item quick creation | Implemented in code; unverified. Both use existing authenticated client/item APIs and organization-scoped cache invalidation. |
+| Product/service search and customer pricing | Implemented in code; unverified. The document picker uses price-book search and now passes the selected customer for price-list resolution. |
+| Numbering, dates, payment terms, notes | Implemented in code; unverified. Backend claims references; editor provides dates and presets. Custom terms are preserved when changing presets. |
+| Tax, document discounts and totals | Implemented in code; end-to-end parity unverified. React `domain/document.ts` and Rust `db/documents.rs` both compute financials; server values are authoritative. The editor offers a custom tax rate as well as saved rates. Invalid financial cells in custom tables are now rejected; client-provided totals no longer replace calculated totals. |
+| Item-level tax overrides | Implemented in code for ordinary items; custom-table parity unverified. |
+| Item-level discounts | Missing in the inspected invoice/quote line-item contract. Existing line allocations distribute a document-level discount for tax calculations; they are not per-item discount controls. |
+| Multiple tables, custom columns and section subtotals | Implemented in code; calculation and PDF parity unverified. The BOQ option is gated by existing project/milestone capabilities. |
+| Retention, project/contract references, rates-only quotes | Implemented in code; end-to-end behavior unverified. Preserve existing capability and entitlement checks. |
+| Draft save, local recovery, duplicate, issue and PDF | Implemented in code; recovery, concurrency and failure handling unverified. Issue/PDF immutability remains an open risk below. |
+| Customer portal, email, WhatsApp and communication timeline | Code exists; full delivery, permissions and failure behavior unverified. |
+| Invoice payments, outstanding balances and credits | Code exists; allocation, reversal, currency and lifecycle behavior unverified. |
+| Quote acceptance, rejection, requests for changes, revisions and conversion | Code exists; server transitions and full UX unverified. |
+| Lists, search, filters, sort, export and archive | Code exists; mobile, pagination, bulk operations and performance unverified. Summary responses now include quote revision/issue fields, and issued quotes no longer advertise direct editing. |
+| Recurring invoice drafts and reminder worker | Code exists; settings, scheduling, duplicates, delivery and consent unverified. |
+| Templates, tax defaults, branding, bank details | Code exists; defaults, snapshots and lifecycle behavior unverified. |
+| Proforma invoices and debit notes | Missing in the inspected application source; do not infer support from metadata alone. |
+| Customer advances and reusable credits | Incomplete. The allocation API stored an unapplied amount but no reuse workflow was found. New allocations require full application; existing amounts remain intact. Credit notes against invoices are separate. |
+
+## Progress and next steps
+
+- [x] Implement inactive format preservation; distinguish the active format used for billing.
+- [x] Add contextual customer creation and compact one-time customer editing without modifying customer masters implicitly.
+- [x] Add contextual price-book item creation, prefilling the current description and price when the currencies match.
+- [x] Hide the payment application heading for non-contractor documents unless already present; expose existing financial adjustments on entry and after draft recovery.
+- [x] Use selected customer pricing in the item picker, and preserve custom payment terms when changing date or retention presets.
+- [x] Reject changes to issued invoices' stored client tax number, display name and salutation; other issued-document and PDF snapshot guarantees remain incomplete.
+- [x] Avoid presenting a fabricated zero total when required numeric input is incomplete.
+- [x] Reject malformed or overflowing financial cells in custom tables, reject invalid standard-line numeric values and tax overrides, and derive stored totals from document items rather than client-provided total fallbacks. A nonzero supplied total that disagrees with the calculated total is rejected; total-only payloads must supply actual line items.
+- [x] Include revision information in list summaries, hide direct edit for issued quotations, and use the normal back-office edit role guard for list actions.
+- [x] Prevent duplicating from the editor while unsaved changes or an unfinished save step could be abandoned, and reset the workflow before starting the duplicate.
+- [x] Separate issuing a quote from recording customer acceptance: use the issue endpoint, prevent generic status changes from recording customer decisions, and hide unissued quotes from portal responses. Pending internal approval no longer sets the issued timestamp, the quote board has a separate approval column, and recording a customer decision is visible on issued quote details. The editor becomes read-only after issue and links to the quotation.
+- [x] Use the document's saved customer tax number in the portal and omit inactive editor-only item data from the customer-facing response. Block emailing a quotation before it is issued.
+- [x] Convert an accepted quote into a reviewable draft invoice instead of changing a quote status or issuing an invoice without a PDF. Save the source quote and revision on reviewed conversions, validate new links in the organization, retain existing links when a source quote is archived, and record one conversion event for either conversion path.
+- [x] Add transactionally recorded request replay for invoice payments and multi-invoice allocations, retaining the request key in the open dialog for unchanged retries. Do not report a successful write as failed merely because its UI refresh failed. Reject payments on archived or non-payable invoices and amounts that round to zero; allocation detail failures now roll back the payment. Group allocation choices by currency.
+- [x] Keep an existing invoice-to-quote link valid when its source is later superseded; new links still require an approved, active source.
+- [x] A duplicated invoice starts as an independent draft, with a notice that it is no longer linked to the original quotation. The original invoice retains its link; copying an old invoice no longer records a new quote conversion.
+- [x] Export active or archived documents according to the list view, using the document's own customer tax snapshot and the list's search, customer, grouped-status and date filters. Refuse oversized document exports instead of silently truncating them. Accounting formats remain available from the unfiltered active view.
+- [x] Make PDF upload report storage unavailability instead of claiming success while saving no PDF.
+- [x] Correct the customer portal's PDF lookup to use `storage_key` when the saved PDF reference matches, hide storage identifiers, and prevent a direct PDF link from bypassing the unissued-quotation restriction.
+- [x] Generate and store a quotation PDF before issuing from the editor, detail page or pipeline. The issue endpoint now requires a matching stored PDF; issuing again after a lost response returns the existing open revision. Later uploads cannot replace an issued quote's captured PDF, while an identical upload is replayable. Editing an unissued quotation invalidates its previously rendered PDF. Upload requires the document version for an unissued quotation and checks it before and after storage upload.
+- [x] Prefer the issued quotation PDF snapshot for authenticated downloads, customer portal downloads and outgoing email.
+- [x] Omit inactive editor-only items/tables from document list summaries to avoid downloading potentially large recovery data for every list row. Full document fetches retain it. No performance measurement has been made.
+- [x] Record automatic internal approval and the quotation issue transition in the same transaction as issuance. Internal approval and rejection routes also use transactions; rejecting an unissued quote returns it to an editable draft. Migration 91 preserves approval history by marking approvals invalidated after an edit instead of deleting them, and issue checks the latest valid decision.
+- [x] Expose “Return for changes” on quotations awaiting internal approval, with a required explanation and an explicit note that the customer is not notified.
+- [x] Generate and store the PDF before issuing an invoice from the editor or detail status controls. Retrying the editor issue step recognizes an invoice that was already issued.
+- [x] Require an invoice draft with a matching saved PDF before backend issuance, check storage availability, retain the issued PDF key and reject its replacement. Issued invoices are locked against direct document edits; use a credit note or new invoice for corrections. Snapshot bank details when preparing the draft for PDF generation. Authenticated downloads, email and portal downloads prefer the issued PDF.
+- [x] Avoid silently re-rendering an issued document using today's organization details when its saved PDF is unavailable or mismatched; preview and email rely on the retained copy and report a failure instead.
+- [x] Block customer email and new portal links for draft invoices and unissued quotations; existing portal links and direct downloads also reject unissued invoices. Send and Share stay hidden on invoice drafts. Emailing an invoice or quotation requires a saved PDF, and archived documents must be restored before sending or sharing.
+- [x] Keep quotation portal links on the most recent issued revision while a later revision is awaiting internal approval, rather than sending customers to an unissued revision.
+- [x] Page invoice, quotation and credit-note list tables on the server, with server-side search, sorting, archive/date/customer/status filters and full-scope tab counts. Customer filtering uses a searchable selector. A separate quotation Kanban view still fetches its full pipeline.
+- [x] Exclude draft, void and zero-balance invoices from overdue/unpaid views, and exclude drafts and void invoices from the paid view. The server, client and export use corresponding rules.
+- [x] Prevent new multi-invoice payments from creating unusable unapplied balances; the dialog explains that the entire payment must be allocated until reusable customer advances exist. Existing balances were not changed.
+- [x] Use the quotation's saved “valid until” date for its portal expiry and reject an issue request that attempts to change that date after PDF generation. Date-only expiry currently uses the UTC calendar date.
+- [x] Record a request key and response atomically with new document creation; the open editor keeps that key for an unchanged retry after an uncertain response. As with payments, closing or reloading loses the in-memory key, so check the list before starting a new attempt.
+- [ ] Review and improve editor hierarchy, defaults, mobile layout and draft recovery further.
+- [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
+- [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
+- [ ] Complete competitor research when access is available; document sources and limitations here.
+
+## Important remaining risks
+
+- Invoice and quotation issuance now require a saved PDF and retain its object key; issued PDFs are protected against replacement in the normal upload route. Migration 92 adds a monotonic content revision that changes on document content edits and invalidates a stale draft PDF; uploads must match that revision before and after storage upload. This is unverified and relies on object storage retaining the file. Existing issued documents without a snapshot may need recovery. Review issuance, upload, download, concurrent edits and retry behavior before relying on the guarantee.
+- Migration 91 adds approval invalidation fields and must be applied by the normal migration process. These changes are unverified: review approval history, approval/rejection, edits, issue retries and concurrent changes, including behavior for development data with previously deleted approval history.
+- The new paged list contract, search, tab counts, sort order, exports and mobile behavior are unverified. SQLite's built-in case folding is limited for non-ASCII search. The quotation Kanban view, allocation dialog and other existing consumers still fetch full summaries; distinct customer options also grow with the number of customers. No production performance measurement has been made.
+- A new item uses the organization's price-book currency; when the document currency differs, the existing document rate is retained instead of silently converting it.
+- Payment replay is implemented but unverified. Keys live in the open dialog, so closing or reloading after an uncertain result loses the key: check payment history before creating another payment. Requests without a key are not replay protected. Verify concurrent requests, changed payloads, organization isolation, transaction failure, and a successful write followed by a lost response.
+- Document exports now use stored tax snapshots; older development documents without one will export a blank customer tax number. Verify exported dates, archived filters, status filters and accounting formats against the list. Financial export data is unverified.
+- Financial parsing and total computation have changed in both client and server and need careful owner/developer validation for ordinary lines, multiple tables, negative values, merge markers, tax and currency rounding before use.
+- Quote status, email and portal rules have changed. Validate draft → internal approval → issue → customer decision, approval policy, revision and legacy links before use. Generic status updates can no longer issue a quote or record customer approval/rejection; use the dedicated APIs. Portal responses no longer fall back to a customer's current master tax number.
+- Validate that each reviewed or direct quote conversion creates one linked draft and one conversion event, including failure and retry cases.
+- Pre-existing automated tests have not been updated for these changes, per the owner's instruction. All new behavior and financial invariants require owner/developer validation.
+
+Verification: PENDING (to be executed by developer). No `.verification/runs/latest` artifacts were available when this work started.
+
+## Next handoff
+
+1. Review the editor and financial changes in the current working tree, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
+2. Review payment replay and currency selection, especially ambiguous failures across dialog close/reload and concurrent requests.
+3. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 91–92 and unavailable storage together.
+4. Finish the remaining P0 editor/mobile work, review paged-list parity and the unpaged Kanban/allocation consumers, then address the remaining P1 lifecycle gaps identified by the audit.
+5. Complete the verified Refrens/Zoho comparison when the environment can reach their documentation. Update this document, rather than opening a separate handoff file. Another request on 2026-12-27 returned proxy HTTP 403.
+
+Do not create or run tests per the owner's instruction. Repository verification policy also requires developer-run verification; see `scripts/verify.sh` and `docs/engineering/verification-policy.md`.

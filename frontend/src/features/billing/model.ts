@@ -315,6 +315,9 @@ export function quoteInvoiceDraft(
   today = calendarToday(),
 ): DocumentDraft {
   const d = structuredClone(toDraft(row, orgCurrency));
+  d.metaJson.source_quote_id = row.id;
+  d.metaJson.source_quote_revision = row.revision_number;
+  if (row.reference) d.metaJson.source_quote_reference = row.reference;
   if (isRatesOnly(row.kind, row.meta_json)) {
     delete d.metaJson.quote_pricing_mode;
     d.metaJson.source_rates_quote_id = row.id;

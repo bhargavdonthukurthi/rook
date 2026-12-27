@@ -336,6 +336,7 @@ export function QuoteRevisionsPanel({
                       {ap.decision === "approved" ? "Approved" : "Rejected"}
                     </Badge>
                     <Badge tone="neutral">Rev {ap.revision_number}</Badge>
+                    {ap.invalidated_at && <Badge tone="warning">Superseded by edit</Badge>}
                     <span className="text-xs text-muted-foreground">
                       {ap.approver_name ?? `User #${ap.approver_user_id}`} ({ap.required_role})
                     </span>

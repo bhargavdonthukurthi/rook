@@ -119,9 +119,9 @@ export function horizontalMergeSpan(
   while (end + 1 < row.length && row[end + 1] === "<<") end++;
   return [start, end];
 }
-function numericCell(t: CustomTable, r: number, c: number | null): number {
-  if (c === null || c < 0) return 0;
-  let raw = t.rows[r]?.[c]?.trim() ?? "";
+function parseNumericCell(value: string): number | null {
+  let raw = value.trim();
+  if (!raw || raw === "^^" || raw === "<<") return 0;
   if (["$", "€", "£", "¥", "₹"].some((symbol) => raw.startsWith(symbol)))
     raw = raw.slice(1).trimStart();
   if (raw.length > 3 && /^[A-Z]{3}$/.test(raw.slice(0, 3)) && /\s/.test(raw[3]!))
@@ -141,9 +141,31 @@ function numericCell(t: CustomTable, r: number, c: number | null): number {
     !/\d/.test(unsigned) ||
     (unsigned.match(/\./g) ?? []).length > 1
   )
-    return 0;
-  const value = Number(normalized);
-  return Number.isFinite(value) ? value : 0;
+    return null;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+function numericCell(t: CustomTable, r: number, c: number | null): number {
+  if (c === null || c < 0) return 0;
+  return parseNumericCell(t.rows[r]?.[c] ?? "") ?? 0;
+}
+/** The first malformed financial cell; headings and supported merge markers are not amounts. */
+export function tableAmountIssue(t: CustomTable): { row: number; column: number } | null {
+  for (const index of [t.amountColumnIndex, t.quantityColumnIndex, t.rateColumnIndex]) {
+    if (index !== null && (index < 0 || index >= t.headers.length))
+      return { row: 0, column: index + 1 };
+  }
+  const amount = t.amountColumnIndex;
+  if (amount === null) return null;
+  const columns = hasAutoAmount(t) ? [t.quantityColumnIndex!, t.rateColumnIndex!] : [amount];
+  for (let row = 0; row < t.rows.length; row++) {
+    if (isHeaderRow(t, row)) continue;
+    for (const column of columns) {
+      if (column >= 0 && column < t.headers.length && parseNumericCell(t.rows[row]?.[column] ?? "") === null)
+        return { row: row + 1, column: column + 1 };
+    }
+  }
+  return null;
 }
 export function computedAmountForRow(t: CustomTable, r: number): number {
   if (isHeaderRow(t, r)) return 0;

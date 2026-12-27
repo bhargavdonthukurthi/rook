@@ -1452,32 +1452,80 @@ pub async fn export_documents(
     date_from: Option<&str>,
     date_to: Option<&str>,
 ) -> Result<ExportResult, AppError> {
+    export_documents_filtered(conn, org_id, kind, &DocumentExportFilters {
+        status, date_from, date_to, ..Default::default()
+    }).await
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct DocumentExportFilters<'a> {
+    pub status: Option<&'a str>,
+    pub date_from: Option<&'a str>,
+    pub date_to: Option<&'a str>,
+    pub archived: Option<bool>,
+    pub client_name: Option<&'a str>,
+    pub search: Option<&'a str>,
+    pub today: Option<&'a str>,
+}
+
+pub async fn export_documents_filtered(
+    conn: &Connection,
+    org_id: i64,
+    kind: &str,
+    filters: &DocumentExportFilters<'_>,
+) -> Result<ExportResult, AppError> {
+    let DocumentExportFilters { status, date_from, date_to, archived, client_name, search, today } = *filters;
     let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
-    let client_tax_ids = load_client_tax_ids(conn, org_id).await;
 
     let mut sql = "SELECT id, client_id, kind, reference, recipient, client_email, status, issue_date, due_date, \
         currency, subtotal_minor, discount_amount_minor, tax_percent, tax_amount_minor, retention_amount_minor, \
-        total_minor, balance_due_minor, total, balance_due, project \
+        total_minor, balance_due_minor, total, balance_due, project, \
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id \
         FROM documents WHERE org_id = ? AND kind = ?"
         .to_string();
     let mut args = vec![
         LibsqlValue::Integer(org_id),
         LibsqlValue::Text(kind.to_string()),
     ];
-    if let Some(st) = status.map(str::trim).filter(|s| !s.is_empty()) {
-        sql.push_str(" AND status = ?");
-        args.push(LibsqlValue::Text(st.to_string()));
+    if let Some(archived) = archived {
+        sql.push_str(if archived { " AND archived_at IS NOT NULL" } else { " AND archived_at IS NULL" });
+    }
+    if let Some(st) = status.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+        match (kind, st, archived.is_some()) {
+            ("quote", "pending", true) => sql.push_str(" AND status IN ('open', 'pending_approval')"),
+            ("quote", "approved", true) => sql.push_str(" AND status IN ('approved', 'paid')"),
+            ("invoice", "unpaid", true) => sql.push_str(" AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid')"),
+            ("invoice", "paid", true) => sql.push_str(" AND (status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0))"),
+            ("invoice", "overdue", true) => {
+                sql.push_str(" AND status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND due_date IS NOT NULL AND due_date != '' AND substr(due_date, 1, 10) < ?");
+                let fallback = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                args.push(LibsqlValue::Text(today.unwrap_or(&fallback).to_string()));
+            }
+            _ => {
+                sql.push_str(" AND status = ?");
+                args.push(LibsqlValue::Text(st.to_string()));
+            }
+        }
+    }
+    let client_expr = "CASE WHEN json_valid(meta_json) THEN CASE WHEN json_type(meta_json, '$.client_display_name') = 'text' THEN COALESCE(NULLIF(trim(json_extract(meta_json, '$.client_display_name')), ''), COALESCE(recipient, '')) ELSE COALESCE(recipient, '') END ELSE COALESCE(recipient, '') END";
+    if let Some(client) = client_name.filter(|value| !value.is_empty()) {
+        sql.push_str(&format!(" AND ({client_expr}) = ?"));
+        args.push(LibsqlValue::Text(client.to_string()));
+    }
+    if let Some(q) = search.map(str::trim).filter(|value| !value.is_empty()) {
+        sql.push_str(&format!(" AND (instr(lower(COALESCE(reference, '')), ?) > 0 OR instr(lower({client_expr}), ?) > 0 OR instr(lower(COALESCE(recipient, '')), ?) > 0 OR instr(lower(COALESCE(project, '')), ?) > 0 OR instr(lower(COALESCE(status, '')), ?) > 0 OR instr(COALESCE(issue_date, ''), ?) > 0 OR instr(COALESCE(due_date, ''), ?) > 0 OR instr(CAST(COALESCE(total_minor, total, 0) AS TEXT), ?) > 0 OR instr(CAST(COALESCE(balance_due_minor, balance_due, 0) AS TEXT), ?) > 0)"));
+        for _ in 0..9 { args.push(LibsqlValue::Text(q.to_lowercase())); }
     }
     if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
-        sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ?");
+        sql.push_str(if archived.is_some() { " AND substr(COALESCE(issue_date, ''), 1, 10) >= ?" } else { " AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ?" });
         args.push(LibsqlValue::Text(df.to_string()));
     }
     if let Some(dt) = date_to.map(str::trim).filter(|s| !s.is_empty()) {
-        sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) <= ?");
+        sql.push_str(if archived.is_some() { " AND substr(COALESCE(issue_date, ''), 1, 10) <= ?" } else { " AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) <= ?" });
         args.push(LibsqlValue::Text(dt.to_string()));
     }
-    sql.push_str(" ORDER BY COALESCE(issue_date, created_at) DESC, id DESC LIMIT 100000");
+    sql.push_str(" ORDER BY COALESCE(issue_date, created_at) DESC, id DESC LIMIT 100001");
 
     let trn_header = if is_uae {
         "Customer TRN"
@@ -1507,14 +1555,18 @@ pub async fn export_documents(
     let mut rows = Vec::new();
     let mut q_rows = conn.query(&sql, args).await?;
     while let Some(row) = q_rows.next().await? {
+        if rows.len() >= 100_000 {
+            return Err(AppError::UnprocessableEntity(
+                "Too many documents to export. Narrow the date range or filters.".to_string(),
+            ));
+        }
         let j = crate::db::row::row_to_json(&row)?;
         let cur = j
             .get("currency")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .unwrap_or(&currency);
-        let cid = j.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
-        let customer_trn = client_tax_ids.get(&cid).map(|s| s.as_str()).unwrap_or("");
+        let customer_trn = j.get("document_client_tax_id").and_then(|v| v.as_str()).unwrap_or("");
         rows.push(vec![
             sanitize_cell(
                 j.get("reference").and_then(|v| v.as_str()).unwrap_or(""),
@@ -1609,13 +1661,20 @@ pub async fn export_documents(
     }
 
     let count = rows.len();
+    let mut filters = Vec::new();
+    if status.is_some() { filters.push("status".to_string()); }
+    if date_from.is_some() { filters.push("date_from".to_string()); }
+    if date_to.is_some() { filters.push("date_to".to_string()); }
+    if archived.is_some() { filters.push("archived".to_string()); }
+    if client_name.is_some() { filters.push("client".to_string()); }
+    if search.is_some() { filters.push("search".to_string()); }
     Ok(ExportResult {
         kind: format!("documents_{}", kind),
         filename: safe_filename(&format!("{}-{}.csv", kind, stamp)),
         content: build_csv(&header, &rows),
         is_xml: false,
         rows_count: count,
-        applied_filters: vec![],
+        applied_filters: filters,
     })
 }
 
@@ -1868,9 +1927,10 @@ async fn load_b2b_for_accounting(
     let mut sql =
         "SELECT id, client_id, kind, reference, recipient, client_email, client_address, \
         status, issue_date, due_date, currency, items_json, tax_percent, tax_amount_minor, \
-        subtotal_minor, discount_amount_minor, total_minor, payment_terms, notes \
+        subtotal_minor, discount_amount_minor, total_minor, payment_terms, notes, \
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id \
         FROM documents WHERE org_id = ? AND kind IN ('invoice', 'credit_note') \
-        AND status NOT IN ('draft', 'open', 'pending_approval', 'void')"
+        AND archived_at IS NULL AND status NOT IN ('draft', 'open', 'pending_approval', 'void')"
             .to_string();
     let mut args = vec![LibsqlValue::Integer(org_id)];
     if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1881,11 +1941,16 @@ async fn load_b2b_for_accounting(
         sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) <= ?");
         args.push(LibsqlValue::Text(dt.to_string()));
     }
-    sql.push_str(" ORDER BY COALESCE(issue_date, created_at) ASC, id ASC LIMIT 100000");
+    sql.push_str(" ORDER BY COALESCE(issue_date, created_at) ASC, id ASC LIMIT 100001");
 
     let mut q_rows = conn.query(&sql, args).await?;
     let mut list = Vec::new();
     while let Some(r) = q_rows.next().await? {
+        if list.len() >= 100_000 {
+            return Err(AppError::UnprocessableEntity(
+                "Too many documents to export. Narrow the date range.".to_string(),
+            ));
+        }
         list.push(crate::db::row::row_to_json(&r)?);
     }
     Ok(list)
@@ -2248,14 +2313,12 @@ pub async fn export_b2b_tally(
     date_to: Option<&str>,
 ) -> Result<ExportResult, AppError> {
     let (org_name, currency, country, stamp) = org_export_context(conn, org_id).await?;
-    let client_tax_ids = load_client_tax_ids(conn, org_id).await;
     let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
 
     let records: Vec<serde_json::Value> = docs
         .into_iter()
         .map(|d| {
-            let cid = d.get("client_id").and_then(|v| v.as_i64()).unwrap_or(0);
-            let trn = client_tax_ids.get(&cid).cloned().unwrap_or_default();
+            let trn = d.get("document_client_tax_id").and_then(|v| v.as_str()).unwrap_or("");
             let sub_m = d
                 .get("subtotal_minor")
                 .and_then(|v| v.as_i64())

@@ -4731,6 +4731,39 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Keep approval history when a quotation draft is edited.
+    if !versions.contains(&91) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE quote_internal_approvals ADD COLUMN invalidated_at TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE quote_internal_approvals ADD COLUMN invalidated_by_user_id INTEGER").await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (91)", ()).await?;
+        tx.commit().await?;
+    }
+
+    // A monotonic content revision ties rendered PDFs to the exact saved document.
+    if !versions.contains(&92) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 1").await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_documents_org_kind_archive_created ON documents(org_id, kind, archived_at, created_at DESC, id DESC)", ()).await?;
+        tx.execute(
+            "CREATE TRIGGER IF NOT EXISTS documents_content_revision AFTER UPDATE OF \
+             client_id, project_id, contract_id, reference, recipient, client_email, client_address, \
+             status, issue_date, due_date, notes, tax_percent, items_json, total, balance_due, meta_json, \
+             project, payment_terms, bank_details, pdf_layout, retention_percent, retention_amount, \
+             retention_release_date, retention_status, discount_value, discount_is_percent, shipping_charges, \
+             adjustment, round_off, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, \
+             shipping_charges_minor, adjustment_minor, round_off_minor, total_minor, retention_amount_minor, \
+             balance_due_minor, prices_include_tax, tax_summary_json ON documents BEGIN \
+             UPDATE documents SET content_revision = content_revision + 1, \
+             pdf_reference = CASE WHEN (NEW.kind = 'invoice' AND NEW.status IN ('draft', 'open', 'pending_approval')) \
+             OR (NEW.kind = 'quote' AND (NEW.issued_at IS NULL OR trim(NEW.issued_at) = '')) \
+             THEN NULL ELSE pdf_reference END WHERE org_id = NEW.org_id AND id = NEW.id; END",
+            (),
+        ).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (92)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 
