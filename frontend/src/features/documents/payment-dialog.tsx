@@ -1,4 +1,5 @@
 import { useForm } from "react-hook-form";
+import { useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   FormDialog,
@@ -7,6 +8,8 @@ import {
   RHFSelect,
   RHFTextarea,
   MoneyText,
+  Button,
+  InlineAlert,
 } from "../../design-system";
 import { useResourceAction } from "../../api/resource-hooks";
 import { paymentsApi } from "../../api/documents";
@@ -70,7 +73,8 @@ export function PaymentDialog({
     ]),
   );
   const invalidate = useInvalidateDocuments();
-  const write = useWriteKey();
+  const write = useWriteKey(`invoice-payment:${context.userId}:${context.orgId}:${invoice.id}`);
+  const [startedNew, setStartedNew] = useState(false);
   return (
     <FormDialog
       open
@@ -84,6 +88,7 @@ export function PaymentDialog({
         if (!v && !action.pending) close();
       }}
       onSubmit={form.handleSubmit(async (v) => {
+        setStartedNew(false);
         if (
           await action.run(
             async () => {
@@ -110,6 +115,15 @@ export function PaymentDialog({
         }
       })}
     >
+      {action.error && !startedNew && (
+        <InlineAlert tone="warning">
+          Check the invoice payment history before starting another payment. If this was already recorded, close this dialog.
+          <Button type="button" variant="secondary" size="sm" disabled={action.pending} onClick={() => { write.renew(); setStartedNew(true); }}>
+            I checked history; start a new payment
+          </Button>
+        </InlineAlert>
+      )}
+      {startedNew && <InlineAlert tone="info">Ready to record a new payment.</InlineAlert>}
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
           errors={form.formState.errors}

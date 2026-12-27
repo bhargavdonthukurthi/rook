@@ -165,7 +165,7 @@ export function DocumentEditor({
   const initialClient = useClientSearch(loadInitialClient, initialClientId);
   const initialClientPending = loadInitialClient && initialClient.isPending;
   const invalidate = useInvalidateDocuments();
-  const creationKey = useWriteKey();
+  const creationKey = useWriteKey(`document:${context.userId}:${context.orgId}:${initial.kind}:${draftSourceKey ?? "new"}`);
   const [base, setBase] = useState(initial);
   const [version, setVersion] = useState(
     current?.updated_at || current?.created_at || null,
@@ -835,6 +835,14 @@ export function DocumentEditor({
             {failure.step === "save" && failure.error instanceof ApiError && failure.error.status === 409
               ? "This document was changed by someone else. Reload it and compare before saving."
               : safeMessage(failure.error)}
+            {failure.step === "save" && !saved && (
+              <div>
+                <p>Check the document list before starting another draft. If this draft was already saved, open it from the list.</p>
+                <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => { creationKey.renew(); setFailure(null); setNotice("Ready to save a new draft."); }}>
+                  I checked the list; start a new draft
+                </Button>
+              </div>
+            )}
             {unfinished && (
               <Button
                 type="button"

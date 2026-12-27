@@ -39,7 +39,7 @@ export function AllocatePaymentDialog({
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
   const invalidate = useInvalidateDocuments();
-  const write = useWriteKey();
+  const write = useWriteKey(`invoice-allocation:${context.userId}:${context.orgId}`);
   const invoicesQuery = useDocuments("invoice", open);
 
   const [selectedClientId, setSelectedClientId] = useState<string>("");
@@ -179,6 +179,7 @@ export function AllocatePaymentDialog({
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {error && <InlineAlert tone="warning">Check payment history before starting another allocation. If this payment was already recorded, close this dialog. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setError(null); }}>I checked history; start a new allocation</Button></InlineAlert>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormField label="Client" required>
             <Combobox
