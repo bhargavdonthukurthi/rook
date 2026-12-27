@@ -4576,8 +4576,8 @@ async fn b2_b3_timesheet_overtime_modes_multi_project_edit_and_spoofed_splits() 
             "employee_id": emp1,
             "week_start": "2026-10-12",
             "entries": [
-                { "project_id": 601, "work_date": "2026-10-12", "total_hours": 6.0, "regular_hours": 0.0, "overtime_hours": 6.0 },
-                { "project_id": 602, "work_date": "2026-10-12", "total_hours": 4.0, "regular_hours": 4.0, "overtime_hours": 0.0 },
+                { "project_id": 601, "work_date": "2026-10-12", "start_time": "08:00", "end_time": "14:00", "total_hours": 6.0, "regular_hours": 0.0, "overtime_hours": 6.0 },
+                { "project_id": 602, "work_date": "2026-10-12", "start_time": "14:00", "end_time": "18:00", "total_hours": 4.0, "regular_hours": 4.0, "overtime_hours": 0.0 },
                 { "project_id": 601, "work_date": "2026-10-13", "total_hours": 8.0 },
                 { "project_id": 601, "work_date": "2026-10-14", "total_hours": 8.0 },
                 { "project_id": 601, "work_date": "2026-10-15", "total_hours": 8.0 },
