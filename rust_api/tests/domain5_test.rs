@@ -4619,7 +4619,7 @@ async fn b2_b3_timesheet_overtime_modes_multi_project_edit_and_spoofed_splits() 
             "employee_id": emp1,
             "week_start": "2026-10-12",
             "entries": [
-                { "id": mon_b_id, "project_id": 602, "work_date": "2026-10-12", "total_hours": 2.0 }
+                { "id": mon_b_id, "project_id": 602, "work_date": "2026-10-12", "start_time": "14:00", "end_time": "16:00", "total_hours": 2.0 }
             ]
         }),
         true,

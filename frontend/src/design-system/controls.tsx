@@ -353,12 +353,14 @@ export type SearchBarProps = {
   value: string;
   onValueChange: (value: string) => void;
   disabled?: boolean;
+  placeholder?: string;
 };
 export function SearchBar({
   label,
   value,
   onValueChange,
   disabled,
+  placeholder = "Search…",
 }: SearchBarProps) {
   return (
     <label className="search-bar">
@@ -368,7 +370,7 @@ export function SearchBar({
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         disabled={disabled}
-        placeholder="Search…"
+        placeholder={placeholder}
       />
     </label>
   );

@@ -123,15 +123,11 @@ export function WorkforceSettingsSection() {
         : [],
     [effectiveFrom, policyList.data?.open_payroll_periods, validEffDate],
   );
-  const potentialMonthlyConflict =
-    validEffDate && !effectiveFrom.endsWith("-01");
-  const hasSplitRisk =
-    knownSplitPeriods.length > 0 || potentialMonthlyConflict;
+  const hasSplitRisk = knownSplitPeriods.length > 0;
   const splitAssessmentLimited =
-    !modules.includes("payroll") ||
-    policyList.isPending ||
-    policyList.isError ||
-    Boolean(policyList.data?.open_payroll_periods_truncated);
+    modules.includes("payroll") &&
+    (policyList.isError ||
+      Boolean(policyList.data?.open_payroll_periods_truncated));
   const dryRunConflictCount = dryRunReport
     ? dryRunReport.overlapping_compensation_windows.length +
       dryRunReport.invalid_date_strings_comp_ids.length
@@ -688,43 +684,35 @@ export function WorkforceSettingsSection() {
                 title={
                   knownSplitPeriods.length > 0
                     ? "Known payroll period conflict"
-                    : "Potential split-period payroll conflict"
+                    : "Payroll period check limited"
                 }
               >
                 <div className="space-y-1 text-xs">
-                  <p>
-                    This change may prevent payroll calculation for a period
-                    that includes both policy versions until split-period
-                    calculation is supported.
-                  </p>
                   {knownSplitPeriods.length > 0 && (
-                    <p>
-                      Known overlapping payroll run(s) split by{" "}
-                      <strong>{effectiveFrom}</strong>:{" "}
-                      {knownSplitPeriods
-                        .map(
-                          (p) =>
-                            `${p.run_number} (${p.status}, ${p.period_start} to ${p.period_end})`,
-                        )
-                        .join("; ")}
-                      .
-                    </p>
-                  )}
-                  {potentialMonthlyConflict && (
-                    <p>
-                      <strong>{effectiveFrom}</strong> is not the 1st of a
-                      calendar month, so any future monthly payroll period
-                      containing both dates before and on/after{" "}
-                      <strong>{effectiveFrom}</strong> will be blocked.
-                    </p>
+                    <>
+                      <p>
+                        This change may prevent payroll calculation for a period
+                        that includes both policy versions until split-period
+                        calculation is supported.
+                      </p>
+                      <p>
+                        Known overlapping payroll run(s) split by{" "}
+                        <strong>{effectiveFrom}</strong>:{" "}
+                        {knownSplitPeriods
+                          .map(
+                            (p) =>
+                              `${p.run_number} (${p.status}, ${p.period_start} to ${p.period_end})`,
+                          )
+                          .join("; ")}
+                        .
+                      </p>
+                    </>
                   )}
                   {splitAssessmentLimited && (
                     <p className="text-secondary">
-                      {!modules.includes("payroll")
-                        ? "Payroll module is disabled; existing payroll runs could not be checked."
-                        : policyList.data?.open_payroll_periods_truncated
-                          ? "Only the first 50 open/recent payroll runs were checked; additional runs may also be affected."
-                          : "Payroll period assessment is unavailable right now; verify existing payroll runs manually."}
+                      {policyList.data?.open_payroll_periods_truncated
+                        ? "Only the first 50 open/recent payroll runs were checked; additional runs may also be affected."
+                        : "Payroll period assessment is unavailable right now; verify existing payroll runs manually."}
                     </p>
                   )}
                 </div>

@@ -220,6 +220,7 @@ export default function SettingsPage() {
                   label="Search settings sections"
                   value={query}
                   onValueChange={setQuery}
+                  placeholder="Filter sections…"
                 />
               </div>
             )}
@@ -258,53 +259,7 @@ export default function SettingsPage() {
             className="settings-content flex-1 min-w-0 w-full settings-section-stack"
             aria-label={currentItem?.label ?? "Settings section"}
           >
-            <div className="settings-internal-search">
-              <SearchBar
-                label="Find any setting"
-                value={internalQuery}
-                onValueChange={setInternalQuery}
-              />
-              {trimmedInternalQuery && (
-                <div
-                  className="settings-search-results"
-                  role="region"
-                  aria-label="Matching internal settings"
-                >
-                  {internalResults.length === 0 ? (
-                    <p className="p-3 text-xs text-muted-foreground" role="status">
-                      No settings match &ldquo;{trimmedInternalQuery}&rdquo; for this
-                      workspace setup.
-                    </p>
-                  ) : (
-                    internalResults.map((result) => (
-                      <Link
-                        key={result.id}
-                        to={result.href}
-                        className="settings-search-result-row"
-                        onClick={() => setInternalQuery("")}
-                      >
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium text-foreground">
-                              {result.title}
-                            </span>
-                            <Badge tone="neutral">{result.sectionLabel}</Badge>
-                          </div>
-                          <p className="text-xs text-muted-foreground">
-                            {result.description}
-                          </p>
-                        </div>
-                        <ArrowUpRight
-                          className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                      </Link>
-                    ))
-                  )}
-                </div>
-              )}
-            </div>
-            <header className="settings-content-header pb-3 mb-5 border-b border-border">
+            <header className="settings-content-header flex-wrap items-end pb-4 border-b border-border">
               <div className="settings-content-heading min-w-0">
                 <p className="text-xs text-muted-foreground">{currentItem?.group === "personal" ? "Personal settings" : organization.name}</p>
                 <h1 className="settings-content-title text-lg sm:text-xl font-semibold tracking-tight text-foreground">
@@ -315,6 +270,53 @@ export default function SettingsPage() {
                     ? "Organization settings."
                     : (currentItem?.subtitle ?? "Organization settings.")}
                 </p>
+              </div>
+              <div className="settings-internal-search w-full sm:w-64 shrink-0">
+                <SearchBar
+                  label="Find any setting"
+                  value={internalQuery}
+                  onValueChange={setInternalQuery}
+                  placeholder="Find any setting…"
+                />
+                {trimmedInternalQuery && (
+                  <div
+                    className="settings-search-results"
+                    role="region"
+                    aria-label="Matching internal settings"
+                  >
+                    {internalResults.length === 0 ? (
+                      <p className="p-3 text-xs text-muted-foreground" role="status">
+                        No settings match &ldquo;{trimmedInternalQuery}&rdquo; for this
+                        workspace setup.
+                      </p>
+                    ) : (
+                      internalResults.map((result) => (
+                        <Link
+                          key={result.id}
+                          to={result.href}
+                          className="settings-search-result-row"
+                          onClick={() => setInternalQuery("")}
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-medium text-foreground">
+                                {result.title}
+                              </span>
+                              <Badge tone="neutral">{result.sectionLabel}</Badge>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              {result.description}
+                            </p>
+                          </div>
+                          <ArrowUpRight
+                            className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                        </Link>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
             </header>
             {/* Section Active Component */}
