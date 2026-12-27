@@ -413,7 +413,7 @@ async fn setup_domain5_test_db() -> AppState {
         r#"CREATE TABLE contracts (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, project_id INTEGER,
             title TEXT NOT NULL, contract_type TEXT NOT NULL DEFAULT 'CLIENT',
-            status TEXT NOT NULL DEFAULT 'ACTIVE', archived_at TEXT,
+            status TEXT NOT NULL DEFAULT 'ACTIVE',
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
         (),
