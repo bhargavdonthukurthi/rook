@@ -33,8 +33,14 @@ export const lineItemSchema = z.object({
   itemId: z.number().int().positive().safe().optional(),
   taxCategory: z.enum(TAX_CATEGORIES).optional(),
   taxRate: z.number().finite().min(0).max(100).optional(),
+  discountPercent: z.number().finite().min(0).max(100).refine((value) => Math.abs(value * 1000 - Math.round(value * 1000)) < 1e-7).optional(),
 });
 export type LineItem = z.infer<typeof lineItemSchema>;
+/** The item discount is applied to the rounded line amount before document-wide discounts and tax. */
+export function discountedLineMinor(item: Pick<LineItem, "type" | "quantity" | "unitPrice" | "discountPercent">, exponent: number): number {
+  const gross = lineTotalMinor(item.type, item.quantity, item.unitPrice, exponent);
+  return safeMinor(gross - percentOf(gross, item.discountPercent ?? 0));
+}
 export function hasDocumentLineTaxOverrides(
   document: {
     items: ReadonlyArray<{
@@ -152,12 +158,7 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
           },
         ]
       : d.items.map((item) => ({
-          amount: lineTotalMinor(
-            item.type,
-            item.quantity,
-            item.unitPrice,
-            exponent,
-          ),
+          amount: discountedLineMinor(item, exponent),
           category: item.taxCategory ?? "standard",
           rate: item.taxRate,
         }));

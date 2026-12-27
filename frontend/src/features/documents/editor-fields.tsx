@@ -34,6 +34,7 @@ import type { DocumentForm } from "./schemas";
 import { ClientCard } from "./client-card";
 import { DocumentTableEditor } from "./table-editor";
 import { defaultTable, type CustomTable } from "../../domain/custom-table";
+import { discountedLineMinor } from "../../domain/document";
 import {
   ArrowDown,
   ArrowUp,
@@ -44,12 +45,12 @@ import {
   TableProperties,
   FileSpreadsheet,
   Rows,
+  Percent,
 } from "lucide-react";
 import {
   decimalMoney,
   exponentForCurrency,
   formatMoney,
-  lineTotalMinor,
   normalizeCurrency,
   toMinor,
 } from "../../domain/money";
@@ -525,16 +526,14 @@ export function EditorFields({
                     const price = Number(priceText);
                     const validPrice = priceText.trim() !== "" && Number.isFinite(price);
                     const validQuantity = quantityText.trim() !== "" && Number.isFinite(qty);
+                    const discountText = row?.discountPercent ?? "";
+                    const discount = discountText === "" ? 0 : Number(discountText);
+                    const validDiscount = Number.isFinite(discount) && discount >= 0 && discount <= 100;
                     let lineAmount = "—";
-                    if (itemType !== "descriptionOnly" && validPrice && (itemType === "flatFee" || validQuantity)) {
+                    if (itemType !== "descriptionOnly" && validPrice && validDiscount && (itemType === "flatFee" || validQuantity)) {
                       try {
                         lineAmount = formatMoney(
-                          lineTotalMinor(
-                            itemType,
-                            qty,
-                            price,
-                            exponentForCurrency(currencyCode),
-                          ),
+                          discountedLineMinor({ type: itemType, quantity: qty, unitPrice: price, discountPercent: discount }, exponentForCurrency(currencyCode)),
                           currencyCode,
                         );
                       } catch {
@@ -754,6 +753,21 @@ export function EditorFields({
                         {/* Row actions: reorder, duplicate, remove */}
                         <td className="py-1 px-1 border border-border/80 align-top">
                           <div className="document-editor-row-actions">
+                            {itemType !== "descriptionOnly" && (!ratesOnly || discountText !== "") && (
+                              <Popover
+                                label={`Item ${number} discount`}
+                                trigger={<Button type="button" variant="ghost" size="sm" disabled={locked} aria-label={`Item ${number} discount${discount > 0 ? `, ${discount}%` : ""}`}><Percent aria-hidden="true" />{discount > 0 ? `${discount}%` : "Discount"}</Button>}
+                              >
+                                <div className="p-3 space-y-2 min-w-48">
+                                  <FormField label={`Item ${number} discount (%)`}>
+                                    <Input {...form.register(`items.${index}.discountPercent`)} inputMode="decimal" aria-label={`Item ${number} discount percent`} aria-invalid={invalid("discountPercent")} aria-describedby={describedBy("discountPercent")} disabled={locked} placeholder="0" />
+                                  </FormField>
+                                  <CellError id={errorId("discountPercent")} message={rowErrors?.discountPercent?.message} />
+                                  <p className="text-xs text-muted-foreground">Applied before document discounts and tax.</p>
+                                </div>
+                              </Popover>
+                            )}
+                            {rowErrors?.discountPercent?.message && <span className="text-xs text-destructive">Check the item discount.</span>}
                             <IconButton
                               type="button"
                               variant="ghost"

@@ -213,6 +213,7 @@ export function PortalDocumentView({
                 Tax: {formatVatCategory(row.original.taxCategory)}
               </p>
             )}
+            {row.original.type !== "descriptionOnly" && Boolean(row.original.discountPercent) && <p className="text-xs text-muted-foreground">Discount: {row.original.discountPercent}%</p>}
           </div>
         ),
       }),

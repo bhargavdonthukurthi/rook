@@ -97,14 +97,14 @@ export async function downloadPortalDocumentPdf({
         headers: ["#", "Description", "Qty", "Unit Price", "Amount"],
         rows: parsed.standardLines.map((line, i) => [
           String(i + 1),
-          line.description,
+          line.type !== "descriptionOnly" && line.discountPercent ? `${line.description}\nDiscount: ${line.discountPercent}%` : line.description,
           formatNumber(line.quantity, { maximumFractionDigits: 3 }),
           formatMoney(line.unitPriceMinor, currency),
           formatMoney(line.amountMinor, currency),
         ]),
         amountColumnIndex: 4,
-        quantityColumnIndex: 2,
-        rateColumnIndex: 3,
+        quantityColumnIndex: null,
+        rateColumnIndex: null,
       }),
     });
   }

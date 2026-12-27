@@ -1,4 +1,5 @@
-import { exponentForCurrency, lineTotalMinor } from "../../domain/money";
+import { exponentForCurrency } from "../../domain/money";
+import { discountedLineMinor } from "../../domain/document";
 import { parseBankDetails, type BankDetailRow } from "../../design-system";
 
 export type PortalLine = {
@@ -9,6 +10,7 @@ export type PortalLine = {
   unitPriceMinor: number;
   type: string;
   taxCategory?: string;
+  discountPercent?: number;
   amountMinor: number;
 };
 
@@ -162,12 +164,9 @@ export function parsePortalLineTables(
     const rate = Number(obj.unitPrice ?? obj.unit_price ?? obj.rate ?? 0) || 0;
     const type = String(obj.type ?? "standard");
     const cat = typeof obj.taxCategory === "string" ? obj.taxCategory : undefined;
-    const amountMinor = lineTotalMinor(
-      type === "flatFee" || type === "descriptionOnly" ? type : "standard",
-      qty,
-      rate,
-      exp,
-    );
+    const rawDiscount = Number(obj.discountPercent ?? obj.discount_percent ?? 0);
+    const discountPercent = Number.isFinite(rawDiscount) && rawDiscount >= 0 && rawDiscount <= 100 ? rawDiscount : 0;
+    const amountMinor = discountedLineMinor({ type: type === "flatFee" || type === "descriptionOnly" ? type : "standard", quantity: qty, unitPrice: rate, discountPercent }, exp);
     return {
       id: `${idx}-${desc}`,
       description: desc,
@@ -176,6 +175,7 @@ export function parsePortalLineTables(
       unitPriceMinor: Math.round(rate * scale),
       type,
       taxCategory: cat,
+      discountPercent,
       amountMinor,
     };
   });

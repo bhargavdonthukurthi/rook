@@ -41,6 +41,8 @@ const publicDetails = new Set([
   "Create the invoice as a draft before issuing it.",
   "Set the quotation validity date before generating its PDF.",
   "Enter a valid quotation validity date.",
+  "Item discount must be between 0 and 100 percent",
+  "Item discounts can have at most 3 decimal places",
   "This Idempotency-Key was already used with a different request",
   "Payments can only be recorded on an active issued invoice with an outstanding balance",
   "Payments can only be allocated to active issued invoices with outstanding balances",

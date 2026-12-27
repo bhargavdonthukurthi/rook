@@ -2,6 +2,7 @@ use libsql::{Connection, Value as LibsqlValue};
 use std::collections::HashMap;
 
 use crate::db::customer_accounts;
+use crate::db::documents::{currency_exponent, line_total_minor, percent_of};
 use crate::db::goods_ledger;
 use crate::db::pii::PiiVault;
 use crate::db::price_lists;
@@ -2076,7 +2077,7 @@ pub async fn export_xero_invoices(
             ]);
         } else {
             for (idx, item) in items.iter().enumerate() {
-                let desc = item
+                let raw_desc = item
                     .get("description")
                     .and_then(|v| v.as_str())
                     .unwrap_or("Line item");
@@ -2086,6 +2087,17 @@ pub async fn export_xero_invoices(
                     .get("unitPrice")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
+                let discount = match item.get("discountPercent") {
+                    None | Some(serde_json::Value::Null) => 0.0,
+                    Some(value) => value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+                        .ok_or_else(|| AppError::UnprocessableEntity("Item discount must be between 0 and 100 percent".to_string()))?,
+                };
+                let line_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("standard");
+                let gross = line_total_minor(line_type, qty, unit_price, currency_exponent(Some(cur)));
+                let net = gross - percent_of(gross, discount);
+                let desc = if discount > 0.0 { format!("{} ({} × {}; discount {}%)", raw_desc, qty, unit_price, discount) } else { raw_desc.to_string() };
+                let export_qty = if discount > 0.0 { if is_cn { -1.0 } else { 1.0 } } else { signed_qty };
+                let export_rate = if discount > 0.0 { minor_to_decimal(net, Some(cur)) } else { format!("{:.2}", unit_price) };
                 let cat = item
                     .get("taxCategory")
                     .and_then(|v| v.as_str())
@@ -2108,9 +2120,9 @@ pub async fn export_xero_invoices(
                     sanitize_cell(inv_date, false),
                     sanitize_cell(due_date, false),
                     sanitize_cell(&minor_to_decimal(signed_total, Some(cur)), true),
-                    sanitize_cell(desc, false),
-                    sanitize_cell(&format!("{:.3}", signed_qty), true),
-                    sanitize_cell(&format!("{:.2}", unit_price), true),
+                    sanitize_cell(&desc, false),
+                    sanitize_cell(&format!("{:.3}", export_qty), true),
+                    sanitize_cell(&export_rate, true),
                     sanitize_cell("200", false),
                     sanitize_cell(tax_type_for(cat, rate), false),
                     sanitize_cell(&line_tax_str, true),
@@ -2249,7 +2261,7 @@ pub async fn export_quickbooks_invoices(
             ]);
         } else {
             for (idx, item) in items.iter().enumerate() {
-                let desc = item
+                let raw_desc = item
                     .get("description")
                     .and_then(|v| v.as_str())
                     .unwrap_or("Services");
@@ -2258,7 +2270,18 @@ pub async fn export_quickbooks_invoices(
                     .get("unitPrice")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
-                let amount = if is_cn { -(qty * rate) } else { qty * rate };
+                let discount = match item.get("discountPercent") {
+                    None | Some(serde_json::Value::Null) => 0.0,
+                    Some(value) => value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
+                        .ok_or_else(|| AppError::UnprocessableEntity("Item discount must be between 0 and 100 percent".to_string()))?,
+                };
+                let line_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("standard");
+                let gross = line_total_minor(line_type, qty, rate, currency_exponent(Some(cur)));
+                let net = gross - percent_of(gross, discount);
+                let desc = if discount > 0.0 { format!("{} ({} × {}; discount {}%)", raw_desc, qty, rate, discount) } else { raw_desc.to_string() };
+                let export_qty = if discount > 0.0 { if is_cn { -1.0 } else { 1.0 } } else if is_cn { -qty.abs() } else { qty };
+                let export_rate = if discount > 0.0 { minor_to_decimal(net, Some(cur)) } else { format!("{:.2}", rate) };
+                let export_amount = if discount > 0.0 { minor_to_decimal(if is_cn { -net } else { net }, Some(cur)) } else { format!("{:.2}", if is_cn { -(qty * rate) } else { qty * rate }) };
                 let cat = item
                     .get("taxCategory")
                     .and_then(|v| v.as_str())
@@ -2279,14 +2302,11 @@ pub async fn export_quickbooks_invoices(
                     sanitize_cell(due_date, false),
                     sanitize_cell(terms, false),
                     sanitize_cell(memo, false),
-                    sanitize_cell(desc, false),
-                    sanitize_cell(desc, false),
-                    sanitize_cell(
-                        &format!("{:.3}", if is_cn { -qty.abs() } else { qty }),
-                        true,
-                    ),
-                    sanitize_cell(&format!("{:.2}", rate), true),
-                    sanitize_cell(&format!("{:.2}", amount), true),
+                    sanitize_cell(&desc, false),
+                    sanitize_cell(&desc, false),
+                    sanitize_cell(&format!("{:.3}", export_qty), true),
+                    sanitize_cell(&export_rate, true),
+                    sanitize_cell(&export_amount, true),
                     sanitize_cell(qb_tax(cat, tax_rate), false),
                     sanitize_cell(&line_tax_str, true),
                     sanitize_cell(cur, false),

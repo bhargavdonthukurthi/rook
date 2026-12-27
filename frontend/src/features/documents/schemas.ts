@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { dateOnlySchema } from "../../domain/dates";
 import { exponentForCurrency, normalizeCurrency } from "../../domain/money";
-import { documentDraft, type DocumentDraft } from "../../domain/document";
+import { discountedLineMinor, documentDraft, type DocumentDraft } from "../../domain/document";
 import { TEMPLATE_REF_KEY } from "./templates/template-model";
 /** Matches backend MAX_MINOR (10^13 minor units). */
 export const MAX_DOCUMENT_MINOR = 10_000_000_000_000;
@@ -19,6 +19,7 @@ const positive = decimal.refine(
   "Must be zero or greater",
 );
 const percent = positive.refine((v) => Number(v) <= 100, "Must not exceed 100");
+const itemDiscount = percent.refine((v) => Math.abs(Number(v) * 1000 - Math.round(Number(v) * 1000)) < 1e-7, "Use at most 3 decimal places");
 export const documentFormSchema = z.object({
   quotePricingMode: z.enum(["priced", "rates_only"]),
   reference: z.string(),
@@ -65,6 +66,7 @@ export const documentFormSchema = z.object({
       itemId: z.number().int().positive().safe().optional(),
       taxCategory: z.enum(["standard", "zero_rated", "exempt", "reverse_charge"]).optional(),
       taxRate: positive.optional(),
+      discountPercent: z.union([itemDiscount, z.literal("")]).optional(),
     }),
   ),
   customFields: z.array(z.object({ label: z.string(), value: z.string() })),
@@ -93,7 +95,10 @@ export const documentFormSchema = z.object({
       });
       return;
     }
-    subtotalMinor += lineMinor;
+    const discount = Number(item.discountPercent || 0);
+    if (Number.isFinite(discount) && discount >= 0 && discount <= 100) {
+      subtotalMinor += discountedLineMinor({ type: item.type, quantity: qty, unitPrice: price, discountPercent: discount }, exponentForCurrency(value.currencyCode));
+    }
   });
   if (Math.abs(subtotalMinor) > MAX_DOCUMENT_MINOR) {
     context.addIssue({
@@ -168,11 +173,12 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
             type: "standard" as const,
           },
         ]
-    ).map(({ taxRate, taxCategory, quantity, unitPrice, ...rest }) => ({
+    ).map(({ taxRate, taxCategory, discountPercent, quantity, unitPrice, ...rest }) => ({
       ...rest,
       quantity: String(quantity),
       unitPrice: String(unitPrice),
       taxCategory,
+      ...(discountPercent !== undefined ? { discountPercent: String(discountPercent) } : {}),
       ...(taxRate !== undefined ? { taxRate: String(taxRate) } : {}),
     })),
     customFields: Array.isArray(d.metaJson.custom_fields)
@@ -257,6 +263,7 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
       quantity: Number(i.quantity),
       unitPrice: Number(i.unitPrice),
       taxRate: i.taxRate !== undefined && i.taxRate !== "" ? Number(i.taxRate) : undefined,
+      discountPercent: i.discountPercent !== undefined && i.discountPercent !== "" ? Number(i.discountPercent) : undefined,
     })),
     metaJson,
   });

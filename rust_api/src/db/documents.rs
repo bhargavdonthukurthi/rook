@@ -2744,12 +2744,21 @@ pub async fn save_document_with_modules(
                         "Document line quantity and price must be finite numbers".to_string(),
                     ));
                 }
-                let line_minor = line_total_minor(itype, qty, price, exponent);
-                if line_minor.unsigned_abs() > MAX_MINOR as u64 {
+                let gross_minor = line_total_minor(itype, qty, price, exponent);
+                if gross_minor.unsigned_abs() > MAX_MINOR as u64 {
                     return Err(AppError::UnprocessableEntity(
                         "Document line amount exceeds the maximum allowed limit".to_string(),
                     ));
                 }
+                let item_discount = match item.get("discountPercent").or_else(|| item.get("discount_percent")) {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(value.as_f64().filter(|percent| percent.is_finite() && (0.0..=100.0).contains(percent)).ok_or_else(|| AppError::UnprocessableEntity("Item discount must be between 0 and 100 percent".to_string()))?),
+                };
+                if item_discount.is_some_and(|percent| (percent * 1000.0 - (percent * 1000.0).round()).abs() >= 1e-7) {
+                    return Err(AppError::UnprocessableEntity("Item discounts can have at most 3 decimal places".to_string()));
+                }
+                let line_minor = gross_minor.checked_sub(percent_of(gross_minor, item_discount.unwrap_or(0.0)))
+                    .ok_or_else(|| AppError::UnprocessableEntity("Document line amount exceeds the maximum allowed limit".to_string()))?;
                 subtotal = subtotal.checked_add(line_minor).ok_or_else(|| {
                     AppError::UnprocessableEntity(
                         "Document subtotal exceeds the maximum allowed limit".to_string(),
@@ -2783,6 +2792,9 @@ pub async fn save_document_with_modules(
                 }
                 if let Some(rate) = line_rate {
                     obj["taxRate"] = json!(rate);
+                }
+                if let Some(percent) = item_discount {
+                    obj["discountPercent"] = json!(percent);
                 }
                 if let Some(iid) = item
                     .get("itemId")

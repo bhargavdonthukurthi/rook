@@ -278,6 +278,9 @@ export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
           ...(typeof (i.taxRate ?? i.tax_rate) === "number"
             ? { taxRate: i.taxRate ?? i.tax_rate }
             : {}),
+          ...(typeof (i.discountPercent ?? i.discount_percent) === "number"
+            ? { discountPercent: i.discountPercent ?? i.discount_percent }
+            : {}),
         }))
       : alternateItems,
     project: row.project,
@@ -419,6 +422,7 @@ export function documentPayload(
         ...(i.itemId ? { item_id: i.itemId } : {}),
         ...(i.taxCategory ? { taxCategory: i.taxCategory } : {}),
         ...(i.taxRate !== undefined ? { taxRate: i.taxRate } : {}),
+        ...(i.discountPercent !== undefined ? { discountPercent: i.discountPercent } : {}),
       })),
     custom_table:
       d.isCustomTable && d.customTable ? tablePayload(d.customTable) : null,

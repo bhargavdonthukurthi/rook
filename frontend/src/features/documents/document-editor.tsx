@@ -114,6 +114,7 @@ const ITEM_FIELD_LABELS: Readonly<Record<string, string>> = {
   quantity: "quantity",
   unitPrice: "rate",
   type: "type",
+  discountPercent: "discount",
 };
 
 function invalidTableMessage(tables: CustomTable[]): string | null {
@@ -348,6 +349,10 @@ export function DocumentEditor({
             taxRate:
               item.taxRate !== undefined && item.taxRate !== ""
                 ? Number(item.taxRate)
+                : undefined,
+            discountPercent:
+              item.discountPercent !== undefined && item.discountPercent !== ""
+                ? Number(item.discountPercent)
                 : undefined,
           }));
         else {

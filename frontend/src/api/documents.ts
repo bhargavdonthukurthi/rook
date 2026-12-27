@@ -9,7 +9,7 @@ export type SaveDocumentBody<
   kind: K;
   prices_include_tax?: boolean;
   credited_document_id?: number | null;
-  items?: Array<LineItemPayload & { taxCategory?: string; taxRate?: number }>;
+  items?: Array<LineItemPayload & { taxCategory?: string; taxRate?: number; discountPercent?: number }>;
 };
 import {
   anyDocumentRowSchema,
