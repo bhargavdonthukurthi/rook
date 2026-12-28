@@ -220,6 +220,14 @@ export function WorkforceSettingsSection() {
       shouldValidate: true,
     });
     form.setValue("work_week_schedule", "custom", { shouldDirty: true });
+    const stdDay = Number(form.getValues("standard_hours_per_day"));
+    if (Number.isFinite(stdDay) && stdDay > 0) {
+      form.setValue(
+        "standard_hours_per_week",
+        String(Math.round(next.length * stdDay * 100) / 100),
+        { shouldDirty: true, shouldValidate: true },
+      );
+    }
   };
 
   const syncWeeklyFromDaily = () => {

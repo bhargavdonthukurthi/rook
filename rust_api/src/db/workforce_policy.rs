@@ -347,7 +347,9 @@ fn version_from_row(row: Value) -> OrgPolicyVersion {
 }
 
 pub fn shape_org_policy_version(v: &OrgPolicyVersion, org_today: &str) -> Value {
-    let lifecycle = if v.status != "ACTIVE" {
+    let lifecycle = if v.status == "SUPERSEDED" {
+        "SUPERSEDED"
+    } else if v.status != "ACTIVE" {
         "CANCELLED"
     } else if v.effective_from.as_str() > org_today {
         "SCHEDULED"
@@ -1602,7 +1604,9 @@ pub async fn save_org_workforce_policy_version(
 
     ensure_no_locked_payroll_overlap(db, org_id, None, &eff_str, None).await?;
 
-    // Check for overlapping future/same-day active versions; never silently overwrite scheduled versions.
+    // Check for overlapping future scheduled versions; never silently overwrite future scheduled versions.
+    // Same-day active versions (effective_from == eff_str && eff_str <= org_today) cannot be cancelled,
+    // so saving on today's boundary supersedes the same-day version cleanly instead of locking out edits.
     let mut future_rows = db
         .query(
             "SELECT id, version_number, effective_from FROM org_workforce_policies \
@@ -1618,9 +1622,11 @@ pub async fn save_org_workforce_policy_version(
         let vnum: i64 = r.get(1)?;
         let f_from: String = r.get(2)?;
         while future_rows.next().await?.is_some() {}
-        return Err(AppError::Conflict(format!(
-            "Policy version v{vnum} already starts on {f_from}. Cancel that scheduled version before saving a new policy from {eff_str}."
-        )));
+        if f_from > eff_str || eff_str > org_today {
+            return Err(AppError::Conflict(format!(
+                "Policy version v{vnum} already starts on {f_from}. Cancel that scheduled version before saving a new policy from {eff_str}."
+            )));
+        }
     }
     while future_rows.next().await?.is_some() {}
 
@@ -1639,21 +1645,30 @@ pub async fn save_org_workforce_policy_version(
         + 1;
     while max_rows.next().await?.is_some() {}
 
-    // Close the immediately preceding active version on `effective_from - 1 day`.
+    // Supersede an active same-day version, or close the immediately preceding active version on `effective_from - 1 day`.
     if let Some(ref prev_v) = base_policy {
-        let prev_end = (eff_date - Duration::days(1))
-            .format("%Y-%m-%d")
-            .to_string();
-        db.execute(
-            "UPDATE org_workforce_policies SET effective_to = ?, updated_at = datetime('now') \
-             WHERE org_id = ? AND id = ?",
-            [
-                LibsqlValue::Text(prev_end),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(prev_v.id),
-            ],
-        )
-        .await?;
+        if prev_v.effective_from == eff_str {
+            db.execute(
+                "UPDATE org_workforce_policies SET status = 'SUPERSEDED', updated_at = datetime('now') \
+                 WHERE org_id = ? AND id = ?",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(prev_v.id)],
+            )
+            .await?;
+        } else {
+            let prev_end = (eff_date - Duration::days(1))
+                .format("%Y-%m-%d")
+                .to_string();
+            db.execute(
+                "UPDATE org_workforce_policies SET effective_to = ?, updated_at = datetime('now') \
+                 WHERE org_id = ? AND id = ?",
+                [
+                    LibsqlValue::Text(prev_end),
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(prev_v.id),
+                ],
+            )
+            .await?;
+        }
     }
 
     let work_days_json =
