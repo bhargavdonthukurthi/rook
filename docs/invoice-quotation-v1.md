@@ -92,6 +92,7 @@ These are code observations, not end-to-end validation:
 - [x] Use the quotation's saved “valid until” date for its portal expiry and reject an issue request that attempts to change that date after PDF generation. Date-only expiry currently uses the UTC calendar date.
 - [x] Recheck the previously accessed PDF storage key inside the issuance transaction for invoices, quotations and credit notes; a concurrent replacement now requires a retry. This is unverified.
 - [x] Make status confirmations describe invoice issuance and credit-note application or voiding, including the correct document type.
+- [x] Use a credit-note reference label in canvas PDF layouts as well as the standard layout. Unverified.
 - [x] Generate and freeze a credit-note PDF before approval, preserve the saved draft if issuance fails, prevent draft/void sharing, and parse credit-note status responses correctly. Credit notes use their own PDF heading and reference label.
 - [x] Link source and retention invoices in document details, so owners can navigate between them. Unverified.
 - [x] Reserve retention-release drafts atomically, validate the source customer, currency and remaining balance, and recheck at issuance. Issuing marks the source released; voiding or deleting a draft closes the claim. The linked editor no longer attempts to edit the locked source. The dedicated API also uses this path. Unverified.

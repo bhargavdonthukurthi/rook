@@ -1437,11 +1437,13 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
     (titleBlock
       ? resolveVariables(titleBlock.title, ctx).trim()
       : tmpl.documentTitle.trim());
-  const referenceLabel = titleBlock
-    ? titleBlock.showReferenceBadge === false
-      ? null
-      : (titleBlock.referenceLabel ?? "").trim()
-    : tmpl.referencePrefix.trim();
+  const referenceLabel = titleBlock?.showReferenceBadge === false
+    ? null
+    : d.metaJson.document_type === "credit_note"
+      ? "Credit note"
+      : titleBlock
+        ? (titleBlock.referenceLabel ?? "").trim()
+        : tmpl.referencePrefix.trim();
   const reference = referenceLabel === null ? "" : `${referenceLabel} ${d.reference}`.trim();
 
   const intro: PdfBlock[] = ratesOnly
