@@ -3656,7 +3656,10 @@ pub async fn resolve_compensation_conflict(
         ));
     }
 
-    let mut uow = crate::db::uow::UnitOfWork::new(db, org_id).with_user(user_id);
+    let mut uow = crate::db::uow::UnitOfWork::new(db, org_id);
+    if let Some(uid) = user_id {
+        uow = uow.with_user(uid);
+    }
     match strategy {
         "CLOSE_OLDER" => {
             let n_from_d = crate::db::workforce_policy::parse_ymd(n_from, "effective_from")?;
