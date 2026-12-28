@@ -17,7 +17,7 @@ import { useClientSearch } from "../../api/record-search";
 import { paymentsApi } from "../../api/documents";
 import { useWriteKey } from "../../api/idempotency";
 import { safeMessage } from "../../api/errors";
-import { useDocuments, useInvalidateDocuments } from "./hooks";
+import { useAllocationInvoices, useInvalidateDocuments } from "./hooks";
 import {
   calendarToday,
   effectiveCurrency,
@@ -85,13 +85,13 @@ export function AllocatePaymentDialog({
   const { context, organization } = useWorkspace();
   const invalidate = useInvalidateDocuments();
   const write = useWriteKey(`invoice-allocation:${context.userId}:${context.orgId}`);
-  const invoicesQuery = useDocuments("invoice", open);
 
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const [selectedCurrency, setSelectedCurrency] = useState<string>("");
   const inFlight = useRef(false);
   const clientId = defaultClientId ? String(defaultClientId) : selectedClientId;
   const clientsQuery = useClientSearch(open, Number(clientId) || undefined);
+  const invoicesQuery = useAllocationInvoices(Number(clientId) > 0 ? Number(clientId) : null, open);
   const [draftsByCurrency, setDraftsByCurrency] = useState<
     Record<string, CurrencyDraft>
   >({});
@@ -106,7 +106,8 @@ export function AllocatePaymentDialog({
   >(() => {
     const cid = Number(clientId);
     if (!Number.isFinite(cid) || cid <= 0) return [];
-    return (invoicesQuery.data ?? [])
+    const unique = new Map((invoicesQuery.data?.pages.flatMap((page) => page.data) ?? []).map((invoice) => [invoice.id, invoice]));
+    return Array.from(unique.values())
       .filter(
         (d) =>
           d.client_id === cid &&
@@ -484,17 +485,19 @@ export function AllocatePaymentDialog({
                 size="sm"
                 onClick={autoDistribute}
               >
-                Auto-allocate oldest first
+                Auto-allocate loaded invoices
               </Button>
             )}
           </div>
-          {openInvoices.length === 0 ? (
+          {invoicesQuery.isError && <InlineAlert tone="error">Could not load invoices. <Button type="button" variant="secondary" size="sm" onClick={() => void invoicesQuery.refetch()}>Retry</Button></InlineAlert>}
+          {invoicesQuery.isFetching && !invoicesQuery.data && <p className="text-sm text-muted-foreground">Loading invoices…</p>}
+          {!invoicesQuery.isFetching && !invoicesQuery.isError && openInvoices.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               {clientId
                 ? "No open invoices found for this client."
                 : "Select a client to view open invoices."}
             </p>
-          ) : (
+          ) : openInvoices.length > 0 ? (
             <div className="space-y-2 max-h-60 overflow-y-auto">
               {openInvoices.map(({ invoice: inv, dueMinor }) => {
                 const rowError = parsedAllocations.errors[inv.id];
@@ -535,7 +538,9 @@ export function AllocatePaymentDialog({
                 );
               })}
             </div>
-          )}
+          ) : null}
+          {invoicesQuery.hasNextPage && <Button type="button" variant="secondary" size="sm" pending={invoicesQuery.isFetchingNextPage} disabled={busy} onClick={() => void invoicesQuery.fetchNextPage()}>Load more invoices</Button>}
+          {invoicesQuery.hasNextPage && <p className="text-xs text-muted-foreground">More invoices and currencies may be available. Load them before allocating to them.</p>}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-3 text-sm">

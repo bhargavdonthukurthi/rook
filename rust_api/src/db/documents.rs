@@ -1864,6 +1864,17 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     archived_at, revision_number, \
     is_latest_revision, issued_at, content_revision, quote_family_id, supersedes_document_id, commercial_stage, next_follow_up_at, quote_expires_at, created_at, updated_at";
 
+/// Bounded, customer-scoped payable invoices for the payment allocation picker.
+pub async fn list_allocation_invoices(db: &Connection, org_id: i64, client_id: i64, offset: i64) -> Result<Value, AppError> {
+    let sql = format!("SELECT {DOCUMENT_LIST_SUMMARY_COLUMNS} FROM documents WHERE org_id = ? AND kind = 'invoice' AND client_id = ? AND archived_at IS NULL AND status IN ('approved', 'overdue', 'partially_paid', 'paid_retention') AND COALESCE(balance_due_minor, balance_due, 0) > 0 ORDER BY COALESCE(NULLIF(due_date, ''), issue_date, created_at) ASC, id ASC LIMIT 51 OFFSET ?");
+    let mut rows = db.query(&sql, [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id), LibsqlValue::Integer(offset.max(0))]).await?;
+    let mut invoices = Vec::new();
+    while let Some(row) = rows.next().await? { invoices.push(row_to_json(&row)?); }
+    let has_more = invoices.len() > 50;
+    if has_more { invoices.pop(); }
+    Ok(json!({ "data": invoices, "has_more": has_more }))
+}
+
 #[derive(Debug, Default)]
 pub struct DocumentPageFilters {
     pub status: Option<String>,

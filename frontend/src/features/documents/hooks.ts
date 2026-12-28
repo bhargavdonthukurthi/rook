@@ -1,10 +1,23 @@
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { documentsApi, paymentsApi } from "../../api/documents";
 import type { RequestContext } from "../../api/client";
+export function useAllocationInvoices(clientId: number | null, enabled: boolean) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useInfiniteQuery({
+    queryKey: queryKey(context, "documents", "allocation-invoices", clientId),
+    queryFn: ({ pageParam, signal }) => documentsApi.allocationInvoices(store.api, context, clientId!, pageParam, signal),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => last.has_more ? pages.reduce((sum, page) => sum + page.data.length, 0) : undefined,
+    enabled: enabled && clientId !== null,
+    retry: false,
+  });
+}
+
 export function useDocuments(
   kind: "invoice" | "quote",
   enabled = true,

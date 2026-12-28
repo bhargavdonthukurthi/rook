@@ -68,6 +68,7 @@ pub struct DocumentQueryWithKind {
     pub summary: Option<bool>,
     pub page_v1: Option<bool>,
     pub customer_options: Option<bool>,
+    pub allocation_client_id: Option<i64>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
     pub descending: Option<bool>,
@@ -223,6 +224,16 @@ pub async fn list_documents(
 
     ctx.require_module(&conn, document_module(kind)).await?;
 
+
+    if let Some(client_id) = query.allocation_client_id {
+        ctx.require_invoice_payments(&conn).await?;
+        if kind != "invoice" || client_id <= 0 {
+            return Err(AppError::UnprocessableEntity("Select a customer for invoice allocation.".to_string()));
+        }
+        crate::db::verify_child(&conn, ctx.org_id, "clients", client_id).await?;
+        let result = crate::db::documents::list_allocation_invoices(&conn, ctx.org_id, client_id, query.offset.unwrap_or(0)).await?;
+        return Ok(Json(result).into_response());
+    }
 
     if query.customer_options.unwrap_or(false) {
         let name = "CASE WHEN json_valid(meta_json) THEN CASE WHEN json_type(meta_json, '$.client_display_name') = 'text' THEN COALESCE(NULLIF(trim(json_extract(meta_json, '$.client_display_name')), ''), trim(COALESCE(recipient, ''))) ELSE trim(COALESCE(recipient, '')) END ELSE trim(COALESCE(recipient, '')) END";
