@@ -2,6 +2,7 @@ import {
   DetailGrid,
   DetailPanel,
   InlineAlert,
+  LoadingState,
   MoneyText,
 } from "../../design-system";
 import type { ClientDocument } from "../../api/resource-schemas";
@@ -40,6 +41,7 @@ function cashPaidMinor(g: {
 export function ClientStatementTab({
   invoicesEnabled,
   ready,
+  loading = false,
   model,
   moneyError,
   quotes,
@@ -47,6 +49,8 @@ export function ClientStatementTab({
   invoicesEnabled: boolean;
   /** Projects and invoices modules are on and both history reads succeeded. */
   ready: boolean;
+  /** True while projects/invoices statement reads are still loading. */
+  loading?: boolean;
   model: StatementModel | undefined;
   moneyError: string;
   quotes: readonly ClientDocument[];
@@ -64,7 +68,8 @@ export function ClientStatementTab({
         Amounts are grouped by currency with no exchange rates or combined
         total.
       </p>
-      {!ready && (
+      {loading && <LoadingState label="Loading statement totals" />}
+      {!loading && !ready && (
         <InlineAlert tone="warning">
           Statement totals require the projects and invoices modules and
           successful history reads.

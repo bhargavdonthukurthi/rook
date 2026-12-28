@@ -170,6 +170,8 @@ async fn explain_query_plan_uses_sargable_session_family_index() {
 
 #[tokio::test]
 async fn immediate_access_token_revocation_across_auth_lifecycles() {
+    // Hold ENV_LOCK so parallel tests setting ENVIRONMENT=production cannot flip auth_cookie_name().
+    let _env_guard = ENV_LOCK.lock().await;
     let (state, app, _) = setup_app().await;
     seed_user(&state, 1, "alice", "StrongPass123!").await;
 
@@ -305,7 +307,7 @@ async fn immediate_access_token_revocation_across_auth_lifecycles() {
     assert_eq!(get_me(&app, &tok_a).await, StatusCode::UNAUTHORIZED);
 
     // 6. Legacy JWT without `sid`: allowed by default, rejected when LEGACY_JWT_ALLOW_NO_SID=false
-    let _env_guard = ENV_LOCK.lock().await;
+    // (_env_guard is already held from the start of this test.)
     let legacy_tok = make_access_token(&state.config, 1, 2).unwrap();
     assert_eq!(get_me(&app, &legacy_tok).await, StatusCode::OK);
     unsafe {

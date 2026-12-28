@@ -311,23 +311,12 @@ async fn refresh_account_summary(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn list_customer_accounts(
-    db: &Connection,
+async fn refresh_dirty_summaries(
+    tx: &libsql::Transaction,
     org_id: i64,
-    q: Option<&str>,
-    only_owing: bool,
-    overdue: bool,
-    include_walk_in: bool,
-    limit: i64,
-    offset: i64,
-    over_limit: bool,
-) -> Result<Value, AppError> {
-    let tx = db
-        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-        .await?;
-    let (currency, _) = org_settings(&tx, org_id).await?;
-    let today = org_today(&tx, org_id).await?;
-
+    currency: &str,
+    today: &str,
+) -> Result<(), AppError> {
     loop {
         let mut rows = tx
             .query(
@@ -337,9 +326,9 @@ pub async fn list_customer_accounts(
                 [
                     LibsqlValue::Integer(org_id),
                     LibsqlValue::Integer(org_id),
-                    LibsqlValue::Text(today.clone()),
-                    LibsqlValue::Text(today.clone()),
-                    LibsqlValue::Text(today.clone()),
+                    LibsqlValue::Text(today.to_string()),
+                    LibsqlValue::Text(today.to_string()),
+                    LibsqlValue::Text(today.to_string()),
                 ],
             )
             .await?;
@@ -352,9 +341,55 @@ pub async fn list_customer_accounts(
             break;
         }
         for id in pending {
-            refresh_account_summary(&tx, org_id, id, &currency, &today).await?;
+            refresh_account_summary(tx, org_id, id, currency, today).await?;
         }
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn list_customer_accounts(
+    db: &Connection,
+    org_id: i64,
+    q: Option<&str>,
+    only_owing: bool,
+    overdue: bool,
+    include_walk_in: bool,
+    limit: i64,
+    offset: i64,
+    over_limit: bool,
+    sort: Option<&str>,
+) -> Result<Value, AppError> {
+    let order_by = match sort.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("balance_desc") => "balance_minor DESC, name_lower ASC, client_id ASC",
+        Some("balance_asc") => "balance_minor ASC, name_lower ASC, client_id ASC",
+        Some("name_asc") => "name_lower ASC, client_id ASC",
+        Some("name_desc") => "name_lower DESC, name_lower ASC, client_id ASC",
+        Some("overdue_desc") => "overdue_minor DESC, name_lower ASC, client_id ASC",
+        Some("overdue_asc") => "overdue_minor ASC, name_lower ASC, client_id ASC",
+        Some("last_payment_desc") => {
+            "CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN 0 ELSE 1 END ASC, \
+             CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN json_extract(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') ELSE NULL END DESC, \
+             name_lower ASC, client_id ASC"
+        }
+        Some("last_payment_asc") => {
+            "CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN 0 ELSE 1 END ASC, \
+             CASE WHEN json_type(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') = 'text' THEN json_extract(CASE WHEN json_valid(data_json) THEN data_json ELSE '{}' END, '$.last_payment_date') ELSE NULL END ASC, \
+             name_lower ASC, client_id ASC"
+        }
+        Some(_) => {
+            return Err(AppError::UnprocessableEntity(
+                "sort must be one of: name_asc, name_desc, balance_asc, balance_desc, overdue_asc, overdue_desc, last_payment_asc, last_payment_desc".to_string(),
+            ));
+        }
+    };
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let (currency, _) = org_settings(&tx, org_id).await?;
+    let today = org_today(&tx, org_id).await?;
+
+    refresh_dirty_summaries(&tx, org_id, &currency, &today).await?;
 
     let mut summary_rows = tx
         .query(
@@ -410,7 +445,7 @@ pub async fn list_customer_accounts(
     page_params.push(LibsqlValue::Integer(offset.max(0)));
     let mut rows = tx
         .query(
-            &format!("SELECT data_json FROM customer_account_summary WHERE {condition} ORDER BY balance_minor DESC, name_lower, client_id LIMIT ? OFFSET ?"),
+            &format!("SELECT data_json FROM customer_account_summary WHERE {condition} ORDER BY {order_by} LIMIT ? OFFSET ?"),
             page_params,
         )
         .await?;
@@ -632,6 +667,95 @@ pub async fn get_customer_accounts_overview(
     org_id: i64,
     days: i64,
 ) -> Result<Value, AppError> {
+    get_customer_accounts_overview_scoped(db, org_id, days, false).await
+}
+
+pub async fn get_customer_accounts_overview_scoped(
+    db: &Connection,
+    org_id: i64,
+    days: i64,
+    operational: bool,
+) -> Result<Value, AppError> {
+    if operational {
+        // Operational home: maintain dirty summaries & date rollover, run only LIMIT 1
+        // existence probes for overdue/over-limit alerts and LIMIT 8 recent entries.
+        // No org-wide SUM/COUNT totals, no trend/month aggregation, no full debtor ranking.
+        let tx = db
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        let (currency, _) = org_settings(&tx, org_id).await?;
+        let as_of = org_today(&tx, org_id).await?;
+        refresh_dirty_summaries(&tx, org_id, &currency, &as_of).await?;
+
+        let mut ov_rows = tx
+            .query(
+                "SELECT 1 FROM customer_account_summary WHERE org_id = ? AND overdue_minor > 0 LIMIT 1",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await?;
+        let has_overdue = ov_rows.next().await?.is_some();
+        drop(ov_rows);
+
+        let mut ol_rows = tx
+            .query(
+                "SELECT 1 FROM customer_account_summary WHERE org_id = ? AND over_limit = 1 LIMIT 1",
+                [LibsqlValue::Integer(org_id)],
+            )
+            .await?;
+        let has_over_limit = ol_rows.next().await?.is_some();
+        drop(ol_rows);
+
+        let recent_sql = r#"
+            SELECT e.id, e.client_id, c.name AS client_name, e.entry_type, e.direction,
+                   e.amount_minor, e.entry_date, e.reference_no, e.status
+            FROM account_entries e
+            JOIN clients c ON c.id = e.client_id AND c.org_id = e.org_id
+            WHERE e.org_id = ?
+            ORDER BY e.entry_date DESC, e.id DESC
+            LIMIT 8
+        "#;
+        let rec_stmt = tx.prepare(recent_sql).await?;
+        let mut rec_rows = rec_stmt.query([LibsqlValue::Integer(org_id)]).await?;
+        let mut recent = Vec::new();
+        while let Some(r) = rec_rows.next().await? {
+            let id: i64 = r.get(0)?;
+            let cid: i64 = r.get(1)?;
+            let cname: String = r.get(2)?;
+            let etype: String = r.get(3)?;
+            let dir: String = r.get(4)?;
+            let amt: i64 = r.get(5)?;
+            let edate: String = r.get(6)?;
+            let ref_no: Option<String> = r.get(7)?;
+            let st: Option<String> = r.get(8)?;
+
+            recent.push(json!({
+                "id": id,
+                "client_id": cid,
+                "client_name": cname,
+                "entry_type": etype,
+                "direction": dir,
+                "amount_minor": amt,
+                "entry_date": edate.chars().take(10).collect::<String>(),
+                "reference_no": ref_no.unwrap_or_default(),
+                "status": st.unwrap_or_else(|| "active".to_string()),
+            }));
+        }
+        drop(rec_rows);
+        tx.commit().await?;
+
+        return Ok(json!({
+            "scope": "operational",
+            "currency": currency,
+            "as_of": as_of,
+            "has_overdue": has_overdue,
+            "has_over_limit": has_over_limit,
+            "totals": Value::Null,
+            "trend": [],
+            "top_debtors": [],
+            "recent": recent,
+        }));
+    }
+
     let ((currency, _), as_of) = tokio::try_join!(org_settings(db, org_id), org_today(db, org_id))?;
 
     let start_date = add_days(&as_of, -(days - 1));
@@ -643,9 +767,14 @@ pub async fn get_customer_accounts_overview(
     let next_month_start = format!("{}-01", next_ym);
 
     let list_res =
-        list_customer_accounts(db, org_id, None, false, false, true, 5, 0, false).await?;
+        list_customer_accounts(db, org_id, None, false, false, true, 5, 0, false, None).await?;
 
     let trend_fut = async {
+        if operational {
+            return Ok::<std::collections::BTreeMap<String, (i64, i64)>, AppError>(
+                std::collections::BTreeMap::new(),
+            );
+        }
         let trend_sql = r#"
             SELECT SUBSTR(entry_date, 1, 10) AS day, entry_type, SUM(amount_minor) AS total
             FROM account_entries
@@ -686,6 +815,9 @@ pub async fn get_customer_accounts_overview(
     };
 
     let month_fut = async {
+        if operational {
+            return Ok::<(i64, i64, i64, i64), AppError>((0, 0, 0, 0));
+        }
         let month_sql = r#"
             SELECT entry_type, SUM(amount_minor) AS total, COUNT(*) AS n
             FROM account_entries
@@ -810,6 +942,7 @@ pub async fn get_customer_accounts_overview(
     }).collect();
 
     Ok(json!({
+        "scope": if operational { "operational" } else { "report" },
         "currency": currency,
         "as_of": as_of,
         "totals": {
@@ -851,7 +984,7 @@ mod summary_cache_tests {
             .await
             .unwrap();
             let actual = list_customer_accounts(
-                conn, 1, q, owing, overdue, walk_in, limit, offset, over_limit,
+                conn, 1, q, owing, overdue, walk_in, limit, offset, over_limit, None,
             )
             .await
             .unwrap();

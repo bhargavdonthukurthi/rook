@@ -33,6 +33,9 @@ pub enum AppError {
     #[error("Conflict: {0}")]
     Conflict(String),
 
+    #[error("Conflict")]
+    ConflictDetail(serde_json::Value),
+
     #[error("Module '{0}' is not enabled")]
     ModuleNotEnabled(String),
 
@@ -96,6 +99,7 @@ impl IntoResponse for AppError {
             ),
             AppError::CustomForbidden(msg) => (StatusCode::FORBIDDEN, json!({ "detail": msg })),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, json!({ "detail": msg })),
+            AppError::ConflictDetail(detail) => (StatusCode::CONFLICT, json!({ "detail": detail })),
             AppError::PayloadTooLarge(msg) => {
                 (StatusCode::PAYLOAD_TOO_LARGE, json!({ "detail": msg }))
             }

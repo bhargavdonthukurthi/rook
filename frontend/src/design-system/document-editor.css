@@ -4,15 +4,16 @@
   color: var(--text-primary);
   min-width: 0;
 }
-/* Block flow with sibling margins (not grid gap): the zero-height save-strip anchor adds no extra gap. */
+/* The zero-height save-strip anchor adds no extra spacing to the linear form. */
 .document-editor-page > * + * {
-  margin-block-start: var(--space-24);
+  margin-block-start: var(--space-16);
 }
+
 .document-editor-page > .document-editor-savestrip-anchor {
   margin-block-start: 0;
 }
 
-/* Static command bar (design-standard section 9, decision 2); the save strip below follows it on scroll. */
+/* Static command bar with a compact save strip on scroll (design-standard section 9). */
 .document-editor-commandbar {
   display: flex;
   flex-wrap: wrap;
@@ -76,7 +77,7 @@
 .document-editor-workspace {
   display: flex;
   flex-direction: column;
-  gap: var(--space-24);
+  gap: var(--space-16);
   min-width: 0;
   width: 100%;
   max-width: none;
@@ -86,9 +87,9 @@
 .document-paper-sheet {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-card, 16px);
-  box-shadow: 0 4px 24px -2px rgb(15 23 42 / 0.06);
-  padding: var(--space-32);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+  padding: var(--space-24);
   display: flex;
   flex-direction: column;
   gap: var(--space-28);
@@ -701,7 +702,7 @@
 }
 .document-editor-linear-fields {
   display: grid;
-  gap: var(--space-24);
+  gap: var(--space-16);
   min-inline-size: 0;
   padding: 0;
   margin: 0;
@@ -780,7 +781,7 @@
     align-items: end;
   }
   .document-editor-linear .document-editor-metadata-fields {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 30rem) {
@@ -802,7 +803,7 @@
 @media (min-width: 64rem) {
   .document-editor-linear
     .document-editor-metadata-fields[data-kind="invoice"] {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -1089,4 +1090,11 @@
   font-size: var(--font-h1);
   line-height: var(--line-h1);
   font-weight: 600;
+}
+
+/* Secondary printed appearance settings. */
+.document-editor-appearance {
+  padding: var(--space-8) var(--space-16);
+  border: 1px solid var(--border);
+  background: var(--surface);
 }

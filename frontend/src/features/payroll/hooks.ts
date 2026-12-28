@@ -3,6 +3,7 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { payrollApi } from "../../api/payroll";
+import { markReportStale } from "../../api/report-revisions";
 import { useOwnedAction } from "../../api/owned-action";
 import {
   useWriteRecovery,
@@ -114,27 +115,37 @@ export function usePayrollCommand(key: string) {
             { operation: { kind: "save", label: kind }, ok: true },
           ]);
           recovery.accept(recovery.snapshot().version);
+          // Unconditionally advance the scoped report revision (handles repeated mutations
+          // even when TanStack Query has already marked the query invalid).
+          markReportStale(cache, context, "payroll-summary");
           return result;
         } catch (e) {
           recovery.settled([
             { operation: { kind: "save", label: kind }, ok: false },
           ]);
-          if (
+          const definiteRejection =
             e instanceof ApiError &&
             e.status >= 400 &&
             e.status < 500 &&
-            e.status !== 409
-          )
+            e.status !== 409;
+          if (definiteRejection) {
             recovery.accept(recovery.snapshot().version);
+          } else {
+            // Uncertain outcome (network/timeout/5xx/409): mark report potentially stale
+            // rather than leaving financial figures confidently labelled current.
+            markReportStale(cache, context, "payroll-summary");
+          }
           throw e;
         }
       }, saved);
     },
-    invalidate: () =>
-      Promise.all(
+    invalidate: () => {
+      markReportStale(cache, context, "payroll-summary");
+      return Promise.all(
         payrollResources.map((r) =>
           cache.invalidateQueries({ queryKey: queryKey(context, r) }),
         ),
-      ),
+      );
+    },
   };
 }

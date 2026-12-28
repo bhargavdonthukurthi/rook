@@ -311,12 +311,24 @@ export function filterSales(url: URL): JsonBodyType {
   const status = q.get("status");
   const text = (q.get("q") ?? "").toLowerCase();
   const client = q.get("client_id");
+  const dateFrom = q.get("date_from");
+  const dateTo = q.get("date_to");
+  const paymentMethod = (q.get("payment_method") ?? "").trim().toLowerCase();
   let data = saleRows.filter((sale) => {
     if (status === "void") return sale.status === "void";
     if (sale.status === "void" && q.get("include_void") !== "true") return false;
     if (status && sale.status !== status) return false;
     if (q.get("overdue") === "true" && sale.overdue !== true) return false;
     if (client && String(sale.client_id) !== client) return false;
+    const entryDay = String(sale.entry_date).slice(0, 10);
+    if (dateFrom && entryDay < dateFrom) return false;
+    if (dateTo && entryDay > dateTo) return false;
+    if (
+      paymentMethod &&
+      (!sale.is_cash_sale ||
+        String(sale.method ?? "").toLowerCase() !== paymentMethod)
+    )
+      return false;
     if (
       text &&
       !String(sale.client_name).toLowerCase().includes(text) &&

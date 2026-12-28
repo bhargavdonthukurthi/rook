@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use chrono::{NaiveDate, Utc};
+use chrono::{Datelike, NaiveDate, Utc};
 use libsql::Connection;
 use serde_json::{Value, json};
 
@@ -212,11 +212,13 @@ pub async fn list_pay_rate_rules(
         params.push(libsql::Value::Text(rt.to_string()));
     }
     if let Some(ia) = is_active {
+        let today = crate::db::customer_accounts::org_today(db, org_id).await?;
         if ia {
-            sql.push_str(" AND (effective_to IS NULL OR effective_to >= date('now'))");
+            sql.push_str(" AND (effective_to IS NULL OR effective_to >= ?)");
         } else {
-            sql.push_str(" AND effective_to IS NOT NULL AND effective_to < date('now')");
+            sql.push_str(" AND effective_to IS NOT NULL AND effective_to < ?");
         }
+        params.push(libsql::Value::Text(today));
     }
     sql.push_str(" ORDER BY id DESC");
 
@@ -402,17 +404,118 @@ pub async fn delete_pay_rate_rule(
 // Payroll Runs & Calculation Engine
 // =========================================================================
 
+enum EmployeeIdsPatch {
+    Omitted,
+    ResetAll,
+    Selected(Vec<i64>),
+}
+
+const INVALID_STORED_EMP_IDS_MSG: &str = "This payroll run has an invalid saved employee selection. Edit the run to select valid employees or reset it to all eligible employees.";
+const INVALID_STORED_EMP_IDS_CALC_MSG: &str = "This payroll run has an invalid saved employee selection and cannot be calculated. Edit the run to select valid employees or reset it to all eligible employees.";
+const INVALID_STORED_EMP_IDS_APPROVE_MSG: &str = "This payroll run has an invalid saved employee selection and cannot be approved. Edit the run to select valid employees or reset it to all eligible employees.";
+const INVALID_STORED_EMP_IDS_PERIOD_MSG: &str = "This payroll run has an invalid saved employee selection. Explicitly select valid employees or reset the selection to all eligible employees before changing the pay period.";
+
+fn parse_non_empty_employee_ids(val: &Value) -> Result<Vec<i64>, AppError> {
+    let arr = val.as_array().ok_or_else(|| {
+        AppError::BadRequest(
+            "employee_ids must be a non-empty array of positive integer employee IDs or null"
+                .to_string(),
+        )
+    })?;
+    if arr.is_empty() {
+        return Err(AppError::BadRequest(
+            "Select at least one employee, or omit/set null for all eligible employees".to_string(),
+        ));
+    }
+    let mut ids = Vec::with_capacity(arr.len());
+    for item in arr {
+        let id = item.as_i64().filter(|&id| id > 0).ok_or_else(|| {
+            AppError::BadRequest(
+                "employee_ids must contain only positive integer employee IDs".to_string(),
+            )
+        })?;
+        ids.push(id);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    Ok(ids)
+}
+
+fn parse_employee_ids_patch(payload: &Value) -> Result<EmployeeIdsPatch, AppError> {
+    let obj = payload.as_object().ok_or_else(|| {
+        AppError::BadRequest("Payroll run payload must be a JSON object".to_string())
+    })?;
+    match obj.get("employee_ids") {
+        None => Ok(EmployeeIdsPatch::Omitted),
+        Some(Value::Null) => Ok(EmployeeIdsPatch::ResetAll),
+        Some(val) => Ok(EmployeeIdsPatch::Selected(parse_non_empty_employee_ids(
+            val,
+        )?)),
+    }
+}
+
+fn decode_stored_employee_ids_with_message(
+    val: Option<&Value>,
+    invalid_msg: &str,
+) -> Result<Option<Vec<i64>>, AppError> {
+    match val {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let parsed: Value = serde_json::from_str(s)
+                .map_err(|_| AppError::BadRequest(invalid_msg.to_string()))?;
+            parse_non_empty_employee_ids(&parsed)
+                .map(Some)
+                .map_err(|_| AppError::BadRequest(invalid_msg.to_string()))
+        }
+        Some(arr @ Value::Array(_)) => parse_non_empty_employee_ids(arr)
+            .map(Some)
+            .map_err(|_| AppError::BadRequest(invalid_msg.to_string())),
+        Some(_) => Err(AppError::BadRequest(invalid_msg.to_string())),
+    }
+}
+
+pub(crate) fn decode_stored_employee_ids(
+    val: Option<&Value>,
+) -> Result<Option<Vec<i64>>, AppError> {
+    decode_stored_employee_ids_with_message(val, INVALID_STORED_EMP_IDS_MSG)
+}
+
+fn raw_stored_employee_ids_json(val: Option<&Value>) -> Option<String> {
+    match val {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(other) => Some(other.to_string()),
+    }
+}
+
+fn employee_scope_event_summary(raw_json: Option<&str>) -> Value {
+    let val = raw_json.map(|s| Value::String(s.to_string()));
+    match decode_stored_employee_ids(val.as_ref()) {
+        Ok(None) => json!({ "mode": "all" }),
+        Ok(Some(ids)) => json!({ "mode": "selected", "count": ids.len() }),
+        Err(_) => json!({ "mode": "invalid" }),
+    }
+}
+
 pub fn shape_payroll_run(row: Value) -> Value {
     let mut map = match row {
         Value::Object(m) => m,
         _ => return row,
     };
-    let parsed_emp_ids = match map.get("employee_ids_json") {
-        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
-        Some(Value::Array(arr)) => Value::Array(arr.clone()),
-        _ => Value::Null,
-    };
-    map.insert("employee_ids".to_string(), parsed_emp_ids);
+    match decode_stored_employee_ids(map.get("employee_ids_json")) {
+        Ok(None) => {
+            map.insert("employee_ids".to_string(), Value::Null);
+            map.insert("employee_ids_invalid".to_string(), Value::Bool(false));
+        }
+        Ok(Some(ids)) => {
+            map.insert("employee_ids".to_string(), json!(ids));
+            map.insert("employee_ids_invalid".to_string(), Value::Bool(false));
+        }
+        Err(_) => {
+            map.insert("employee_ids".to_string(), Value::Null);
+            map.insert("employee_ids_invalid".to_string(), Value::Bool(true));
+        }
+    }
 
     let parsed_meta = match map.get("meta_json") {
         Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(json!({})),
@@ -486,6 +589,260 @@ pub fn select_eligible_employees(
     } else {
         Ok(employees)
     }
+}
+
+const MAX_SAFE_JS_INTEGER: i64 = 9_007_199_254_740_991;
+
+fn parse_iso_date_prefix(value: &str) -> Option<NaiveDate> {
+    let trimmed = value.trim();
+    let date_part = trimmed.get(0..10)?;
+    if trimmed.len() > 10 {
+        let sep = trimmed.as_bytes()[10];
+        if sep != b'T' && sep != b' ' {
+            return None;
+        }
+    }
+    NaiveDate::parse_from_str(date_part, "%Y-%m-%d").ok()
+}
+
+pub async fn get_payroll_runs_summary(
+    db: &Connection,
+    org_id: i64,
+    year: Option<i32>,
+) -> Result<Value, AppError> {
+    let (target_year, default_year_basis) = match year {
+        Some(y) => (y, "explicit"),
+        None => {
+            // Use the public re-export from `customer_accounts` (not private `context`).
+            let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+            let parsed = parse_iso_date_prefix(&today)
+                .map(|d| d.year())
+                .ok_or_else(|| {
+                    AppError::Internal("Organization local date could not be parsed".to_string())
+                })?;
+            (parsed, "org_local")
+        }
+    };
+    let year_start = format!("{target_year:04}-01-01");
+    let year_end = format!("{:04}-01-01", target_year + 1);
+
+    // 1. All-time operational queue counts (single SQL aggregate row).
+    let mut queue_rows = db
+        .query(
+            "SELECT \
+                COUNT(*), \
+                COALESCE(SUM(CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN archived_at IS NULL AND status IN ('DRAFT', 'CALCULATED') THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN archived_at IS NULL AND status = 'APPROVED' THEN 1 ELSE 0 END), 0), \
+                COALESCE(SUM(CASE WHEN status = 'PAID' THEN 1 ELSE 0 END), 0) \
+             FROM payroll_runs WHERE org_id = ?",
+            [libsql::Value::Integer(org_id)],
+        )
+        .await?;
+    let queue_row = queue_rows.next().await?.ok_or_else(|| {
+        AppError::Internal("Payroll summary queue query returned no row".to_string())
+    })?;
+    let total_runs: i64 = queue_row.get(0)?;
+    let archived_runs: i64 = queue_row.get(1)?;
+    let in_review_count: i64 = queue_row.get(2)?;
+    let ready_to_pay_count: i64 = queue_row.get(3)?;
+    let paid_runs_count: i64 = queue_row.get(4)?;
+    drop(queue_rows);
+
+    // Valid ISO date expression for effective date:
+    // - Uses `paid_date` when nonblank; falls back to `pay_date` ONLY when `paid_date` is NULL or blank.
+    // - Malformed nonblank `paid_date` does NOT fall back to `pay_date`.
+    // - Validates real calendar dates via SQLite `strftime('%Y-%m-%d', substr(d, 1, 10)) = substr(d, 1, 10)`.
+    // - Supports `YYYY-MM-DD`, `YYYY-MM-DDT...`, and `YYYY-MM-DD ...`.
+    let eff_date_sql = "COALESCE(NULLIF(TRIM(paid_date), ''), TRIM(pay_date))";
+    // Explicitly two-valued (1 = valid, 0 = invalid; never NULL) so every PAID row
+    // is partitioned into either valid-date financial eligibility or all-time invalid-date quality.
+    let valid_date_sql = format!(
+        "COALESCE(CASE WHEN (\
+            length({eff}) >= 10 \
+            AND (length({eff}) = 10 OR substr({eff}, 11, 1) IN ('T', ' ')) \
+            AND strftime('%Y-%m-%d', substr({eff}, 1, 10)) = substr({eff}, 1, 10)\
+         ) THEN 1 ELSE 0 END, 0)",
+        eff = eff_date_sql
+    );
+
+    // 2. Organization-wide invalid-date quality check (all time; NOT attributed to selected year).
+    let invalid_date_query = format!(
+        "SELECT COUNT(*) FROM payroll_runs \
+         WHERE org_id = ? AND status = 'PAID' AND {valid} = 0",
+        valid = valid_date_sql
+    );
+    let mut bad_date_rows = db
+        .query(&invalid_date_query, [libsql::Value::Integer(org_id)])
+        .await?;
+    let invalid_date_count: i64 = bad_date_rows
+        .next()
+        .await?
+        .ok_or_else(|| {
+            AppError::Internal("Payroll data-quality query returned no row".to_string())
+        })?
+        .get(0)?;
+    drop(bad_date_rows);
+
+    // 3. Selected-year PAID financial aggregation in SQL (start-inclusive / end-exclusive).
+    // Current-state PAID view: archived PAID runs remain included; REVERSED/CANCELLED excluded.
+    // Grouped by stored currency, archive flag, and fallback flag (never by exact timestamp).
+    let year_agg_query = format!(
+        "SELECT \
+            currency, \
+            CASE WHEN archived_at IS NOT NULL THEN 1 ELSE 0 END AS is_archived, \
+            CASE WHEN TRIM(COALESCE(paid_date, '')) = '' THEN 1 ELSE 0 END AS used_fallback, \
+            COUNT(*) AS run_count, \
+            SUM(total_net_minor) AS net_sum \
+         FROM payroll_runs \
+         WHERE org_id = ? \
+           AND status = 'PAID' \
+           AND {valid} = 1 \
+           AND substr({eff}, 1, 10) >= ? \
+           AND substr({eff}, 1, 10) < ? \
+         GROUP BY currency, is_archived, used_fallback",
+        valid = valid_date_sql,
+        eff = eff_date_sql
+    );
+    let mut agg_rows = db
+        .query(
+            &year_agg_query,
+            [
+                libsql::Value::Integer(org_id),
+                libsql::Value::Text(year_start),
+                libsql::Value::Text(year_end),
+            ],
+        )
+        .await?;
+
+    let mut year_paid_run_count: i64 = 0;
+    let mut year_archived_paid_count: i64 = 0;
+    let mut year_fallback_date_count: i64 = 0;
+    let mut year_invalid_currency_count: i64 = 0;
+
+    let mut by_currency: std::collections::BTreeMap<String, (Option<i64>, i64, i64)> =
+        std::collections::BTreeMap::new();
+
+    while let Some(r) = agg_rows.next().await? {
+        let raw_currency: String = r.get(0)?;
+        let is_archived: i64 = r.get(1)?;
+        let used_fallback: i64 = r.get(2)?;
+        let run_count: i64 = r.get(3)?;
+        let net_sum_val = r.get_value(4)?;
+
+        let group_sum: Option<i64> = match net_sum_val {
+            libsql::Value::Integer(v) => {
+                (v.unsigned_abs() <= MAX_SAFE_JS_INTEGER as u64).then_some(v)
+            }
+            libsql::Value::Null => Some(0),
+            // SQLite promotes overflowing integer SUM to REAL; never silently coerce or clamp.
+            libsql::Value::Real(_) => None,
+            _ => {
+                return Err(AppError::Internal(
+                    "Unexpected SQL sum type for payroll total".to_string(),
+                ));
+            }
+        };
+
+        year_paid_run_count = year_paid_run_count
+            .checked_add(run_count)
+            .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        if is_archived != 0 {
+            year_archived_paid_count = year_archived_paid_count
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+        if used_fallback != 0 {
+            year_fallback_date_count = year_fallback_date_count
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+
+        let Some(norm_currency) =
+            crate::db::documents::normalize_currency(Some(raw_currency.as_str()))
+        else {
+            year_invalid_currency_count = year_invalid_currency_count
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+            continue;
+        };
+
+        let entry = by_currency.entry(norm_currency).or_insert((Some(0), 0, 0));
+        entry.0 = match (entry.0, group_sum) {
+            (Some(acc), Some(add)) => acc
+                .checked_add(add)
+                .filter(|total| total.unsigned_abs() <= MAX_SAFE_JS_INTEGER as u64),
+            _ => None,
+        };
+        entry.1 = entry
+            .1
+            .checked_add(run_count)
+            .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        if is_archived != 0 {
+            entry.2 = entry
+                .2
+                .checked_add(run_count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+    }
+    drop(agg_rows);
+
+    let mut any_overflow = false;
+    let mut usable_currency_count: usize = 0;
+    let mut year_usable_run_count: i64 = 0;
+    let mut totals: Vec<Value> = Vec::with_capacity(by_currency.len());
+    for (currency, (net_minor, count, archived_count)) in by_currency {
+        let overflow = net_minor.is_none();
+        if overflow {
+            any_overflow = true;
+        } else {
+            usable_currency_count += 1;
+            year_usable_run_count = year_usable_run_count
+                .checked_add(count)
+                .ok_or_else(|| AppError::Internal("Payroll count overflow".to_string()))?;
+        }
+        totals.push(json!({
+            "currency": currency,
+            "net_minor": net_minor,
+            "overflow": overflow,
+            "count": count,
+            "archived_count": archived_count,
+        }));
+    }
+
+    let completeness = if year_paid_run_count == 0 {
+        "empty"
+    } else if usable_currency_count == 0 {
+        "unavailable"
+    } else if year_invalid_currency_count > 0 || any_overflow {
+        "partial"
+    } else {
+        "complete"
+    };
+
+    Ok(json!({
+        "year": target_year,
+        "default_year_basis": default_year_basis,
+        "all_time": {
+            "total_runs": total_runs,
+            "archived_runs": archived_runs,
+            "in_review_count": in_review_count,
+            "ready_to_pay_count": ready_to_pay_count,
+            "paid_runs_count": paid_runs_count,
+        },
+        "data_quality": {
+            "invalid_date_paid_runs_all_time": invalid_date_count,
+        },
+        "year_totals": {
+            "completeness": completeness,
+            "paid_run_count": year_paid_run_count,
+            "usable_run_count": year_usable_run_count,
+            "archived_paid_count": year_archived_paid_count,
+            "fallback_date_count": year_fallback_date_count,
+            "invalid_currency_count": year_invalid_currency_count,
+            "by_currency": totals,
+        },
+    }))
 }
 
 pub async fn list_payroll_runs_paginated(
@@ -642,30 +999,7 @@ async fn save_payroll_run_in_transaction(
     }
     let notes = payload.get("notes").and_then(|v| v.as_str()).unwrap_or("");
 
-    let employee_ids: Option<Vec<i64>> = payload.get("employee_ids").and_then(|v| {
-        if let Some(arr) = v.as_array() {
-            let mut ids = Vec::new();
-            for item in arr {
-                if let Some(id) = item.as_i64() {
-                    ids.push(id);
-                }
-            }
-            ids.sort_unstable();
-            ids.dedup();
-            Some(ids)
-        } else {
-            None
-        }
-    });
-
-    if let Some(ref ids) = employee_ids {
-        let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
-        select_eligible_employees(eligible, Some(ids))?;
-    }
-
-    let emp_ids_json = employee_ids
-        .as_ref()
-        .map(|ids| serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_string()));
+    let emp_patch = parse_employee_ids_patch(payload)?;
 
     let incoming_meta_val = match payload.get("meta_json") {
         Some(Value::Object(_)) => payload.get("meta_json").cloned(),
@@ -692,9 +1026,9 @@ async fn save_payroll_run_in_transaction(
             .get("status")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        if matches!(ex_status, "APPROVED" | "PAID" | "REVERSED") {
+        if matches!(ex_status, "APPROVED" | "PAID" | "REVERSED" | "CANCELLED") {
             return Err(AppError::BadRequest(
-                "Cannot modify an approved or paid payroll run".to_string(),
+                "Cannot modify an approved, paid, reversed, or cancelled payroll run".to_string(),
             ));
         }
 
@@ -711,17 +1045,74 @@ async fn save_payroll_run_in_transaction(
             .and_then(|v| v.as_str())
             .unwrap_or("");
 
-        let changed_inputs = period_start != ex_ps || period_end != ex_pe || currency != ex_curr;
+        let period_changed = period_start != ex_ps || period_end != ex_pe;
+        let (emp_ids_json, scope_changed) = match emp_patch {
+            EmployeeIdsPatch::Omitted => {
+                if period_changed
+                    && let Some(preserved_ids) = decode_stored_employee_ids_with_message(
+                        existing.get("employee_ids_json"),
+                        INVALID_STORED_EMP_IDS_PERIOD_MSG,
+                    )?
+                {
+                    let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
+                    select_eligible_employees(eligible, Some(&preserved_ids))?;
+                }
+                (
+                    raw_stored_employee_ids_json(existing.get("employee_ids_json")),
+                    false,
+                )
+            }
+            EmployeeIdsPatch::ResetAll => {
+                let changed = !matches!(
+                    decode_stored_employee_ids(existing.get("employee_ids_json")),
+                    Ok(None)
+                );
+                (None, changed)
+            }
+            EmployeeIdsPatch::Selected(ids) => {
+                let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
+                select_eligible_employees(eligible, Some(&ids))?;
+                let changed = match decode_stored_employee_ids(existing.get("employee_ids_json")) {
+                    Ok(old) => old.as_deref() != Some(ids.as_slice()),
+                    Err(_) => true,
+                };
+                let encoded = serde_json::to_string(&ids).map_err(|e| {
+                    AppError::Internal(format!("Failed to serialize employee_ids: {e}"))
+                })?;
+                (Some(encoded), changed)
+            }
+        };
+
+        let event_scope = employee_scope_event_summary(emp_ids_json.as_deref());
+        let changed_inputs = period_changed || currency != ex_curr || scope_changed;
+        let existing_meta_val = match existing.get("meta_json") {
+            Some(Value::Object(_)) => existing.get("meta_json").cloned(),
+            Some(Value::String(s)) => serde_json::from_str::<Value>(s)
+                .ok()
+                .filter(|v| v.is_object()),
+            _ => None,
+        };
         let preserved = if changed_inputs {
             &[][..]
         } else {
-            &["exceptions", "overrides"][..]
+            &[
+                "exceptions",
+                "overrides",
+                "timesheet_fingerprints",
+                "policy_provenance",
+            ][..]
         };
-        let merged_meta = crate::db::replace_meta_preserving(
-            existing.get("meta_json"),
+        let mut merged_meta = crate::db::replace_meta_preserving(
+            existing_meta_val.as_ref(),
             incoming_meta_val.as_ref(),
             preserved,
         );
+        if changed_inputs && let Some(obj) = merged_meta.as_object_mut() {
+            obj.remove("exceptions");
+            obj.remove("overrides");
+            obj.remove("timesheet_fingerprints");
+            obj.remove("policy_provenance");
+        }
         let meta_str = serde_json::to_string(&merged_meta).unwrap_or_else(|_| "{}".to_string());
 
         if changed_inputs {
@@ -779,11 +1170,28 @@ async fn save_payroll_run_in_transaction(
             "payroll.run_updated",
             "payroll_runs",
             rid,
-            json!({ "title": title, "period_start": period_start, "period_end": period_end }),
+            json!({
+                "title": title,
+                "period_start": period_start,
+                "period_end": period_end,
+                "employee_scope": event_scope,
+                "employee_scope_changed": scope_changed,
+                "invalidated": changed_inputs
+            }),
         );
         uow.commit_in_transaction().await?;
         final_id = rid;
     } else {
+        let emp_ids_json = match emp_patch {
+            EmployeeIdsPatch::Omitted | EmployeeIdsPatch::ResetAll => None,
+            EmployeeIdsPatch::Selected(ids) => {
+                let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
+                select_eligible_employees(eligible, Some(&ids))?;
+                Some(serde_json::to_string(&ids).map_err(|e| {
+                    AppError::Internal(format!("Failed to serialize employee_ids: {e}"))
+                })?)
+            }
+        };
         let meta_str = serde_json::to_string(&crate::db::replace_meta_preserving(
             None,
             incoming_meta_val.as_ref(),
@@ -843,6 +1251,17 @@ pub async fn calculate_payroll_run(
     payload: Option<&Value>,
     user_id: Option<i64>,
 ) -> Result<Value, AppError> {
+    calculate_payroll_run_with_access(db, org_id, run_id, payload, user_id, true).await
+}
+
+pub async fn calculate_payroll_run_with_access(
+    db: &Connection,
+    org_id: i64,
+    run_id: i64,
+    payload: Option<&Value>,
+    user_id: Option<i64>,
+    can_view_compensation: bool,
+) -> Result<Value, AppError> {
     let original_db = db;
     let tx = original_db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
@@ -855,9 +1274,9 @@ pub async fn calculate_payroll_run(
         ));
     }
     let status = run.get("status").and_then(|v| v.as_str()).unwrap_or("");
-    if matches!(status, "APPROVED" | "PAID" | "REVERSED") {
+    if matches!(status, "APPROVED" | "PAID" | "REVERSED" | "CANCELLED") {
         return Err(AppError::BadRequest(
-            "Cannot recalculate an approved or paid payroll run".to_string(),
+            "Cannot recalculate an approved, paid, reversed, or cancelled payroll run".to_string(),
         ));
     }
 
@@ -887,19 +1306,51 @@ pub async fn calculate_payroll_run(
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    // Eligible employees
-    let saved_ids: Option<Vec<i64>> = run.get("employee_ids_json").and_then(|v| match v {
-        Value::String(s) => serde_json::from_str(s).ok(),
-        Value::Array(arr) => Some(arr.iter().filter_map(|x| x.as_i64()).collect()),
-        _ => None,
-    });
+    // Eligible employees (fail closed on corrupt stored selection before any mutation)
+    let saved_ids = decode_stored_employee_ids_with_message(
+        run.get("employee_ids_json"),
+        INVALID_STORED_EMP_IDS_CALC_MSG,
+    )?;
 
     let eligible = eligible_employees(db, org_id, period_start, period_end).await?;
     let employees = select_eligible_employees(eligible, saved_ids.as_deref())?;
 
-    let org_policy = crate::db::timesheets::load_org_workforce_policy(db, org_id).await?;
+    // D3: block multi-version pay periods until cross-version payroll rules are explicitly defined.
+    let period_versions = crate::db::workforce_policy::check_period_policy_versions(
+        db,
+        org_id,
+        period_start,
+        period_end,
+    )
+    .await?;
+    if period_versions.len() > 1 {
+        let boundaries: Vec<String> = period_versions
+            .iter()
+            .skip(1)
+            .map(|v| format!("v{} ({})", v.version_number, v.effective_from))
+            .collect();
+        return Err(AppError::Conflict(format!(
+            "This pay period spans multiple business default policy versions ({}). Multi-version pay periods are blocked until cross-version calculation rules are defined.",
+            boundaries.join(", ")
+        )));
+    }
+
+    let org_resolved =
+        crate::db::workforce_policy::resolve_workforce_policy(db, org_id, None, period_start, true)
+            .await?;
+    let org_policy = crate::db::workforce_policy::resolved_to_org_policy(&org_resolved);
+    let run_policy_provenance = json!({
+        "org_policy_version_id": org_resolved.org_policy_version_id,
+        "org_policy_version_number": org_resolved.org_policy_version_number,
+        "policy_source": org_resolved.workweek.source,
+        "policy_token": org_resolved.policy_token,
+        "as_of_date": period_start,
+        "effective_from": org_resolved.effective_window.from,
+        "effective_to": org_resolved.effective_window.to,
+    });
     let policy_snapshot_str = serde_json::json!({
         "policy_snapshot": org_policy.snapshot_json(),
+        "policy_provenance": run_policy_provenance.clone(),
     })
     .to_string();
 
@@ -922,11 +1373,14 @@ pub async fn calculate_payroll_run(
     };
 
     // Pre-fetch all supporting tables
-    // 1. Compensations
+    // 1. Compensations (deterministic tie-break; excludes CANCELLED, preserves archived rows covering past dates)
     let comp_stmt = db
         .prepare(
-            "SELECT * FROM employee_compensation WHERE org_id = ? AND effective_from <= ? \
-             AND (effective_to IS NULL OR effective_to >= ?) ORDER BY effective_from DESC",
+            "SELECT * FROM employee_compensation WHERE org_id = ? \
+             AND (status IS NULL OR UPPER(status) != 'CANCELLED') \
+             AND effective_from <= ? \
+             AND (effective_to IS NULL OR effective_to >= ?) \
+             ORDER BY effective_from DESC, id DESC",
         )
         .await?;
     let mut comp_rows = comp_stmt
@@ -1052,6 +1506,47 @@ pub async fn calculate_payroll_run(
         }
     }
 
+    // Pre-flight B1 safeguard: block runs using unsupported pay modes or unsupported daily options
+    // before deleting or replacing any existing payslips or totals. Only workers in the authorized
+    // B10 run scope are assessed, using the existing compensation selection rules.
+    let mut unsupported_workers: Vec<String> = Vec::new();
+    for emp in &employees {
+        let emp_id = emp.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        if let Some(c) = comp_by_emp.get(&emp_id) {
+            let pt = c
+                .get("pay_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("monthly_salary");
+            let std_day = c
+                .get("standard_hours_per_day")
+                .and_then(|v| v.as_f64())
+                .filter(|v| *v > 0.0)
+                .unwrap_or(org_policy.std_daily);
+            let comp_meta = match c.get("meta_json") {
+                Some(Value::Object(_)) => c.get("meta_json").cloned().unwrap_or(json!({})),
+                Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(json!({})),
+                _ => json!({}),
+            };
+            if let Some(reason) =
+                crate::db::employees::compensation_payroll_block_reason(pt, &comp_meta, std_day)
+            {
+                let emp_name = emp.get("name").and_then(|v| v.as_str()).unwrap_or("Worker");
+                unsupported_workers.push(format!("{} ({}): {}", emp_name, pt.trim(), reason));
+            }
+        }
+    }
+    if !unsupported_workers.is_empty() {
+        let msg = if can_view_compensation {
+            format!(
+                "Payroll calculation blocked because one or more workers use an unsupported pay arrangement that must be reviewed first: {}",
+                unsupported_workers.join("; ")
+            )
+        } else {
+            "Payroll calculation blocked because one or more workers in this run have a pay arrangement whose calculation is not supported. Ask an owner or admin to review those pay agreements before calculating.".to_string()
+        };
+        return Err(AppError::BadRequest(msg));
+    }
+
     let mut tot_gross: i64 = 0;
     let mut tot_deductions: i64 = 0;
     let mut tot_reimbursements: i64 = 0;
@@ -1102,18 +1597,37 @@ pub async fn calculate_payroll_run(
             if pay_type == "annual_salary" {
                 base_rate_minor = ((base_rate_minor as f64) / 12.0).round() as i64;
             }
-            overtime_rate_minor = c
-                .get("overtime_rate_minor")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            std_hours_day = c
-                .get("standard_hours_per_day")
-                .and_then(|v| v.as_f64())
-                .filter(|v| *v > 0.0)
-                .unwrap_or(org_policy.std_daily);
-            if let Some(Value::String(s)) = c.get("meta_json") {
-                comp_meta = serde_json::from_str(s).unwrap_or(json!({}));
-            }
+            let emp_wh_basis = c
+                .get("working_hours_basis")
+                .and_then(Value::as_str)
+                .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+                .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+            let emp_ot_basis = c
+                .get("overtime_rates_basis")
+                .and_then(Value::as_str)
+                .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+                .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+            overtime_rate_minor = if emp_ot_basis == crate::db::workforce_policy::BASIS_INHERIT_ORG
+            {
+                0
+            } else {
+                c.get("overtime_rate_minor")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0)
+            };
+            std_hours_day = if emp_wh_basis == crate::db::workforce_policy::BASIS_INHERIT_ORG {
+                org_policy.std_daily
+            } else {
+                c.get("standard_hours_per_day")
+                    .and_then(|v| v.as_f64())
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(org_policy.std_daily)
+            };
+            comp_meta = match c.get("meta_json") {
+                Some(Value::Object(_)) => c.get("meta_json").cloned().unwrap_or(json!({})),
+                Some(Value::String(s)) => serde_json::from_str(s).unwrap_or(json!({})),
+                _ => json!({}),
+            };
             if let Some(cid) = c.get("id").and_then(|v| v.as_i64()) {
                 components = components_by_comp_id.get(&cid).cloned().unwrap_or_default();
             }
@@ -1282,13 +1796,18 @@ pub async fn calculate_payroll_run(
                 total_reg_hours += t_reg;
                 total_ot_hours += t_ot;
 
+                let loc = t
+                    .get("location")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
                 let rate_res = resolve_worker_rate(
                     db,
                     org_id,
                     emp_id,
                     w_date,
                     pid,
-                    None,
+                    loc,
                     emp.get("role").and_then(|v| v.as_str()),
                     Some("hourly"),
                 )
@@ -1341,10 +1860,18 @@ pub async fn calculate_payroll_run(
                 }
 
                 if t_ot > 0.0 {
-                    let ot_mult = comp
-                        .and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
-                        .filter(|v| *v > 0.0)
-                        .unwrap_or(org_policy.ot_multiplier);
+                    let emp_ot_basis = comp
+                        .and_then(|c| c.get("overtime_rates_basis").and_then(Value::as_str))
+                        .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+                        .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+                    let ot_mult = if emp_ot_basis == crate::db::workforce_policy::BASIS_INHERIT_ORG
+                    {
+                        org_policy.ot_multiplier
+                    } else {
+                        comp.and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
+                            .filter(|v| *v > 0.0)
+                            .unwrap_or(org_policy.ot_multiplier)
+                    };
                     let resolved_overtime = rate_res
                         .get("overtime_rate_minor")
                         .and_then(|v| v.as_i64())
@@ -1461,10 +1988,18 @@ pub async fn calculate_payroll_run(
             if emp_ot_h > 0.0 {
                 let hourly_equiv = (base_rate_minor as f64)
                     / ((period_workdays as f64) * std_hours_day).max(160.0);
-                let ot_mult_cfg = comp
-                    .and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
-                    .filter(|v| *v > 0.0)
-                    .unwrap_or(org_policy.ot_multiplier);
+                let emp_ot_basis = comp
+                    .and_then(|c| c.get("overtime_rates_basis").and_then(Value::as_str))
+                    .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+                    .unwrap_or(crate::db::workforce_policy::BASIS_LEGACY_PINNED);
+                let ot_mult_cfg = if emp_ot_basis == crate::db::workforce_policy::BASIS_INHERIT_ORG
+                {
+                    org_policy.ot_multiplier
+                } else {
+                    comp.and_then(|c| c.get("overtime_multiplier").and_then(|v| v.as_f64()))
+                        .filter(|v| *v > 0.0)
+                        .unwrap_or(org_policy.ot_multiplier)
+                };
                 let (ot_eff_rate, ot_mult) = if overtime_rate_minor > 0 {
                     (overtime_rate_minor, 1.0)
                 } else {
@@ -1590,15 +2125,22 @@ pub async fn calculate_payroll_run(
                 total_unpaid_days += dc;
             }
             if total_unpaid_days > 0.0 {
-                let raw_divisor = comp_meta
-                    .get("lop_divisor")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(period_workdays as f64);
-                let lop_divisor = if raw_divisor > 0.0 {
-                    raw_divisor
-                } else {
-                    (period_workdays as f64).max(1.0)
+                let parsed_divisor = match comp_meta.get("lop_divisor") {
+                    Some(Value::Number(n)) => n.as_f64().filter(|v| v.is_finite() && *v > 0.0),
+                    Some(Value::String(s)) => {
+                        let trimmed = s.trim();
+                        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("period_workdays") {
+                            None
+                        } else {
+                            trimmed
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|v| v.is_finite() && *v > 0.0)
+                        }
+                    }
+                    _ => None,
                 };
+                let lop_divisor = parsed_divisor.unwrap_or((period_workdays as f64).max(1.0));
                 let daily_ded_rate = ((base_rate_minor as f64) / lop_divisor).round() as i64;
                 let lop_ded = ((total_unpaid_days * (daily_ded_rate as f64)).round()) as i64;
                 line_items.push(json!({
@@ -1837,6 +2379,60 @@ pub async fn calculate_payroll_run(
         let line_items_str =
             serde_json::to_string(&line_items).unwrap_or_else(|_| "[]".to_string());
 
+        let payslip_meta_str = {
+            let emp_wh_basis = comp
+                .and_then(|c| c.get("working_hours_basis").and_then(Value::as_str))
+                .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+                .unwrap_or(if comp.is_some() {
+                    crate::db::workforce_policy::BASIS_LEGACY_PINNED
+                } else {
+                    crate::db::workforce_policy::BASIS_INHERIT_ORG
+                });
+            let emp_ot_basis = comp
+                .and_then(|c| c.get("overtime_rates_basis").and_then(Value::as_str))
+                .and_then(|s| crate::db::workforce_policy::normalize_policy_basis(Some(s)))
+                .unwrap_or(if comp.is_some() {
+                    crate::db::workforce_policy::BASIS_LEGACY_PINNED
+                } else {
+                    crate::db::workforce_policy::BASIS_INHERIT_ORG
+                });
+            let emp_std_week = if emp_wh_basis == crate::db::workforce_policy::BASIS_INHERIT_ORG {
+                org_policy.std_weekly
+            } else {
+                comp.and_then(|c| c.get("standard_hours_per_week").and_then(Value::as_f64))
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(org_policy.std_weekly)
+            };
+            let emp_ot_mode = if emp_wh_basis == crate::db::workforce_policy::BASIS_INHERIT_ORG {
+                org_policy.overtime_mode.as_str()
+            } else {
+                comp.and_then(|c| c.get("overtime_calculation_mode").and_then(Value::as_str))
+                    .filter(|s| matches!(*s, "daily" | "weekly" | "both"))
+                    .unwrap_or(org_policy.overtime_mode.as_str())
+            };
+            let mut prov = run_policy_provenance.clone();
+            if let Value::Object(ref mut m) = prov {
+                m.insert(
+                    "compensation_id".to_string(),
+                    json!(comp.and_then(|c| c.get("id").and_then(Value::as_i64))),
+                );
+                m.insert("working_hours_source".to_string(), json!(emp_wh_basis));
+                m.insert("overtime_rates_source".to_string(), json!(emp_ot_basis));
+                m.insert("standard_hours_per_day".to_string(), json!(std_hours_day));
+                m.insert("standard_hours_per_week".to_string(), json!(emp_std_week));
+                m.insert("overtime_calculation_mode".to_string(), json!(emp_ot_mode));
+            }
+            if !policy_snapshot_str.is_empty() {
+                json!({
+                    "policy_snapshot": org_policy.snapshot_json(),
+                    "policy_provenance": prov,
+                })
+                .to_string()
+            } else {
+                "{}".to_string()
+            }
+        };
+
         uow.add(
             "INSERT INTO payslips ( \
                 org_id, payroll_run_id, employee_id, payslip_number, period_start, period_end, pay_date, currency, \
@@ -1867,7 +2463,7 @@ pub async fn calculate_payroll_run(
                 libsql::Value::Real(total_reg_hours),
                 libsql::Value::Real(total_ot_hours),
                 libsql::Value::Text(line_items_str),
-                libsql::Value::Text(policy_snapshot_str.clone()),
+                libsql::Value::Text(payslip_meta_str),
             ],
         );
 
@@ -1883,6 +2479,7 @@ pub async fn calculate_payroll_run(
         _ => serde_json::Map::new(),
     };
     run_meta.insert("exceptions".to_string(), json!(exceptions));
+    run_meta.insert("policy_provenance".to_string(), run_policy_provenance);
     run_meta.insert(
         "timesheet_fingerprints".to_string(),
         Value::Object(timesheet_fingerprints),
@@ -1972,6 +2569,10 @@ pub async fn approve_payroll_run_with_audit(
             status
         )));
     }
+    let _ = decode_stored_employee_ids_with_message(
+        run.get("employee_ids_json"),
+        INVALID_STORED_EMP_IDS_APPROVE_MSG,
+    )?;
 
     let run_num = run.get("run_number").and_then(|v| v.as_str()).unwrap_or("");
     let period_start = run
@@ -1979,6 +2580,24 @@ pub async fn approve_payroll_run_with_audit(
         .and_then(|v| v.as_str())
         .unwrap_or("");
     let period_end = run.get("period_end").and_then(|v| v.as_str()).unwrap_or("");
+    let period_versions = crate::db::workforce_policy::check_period_policy_versions(
+        &tx,
+        org_id,
+        period_start,
+        period_end,
+    )
+    .await?;
+    if period_versions.len() > 1 {
+        let boundaries: Vec<String> = period_versions
+            .iter()
+            .skip(1)
+            .map(|v| format!("v{} ({})", v.version_number, v.effective_from))
+            .collect();
+        return Err(AppError::Conflict(format!(
+            "Cannot approve pay run spanning multiple business default policy versions ({}).",
+            boundaries.join(", ")
+        )));
+    }
 
     let run_meta_val = match run.get("meta_json") {
         Some(Value::Object(m)) => Value::Object(m.clone()),
@@ -2135,7 +2754,7 @@ pub async fn pay_payroll_run(
         )));
     }
 
-    let today = Utc::now().format("%Y-%m-%d").to_string();
+    let today = crate::db::customer_accounts::org_today(db, org_id).await?;
     let paid_date = payload
         .get("paid_date")
         .and_then(|v| v.as_str())

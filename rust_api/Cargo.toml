@@ -11,6 +11,7 @@ base64 = "0.22"
 bech32 = "0.9"
 bcrypt = "0.17"
 chrono = { version = "0.4.45", features = ["serde"] }
+chrono-tz = "0.10"
 dotenvy = "0.15.7"
 fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
 flate2 = "1.0"

@@ -3,7 +3,7 @@ import { idSchema, type Role } from "../../api/contracts";
 import { metadataSchema, rowText } from "../../api/resource-schemas";
 import { dateOnlySchema, localCalendarDate } from "../../domain/dates";
 import { canManage } from "../../auth/permissions";
-import { sumMinor } from "../../domain/money";
+import { normalizeCurrency, sumMinor } from "../../domain/money";
 import { formatHours, formatNumber } from "../../domain/number-format";
 const money = z.number().int().safe();
 export const exceptionSchema = z
@@ -40,6 +40,7 @@ export const payrollRunSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
+  employee_ids_invalid: z.boolean().optional().default(false),
   meta_json: metadataSchema,
   exceptions: z.array(exceptionSchema).default([]),
   overrides: z
@@ -210,6 +211,7 @@ export function payslipCategoryLabel(
 
 type TimesheetEntry = {
   id: number;
+  employee_id?: number;
   employee_name: string;
   work_date: string;
   total_hours: number;
@@ -218,6 +220,7 @@ type TimesheetEntry = {
 };
 export type EntryRef = {
   id: number;
+  employeeId?: number | null;
   employee: string;
   /** Null while timesheets are unavailable; the id then stays as secondary text. */
   date: string | null;
@@ -238,11 +241,12 @@ export function resolveEntries(
     return entry
       ? {
           id,
+          employeeId: entry.employee_id ?? null,
           employee: entry.employee_name || fallbackEmployee,
           date: entry.work_date,
           hours: entry.total_hours || entry.regular_hours + entry.overtime_hours,
         }
-      : { id, employee: fallbackEmployee, date: null, hours: null };
+      : { id, employeeId: null, employee: fallbackEmployee, date: null, hours: null };
   });
 }
 
@@ -266,8 +270,9 @@ export function disbursedNetForYear(
   const byCurrency = new Map<string, number[]>();
   for (const run of runs) {
     if (run.status !== "PAID" || disbursementYear(run) !== year) continue;
-    byCurrency.set(run.currency, [
-      ...(byCurrency.get(run.currency) ?? []),
+    const currency = normalizeCurrency(run.currency) || run.currency;
+    byCurrency.set(currency, [
+      ...(byCurrency.get(currency) ?? []),
       run.total_net_minor,
     ]);
   }

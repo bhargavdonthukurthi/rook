@@ -1,5 +1,8 @@
 import { Link, useLocation } from "react-router-dom";
 import {
+  createContext,
+  useCallback,
+  useContext,
   useState,
   useRef,
   useEffect,
@@ -14,23 +17,47 @@ import {
   Settings,
   PanelLeft,
   Search,
+  X,
   type LucideIcon,
 } from "lucide-react";
-import { Dialog, IconButton, cn } from "../design-system";
+import {
+  Dialog,
+  IconButton,
+  ListingSearchProvider,
+  TextTooltip,
+  cn,
+  useListingSearch,
+} from "../design-system";
 import {
   AccountMenu,
   GlobalSearchButton,
+  HeaderListingSearch,
   OfflineBanner,
   ThemeControl,
   type WorkspaceAccount,
 } from "./global-header";
-import { CommandPalette, type WorkspaceSearch } from "./command-palette";
+import {
+  CommandPalette,
+  type SearchContextMeta,
+  type WorkspaceSearch,
+} from "./command-palette";
 import "./shell.css";
+export type NavigationGroup =
+  | "overview"
+  | "work"
+  | "retail"
+  | "people"
+  | "documents"
+  | "admin"
+  | "insights"
+  | "utility";
+
 export type NavigationItem = {
   label: string;
   href: string;
   icon: LucideIcon;
   current?: boolean;
+  group?: NavigationGroup;
 };
 export type SidebarProps = {
   items: NavigationItem[];
@@ -40,22 +67,125 @@ export type SidebarProps = {
   collapsed?: boolean;
   onToggleCollapse?: () => void;
 };
-function Navigation({ items }: { items: NavigationItem[] }) {
+
+const tabletCompactQuery = "(max-width: 1099px) and (min-width: 840px)";
+function subscribeTabletCompact(onChange: () => void) {
+  const media = window.matchMedia(tabletCompactQuery);
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
+}
+function isTabletCompact() {
   return (
-    <nav aria-label="Workspace">
-      {items.map((item) => (
-        <Link
-          key={item.href}
-          className="nav-link"
-          to={item.href}
-          title={item.label}
-          aria-label={item.label}
-          aria-current={item.current ? "page" : undefined}
-        >
-          <item.icon aria-hidden="true" />
-          <span className="nav-label">{item.label}</span>
-        </Link>
-      ))}
+    typeof window !== "undefined" &&
+    window.matchMedia(tabletCompactQuery).matches
+  );
+}
+
+function subscribeDocumentDir(onChange: () => void) {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["dir"],
+  });
+  return () => observer.disconnect();
+}
+function isDocumentRtl() {
+  return (
+    typeof document !== "undefined" &&
+    (document.documentElement.dir === "rtl" ||
+      getComputedStyle(document.documentElement).direction === "rtl")
+  );
+}
+
+function groupNavigationItems(items: NavigationItem[]) {
+  const groups: Array<{ key: string; items: NavigationItem[] }> = [];
+  for (const item of items) {
+    const groupKey = item.group ?? "default";
+    const last = groups[groups.length - 1];
+    if (last && last.key === groupKey) {
+      last.items.push(item);
+    } else {
+      groups.push({ key: groupKey, items: [item] });
+    }
+  }
+  return groups;
+}
+
+function NavDestination({
+  item,
+  showTooltip,
+  tooltipSide,
+}: {
+  item: NavigationItem;
+  showTooltip: boolean;
+  tooltipSide: "left" | "right";
+}) {
+  const link = (
+    <Link
+      className="nav-link"
+      to={item.href}
+      aria-label={item.label}
+      aria-current={item.current ? "page" : undefined}
+    >
+      <item.icon aria-hidden="true" />
+      <span className="nav-label">{item.label}</span>
+    </Link>
+  );
+  if (!showTooltip) return link;
+  return (
+    <TextTooltip text={item.label} side={tooltipSide} sideOffset={8}>
+      {link}
+    </TextTooltip>
+  );
+}
+
+function Navigation({
+  items,
+  showTooltips,
+  tooltipSide,
+}: {
+  items: NavigationItem[];
+  showTooltips: boolean;
+  tooltipSide: "left" | "right";
+}) {
+  const mainItems = items.filter((item) => item.group !== "utility");
+  const utilityItems = items.filter((item) => item.group === "utility");
+  const groups = groupNavigationItems(mainItems);
+  return (
+    <nav aria-label="Workspace" className="sidebar-nav">
+      <div className="sidebar-navigation">
+        {groups.map((group, index) => (
+          <div key={`${group.key}-${index}`} className="sidebar-nav-section">
+            {index > 0 && (
+              <div className="sidebar-nav-separator" aria-hidden="true" />
+            )}
+            <div className="sidebar-nav-group">
+              {group.items.map((item) => (
+                <NavDestination
+                  key={item.href}
+                  item={item}
+                  showTooltip={showTooltips}
+                  tooltipSide={tooltipSide}
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {utilityItems.length > 0 && (
+        <div className="sidebar-utility">
+          <div className="sidebar-nav-group">
+            {utilityItems.map((item) => (
+              <NavDestination
+                key={item.href}
+                item={item}
+                showTooltip={showTooltips}
+                tooltipSide={tooltipSide}
+              />
+            ))}
+          </div>
+        </div>
+      )}
     </nav>
   );
 }
@@ -67,21 +197,38 @@ export function Sidebar({
   collapsed = false,
   onToggleCollapse,
 }: SidebarProps) {
+  const isRtl = useSyncExternalStore(
+    subscribeDocumentDir,
+    isDocumentRtl,
+    () => false,
+  );
+  const tooltipSide = isRtl ? "left" : "right";
+  const tabletCompact = useSyncExternalStore(
+    subscribeTabletCompact,
+    isTabletCompact,
+    () => false,
+  );
+  const showTooltips = collapsed || tabletCompact;
   return (
     <aside className={cn("sidebar", collapsed && "sidebar-collapsed")}>
-      <div className="flex items-center justify-between min-h-10">
+      <div className="flex items-center justify-between min-h-10 sidebar-header-row">
         {collapsed ? (
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            title="Expand sidebar"
-            aria-label="Expand sidebar"
-            className="sidebar-brand cursor-pointer hover:opacity-85 transition-opacity"
+          <TextTooltip
+            text="Expand sidebar"
+            side={tooltipSide}
+            sideOffset={8}
           >
-            <span className="sidebar-mark" aria-hidden="true">
-              S
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label="Expand sidebar"
+              className="sidebar-brand cursor-pointer hover:opacity-85 transition-opacity"
+            >
+              <span className="sidebar-mark" aria-hidden="true">
+                S
+              </span>
+            </button>
+          </TextTooltip>
         ) : (
           <div className="sidebar-brand">
             <span className="sidebar-mark" aria-hidden="true">
@@ -102,13 +249,29 @@ export function Sidebar({
         )}
       </div>
       {workspace && <div className="sidebar-workspace">{workspace}</div>}
-      <div className="sidebar-navigation">
-        <Navigation items={items} />
-      </div>
+      <Navigation
+        items={items}
+        showTooltips={showTooltips}
+        tooltipSide={tooltipSide}
+      />
       {footer}
     </aside>
   );
 }
+type BreadcrumbLabelSetter = (label: string | null) => void;
+const BreadcrumbLabelContext = createContext<BreadcrumbLabelSetter | null>(null);
+
+/** Registers a human-readable reference (e.g. "INV-0013") for the numeric segment of the header breadcrumb. */
+export function useBreadcrumbLabel(label?: string | null) {
+  const setLabel = useContext(BreadcrumbLabelContext);
+  const trimmed = label?.trim() || null;
+  useEffect(() => {
+    if (!setLabel) return;
+    setLabel(trimmed);
+    return () => setLabel(null);
+  }, [setLabel, trimmed]);
+}
+
 export type AppHeaderProps = {
   workspace?: ReactNode;
   actions?: ReactNode;
@@ -123,8 +286,12 @@ export type AppHeaderProps = {
   settingsMode?: boolean;
   settingsTitle?: string;
   returnToHref?: string;
+  /** Human-readable label for a numeric record segment in the contextual breadcrumb. */
+  breadcrumbLabel?: string | null;
   /** Record source for the global search palette; navigation entries are always searchable. */
   search?: WorkspaceSearch;
+  /** Authoritative contextual search descriptor resolved from the module registry. */
+  searchContext?: SearchContextMeta | null;
 };
 const SETTINGS_SECTION_NAMES: Record<string, string> = {
   profile: "Profile",
@@ -153,11 +320,32 @@ export function AppHeader({
   onToggleCollapse,
   settingsMode = false,
   settingsTitle,
+  breadcrumbLabel,
   search,
+  searchContext,
 }: AppHeaderProps) {
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [paletteScope, setPaletteScope] = useState<"module" | "all">("all");
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchTriggerRef = useRef<HTMLButtonElement>(null);
+  const mobileSearchPanelId = useId();
   const location = useLocation();
+  const listingSearch = useListingSearch();
+  const openPalette = (scope: "module" | "all") => {
+    setPaletteScope(scope);
+    setSearchOpen(true);
+  };
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setMobileSearchOpen(false);
+  }, [location.pathname]);
+  useEffect(() => {
+    if (mobileSearchOpen) {
+      mobileSearchInputRef.current?.focus();
+    }
+  }, [mobileSearchOpen]);
   const settingsMatch = settingsMode
     ? location.pathname.match(/\/settings(?:\/([a-z0-9-]+))?/i)
     : null;
@@ -171,6 +359,15 @@ export function AppHeader({
   const firstNavigationLink = useRef<HTMLAnchorElement | null>(null);
   const disabledHint = useId();
   const current = navigation.find((item) => item.current);
+  const isDeeperRoute =
+    !settingsMode &&
+    Boolean(current) &&
+    location.pathname.replace(/\/+$/, "") !== current!.href.replace(/\/+$/, "");
+  const contextualLabel = searchContext?.label ?? listingSearch?.label;
+  const paletteButtonLabel =
+    searchContext?.supportsPaletteScope && searchContext.label
+      ? searchContext.label
+      : "Search workspace";
   // Ctrl/Cmd+K toggles global search. It never opens over another modal dialog.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -187,18 +384,26 @@ export function AppHeader({
       )
         return;
       event.preventDefault();
+      if (!searchOpen) {
+        setPaletteScope(
+          !listingSearch && searchContext?.supportsPaletteScope
+            ? "module"
+            : "all",
+        );
+      }
       setSearchOpen((value) => !value);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [searchOpen]);
+  }, [searchOpen, listingSearch, searchContext?.supportsPaletteScope]);
   return (
-    <header className="sticky top-0 z-30 min-h-14 py-2 px-3 sm:px-4 lg:px-6 border-b border-border bg-background/95 backdrop-blur flex items-center justify-between gap-2 sm:gap-4 app-header">
+    <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur app-header-shell">
+      <div className="min-h-12 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-3 app-header">
       <div className="header-actions header-context flex items-center gap-2 min-w-0">
-        {onToggleCollapse && !settingsMode && (
+        {onToggleCollapse && !settingsMode && collapsed && (
           <div className="hidden md:block shrink-0">
             <IconButton
-              label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              label="Expand sidebar"
               variant="ghost"
               className="text-muted-foreground hover:text-foreground"
               onClick={onToggleCollapse}
@@ -254,25 +459,104 @@ export function AppHeader({
               </>
             )}
           </div>
-        ) : (
-          <div className="header-page-label text-sm flex items-center gap-1.5 min-w-0">
-            <span className="text-muted-foreground font-medium hidden sm:inline">Workspace</span>
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0 hidden sm:inline" aria-hidden="true" />
-            <strong className="header-breadcrumb-current font-semibold text-foreground truncate">{current?.label ?? "Overview"}</strong>
-          </div>
-        )}
+        ) : isDeeperRoute && current ? (() => {
+          const rest = location.pathname
+            .slice(current.href.length)
+            .split("/")
+            .filter(Boolean);
+          const formatSegment = (seg: string) => {
+            if (seg === "new") return "New";
+            if (seg === "edit") return "Edit";
+            if (seg === "compose-email") return "Compose email";
+            if (seg === "recurring") return "Recurring";
+            if (seg === "compose") return "Write a letter";
+            if (/^\d+$/.test(seg)) return breadcrumbLabel || `#${seg}`;
+            return seg
+              .replace(/[-_]+/g, " ")
+              .replace(/\b\w/g, (c) => c.toUpperCase());
+          };
+          return (
+            <nav
+              aria-label="Breadcrumb"
+              className="header-page-label text-sm flex items-center gap-1.5 min-w-0"
+            >
+              <Link
+                to={current.href}
+                className="header-breadcrumb-link font-medium text-muted-foreground hover:text-foreground truncate"
+              >
+                {current.label}
+              </Link>
+              {rest.slice(0, 3).map((seg, idx) => {
+                const isLast = idx === Math.min(rest.length, 3) - 1;
+                return (
+                  <span key={`${seg}-${idx}`} className="flex items-center gap-1.5 min-w-0">
+                    <ChevronRight
+                      className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span
+                      className={cn(
+                        "truncate",
+                        isLast
+                          ? "header-breadcrumb-current font-semibold text-foreground"
+                          : "font-medium text-muted-foreground",
+                      )}
+                    >
+                      {formatSegment(seg)}
+                    </span>
+                  </span>
+                );
+              })}
+            </nav>
+          );
+        })() : null}
       </div>
-      <div className="header-search-slot flex-1 flex justify-center max-w-sm mx-auto min-w-0">
+      <div className="header-search-slot flex-1 flex justify-center max-w-md mx-auto min-w-0">
         <div className="hidden md:flex w-full justify-center">
-          <GlobalSearchButton onOpen={() => setSearchOpen(true)} />
+          {listingSearch ? (
+            <HeaderListingSearch
+              label={contextualLabel ?? listingSearch.label}
+              value={listingSearch.value}
+              onChange={listingSearch.onChange}
+              onOpenWorkspaceSearch={() => openPalette("all")}
+            />
+          ) : (
+            <GlobalSearchButton
+              label={paletteButtonLabel}
+              onOpen={() =>
+                openPalette(
+                  searchContext?.supportsPaletteScope ? "module" : "all",
+                )
+              }
+            />
+          )}
         </div>
         <div className="md:hidden">
           <IconButton
-            label="Search workspace (Ctrl K)"
+            ref={mobileSearchTriggerRef}
+            label={
+              listingSearch
+                ? contextualLabel ?? listingSearch.label
+                : `${paletteButtonLabel} (Ctrl K)`
+            }
             variant="ghost"
-            onClick={() => setSearchOpen(true)}
+            aria-expanded={listingSearch ? mobileSearchOpen : undefined}
+            aria-controls={listingSearch ? mobileSearchPanelId : undefined}
+            onClick={() => {
+              if (listingSearch) {
+                setMobileSearchOpen((value) => !value);
+              } else {
+                openPalette(
+                  searchContext?.supportsPaletteScope ? "module" : "all",
+                );
+              }
+            }}
           >
-            <Search className="h-4 w-4" aria-hidden="true" />
+            {listingSearch && mobileSearchOpen ? (
+              <X className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Search className="h-4 w-4" aria-hidden="true" />
+            )}
           </IconButton>
         </div>
         <CommandPalette
@@ -280,6 +564,8 @@ export function AppHeader({
           onOpenChange={setSearchOpen}
           navigation={navigation}
           search={search}
+          context={searchContext}
+          initialScope={paletteScope}
         />
       </div>
       <div className="header-actions header-utilities flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -351,6 +637,33 @@ export function AppHeader({
         ) : null}
         {account ? <AccountMenu account={account} /> : <ThemeControl />}
       </div>
+      </div>
+      {listingSearch && mobileSearchOpen && (
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+        <div
+          id={mobileSearchPanelId}
+          role="search"
+          className="md:hidden header-mobile-search-bar"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setMobileSearchOpen(false);
+              mobileSearchTriggerRef.current?.focus();
+            }
+          }}
+        >
+          <HeaderListingSearch
+            inputRef={mobileSearchInputRef}
+            label={contextualLabel ?? listingSearch.label}
+            value={listingSearch.value}
+            onChange={listingSearch.onChange}
+            onOpenWorkspaceSearch={() => {
+              setMobileSearchOpen(false);
+              openPalette("all");
+            }}
+          />
+        </div>
+      )}
     </header>
   );
 }
@@ -386,6 +699,7 @@ export type AppShellProps = {
   | "notificationsDisabledReason"
   | "notificationsCount"
   | "search"
+  | "searchContext"
 >;
 export function AppShell({
   children,
@@ -403,7 +717,9 @@ export function AppShell({
   notificationsDisabledReason,
   notificationsCount,
   search,
+  searchContext,
 }: AppShellProps) {
+  const location = useLocation();
   const [savedCollapsed, setSavedCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -446,6 +762,22 @@ export function AppShell({
     workspaceInSidebar,
     () => false,
   );
+  const [breadcrumbEntry, setBreadcrumbEntry] = useState<{
+    pathname: string;
+    label: string;
+  } | null>(null);
+  const setBreadcrumbLabel = useCallback((label: string | null) => {
+    const pathname = location.pathname;
+    setBreadcrumbEntry((prev) => {
+      if (!label) return prev?.pathname === pathname ? null : prev;
+      if (prev?.pathname === pathname && prev.label === label) return prev;
+      return { pathname, label };
+    });
+  }, [location.pathname]);
+  const activeBreadcrumbLabel =
+    breadcrumbEntry?.pathname === location.pathname
+      ? breadcrumbEntry.label
+      : null;
   return (
     <>
       <a href="#main-content" className="skip-link">
@@ -467,6 +799,7 @@ export function AppShell({
             onToggleCollapse={toggleCollapse}
           />
         )}
+        <ListingSearchProvider scopeKey={location.pathname}>
         <div className="shell-main">
           <AppHeader
             workspace={wide && !collapsed && !settingsMode ? undefined : workspace}
@@ -482,13 +815,18 @@ export function AppShell({
             settingsMode={settingsMode}
             settingsTitle={settingsTitle}
             returnToHref={returnToHref}
+            breadcrumbLabel={activeBreadcrumbLabel}
             search={search}
+            searchContext={searchContext}
           />
           <OfflineBanner />
-          <main id="main-content" tabIndex={-1}>
-            {children}
-          </main>
+          <BreadcrumbLabelContext.Provider value={setBreadcrumbLabel}>
+            <main id="main-content" tabIndex={-1}>
+              {children}
+            </main>
+          </BreadcrumbLabelContext.Provider>
         </div>
+        </ListingSearchProvider>
       </div>
     </>
   );

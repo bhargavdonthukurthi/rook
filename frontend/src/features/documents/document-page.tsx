@@ -1,4 +1,5 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
+import { formatQuoteRevisionBadge } from "../../domain/quote-revision";
 import { DocumentBillingActions } from "../billing/public";
 import { QuoteRevisionsPanel } from "./quote-revisions-panel";
 import {
@@ -30,6 +31,7 @@ import {
   Dialog,
   HighlightsPanel,
   Path,
+  RecordActions,
   RelatedList,
   RowActions,
   Tabs,
@@ -42,7 +44,8 @@ import {
   type HighlightField,
   type RowActionItem,
 } from "../../design-system";
-import { DetailPage, RecordPage } from "../../layouts";
+import { DetailPage, RecordPage, useBreadcrumbLabel } from "../../layouts";
+import { UnsavedChangesGuard } from "../../layouts/unsaved-changes";
 import { useAnyDocument, useTransitions } from "./hooks";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
@@ -174,27 +177,54 @@ function DocumentDetail({
     queryFn: ({ signal }) => documentsApi.listRevisions(store.api, context, id, signal),
     enabled: valid && kind === "quote" && query.data?.kind === "quote",
   });
+  const EMAIL_SUCCESS_STATUSES = new Set(["sent", "delivered", "opened"]);
+  const canCheckEmailHistory =
+    valid &&
+    canEditNonRetail(role) &&
+    ((kind === "quote" &&
+      (query.data?.status === "open" || Boolean(query.data?.issued_at))) ||
+      (kind === "invoice" &&
+        !["draft", "open", "pending_approval", "void"].includes(
+          query.data?.status ?? "draft",
+        )) ||
+      kind === "credit_note");
   const deliveryTimeline = useQuery({
     queryKey: queryKey(context, "doc-timeline", String(id)),
     queryFn: ({ signal }) =>
       communicationsApi.getDocumentTimeline(store.api, context, id, signal),
-    enabled: valid && kind === "quote" && query.data?.status === "open",
+    enabled: canCheckEmailHistory,
   });
   const approvalPolicy = useQuery({
     queryKey: queryKey(context, "quote-approval-policy"),
     queryFn: ({ signal }) => documentsApi.getApprovalPolicy(store.api, context, signal),
-    enabled: valid && kind === "quote" && canManage(role) && ["draft", "pending_approval"].includes(query.data?.status ?? ""),
+    enabled: valid && kind === "quote" && canManage(role) && ["draft", "pending_approval", "changes_requested"].includes(query.data?.status ?? ""),
   });
-  const action = useResourceAction();
+  const refreshOnConflict = (error: unknown) => {
+    if (error instanceof ApiError && error.status === 409) {
+      void transitions.refetch();
+      if (kind === "quote") void history.refetch();
+    }
+  };
+  const action = useResourceAction(refreshOnConflict);
+  useBreadcrumbLabel(query.data?.kind === kind ? query.data.reference : null);
   const lifecycleError = useRef("");
-  const lifecycleAction = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
+  const lifecycleAction = useResourceAction((error) => {
+    refreshOnConflict(error);
+    lifecycleError.current =
+      error instanceof ApiError && error.status === 409
+        ? `${safeMessage(error)} This record has been refreshed with the latest status.`
+        : safeMessage(error);
+  });
   const [lifecycle, setLifecycle] = useState<"archive" | "restore" | "delete" | null>(null);
   const [tab, setTab] = useTabParam(DOCUMENT_TABS, "details");
   const [payment, setPayment] = useState(false);
-  const [shareOpen, setShareOpen] = useState(false);
+  const location = useLocation();
+  const [shareOpen, setShareOpen] = useState(() => (location.state as { openShare?: unknown } | null)?.openShare === true);
   const [manualDecisionOpen, setManualDecisionOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [internalRejectOpen, setInternalRejectOpen] = useState(false);
+  const [commercialDirty, setCommercialDirty] = useState(false);
+  const [pendingTab, setPendingTab] = useState<DocumentTab | null>(null);
   const [creditOpen, setCreditOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
@@ -236,14 +266,18 @@ function DocumentDetail({
     );
   if (query.isError)
     return (
-      <DocumentStateShell kind={kind} title={`${noun} unavailable`}>
+      <DocumentStateShell kind={kind} title={noun}>
         <ErrorState
           title={
             query.error instanceof ApiError && query.error.status === 404
               ? `${noun} not found`
               : `Could not load ${noun.toLowerCase()}`
           }
-          description={safeMessage(query.error)}
+          description={
+            query.error instanceof ApiError && query.error.status > 0
+              ? `${safeMessage(query.error)} (HTTP ${query.error.status})`
+              : safeMessage(query.error)
+          }
           onRetry={() => void query.refetch()}
           action={listLink}
         />
@@ -252,7 +286,7 @@ function DocumentDetail({
   const row = query.data;
   if (row.kind !== kind)
     return (
-      <DocumentStateShell kind={kind} title={`${noun} not found`}>
+      <DocumentStateShell kind={kind} title={noun}>
         <ErrorState
           title={`${noun} not found`}
           description="Document kind does not match this route."
@@ -265,13 +299,24 @@ function DocumentDetail({
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const customFields = extraFields(row.meta_json);
   const canEdit = canEditNonRetail(role) && !row.archived_at;
+  // Separate action eligibility instead of conflating dispatch, sharing, and PDF viewing.
+  const canViewPdf = true;
+  const canManagePortalLink = kind === "credit_note" ? canEditNonRetail(role) : canEdit && (kind === "quote"
+    ? Boolean(row.issued_at) || Boolean(history.data?.responses.some((entry) => entry.document_id === id))
+    : !["draft", "open", "pending_approval", "void"].includes(row.status));
+  const canEmailRevision =
+    canEdit &&
+    (kind !== "quote" ||
+      (row.is_latest_revision && !["withdrawn", "superseded"].includes(row.status)));
+  const canEmailInvoice = kind === "invoice" && canEmailRevision &&
+    !["draft", "open", "pending_approval", "void"].includes(row.status);
+  const isEarlierQuoteRevision = kind === "quote" && !row.is_latest_revision;
   const quoteIssuedOrDecided =
     kind === "quote" &&
     (Boolean(row.issued_at) ||
       [
         "approved",
         "rejected",
-        "changes_requested",
         "superseded",
         "expired",
       ].includes(row.status));
@@ -283,10 +328,8 @@ function DocumentDetail({
   const canReopenQuote =
     canManage(role) &&
     !row.archived_at &&
-    kind === "quote" &&
-    Boolean(row.issued_at) &&
+    kind === "quote" && Boolean(row.issued_at) &&
     ["rejected", "changes_requested", "expired"].includes(row.status);
-  const canRecordDecision = canManage(role) && canEdit && kind === "quote" && Boolean(row.issued_at) && ["open", "pending_approval", "changes_requested"].includes(row.status);
   const policy = approvalPolicy.data;
   const approvalRequired = policy?.enabled && (currency !== organization.currency || (row.total_minor ?? 0) >= policy.threshold_minor);
   const latestApproval = history.data?.internal_approvals.find((entry) => entry.document_id === id && entry.revision_number === row.revision_number && !entry.invalidated_at);
@@ -298,18 +341,25 @@ function DocumentDetail({
     kind === "quote" &&
     row.is_latest_revision &&
     !!policy && (!approvalRequired || alreadyApproved || role === "owner" || policy.required_role !== "owner") &&
-    ["draft", "pending_approval"].includes(row.status);
+    (["draft", "pending_approval"].includes(row.status) || (!row.issued_at && row.status === "changes_requested"));
   const canRecordPayment =
     canEdit &&
     kind === "invoice" &&
     capabilities.invoicePayments &&
     !!transitions.data?.can_record_payment;
+  const canSubmitQuoteForApproval = kind === "quote" && canManage(role) && canEdit &&
+    row.is_latest_revision && !row.issued_at &&
+    ["draft", "changes_requested"].includes(row.status) && Boolean(approvalRequired) && !alreadyApproved;
+  const canRecordCustomerDecision = kind === "quote" && canManage(role) && canEdit &&
+    (row.status === "open" || (row.status === "changes_requested" && Boolean(row.issued_at)));
   // Allowed moves come from the server; managers only, as before.
   const moves =
     canManage(role) && !row.archived_at && transitions.data
-      ? transitionActions(kind, row.status, transitions.data.allowed)
+      ? transitionActions(kind, row.status, transitions.data.allowed.filter((target) =>
+          kind !== "quote" || target !== "pending_approval" || canSubmitQuoteForApproval,
+        ))
       : undefined;
-  const lifecyclePath = documentPath(kind, row.status, transitions.data?.allowed);
+  const lifecyclePath = documentPath(kind, row.status, transitions.data?.allowed, Boolean(approvalRequired));
   const visited = new Set((history.data?.transitions ?? []).filter((entry) => entry.document_id === id).flatMap((entry) => [entry.from_status, entry.to_status]));
   const path = lifecyclePath && {
     ...lifecyclePath,
@@ -365,8 +415,8 @@ function DocumentDetail({
       row.retention_status === "released");
   const showRetention = hasRetention;
   const fields: HighlightField[] = [
-    {label: "Total", value: ratesOnly ? "Rates only" : money(row.total_minor, row.total), emphasis: true},
-    ...(kind === "invoice" ? [{ label: "Balance due", value: money(row.balance_due_minor, row.balance_due) }] : []),
+    {label: "Total", value: ratesOnly ? "Rates only" : money(row.total_minor, row.total), emphasis: true, kind: "financial"},
+    ...(kind === "invoice" ? [{ label: "Balance due", value: money(row.balance_due_minor, row.balance_due), kind: "financial" as const }] : []),
     {
       label: "Client",
       value:
@@ -397,8 +447,9 @@ function DocumentDetail({
     {
       label: kind === "quote" ? "Valid until" : "Due date",
       value: dueDate ? <DateText value={dueDate} /> : undefined,
+      omitWhenEmpty: true,
     },
-    ...(showRetention ? [{ label: "Retention", value: money(row.retention_amount_minor, row.retention_amount) }] : []),
+    ...(showRetention ? [{ label: "Retention", value: money(row.retention_amount_minor, row.retention_amount), kind: "financial" as const }] : []),
   ];
 
   const overflow: RowActionItem[] = [];
@@ -408,10 +459,14 @@ function DocumentDetail({
     label: "Approve internally", disabled: action.pending,
     onSelect: () => void action.run(() => documentsApi.internalApprove(store.api, context, id), quoteKeys, "Internal approval recorded."),
   });
-  if (canIssueQuote) workflow.push({
+  if (canReview) overflow.push({
+    label: "Reject internally", destructive: true, disabled: action.pending,
+    onSelect: () => window.setTimeout(() => setInternalRejectOpen(true), 0),
+  });
+  const issueQuoteAction: RowActionItem | undefined = canIssueQuote && (!approvalRequired || alreadyApproved) ? {
     label: "Issue quote", disabled: action.pending, icon: <Send />,
     onSelect: () => void action.run(() => issueQuoteWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), id), quoteKeys, "Quotation issued."),
-  });
+  } : undefined;
   if (canCreateRevision) workflow.push({
     label: "Revise", disabled: action.pending, icon: <GitBranch />,
     onSelect: () => void action.run(async () => {
@@ -426,23 +481,27 @@ function DocumentDetail({
   if (canIssueQuote && moves?.primary && moves.primary.target !== "open") overflow.push({
     label: moves.primary.label, onSelect: () => setTarget(moves.primary!.target),
   });
+  const hasSuccessfulEmail =
+    deliveryTimeline.isSuccess &&
+    (typeof deliveryTimeline.data.has_sent_email === "boolean"
+      ? deliveryTimeline.data.has_sent_email
+      : deliveryTimeline.data.deliveries.some((delivery) =>
+          EMAIL_SUCCESS_STATUSES.has(delivery.status.toLowerCase()),
+        ));
+  const emailActionLabel = hasSuccessfulEmail ? "Send again" : "Send email";
   const conversionPrimary = kind === "quote" && row.status === "approved" && canEdit && (capabilities.invoices || (capabilities.projects && !row.project_id));
-  const successfulDelivery = deliveryTimeline.data?.deliveries.some((delivery) =>
-    ["sent", "delivered", "opened"].includes(delivery.status.toLowerCase()),
-  );
-  const contextualSend = kind === "quote" && canEdit && row.is_latest_revision &&
-    row.status === "open" && successfulDelivery !== undefined;
   let primary: RowActionItem | undefined;
   if (!conversionPrimary) {
     if (kind === "quote") {
       if (canReview) primary = workflow.find((item) => item.label === "Approve internally");
-      else if (canIssueQuote) primary = workflow.find((item) => item.label === "Issue quote");
-      else if (contextualSend) {
-        primary = {
-          label: successfulDelivery ? "Send follow-up" : "Send quotation",
-          icon: <Mail />,
-          href: `${base}/${id}/compose-email`,
-        };
+      else if (canSubmitQuoteForApproval && transitions.data?.allowed.includes("pending_approval")) {
+        primary = { label: "Submit for approval", disabled: action.pending, onSelect: () => setTarget("pending_approval") };
+      } else if (canIssueQuote && (!approvalRequired || alreadyApproved)) {
+        primary = { label: "Issue and send", icon: <Mail />, href: `${base}/${id}/compose-email` };
+      } else if (row.status === "open" && canRecordCustomerDecision) {
+        primary = { label: "Record decision", disabled: action.pending, onSelect: () => setManualDecisionOpen(true) };
+      } else if (row.status === "open" && canEmailRevision) {
+        primary = { label: emailActionLabel, icon: <Mail />, href: `${base}/${id}/compose-email` };
       } else if (["changes_requested", "rejected", "expired"].includes(row.status) && canCreateRevision) {
         primary = workflow.find((item) => item.label === "Revise");
       }
@@ -451,8 +510,18 @@ function DocumentDetail({
         if (index >= 0) workflow.splice(index, 1);
       }
     } else {
-      primary = workflow.shift();
+      const invoiceNeedsSending = canEmailInvoice && ["approved", "overdue"].includes(row.status) &&
+        deliveryTimeline.isSuccess &&
+        !hasSuccessfulEmail &&
+        !deliveryTimeline.data.follow_ups.some((followUp) => ["call", "whatsapp", "email"].includes(followUp.channel.toLowerCase()));
+      primary = invoiceNeedsSending
+        ? { label: emailActionLabel, icon: <Mail />, href: `${base}/${id}/compose-email` }
+        : workflow.shift();
     }
+  }
+  if (kind === "invoice" && canRecordPayment && primary?.label !== "Record payment") {
+    const paymentAction = workflow.findIndex((item) => item.label === "Record payment");
+    if (paymentAction >= 0) workflow.splice(paymentAction, 1);
   }
   overflow.push(...workflow);
   if (canReopenQuote) overflow.push({
@@ -460,6 +529,7 @@ function DocumentDetail({
     onSelect: () => void action.run(() => documentsApi.reopenQuote(store.api, context, id), quoteKeys, "Quotation reopened for approval."),
   });
   if (canManage(role) && canEdit && kind === "quote") {
+    if (canRecordCustomerDecision && primary?.label !== "Record decision") overflow.push({label: "Record decision", disabled: action.pending, onSelect: () => setManualDecisionOpen(true)});
     if (!["approved", "superseded", "withdrawn"].includes(row.status)) overflow.push({label: "Withdraw", destructive: true, onSelect: () => setWithdrawOpen(true)});
   }
   if (canEdit && kind === "invoice" && !["draft", "open", "pending_approval", "void"].includes(row.status)) overflow.push({
@@ -485,6 +555,14 @@ function DocumentDetail({
       onSelect: () => window.setTimeout(() => setTarget(move.target), 0),
     });
 
+  const canSendFromToolbar = canEmailInvoice || (kind === "quote" && canEmailRevision && Boolean(row.issued_at));
+  // Keep the next step primary and common document actions together in the toolbar.
+  const headerOverflow: RowActionItem[] = [
+    ...overflow,
+    ...(kind === "credit_note" && canEmailRevision && primary?.href !== `${base}/${id}/compose-email`
+      ? [{ label: emailActionLabel, icon: <Mail />, href: `${base}/${id}/compose-email` }]
+      : []),
+  ];
   const breakdown: DetailGridItem[] = ratesOnly ? [] : [
     ...(typeof row.subtotal_minor === "number" ? [{ label: "Subtotal", value: <MoneyText currency={currency} minor={row.subtotal_minor} /> }] : []),
     ...(row.discount_amount_minor ? [{ label: "Discount", value: <MoneyText currency={currency} minor={row.discount_amount_minor} /> }] : []),
@@ -608,13 +686,64 @@ function DocumentDetail({
       }))),
   ];
 
+  const recordActions = (
+    <RecordActions
+      primary={primary ? (primary.href ? (
+        <Link className={buttonVariants({ size: "sm" })} to={primary.href}>
+          {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
+        </Link>
+      ) : (
+        <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
+          {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
+        </Button>
+      )) : conversionPrimary ? <DocumentBillingActions row={pdfRow} presentation="detail" /> : undefined}
+      secondary={<>
+        {editVisible && <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/edit`}><Pencil aria-hidden="true" /> Edit</Link>}
+        {issueQuoteAction && (
+          <Button variant="secondary" size="sm" disabled={issueQuoteAction.disabled} onClick={issueQuoteAction.onSelect}>
+            <Send aria-hidden="true" /> Issue quote
+          </Button>
+        )}
+        {canSendFromToolbar && primary?.href !== `${base}/${id}/compose-email` && (
+          <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`${base}/${id}/compose-email`}>
+            <Mail aria-hidden="true" /> {emailActionLabel}
+          </Link>
+        )}
+        {canManagePortalLink && (
+          <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
+            <Link2 aria-hidden="true" /> Portal link
+          </Button>
+        )}
+        {canViewPdf && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={action.pending}
+            onClick={() => { void action.run(viewPdf, [], ""); }}
+          >
+            <FileText aria-hidden="true" /> View PDF
+          </Button>
+        )}
+        {kind === "invoice" && canRecordPayment && primary?.label !== "Record payment" && (
+          <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setPayment(true)}>
+            <Plus aria-hidden="true" /> Record payment
+          </Button>
+        )}
+        {!conversionPrimary && kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
+      </>}
+      overflow={<RowActions subject={identity} items={headerOverflow} />}
+    />
+  );
+
   return (
     // Radix Tabs needs one root around the tab list (page header slot) and the panels (body).
     <Tabs
       value={tab === "revisions" && kind !== "quote" ? "details" : tab}
-      onValueChange={(next) => setTab(next as DocumentTab)}
+      onValueChange={(next) => { if (commercialDirty) setPendingTab(next as DocumentTab); else setTab(next as DocumentTab); }}
       style={{ display: "contents" }}
     >
+      <UnsavedChangesGuard unsaved={commercialDirty} ignoreSearchChanges />
+      <ConfirmDialog open={pendingTab !== null} title="Discard commercial edits?" description="Your unsaved commercial details will be lost when you change sections." confirmLabel="Discard edits" onOpenChange={(open) => { if (!open) setPendingTab(null); }} onConfirm={() => { if (pendingTab) { setCommercialDirty(false); setTab(pendingTab); setPendingTab(null); } }} />
       <RecordPage
         breadcrumbs={
           <Breadcrumbs
@@ -628,71 +757,27 @@ function DocumentDetail({
         highlights={
           <HighlightsPanel
             icon={kind === "quote" ? <FileText /> : kind === "credit_note" ? <ReceiptText /> : <Receipt />}
-            objectLabel={kind === "quote" ? `${noun} · Rev ${row.revision_number}` : noun}
+            objectLabel={
+              kind === "quote"
+                ? (() => {
+                    const revBadge = formatQuoteRevisionBadge(row.revision_number);
+                    return revBadge ? `${noun} · ${revBadge}` : noun;
+                  })()
+                : noun
+            }
             title={identity}
             status={
-              path?.steps.some((step) => step.id === row.status)
-                ? undefined
-                : <StatusBadge domain={kind === "credit_note" ? "invoice" : kind} value={row.status} />
+              <StatusBadge
+                domain={kind === "credit_note" ? "invoice" : kind}
+                value={row.status}
+                variant="record"
+              />
             }
             fields={fields}
-            actions={
-              <>
-                {primary && (primary.href ? (
-                  <Link
-                    className={buttonVariants({ size: "sm" })}
-                    to={primary.href}
-                  >
-                    {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
-                  </Link>
-                ) : (
-                  <Button size="sm" disabled={primary.disabled} onClick={primary.onSelect}>
-                    {primary.icon && <span aria-hidden="true">{primary.icon}</span>}{primary.label}
-                  </Button>
-                ))}
-                {kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
-                {canReview && <Button variant="secondary" size="sm" onClick={() => setInternalRejectOpen(true)}>Return for changes</Button>}
-                {canRecordDecision && <Button variant="secondary" size="sm" onClick={() => setManualDecisionOpen(true)}>Record customer decision</Button>}
-                {editVisible && (
-                  <Link className={buttonVariants({ variant: primary ? "secondary" : "primary", size: "sm" })} to={`${base}/${id}/edit`}>
-                    <Pencil aria-hidden="true" /> Edit
-                  </Link>
-                )}
-                {canEdit && (kind !== "quote" || Boolean(row.issued_at)) && (kind !== "invoice" || !preIssue(row.status)) && !(contextualSend && primary?.href === `${base}/${id}/compose-email`) && (
-                  <>
-                    <Link className={buttonVariants({variant: primary || conversionPrimary || editVisible ? "secondary" : "primary", size: "sm"})} to={`${base}/${id}/compose-email`}>
-                      <Mail aria-hidden="true" /> Send
-                    </Link>
-                    <Button variant="secondary" size="sm" onClick={() => setShareOpen(true)}>
-                      <Link2 aria-hidden="true" />
-                      Share
-                    </Button>
-                  </>
-                )}
-                <Button
-                  variant={canEdit || primary ? "secondary" : "primary"}
-                  size="sm"
-                  pending={action.pending}
-                  // An empty message keeps a successful open silent: the dialog is the feedback.
-                  onClick={() => void action.run(viewPdf, [], "")}
-                >
-                  <FileText aria-hidden="true" />
-                  PDF
-                </Button>
-                <RowActions subject={identity} items={overflow} />
-              </>
-            }
+            actions={recordActions}
           />
         }
-        path={
-          path && (
-            <Path
-              steps={path.steps}
-              currentId={path.currentId}
-              label={`${noun} progress`}
-            />
-          )
-        }
+        path={path && <Path steps={path.steps} currentId={path.currentId} label={`${noun} progress`} />}
         tabs={
           <TabsList label={`${noun} sections`}>
             <TabsTrigger value="details">Details</TabsTrigger>
@@ -704,6 +789,11 @@ function DocumentDetail({
           </TabsList>
         }
       >
+        {isEarlierQuoteRevision && (
+          <InlineAlert tone="info">
+            You’re viewing an earlier version. The customer portal shows the latest issued version.
+          </InlineAlert>
+        )}
         {currencyConflict(row) && (
           <InlineAlert tone="warning">
             Stored document currency is used. Metadata contains a different
@@ -814,11 +904,14 @@ function DocumentDetail({
             </DetailPanel>
           )}
           {kind === "quote" && (
-            <QuoteCommercialPanel quote={row} canEdit={canEdit} />
+            <details className="record-disclosure">
+              <summary>Commercial details & follow-up{row.next_follow_up_at ? ` · ${row.next_follow_up_at.slice(0, 10)}` : ""}</summary>
+              <QuoteCommercialPanel quote={row} canEdit={canEdit} onDirtyChange={setCommercialDirty} />
+            </details>
           )}
         </TabsContent>
         <TabsContent value="follow_ups" className="page-content document-record">
-          <DocumentActivityTimelinePanel documentId={id} canEdit={canEdit} />
+          <DocumentActivityTimelinePanel documentId={id} documentKind={kind} canEdit={canEdit} />
         </TabsContent>
         <TabsContent value="related" className="page-content">
           {kind === "invoice" &&
@@ -866,7 +959,24 @@ function DocumentDetail({
         entityType="document"
         entityId={id}
         title={identity}
-        allowPaymentOption={kind === "invoice"}
+        allowPaymentOption={false}
+        prepareMessage={kind === "quote" && !row.issued_at ? "The quotation is issued only when you create a link. Internal approval requirements still apply." : undefined}
+        beforeCreate={kind === "quote" ? async () => {
+          if (!store.isCurrent(context)) throw new ApiError(409, "Workspace changed. Open the record again.");
+          const fresh = await documentsApi.getAny(store.api, context, id);
+          if (fresh.kind !== "quote" || fresh.archived_at || ["withdrawn", "superseded"].includes(fresh.status)) {
+            throw new ApiError(409, "This quotation revision is not available to share.");
+          }
+          // Issued revisions share a family link; the server resolves its published content.
+          // An earlier unissued draft must never be issued as a side effect of sharing.
+          if (!fresh.is_latest_revision && !fresh.issued_at) {
+            throw new ApiError(409, "Open the latest quotation revision to issue it and create a portal link.");
+          }
+          if (!fresh.issued_at && ["draft", "pending_approval", "changes_requested"].includes(fresh.status)) {
+            await issueQuoteWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), fresh.id);
+          }
+          if (!store.isCurrent(context)) throw new ApiError(409, "Workspace changed. Open the record again.");
+        } : undefined}
       />
       {kind === "quote" && (
         <>
@@ -884,6 +994,18 @@ function DocumentDetail({
           />
         </>
       )}
+      {internalRejectOpen && canReview && <ConfirmDialog
+        open title="Reject internal approval?"
+        description="Return this quotation for correction using the existing approval workflow. This records an internal review, not a customer decision."
+        confirmLabel="Reject internally" destructive
+        onOpenChange={setInternalRejectOpen}
+        onConfirm={async () => {
+          lifecycleError.current = "";
+          const ok = await lifecycleAction.run(() => documentsApi.internalReject(store.api, context, id), quoteKeys, "Internal rejection recorded.");
+          if (!ok) throw new Error(lifecycleError.current || "Could not record the internal rejection.");
+          setInternalRejectOpen(false);
+        }}
+      />}
       {lifecycle && <ConfirmDialog open title={`${lifecycle === "delete" ? "Delete" : lifecycle === "archive" ? "Archive" : "Restore"} ${noun.toLowerCase()}?`} description={lifecycle === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle === "archive" ? "Archive" : "Restore"} ${row.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle === "delete" ? "Confirm deletion" : lifecycle === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await lifecycleAction.run(() => lifecycle === "delete" ? documentsApi.remove(store.api, context, id) : documentsApi[lifecycle](store.api, context, id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); if (lifecycle === "delete") navigate(base); setLifecycle(null); }} />}
       {internalRejectOpen && <InternalRejectionDialog quoteId={id} close={() => setInternalRejectOpen(false)} />}
       {kind === "invoice" && (

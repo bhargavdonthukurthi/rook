@@ -289,18 +289,64 @@ test("legacy horizontal merges have a safe split path that preserves heading row
   ]);
   expect(state().amountColumnIndex).toBe(1);
 });
-test("quiet toolbar keeps icon actions named and keyboard help collapsed until requested", async () => {
+test("quiet toolbar keeps icon actions named and keyboard help inside a toolbar popover", async () => {
   const user = userEvent.setup();
-  render(<Harness />);
+  const onSubmit = vi.fn((event: { preventDefault: () => void }) =>
+    event.preventDefault(),
+  );
+  render(
+    <form onSubmit={onSubmit}>
+      <Harness />
+    </form>,
+  );
   for (const name of ["Undo", "Redo", "Expand table"]) {
     const action = screen.getByRole("button", { name });
     expect(action).toHaveAttribute("title", name);
     expect(action.textContent).toBe("");
   }
-  const shortcuts = screen.getByText("Keyboard shortcuts");
-  expect(shortcuts.closest("details")).not.toHaveAttribute("open");
+  // Full-width <details> strip is removed.
+  expect(document.querySelector("details.document-table-shortcuts")).toBeNull();
+  const hideHeaders = screen.getByRole("button", {
+    name: "Hide Headers in PDF",
+  });
+  const shortcuts = screen.getByRole("button", {
+    name: "Keyboard shortcuts",
+  });
+  expect(shortcuts).toHaveAttribute("type", "button");
+  expect(shortcuts).toHaveTextContent("Shortcuts");
+  expect(shortcuts).toHaveAttribute("aria-expanded", "false");
+  expect(
+    hideHeaders.compareDocumentPosition(shortcuts) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
   await user.click(shortcuts);
-  expect(shortcuts.closest("details")).toHaveAttribute("open");
+  expect(onSubmit).not.toHaveBeenCalled();
+  expect(shortcuts).toHaveAttribute("aria-expanded", "true");
+  const popover = screen.getByRole("region", { name: "Keyboard shortcuts" });
+  expect(popover).toHaveTextContent(/Tab or Enter moves between cells/i);
+  expect(popover).toHaveTextContent(/Ctrl\/Cmd\+Z to undo/i);
+
+  await user.keyboard("{Escape}");
+  expect(
+    screen.queryByRole("region", { name: "Keyboard shortcuts" }),
+  ).toBeNull();
+  expect(shortcuts).toHaveAttribute("aria-expanded", "false");
+  expect(shortcuts).toHaveFocus();
+
+  // Representative existing table shortcut behavior (grid focus + Ctrl+Z undo) still works.
+  await user.click(screen.getByRole("button", { name: "Column 1 options" }));
+  await user.click(
+    screen.getByRole("menuitem", {
+      name: "Auto merge consecutive equal cells",
+    }),
+  );
+  expect(state().rows[1][0]).toBe("^^");
+  const grid = screen.getByRole("region", { name: "Editable document table" });
+  grid.focus();
+  fireEvent.keyDown(grid, { key: "z", ctrlKey: true });
+  expect(state().rows[1][0]).toBe("Build");
+
   await user.click(screen.getByRole("button", { name: "Fit content" }));
   expect(screen.getByRole("button", { name: "Fit content" })).toHaveAttribute(
     "aria-pressed",

@@ -11,6 +11,7 @@ import { employeePortalApi } from "../../api/employee-portal";
 import type { Organization } from "../../api/contracts";
 import type { RequestContext } from "../../api/client";
 import { WorkspaceContext } from "../../app/workspace-context";
+import { OrgMidnightWatcher } from "../../app/use-org-midnight-refresh";
 import { MyTimesheetPage } from "./my-timesheet-page";
 
 /**
@@ -123,7 +124,9 @@ export function EmployeeWorkspace({ context }: { context: RequestContext }) {
           </DashboardPage>
         ) : (
           <WorkspaceContext.Provider value={workspace}>
-            <MyTimesheetPage me={me.data} />
+            <OrgMidnightWatcher>
+              <MyTimesheetPage me={me.data} />
+            </OrgMidnightWatcher>
           </WorkspaceContext.Provider>
         )}
       </AppShell>

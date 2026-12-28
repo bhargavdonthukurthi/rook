@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, ChevronDown, FileDown, Link2, Mail, Plus, Split } from "lucide-react";
-import { communicationsApi } from "../../api/communications";
+import { communicationsApi, type EmailTemplatePreview } from "../../api/communications";
 import { SharePortalDialog } from "../documents/public";
 import { AllocatePaymentDialog } from "../documents/public";
 import {
@@ -14,12 +14,15 @@ import {
   DetailGrid,
   DetailPanel,
   Dialog,
+  DialogClose,
+  Textarea,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   ErrorState,
   FormField,
+  EmailCopyFields,
   HighlightsPanel,
   InlineAlert,
   Input,
@@ -50,6 +53,7 @@ import { useDocumentStyle } from "../documents/public";
 import { canEditRecords, canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { formatMoney } from "../../domain/money";
+import { parseEmailCopies } from "../../domain/email-recipients";
 import { clientDisplayName, websiteHref } from "./schemas";
 import { ClientDialog } from "./client-dialog";
 import { ClientDocumentDesigns } from "./client-document-designs";
@@ -236,16 +240,16 @@ function ClientDetail({ id }: { id: number }) {
     ...(showInvoiceStatement
       ? [
           {
-            label: "Total billed",
+            label: "Total billed", kind: "financial" as const,
             value: ledgerHighlight("billed", "Nothing billed yet"),
           },
           {
-            label: "Outstanding",
+            label: "Outstanding", kind: "financial" as const,
             value: ledgerHighlight("outstanding", "Nothing outstanding"),
           },
         ]
       : []),
-    { label: "Contact", value: client.contact_name },
+    { label: "Contact", value: client.contact_name, omitWhenEmpty: true },
   ];
   async function viewStatement() {
     if (!model || !client) return;
@@ -468,6 +472,11 @@ function ClientDetail({ id }: { id: number }) {
           <ClientStatementTab
             invoicesEnabled={modules.includes("invoices")}
             ready={ready}
+            loading={
+              modules.includes("projects") &&
+              modules.includes("invoices") &&
+              (projects.isPending || invoices.isPending)
+            }
             model={model}
             moneyError={moneyError}
             quotes={quotes.data ?? []}
@@ -755,92 +764,72 @@ function ClientCollectionFollowUpDialog({
   );
 }
 
-function ClientStatementEmailDialog({
-  clientId,
-  clientName,
-  defaultEmail,
-  close,
-}: {
-  clientId: number;
-  clientName: string;
-  defaultEmail: string;
-  close: () => void;
-}) {
+type StatementEmailProps = { clientId: number; clientName: string; defaultEmail: string; close: () => void };
+
+function ClientStatementEmailDialog(props: StatementEmailProps) {
   const { store } = useAuth();
-  const { context, organization } = useWorkspace();
+  const { context } = useWorkspace();
+  const initial = useQuery({
+    queryKey: queryKey(context, "statement-email-initial", props.clientId),
+    queryFn: ({ signal }) => communicationsApi.previewEmailTemplate(store.api, context, "default", { statement_client_id: props.clientId }, signal),
+    gcTime: 0, retry: false,
+  });
+  if (!initial.data) return <Dialog open title="Compose statement" description="Opening the statement composer." onOpenChange={(open) => { if (!open) props.close(); }}>
+    {initial.isError ? <ErrorState title="Could not open the composer" description={safeMessage(initial.error)} onRetry={() => void initial.refetch()} /> : <LoadingState label="Opening statement composer" />}
+  </Dialog>;
+  return <ClientStatementEmailComposer {...props} initialPreview={initial.data} key={JSON.stringify([context.sessionKey, context.generation, context.orgId, props.clientId])} />;
+}
+
+function ClientStatementEmailComposer({ clientId, clientName, defaultEmail, close, initialPreview }: StatementEmailProps & { initialPreview: EmailTemplatePreview }) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
   const [email, setEmail] = useState(defaultEmail);
-  const [subject, setSubject] = useState(`Account Statement — ${organization.name}`);
-  const [message, setMessage] = useState(
-    `Dear ${clientName},\n\nPlease find your updated account statement link from ${organization.name}.`,
-  );
+  const [cc, setCc] = useState("");
+  const [bcc, setBcc] = useState("");
+  const [subject, setSubject] = useState(initialPreview.editor_content?.subject ?? "");
+  const [message, setMessage] = useState(initialPreview.editor_content?.message ?? "");
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sentUrl, setSentUrl] = useState<string | null>(null);
-
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!email.trim()) {
-      setError("Enter a recipient email address.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
+  const [sent, setSent] = useState(false);
+  const sendLock = useRef(false);
+  const attempt = useRef(crypto.randomUUID());
+  const template = initialPreview.effective_template ?? "default";
+  function edited() { setDirty(true); attempt.current = crypto.randomUUID(); }
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (sendLock.current || busy || sent) return;
+    if (!email.trim() || !subject.trim()) { setError("Recipient and subject are required."); return; }
+    let copies: { cc: string[]; bcc: string[] };
+    try { copies = parseEmailCopies(cc, bcc); }
+    catch (err) { setError(safeMessage(err)); return; }
+    sendLock.current = true; setBusy(true); setError(null);
     try {
-      const res = await communicationsApi.sendStatementEmail(store.api, context, clientId, {
-        recipient_email: email.trim(),
-        subject: subject.trim(),
-        message: message.trim(),
+      await communicationsApi.sendStatementEmail(store.api, context, clientId, {
+        ...copies, recipient_email: email.trim(), subject: subject.trim(), message: message.trim(), preheader: initialPreview.editor_content?.preheader,
         include_portal_link: true,
-      });
-      setSentUrl(typeof res.portal_url === "string" ? res.portal_url : "");
-    } catch (err) {
-      setError(safeMessage(err));
-    } finally {
-      setBusy(false);
-    }
+        template_id: template, expected_template_version: initialPreview.template_version ?? undefined,
+        expected_sender_version: initialPreview.sender?.config_version,
+      }, attempt.current);
+      if (store.isCurrent(context)) { setSent(true); setDirty(false); }
+    } catch (err) { if (store.isCurrent(context)) setError(safeMessage(err)); }
+    finally { sendLock.current = false; setBusy(false); }
   }
-
-  return (
-    <Dialog
-      open
-      title={`Email Statement to ${clientName}`}
-      description="Email a tokenized account statement link to this client."
-      onOpenChange={(v) => {
-        if (!v && !busy) close();
-      }}
-    >
-      <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
-        {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        {sentUrl !== null && (
-          <InlineAlert tone="success">
-            Statement email dispatched cleanly.
-          </InlineAlert>
-        )}
-        <FormField label="Recipient email" required>
-          <Input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            disabled={busy}
-          />
-        </FormField>
-        <FormField label="Subject">
-          <Input value={subject} onChange={(e) => setSubject(e.target.value)} disabled={busy} />
-        </FormField>
-        <FormField label="Message">
-          <Input value={message} onChange={(e) => setMessage(e.target.value)} disabled={busy} />
-        </FormField>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={close} disabled={busy}>
-            {sentUrl !== null ? "Close" : "Cancel"}
-          </Button>
-          {sentUrl === null && (
-            <Button type="submit" pending={busy}>
-              Send Statement
-            </Button>
-          )}
-        </div>
-      </form>
-    </Dialog>
-  );
+  return <Dialog open dirty={dirty && !sent} title={`Compose statement · ${clientName}`} description="Review your statement email before sending." onOpenChange={(open) => { if (!open && !busy) close(); }}>
+    <form className="space-y-4" onSubmit={(event) => void onSubmit(event)}>
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {sent && <InlineAlert tone="success">The email provider accepted the statement. Delivery has not yet been confirmed.</InlineAlert>}
+      <fieldset className="email-compose-fields" disabled={busy || sent}>
+          <legend className="sr-only">Statement email content</legend>
+          {initialPreview.sender && <p className="text-sm wrap-anywhere">From {initialPreview.sender?.from_name} &lt;{initialPreview.sender?.from_email}&gt;</p>}
+          <EmailCopyFields to={email} onToChange={(value) => { setEmail(value); edited(); }} cc={cc} bcc={bcc} onCcChange={(value) => { setCc(value); edited(); }} onBccChange={(value) => { setBcc(value); edited(); }} />
+          <FormField label="Subject" required><Input required value={subject} onChange={(event) => { setSubject(event.target.value); edited(); }} /></FormField>
+          <FormField label="Message"><Textarea rows={8} value={message} onChange={(event) => { setMessage(event.target.value); edited(); }} /></FormField>
+      </fieldset>
+      <div className="flex flex-wrap gap-2 border-t pt-4">
+        {!sent && <Button type="submit" pending={busy}>Send</Button>}
+        <DialogClose><Button type="button" variant="secondary" disabled={busy}>{sent ? "Close" : "Cancel"}</Button></DialogClose>
+      </div>
+    </form>
+  </Dialog>;
 }

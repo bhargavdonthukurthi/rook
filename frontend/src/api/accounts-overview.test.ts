@@ -7,7 +7,8 @@ test("the overview contract parses and fills in missing optional fields", () => 
   const parsed = accountsOverviewSchema.parse(overviewResponse(7));
   expect(parsed.currency).toBe("KWD");
   expect(parsed.as_of).toBe("2026-10-30");
-  expect(parsed.totals.owed_minor).toBe(17000);
+  expect(parsed.totals).not.toBeNull();
+  expect(parsed.totals!.owed_minor).toBe(17000);
   expect(parsed.trend).toHaveLength(7);
   expect(parsed.top_debtors[1]!.oldest_overdue_days).toBeNull();
   expect(parsed.recent[2]!.status).toBe("void");
@@ -30,8 +31,9 @@ test("the overview contract parses and fills in missing optional fields", () => 
     ],
   });
   expect(sparse.currency).toBe("");
-  expect(sparse.totals.customers_owing).toBe(0);
-  expect(sparse.totals.sales_month_minor).toBe(0);
+  expect(sparse.totals).not.toBeNull();
+  expect(sparse.totals!.customers_owing).toBe(0);
+  expect(sparse.totals!.sales_month_minor).toBe(0);
   expect(sparse.trend[0]).toEqual({
     date: "2026-10-30",
     sales_minor: 0,

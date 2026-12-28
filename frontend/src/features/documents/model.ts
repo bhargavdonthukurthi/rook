@@ -578,6 +578,7 @@ export function filterDocuments(
         return (
           (r.balance_due_minor ?? r.balance_due) > 0 && !["draft", "open", "pending_approval", "void", "paid"].includes(r.status)
         );
+
       if (filter === "paid")
         return (
           r.status === "paid" || (!["draft", "open", "pending_approval", "void"].includes(r.status) && (r.balance_due_minor ?? r.balance_due) === 0)
@@ -585,6 +586,7 @@ export function filterDocuments(
       if (filter === "overdue")
         return (
           !["draft", "open", "pending_approval", "paid", "void"].includes(r.status) &&
+
           (r.balance_due_minor ?? r.balance_due) > 0 &&
           !!r.due_date &&
           r.due_date.slice(0, 10) < today

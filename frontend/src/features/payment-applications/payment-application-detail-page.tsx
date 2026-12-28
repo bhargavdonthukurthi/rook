@@ -233,24 +233,23 @@ export function PaymentApplicationDetailPage() {
     );
 
   const highlightFields: HighlightField[] = [
-    { label: "Reference", value: app.reference },
     { label: "Client", value: clientValue },
     ...(app.project_name ? [{ label: "Project", value: projectValue }] : []),
     { label: "Application Date", value: <DateText value={app.issue_date} /> },
     {
-      label: "Current Work",
+      label: "Current Work", kind: "financial" as const,
       value: (
         <MoneyText minor={app.current_work_minor} currency={currency} locale="en-US" />
       ),
     },
     {
-      label: `Retention (${app.retention_percent}%)`,
+      label: `Retention (${app.retention_percent}%)`, kind: "financial",
       value: (
         <MoneyText minor={app.retention_amount_minor} currency={currency} locale="en-US" />
       ),
     },
     {
-      label: "Total Claim Due",
+      label: "Total Claim Due", kind: "financial" as const,
       value: (
         <MoneyText minor={app.total_amount_minor} currency={currency} locale="en-US" />
       ),
@@ -345,12 +344,10 @@ export function PaymentApplicationDetailPage() {
         highlights={
           <HighlightsPanel
             icon={<ClipboardList />}
-            objectLabel="Payment Application"
-            title={`PAYMENT APPLICATION #${app.application_number}`}
+            objectLabel={`Payment application ${app.application_number}`}
+            title={app.reference || `Payment application #${app.application_number}`}
             status={
-              !isVoid && LIFECYCLE_STEPS.some((step) => step.id === app.status)
-                ? undefined
-                : <StatusBadge domain="payment_application" value={app.status} />
+              <StatusBadge domain="payment_application" value={app.status} />
             }
             fields={highlightFields}
             actions={

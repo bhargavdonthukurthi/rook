@@ -50,6 +50,56 @@ function handlers() {
     http.get(`${base}/organizations/:org/pay-groups`, () =>
       HttpResponse.json(groups),
     ),
+    http.get(`${base}/organizations/:org/workforce-policies/effective`, () =>
+      HttpResponse.json({
+        org_id: 21,
+        as_of_date: "2026-10-12",
+        org_today: "2026-10-12",
+        timezone: "UTC",
+        timezone_valid: true,
+        policy_token: "tok-org-v1",
+        org_policy_version_id: 1,
+        org_policy_version_number: 1,
+        effective_window: { from: "2026-01-01", to: null },
+        workweek: {
+          schedule: "mon_fri",
+          week_start_day: 0,
+          work_days_of_week: [0, 1, 2, 3, 4],
+          source: "ORG_POLICY",
+        },
+        safety_limits: {
+          max_daily: 24,
+          max_weekly: 0,
+          max_enforcement: "hard_block",
+          allow_rest_day_logging: true,
+          source: "ORG_POLICY",
+        },
+        approvals: {
+          team_lead_approval: false,
+          require_timesheet_approval_for_payroll: false,
+        },
+        working_hours: {
+          standard_hours_per_day: 8,
+          standard_hours_per_week: 40,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: 4,
+          source: "INHERIT_ORG",
+          source_label: "Business default · v1",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        overtime_rates: {
+          overtime_multiplier: 1.5,
+          weekend_overtime_multiplier: 1.5,
+          overtime_rate_minor: 0,
+          source: "INHERIT_ORG",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        warnings: [],
+        mixed_versions: false,
+      }),
+    ),
     http.get(
       `${base}/organizations/:org/employees/:id/financial-summary`,
       () =>

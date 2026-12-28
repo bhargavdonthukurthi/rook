@@ -12,6 +12,7 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { X } from "lucide-react";
 import { Button, FormField, IconButton, Input } from "./controls";
 import { cn } from "./utils";
+import { ListingSearchBarrier } from "./listing-search";
 export type DialogProps = {
   trigger?: ReactElement;
   title: string;
@@ -142,7 +143,9 @@ export function Dialog({
                 </DialogPrimitive.Description>
               </>
             )}
-            <div className="dialog-body">{children}</div>
+            <div className="dialog-body">
+              <ListingSearchBarrier>{children}</ListingSearchBarrier>
+            </div>
             {footer && <div className="dialog-footer">{footer}</div>}
             <DialogPrimitive.Close asChild>
               <IconButton

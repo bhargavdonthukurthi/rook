@@ -124,7 +124,9 @@ test("search, category and archived filters go to the server; filtered-empty off
   await screen.findByText(rice.name);
   expect(requests.at(-1)?.get("category")).toBeNull();
 
+  await user.click(screen.getByRole("button", { name: "Filters" }));
   await chooseOption(user, screen.getByLabelText("Show"), "Archived items");
+  await user.click(screen.getByRole("button", { name: "Done" }));
   await screen.findByText("Old bag");
   expect(requests.at(-1)?.get("archived")).toBe("true");
   expect(

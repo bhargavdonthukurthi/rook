@@ -38,12 +38,9 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canManage } from "../../auth/permissions";
 import { payrollApi } from "../../api/payroll";
-import { saveBlob } from "../../api/exports";
 import { ApiError, safeMessage } from "../../api/errors";
-import { formatHours, formatNumber } from "../../domain/number-format";
-import { exponentForCurrency, fromMinor } from "../../domain/money";
+import { formatHours } from "../../domain/number-format";
 import { useMonthlyTimesheets } from "../timesheets/public";
-import { ExportButton } from "../exports/public";
 import { usePayrollRun, usePayslips, usePayrollCommand } from "./hooks";
 import {
   exceptionLabel,
@@ -106,25 +103,45 @@ function RunStateShell({
 function EntryList({
   entries,
   showEmployee = false,
+  orgId,
+  periodStart,
 }: {
   entries: readonly EntryRef[];
   showEmployee?: boolean;
+  orgId: number | null;
+  periodStart?: string;
 }) {
   if (entries.length === 0) return <span className="text-muted">None</span>;
   return (
     <ul>
-      {entries.map((entry) => (
-        <li key={entry.id}>
-          {showEmployee && entry.employee ? `${entry.employee}, ` : ""}
-          {entry.date ? (
-            <DateText value={entry.date} />
-          ) : (
-            <span className="text-muted">Date unavailable</span>
-          )}
-          {entry.hours !== null && <> · {formatHours(entry.hours)}</>}{" "}
-          <span className="text-muted">(entry #{entry.id})</span>
-        </li>
-      ))}
+      {entries.map((entry) => {
+        const targetDate = entry.date || periodStart;
+        const timesheetParams = new URLSearchParams({ view: "weekly" });
+        if (targetDate) timesheetParams.set("week", targetDate);
+        if (entry.employeeId) timesheetParams.set("employee_id", String(entry.employeeId));
+        const timesheetHref =
+          orgId !== null
+            ? `/org/${orgId}/timesheets?${timesheetParams.toString()}`
+            : null;
+        return (
+          <li key={entry.id}>
+            {showEmployee && entry.employee ? `${entry.employee}, ` : ""}
+            {entry.date ? (
+              <DateText value={entry.date} />
+            ) : (
+              <span className="text-muted">Date unavailable</span>
+            )}
+            {entry.hours !== null && <> · {formatHours(entry.hours)}</>}{" "}
+            {timesheetHref ? (
+              <Link to={timesheetHref} className="underline">
+                (entry #{entry.id})
+              </Link>
+            ) : (
+              <span className="text-muted">(entry #{entry.id})</span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -221,10 +238,24 @@ function RunOwner({ id }: { id: number }) {
     }
   };
 
-  const scope =
-    run.employee_ids === null
+  const scope = run.employee_ids_invalid
+    ? "Invalid saved selection"
+    : run.employee_ids === null
       ? "All eligible employees"
       : `Selected employees (${run.employee_ids.length})`;
+  const policyProv =
+    run.meta_json &&
+    typeof run.meta_json === "object" &&
+    "policy_provenance" in run.meta_json &&
+    run.meta_json.policy_provenance &&
+    typeof run.meta_json.policy_provenance === "object"
+      ? (run.meta_json.policy_provenance as Record<string, unknown>)
+      : null;
+  const policyLabel = policyProv
+    ? typeof policyProv.org_policy_version_number === "number"
+      ? `Business default · v${policyProv.org_policy_version_number} (as of ${String(policyProv.as_of_date ?? run.period_start)})`
+      : `Workspace settings fallback (as of ${String(policyProv.as_of_date ?? run.period_start)})`
+    : "Not recorded (legacy run)";
   const runsPath = `/org/${context.orgId}/payroll`;
 
   const exceptionRows = run.exceptions.map((e, key) => ({
@@ -313,9 +344,7 @@ function RunOwner({ id }: { id: number }) {
           objectLabel={`Pay run ${run.run_number}`}
           title={run.title}
           status={
-            !isCancelled && PATH_STEPS.some((step) => step.id === run.status)
-              ? undefined
-              : <StatusBadge domain="payroll" value={run.status} />
+            <StatusBadge domain="payroll" value={run.status} />
           }
           actions={headerActions}
           overflow={
@@ -325,7 +354,7 @@ function RunOwner({ id }: { id: number }) {
             ]} />
           }
           fields={[
-            { label: "Net pay", value: <MoneyText minor={run.total_net_minor} currency={run.currency} /> },
+            { label: "Net pay", kind: "financial" as const, value: <MoneyText minor={run.total_net_minor} currency={run.currency} /> },
             {
               label: "Pay period",
               value: (
@@ -338,7 +367,7 @@ function RunOwner({ id }: { id: number }) {
             { label: "Pay date", value: <DateText value={run.pay_date} /> },
             { label: "Workers", value: run.employees_count },
             {
-              label: "Gross pay",
+              label: "Gross pay", kind: "financial" as const,
               value: (
                 <MoneyText
                   minor={run.total_gross_minor}
@@ -347,7 +376,7 @@ function RunOwner({ id }: { id: number }) {
               ),
             },
             {
-              label: "Deductions",
+              label: "Deductions", kind: "financial" as const,
               value: (
                 <span className="text-destructive">
                   {run.total_deductions_minor > 0 ? "-" : ""}
@@ -359,7 +388,7 @@ function RunOwner({ id }: { id: number }) {
               ),
             },
             {
-              label: "Reimbursements",
+              label: "Reimbursements", kind: "financial" as const,
               value: (
                 <MoneyText
                   minor={run.total_reimbursements_minor}
@@ -404,6 +433,13 @@ function RunOwner({ id }: { id: number }) {
       )}
       {review && <InlineAlert>{review}</InlineAlert>}
       {cmd.error && <InlineAlert tone="error">{cmd.error}</InlineAlert>}
+      {run.employee_ids_invalid && (
+        <InlineAlert tone="warning">
+          This pay run has an invalid saved employee selection and cannot be
+          calculated or approved. Open Edit to select valid employees or reset
+          the selection to all eligible employees.
+        </InlineAlert>
+      )}
 
       {exceptionRows.length > 0 && (
         <DetailPanel
@@ -454,7 +490,13 @@ function RunOwner({ id }: { id: number }) {
               {
                 id: "entries",
                 header: "Time entries",
-                cell: ({ row }) => <EntryList entries={row.original.entries} />,
+                cell: ({ row }) => (
+                  <EntryList
+                    entries={row.original.entries}
+                    orgId={context.orgId}
+                    periodStart={run.period_start}
+                  />
+                ),
               },
             ]}
           />
@@ -479,7 +521,12 @@ function RunOwner({ id }: { id: number }) {
                 id: "entries",
                 header: "Included entries",
                 cell: ({ row }) => (
-                  <EntryList entries={row.original.entries} showEmployee />
+                  <EntryList
+                    entries={row.original.entries}
+                    showEmployee
+                    orgId={context.orgId}
+                    periodStart={run.period_start}
+                  />
                 ),
               },
               {
@@ -497,83 +544,6 @@ function RunOwner({ id }: { id: number }) {
       <DetailPanel
         title="Payslips"
         count={slips.data?.length ?? 0}
-        actions={
-          canManage(role) && slips.data?.length ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <ExportButton
-                label="Export UAE WPS"
-                spec={{
-                  route: `payroll-runs/${run.id}/export`,
-                  query: { format: "wps" },
-                  name: `wps-${run.run_number || run.id}`,
-                }}
-              />
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  const header = [
-                    "Employee",
-                    "Employee code",
-                    "Department",
-                    "Period start",
-                    "Period end",
-                    "Currency",
-                    "Basic pay",
-                    "Gross pay",
-                    "Deductions",
-                    "Reimbursements",
-                    "Net pay",
-                    "Status",
-                    "Payment reference",
-                  ];
-                  const fmtMoney = (minor: number, cur: string) => {
-                    const exp = exponentForCurrency(cur);
-                    return formatNumber(fromMinor(minor, exp), {
-                      locale: "en-US",
-                      minimumFractionDigits: exp,
-                      maximumFractionDigits: exp,
-                      useGrouping: false,
-                    });
-                  };
-                  const rows = slips.data!.map((slip) => [
-                    slip.employee_name,
-                    slip.employee_code,
-                    slip.department || "",
-                    slip.period_start,
-                    slip.period_end,
-                    slip.currency,
-                    fmtMoney(slip.basic_salary_minor, slip.currency),
-                    fmtMoney(slip.gross_pay_minor, slip.currency),
-                    fmtMoney(slip.total_deductions_minor, slip.currency),
-                    fmtMoney(slip.reimbursements_minor, slip.currency),
-                    fmtMoney(slip.net_pay_minor, slip.currency),
-                    slip.status,
-                    run.payment_reference,
-                  ]);
-                  const csv = [header, ...rows]
-                    .map((row) =>
-                      row
-                        .map((cell) => {
-                          const value = String(cell ?? "");
-                          const safe = /^[\s]*[-=+@]/.test(value)
-                            ? "'" + value
-                            : value;
-                          return '"' + safe.replaceAll('"', '""') + '"';
-                        })
-                        .join(","),
-                    )
-                    .join("\r\n");
-                  saveBlob(
-                    new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-                    `payroll-${run.id}.csv`,
-                  );
-                }}
-              >
-                Download payroll CSV
-              </Button>
-            </div>
-          ) : undefined
-        }
       >
         <p className="text-secondary">
           Hours-based earnings, overtime and deductions for each worker.
@@ -711,6 +681,7 @@ function RunOwner({ id }: { id: number }) {
           items={[
             { label: "Run number", value: run.run_number, mono: true },
             { label: "Employee scope", value: scope },
+            { label: "Policy version", value: policyLabel },
             {
               label: "Payment reference",
               value: run.payment_reference,

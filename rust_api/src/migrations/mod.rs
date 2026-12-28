@@ -4712,36 +4712,205 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
-    // Migration 90: business document drafts and idempotent finalization.
     if !versions.contains(&90) {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_key TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_hash TEXT").await?;
-        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_letters_request_key ON letters(org_id, created_by_user_id, request_key) WHERE request_key IS NOT NULL", ()).await?;
-        tx.execute("CREATE TABLE IF NOT EXISTS letter_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', document_json TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, created_by INTEGER NOT NULL, finalized_letter_id INTEGER, archived_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), created_at TEXT NOT NULL DEFAULT (datetime('now')))", ()).await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN finalized_letter_id INTEGER").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN archived_at TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN request_key TEXT").await?;
-        execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN request_hash TEXT").await?;
-        tx.execute("CREATE INDEX IF NOT EXISTS idx_letter_drafts_org_updated ON letter_drafts(org_id, updated_at DESC, id DESC)", ()).await?;
-        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_letter_drafts_request_key ON letter_drafts(org_id, created_by, request_key) WHERE request_key IS NOT NULL", ()).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (90)", ()).await?;
+        if table_exists(&tx, "document_share_links").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE document_share_links ADD COLUMN token_enc TEXT",
+            )
+            .await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (90)",
+            (),
+        )
+        .await?;
         tx.commit().await?;
     }
 
-    // Keep approval history when a quotation draft is edited.
+
     if !versions.contains(&91) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            "CREATE TABLE IF NOT EXISTS custom_field_definitions ( \
+                id INTEGER PRIMARY KEY AUTOINCREMENT, \
+                org_id INTEGER NOT NULL, \
+                entity_type TEXT NOT NULL, \
+                field_key TEXT NOT NULL, \
+                label TEXT NOT NULL, \
+                field_type TEXT NOT NULL, \
+                required INTEGER NOT NULL DEFAULT 0, \
+                options_json TEXT NOT NULL DEFAULT '[]', \
+                created_by_user_id INTEGER, \
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), \
+                UNIQUE (org_id, entity_type, field_key) \
+            )",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_custom_field_defs_org_entity \
+             ON custom_field_definitions (org_id, entity_type)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (91)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    if !versions.contains(&92) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            "CREATE TABLE IF NOT EXISTS quote_response_idempotency ( \
+                id INTEGER PRIMARY KEY AUTOINCREMENT, \
+                org_id INTEGER NOT NULL, \
+                share_link_id INTEGER NOT NULL, \
+                idempotency_key TEXT NOT NULL, \
+                request_hash TEXT NOT NULL, \
+                document_id INTEGER NOT NULL, \
+                response_receipt_json TEXT NOT NULL, \
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), \
+                UNIQUE (org_id, share_link_id, idempotency_key) \
+            )",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_quote_resp_idem_lookup \
+             ON quote_response_idempotency (org_id, share_link_id, idempotency_key)",
+            (),
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (92)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 93: business document drafts and idempotent finalization.
+    if !versions.contains(&93) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        if table_exists(&tx, "letters").await? {
+            execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_key TEXT").await?;
+            execute_ignore_dup(&tx, "ALTER TABLE letters ADD COLUMN request_hash TEXT").await?;
+            tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_letters_request_key ON letters(org_id, created_by_user_id, request_key) WHERE request_key IS NOT NULL", ()).await?;
+        }
+        tx.execute("CREATE TABLE IF NOT EXISTS letter_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', document_json TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, created_by INTEGER NOT NULL, finalized_letter_id INTEGER, archived_at TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now')), created_at TEXT NOT NULL DEFAULT (datetime('now')))", ()).await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE letter_drafts ADD COLUMN finalized_letter_id INTEGER",
+        )
+        .await?;
+        execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN archived_at TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE letter_drafts ADD COLUMN request_key TEXT").await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE letter_drafts ADD COLUMN request_hash TEXT",
+        )
+        .await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_letter_drafts_org_updated ON letter_drafts(org_id, updated_at DESC, id DESC)", ()).await?;
+        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_letter_drafts_request_key ON letter_drafts(org_id, created_by, request_key) WHERE request_key IS NOT NULL", ()).await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (93)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+    // Migration 94: additive effective-dated org workforce policies and worker policy intent.
+    // Preserves all existing compensation, timesheet, payroll, and snapshot records untouched.
+    if !versions.contains(&94) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute(
+            r#"CREATE TABLE IF NOT EXISTS org_workforce_policies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL,
+                version_number INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                effective_from TEXT NOT NULL,
+                effective_to TEXT,
+                work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+                week_start_day INTEGER NOT NULL DEFAULT 0,
+                work_days_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+                standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+                standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+                overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+                half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+                overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                max_hours_per_day REAL NOT NULL DEFAULT 24.0,
+                max_hours_per_week REAL NOT NULL DEFAULT 0.0,
+                max_hours_enforcement TEXT NOT NULL DEFAULT 'hard_block',
+                allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+                team_lead_approval INTEGER NOT NULL DEFAULT 0,
+                require_timesheet_approval_for_payroll INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'owner_update',
+                notes TEXT NOT NULL DEFAULT '',
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, version_number)
+            )"#,
+            (),
+        )
+        .await?;
+        tx.execute(
+            "CREATE INDEX IF NOT EXISTS idx_org_workforce_policies_lookup \
+             ON org_workforce_policies(org_id, status, effective_from, effective_to)",
+            (),
+        )
+        .await?;
+        if table_exists(&tx, "employee_compensation").await? {
+            for col_sql in [
+                "ALTER TABLE employee_compensation ADD COLUMN working_hours_basis TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN overtime_rates_basis TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN policy_reason TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN org_policy_version_id INTEGER",
+                "ALTER TABLE employee_compensation ADD COLUMN half_day_hours_threshold REAL",
+                "ALTER TABLE employee_compensation ADD COLUMN overtime_calculation_mode TEXT",
+                "ALTER TABLE employee_compensation ADD COLUMN weekend_overtime_multiplier REAL",
+            ] {
+                execute_ignore_dup(&tx, col_sql).await?;
+            }
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (94)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+
+
+    // Keep approval history when a quotation draft is edited.
+    if !versions.contains(&95) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE quote_internal_approvals ADD COLUMN invalidated_at TEXT").await?;
         execute_ignore_dup(&tx, "ALTER TABLE quote_internal_approvals ADD COLUMN invalidated_by_user_id INTEGER").await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (91)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (95)", ()).await?;
         tx.commit().await?;
     }
 
     // A monotonic content revision ties rendered PDFs to the exact saved document.
-    if !versions.contains(&92) {
+    if !versions.contains(&96) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 1").await?;
         tx.execute("CREATE INDEX IF NOT EXISTS idx_documents_org_kind_archive_created ON documents(org_id, kind, archived_at, created_at DESC, id DESC)", ()).await?;
@@ -4760,9 +4929,10 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
              THEN NULL ELSE pdf_reference END WHERE org_id = NEW.org_id AND id = NEW.id; END",
             (),
         ).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (92)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (96)", ()).await?;
         tx.commit().await?;
     }
+
 
     Ok(())
 }

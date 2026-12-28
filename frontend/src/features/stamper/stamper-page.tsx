@@ -638,7 +638,7 @@ function Owner() {
   return (
     <FormPage
       title="Doc Stamper & Signer"
-      description="Position your stamp and signature, choose their pages, and export a PDF. Files stay on this device."
+      description="Upload → Position marks → Export. Files stay on this device."
       wide
       onSubmit={form.handleSubmit(exportPdf)}
       saveActions={

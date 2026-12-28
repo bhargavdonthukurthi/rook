@@ -366,7 +366,7 @@ function LettersOwner() {
         <TabsList label="Business Documents views">
           <TabsTrigger value="history">Documents</TabsTrigger>
           <TabsTrigger value="generator" disabled={viewer}>
-            Letter generator
+            Standard letter
           </TabsTrigger>
         </TabsList>
         <TabsContent value="generator">

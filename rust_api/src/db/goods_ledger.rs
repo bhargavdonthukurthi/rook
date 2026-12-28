@@ -120,12 +120,14 @@ pub async fn get_holding(db: &Connection, org_id: i64, entry_id: i64) -> Result<
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn list_goods_ledger(
     db: &Connection,
     org_id: i64,
     client_id: Option<i64>,
     status: Option<&str>,
     q: Option<&str>,
+    older_than_days: Option<i64>,
     limit: i64,
     offset: i64,
 ) -> Result<Value, AppError> {
@@ -133,6 +135,13 @@ pub async fn list_goods_ledger(
     if !["held", "released", "all"].contains(&st) {
         return Err(AppError::UnprocessableEntity(
             "status must be one of held, released, all".to_string(),
+        ));
+    }
+    if let Some(days) = older_than_days
+        && !(1..=3650).contains(&days)
+    {
+        return Err(AppError::UnprocessableEntity(
+            "older_than_days must be between 1 and 3650".to_string(),
         ));
     }
 
@@ -149,10 +158,22 @@ pub async fn list_goods_ledger(
     }
 
     let released_subquery = "COALESCE((SELECT SUM(o.quantity_milli) FROM goods_ledger_entries o WHERE o.org_id = g.org_id AND o.parent_entry_id = g.id AND o.direction = 'OUT'), 0)";
-    if st == "held" {
+    if st == "held" || older_than_days.is_some() {
         where_clauses.push(format!("g.quantity_milli - {} > 0", released_subquery));
     } else if st == "released" {
         where_clauses.push(format!("g.quantity_milli - {} <= 0", released_subquery));
+    }
+    if let Some(days) = older_than_days {
+        // Note: org_today currently returns UTC calendar day (existing org timezone limitation).
+        let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+        let cutoff = crate::db::customer_accounts::add_days(&today, -days);
+        where_clauses.push(
+            "length(SUBSTR(g.entry_date, 1, 10)) = 10 \
+             AND SUBSTR(g.entry_date, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' \
+             AND SUBSTR(g.entry_date, 1, 10) < ?"
+                .to_string(),
+        );
+        params.push(LibsqlValue::Text(cutoff));
     }
 
     if let Some(term) = q {

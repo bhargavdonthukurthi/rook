@@ -28,6 +28,10 @@ import {
 import { canManage, canReadBackOffice } from "../../auth/permissions";
 import { formatNumber } from "../../domain/number-format";
 
+function formatQueueCount(count: number, capped?: boolean): string {
+  return capped ? `${formatNumber(count)}+` : formatNumber(count);
+}
+
 type AttentionItem = {
   key: string;
   label: string;
@@ -45,16 +49,25 @@ function activityRoute(
   entityId: number,
   eventType: string,
   modules: readonly string[],
+  documentKind?: string | null,
 ): string | null {
   if (!entityId) return null;
-  if ((entityType === "invoice" || entityType === "credit_note" || entityType === "credit_notes") && modules.includes("invoices"))
+  if ((entityType === "credit_note" || entityType === "credit_notes") && modules.includes("invoices"))
+    return `${base}/credit-notes/${entityId}`;
+  if (entityType === "invoice" && modules.includes("invoices"))
     return `${base}/invoices/${entityId}`;
   if (entityType === "quote" && modules.includes("quotes"))
     return `${base}/quotes/${entityId}`;
   if (entityType === "document" || entityType === "documents") {
-    if (eventType.includes("quote") && modules.includes("quotes"))
+    if (documentKind === "quote" && modules.includes("quotes"))
       return `${base}/quotes/${entityId}`;
-    if (modules.includes("invoices")) return `${base}/invoices/${entityId}`;
+    if (documentKind === "credit_note" && modules.includes("invoices"))
+      return `${base}/credit-notes/${entityId}`;
+    if (documentKind === "invoice" && modules.includes("invoices"))
+      return `${base}/invoices/${entityId}`;
+    if (!documentKind && eventType.includes("quote") && modules.includes("quotes"))
+      return `${base}/quotes/${entityId}`;
+    return null;
   }
   if ((entityType === "payment_application" || entityType === "payment_applications") && modules.includes("payment_applications"))
     return `${base}/payment-applications/${entityId}`;
@@ -114,7 +127,7 @@ export function NeedsAttentionQueue({
   if (modules.includes("invoices") && (na?.overdue_invoices.count ?? 0) > 0) {
     items.push({
       key: "overdue",
-      label: `${formatNumber(na!.overdue_invoices.count)} overdue`,
+      label: `${formatQueueCount(na!.overdue_invoices.count, na!.overdue_invoices.capped)} overdue`,
       count: na!.overdue_invoices.count,
       why: "Invoices past their due date still awaiting collection.",
       amounts: na!.overdue_invoices.by_currency,
@@ -129,7 +142,7 @@ export function NeedsAttentionQueue({
   ) {
     items.push({
       key: "pending_invoices",
-      label: `${formatNumber(na!.pending_approval_invoices.count)} awaiting approval`,
+      label: `${formatQueueCount(na!.pending_approval_invoices.count, na!.pending_approval_invoices.capped)} awaiting approval`,
       count: na!.pending_approval_invoices.count,
       why: "Invoices waiting for manager approval before customer issue.",
       amounts: na!.pending_approval_invoices.by_currency,
@@ -151,12 +164,13 @@ export function NeedsAttentionQueue({
     });
   }
   if (modules.includes("quotes") && (na?.expiring_quotes_7d.count ?? 0) > 0) {
+    const q = na!.expiring_quotes_7d;
     items.push({
       key: "expiring_quotes",
-      label: `${formatNumber(na!.expiring_quotes_7d.count)} expiring ${na!.expiring_quotes_7d.count === 1 ? "quote" : "quotes"}`,
-      count: na!.expiring_quotes_7d.count,
+      label: `${formatQueueCount(q.count, q.capped)} expiring ${!q.capped && q.count === 1 ? "quote" : "quotes"}`,
+      count: q.count,
       why: "Open quotes reaching their validity deadline within 7 days.",
-      amounts: na!.expiring_quotes_7d.by_currency,
+      amounts: q.by_currency,
       actionLabel: "Follow up on quotes",
       to: `${base}/quotes?status=open`,
       tone: "info",
@@ -166,10 +180,11 @@ export function NeedsAttentionQueue({
     modules.includes("projects") &&
     (na?.upcoming_milestones_7d.count ?? 0) > 0
   ) {
+    const m = na!.upcoming_milestones_7d;
     items.push({
       key: "upcoming_milestones",
-      label: `${formatNumber(na!.upcoming_milestones_7d.count)} upcoming ${na!.upcoming_milestones_7d.count === 1 ? "milestone" : "milestones"}`,
-      count: na!.upcoming_milestones_7d.count,
+      label: `${formatQueueCount(m.count, m.capped)} upcoming ${!m.capped && m.count === 1 ? "milestone" : "milestones"}`,
+      count: m.count,
       why: "Project milestones targeting completion within the next 7 days.",
       amounts: [],
       actionLabel: "Open projects",
@@ -182,10 +197,11 @@ export function NeedsAttentionQueue({
     canManage(userRole) &&
     (na?.pending_timesheets.count ?? 0) > 0
   ) {
+    const t = na!.pending_timesheets;
     items.push({
       key: "pending_timesheets",
-      label: `${formatNumber(na!.pending_timesheets.count)} submitted ${na!.pending_timesheets.count === 1 ? "timesheet" : "timesheets"}`,
-      count: na!.pending_timesheets.count,
+      label: `${formatQueueCount(t.count, t.capped)} submitted ${!t.capped && t.count === 1 ? "timesheet" : "timesheets"}`,
+      count: t.count,
       why: "Worker hours waiting for approval before billing or payroll.",
       amounts: [],
       actionLabel: "Approve timesheets",
@@ -557,6 +573,7 @@ export function WorkspaceActivityFeedPanel({
             evt.entity_id,
             evt.event_type,
             modules,
+            evt.document_kind,
           );
           return (
             <div

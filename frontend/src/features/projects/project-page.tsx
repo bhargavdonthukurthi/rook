@@ -579,11 +579,11 @@ export default function ProjectPage() {
             }
             fields={[
               { label: "Client", value: clientValue },
-              { label: "Contract value", value: contractValue },
-              { label: "Start date", value: <DateText value={p.start_date} /> },
+              { label: "Contract value", kind: "financial" as const, value: contractValue },
+              { label: "Start date", value: p.start_date ? <DateText value={p.start_date} /> : undefined, omitWhenEmpty: true },
               {
-                label: "Target end date",
-                value: <DateText value={p.end_date} />,
+                label: "Target end date", omitWhenEmpty: true,
+                value: p.end_date ? <DateText value={p.end_date} /> : undefined,
               },
               ...(priority ? [{ label: "Priority", value: priority }] : []),
               ...(poNumber ? [{ label: "Client PO", value: poNumber }] : []),
@@ -610,7 +610,7 @@ export default function ProjectPage() {
               value="documents"
               count={projectDocs.data?.length ?? p.documents_count ?? undefined}
             >
-              Documents
+              Project files
             </TabsTrigger>
             <TabsTrigger value="financials">Financials</TabsTrigger>
           </TabsList>

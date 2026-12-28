@@ -10,15 +10,35 @@ use crate::db::analytics;
 use crate::error::AppError;
 use crate::state::AppState;
 
+#[derive(Debug, Deserialize, Default)]
+pub struct DashboardQuery {
+    pub scope: Option<String>,
+}
+
 pub async fn get_dashboard(
     State(state): State<AppState>,
     ctx: OrgContext,
+    Query(params): Query<DashboardQuery>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
-    ctx.require_role(&["owner", "admin", "member", "viewer", "cashier"])?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
     ctx.require_modules(&conn, &["dashboard"]).await?;
 
-    let dash = analytics::dashboard(&conn, ctx.org_id).await?;
+    let scope = params
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("report");
+    let dash = match scope {
+        "operational" => analytics::dashboard_operational(&conn, ctx.org_id).await?,
+        "report" => analytics::dashboard(&conn, ctx.org_id).await?,
+        other => {
+            return Err(AppError::UnprocessableEntity(format!(
+                "Invalid dashboard scope '{other}'. Expected 'operational' or 'report'."
+            )));
+        }
+    };
     Ok(Json(dash))
 }
 

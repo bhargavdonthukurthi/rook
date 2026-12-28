@@ -219,8 +219,10 @@ pub async fn list_suppliers(
     db: &Connection,
     org_id: i64,
     search: Option<&str>,
+    category: Option<&str>,
 ) -> Result<Value, AppError> {
     let q = search.map(str::trim).filter(|s| !s.is_empty());
+    let cat = category.map(str::trim).filter(|s| !s.is_empty());
     let has_status = crate::db::table_columns(db, "purchase_entries")
         .await
         .map(|cols| cols.contains("status"))
@@ -240,47 +242,53 @@ pub async fn list_suppliers(
         FROM suppliers s
         LEFT JOIN purchase_entries p ON p.org_id = s.org_id AND p.supplier_id = s.id"#
     );
-    let sql = if q.is_some() {
-        format!(
-            r#"{agg_select}
-        WHERE s.org_id = ? AND (
-            LOWER(s.name) LIKE ?
-            OR LOWER(COALESCE(s.phone, '')) LIKE ?
-            OR LOWER(COALESCE(s.email, '')) LIKE ?
-            OR LOWER(COALESCE(s.tax_id, '')) LIKE ?
-            OR LOWER(COALESCE(json_extract(s.meta_json, '$.primary_contact_name'), '')) LIKE ?
-            OR LOWER(COALESCE(json_extract(s.meta_json, '$.city'), '')) LIKE ?
-            OR LOWER(COALESCE(json_extract(s.meta_json, '$.vendor_code'), '')) LIKE ?
-        )
-        GROUP BY s.id
-        ORDER BY s.name ASC"#
-        )
-    } else {
-        format!(
-            r#"{agg_select}
-        WHERE s.org_id = ?
-        GROUP BY s.id
-        ORDER BY s.name ASC"#
-        )
-    };
 
+    let safe_meta = "CASE WHEN json_valid(s.meta_json) THEN s.meta_json ELSE '{}' END";
+    let safe_addr = format!(
+        "CASE WHEN json_type({safe_meta}, '$.address_components') = 'object' \
+         THEN json_extract({safe_meta}, '$.address_components') ELSE '{{}}' END"
+    );
+    let mut where_parts = vec!["s.org_id = ?".to_string()];
+    let mut args = vec![LibsqlValue::Integer(org_id)];
+
+    if let Some(pattern) = q {
+        let escaped = pattern
+            .to_lowercase()
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let like = format!("%{escaped}%");
+        // Excludes bank_details and remittance credentials. Checks both address_components.city (current writer)
+        // and legacy top-level $.city. Literal matching via ESCAPE '\'.
+        where_parts.push(format!(
+            "(LOWER(s.name) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(s.phone, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(s.email, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(s.tax_id, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.primary_contact_name') = 'text' THEN json_extract({safe_meta}, '$.primary_contact_name') ELSE NULL END, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(CASE WHEN json_type({safe_addr}, '$.city') = 'text' THEN json_extract({safe_addr}, '$.city') ELSE NULL END, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.city') = 'text' THEN json_extract({safe_meta}, '$.city') ELSE NULL END, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.vendor_code') = 'text' THEN json_extract({safe_meta}, '$.vendor_code') ELSE NULL END, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.category') = 'text' THEN json_extract({safe_meta}, '$.category') ELSE NULL END, '')) LIKE ? ESCAPE '\\')"
+        ));
+        for _ in 0..9 {
+            args.push(LibsqlValue::Text(like.clone()));
+        }
+    }
+    if let Some(cat_val) = cat {
+        where_parts.push(format!(
+            "(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.category') = 'text' \
+              THEN LOWER(TRIM(json_extract({safe_meta}, '$.category'))) ELSE NULL END) = LOWER(?)"
+        ));
+        args.push(LibsqlValue::Text(cat_val.to_string()));
+    }
+
+    let sql = format!(
+        "{agg_select} WHERE {} GROUP BY s.id ORDER BY s.name ASC",
+        where_parts.join(" AND ")
+    );
     let stmt = db.prepare(&sql).await?;
-    let mut rows = if let Some(pattern) = q {
-        let like = format!("%{}%", pattern.to_lowercase());
-        stmt.query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Text(like.clone()),
-            LibsqlValue::Text(like.clone()),
-            LibsqlValue::Text(like.clone()),
-            LibsqlValue::Text(like.clone()),
-            LibsqlValue::Text(like.clone()),
-            LibsqlValue::Text(like.clone()),
-            LibsqlValue::Text(like),
-        ])
-        .await?
-    } else {
-        stmt.query([LibsqlValue::Integer(org_id)]).await?
-    };
+    let mut rows = stmt.query(args).await?;
 
     let today_str = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let active_bills_cond = if has_status {

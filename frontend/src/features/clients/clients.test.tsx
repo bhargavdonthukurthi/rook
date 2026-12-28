@@ -123,7 +123,6 @@ test("archive failure keeps the confirmation open and surfaces the server messag
 test("status filter lives in the URL, shows a chip and the filtered-empty state offers Clear filters", async () => {
   const { user, router } = await coreSetup("/org/21/clients");
   await screen.findByRole("link", { name: "Short Client" });
-  // The filter is a FilterField: its visible label "Status" is the accessible name.
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Status" }),
@@ -159,7 +158,6 @@ test("a status chip removes only its own filter and the list restores from the U
   );
   await screen.findByRole("link", { name: "Dormant Ltd" });
   expect(screen.queryByRole("link", { name: "Short Client" })).toBeNull();
-  // The filter is a FilterField: its visible label "Status" is the accessible name.
   expect(
     screen.getByRole("combobox", { name: "Status" }),
   ).toHaveValue("Inactive");

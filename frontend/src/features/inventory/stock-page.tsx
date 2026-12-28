@@ -34,7 +34,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useItemCategories, useItems } from "../../api/items";
 import { useStockSummary, type StockItem } from "../../api/stock";
 import { safeMessage } from "../../api/errors";
@@ -44,7 +44,6 @@ import { formatQuantity } from "../../domain/quantity";
 import { stockStatus, stockValueMinor } from "../../domain/stock";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
 import { useUrlFilters } from "./url-filters";
-import { ExportButton } from "../exports/public";
 
 const FILTER_KEYS = ["stock", "category", "view"] as const;
 const STOCK_FILTERS = ["low", "negative"] as const;
@@ -97,10 +96,6 @@ function StockRecords() {
     limit: pageSize,
     offset: pageIndex * pageSize,
   });
-  const summary = useStockSummary(modules.includes("suppliers"));
-  // Only the count is needed here; the untracked view runs its own paged query above.
-  const untracked = useItems({ trackStock: false, limit: 1, offset: 0 });
-  const untrackedCount = untracked.data?.total;
   const categories = useItemCategories();
   const rows = useMemo(() => query.data?.data ?? [], [query.data]);
   const isFiltered = stock !== "" || category !== "";
@@ -235,7 +230,7 @@ function StockRecords() {
             );
           },
         },
-        "actions",
+        "actions-inline",
       ),
     ];
     // Items without tracking have no on-hand, reorder level, status or value yet.
@@ -282,7 +277,6 @@ function StockRecords() {
     return names;
   }, [categories.data, category]);
 
-  const summaryData = summary.data;
   const priceBook = (
     <Link
       to={`${base}/price_book`}
@@ -298,28 +292,12 @@ function StockRecords() {
       title="Inventory"
       description={`Stock on hand for the items you track, with reorder alerts and a movement history per item.${canRecord ? "" : " You can view stock but not change it."}`}
       actions={
-        <>
-          <ModuleReportLink />
-          {!untrackedView && (
-            <ExportButton
-              spec={{
-                route: "stock/export",
-                name: "stock",
-                query: {
-                  q: tableState.globalFilter.trim(),
-                  category,
-                  stock,
-                },
-              }}
-            />
-          )}
-          {canRecord ? (
-            <Button onClick={() => setDialog({ item: null })}>
-              <Plus aria-hidden="true" />
-              Add stock
-            </Button>
-          ) : undefined}
-        </>
+        canRecord ? (
+          <Button onClick={() => setDialog({ item: null })}>
+            <Plus aria-hidden="true" />
+            Add stock
+          </Button>
+        ) : undefined
       }
       filters={
         <ListHeader
@@ -327,33 +305,29 @@ function StockRecords() {
           objectLabel="Inventory"
           title={untrackedView ? "Items not tracked yet" : "Tracked items"}
           primaryAction={
-            modules.includes("suppliers") &&
-            (summaryData?.low_stock_count ?? 0) > 0 ? (
+            modules.includes("suppliers") ? (
               <Link className={buttonVariants({ variant: "secondary" })} to={`${base}/suppliers`}>
-                Reorder low stock
+                Suppliers
               </Link>
             ) : undefined
           }
           actions={
-            untrackedCount === undefined ||
-            (untrackedCount === 0 && !untrackedView) ? undefined : (
-              <ButtonGroup label="Items to show">
-                <Button
-                  variant="secondary"
-                  aria-pressed={!untrackedView}
-                  onClick={() => filters.change({ view: "" })}
-                >
-                  Tracked items
-                </Button>
-                <Button
-                  variant="secondary"
-                  aria-pressed={untrackedView}
-                  onClick={() => filters.change({ view: UNTRACKED_VIEW })}
-                >
-                  Not tracked yet ({untrackedCount})
-                </Button>
-              </ButtonGroup>
-            )
+            <ButtonGroup label="Items to show">
+              <Button
+                variant="secondary"
+                aria-pressed={!untrackedView}
+                onClick={() => filters.change({ view: "" })}
+              >
+                Tracked items
+              </Button>
+              <Button
+                variant="secondary"
+                aria-pressed={untrackedView}
+                onClick={() => filters.change({ view: UNTRACKED_VIEW })}
+              >
+                Not tracked yet
+              </Button>
+            </ButtonGroup>
           }
           chips={chips}
           onClearChips={filters.clear}
@@ -372,42 +346,44 @@ function StockRecords() {
         state={tableState}
         onStateChange={filters.writeState}
         filters={
-          <>
-            {!untrackedView && (
-              <FilterField label="Stock level">
-                <Select
-                  value={stock}
-                  onChange={(event) =>
-                    filters.change({ stock: event.target.value })
-                  }
-                >
-                  <option value="">All levels</option>
-                  {STOCK_FILTERS.map((value) => (
-                    <option key={value} value={value}>
-                      {stockFilterLabels[value]}
-                    </option>
-                  ))}
-                </Select>
-              </FilterField>
-            )}
-            {categoryOptions.length > 0 && (
-              <FilterField label="Category">
-                <Select
-                  value={category}
-                  onChange={(event) =>
-                    filters.change({ category: event.target.value })
-                  }
-                >
-                  <option value="">All categories</option>
-                  {categoryOptions.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </Select>
-              </FilterField>
-            )}
-          </>
+          !untrackedView || categoryOptions.length > 0 ? (
+            <>
+              {!untrackedView && (
+                <FilterField label="Stock level">
+                  <Select
+                    value={stock}
+                    onChange={(event) =>
+                      filters.change({ stock: event.target.value })
+                    }
+                  >
+                    <option value="">All levels</option>
+                    {STOCK_FILTERS.map((value) => (
+                      <option key={value} value={value}>
+                        {stockFilterLabels[value]}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterField>
+              )}
+              {categoryOptions.length > 0 && (
+                <FilterField label="Category">
+                  <Select
+                    value={category}
+                    onChange={(event) =>
+                      filters.change({ category: event.target.value })
+                    }
+                  >
+                    <option value="">All categories</option>
+                    {categoryOptions.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </Select>
+                </FilterField>
+              )}
+            </>
+          ) : undefined
         }
         isFiltered={isFiltered || searching}
         onResetFilters={filters.clear}

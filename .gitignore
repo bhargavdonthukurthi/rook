@@ -40,6 +40,9 @@ backend/.pytest_cache/
 *.swp
 
 # OS & Environment temp files
+.env
+.env.*
+!.env.example
 .DS_Store
 Thumbs.db
 *.log

@@ -518,7 +518,7 @@ pub async fn save_project(
     user_id: i64,
 ) -> Result<Value, AppError> {
     // If updating, verify the project exists in this org (matching FastAPI verify_child)
-    if let Some(id) = project_id {
+    let existing_project = if let Some(id) = project_id {
         let project = find_by_id(db, org_id, id)
             .await?
             .ok_or(AppError::ResourceNotFound)?;
@@ -530,7 +530,10 @@ pub async fn save_project(
                 "Restore this project before editing it.".into(),
             ));
         }
-    }
+        Some(project)
+    } else {
+        None
+    };
 
     // If client_id is specified, verify it belongs to this org (matching FastAPI verify_child)
     if let Some(cid) = payload.client_id {
@@ -543,13 +546,9 @@ pub async fn save_project(
         let client_row = check_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
         let archived: Option<String> = client_row.get(1)?;
         if archived.is_some() {
-            let existing_client = if let Some(id) = project_id {
-                find_by_id(db, org_id, id)
-                    .await?
-                    .and_then(|project| project.get("client_id").and_then(Value::as_i64))
-            } else {
-                None
-            };
+            let existing_client = existing_project
+                .as_ref()
+                .and_then(|project| project.get("client_id").and_then(Value::as_i64));
             if existing_client != Some(cid) {
                 return Err(AppError::Conflict(
                     "Restore this client before assigning it to a project.".into(),
@@ -558,8 +557,17 @@ pub async fn save_project(
         }
     }
 
-    let meta_json_str =
-        serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+    let existing_meta = existing_project.as_ref().and_then(|p| p.get("meta_json"));
+    let merged_meta = crate::db::custom_fields::merge_and_validate_custom_fields(
+        db,
+        org_id,
+        "project",
+        existing_meta,
+        &payload.meta_json,
+        project_id.is_none(),
+    )
+    .await?;
+    let meta_json_str = serde_json::to_string(&merged_meta).unwrap_or_else(|_| "{}".to_string());
 
     let org_currency = get_org_currency(db, org_id).await?;
     let eff_currency = payload

@@ -56,7 +56,9 @@ pub async fn search_clients(
     Query(query): Query<crate::db::record_search::RecordSearch>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
-    ctx.require_read()?;
+    // Retail customer selectors (Sales, Goods Ledger, Customer Accounts) share /clients/search.
+    // Keep back-office reads (quotes, employees, suppliers) on require_read().
+    ctx.require_retail_read()?;
     ctx.require_module(&conn, "clients").await?;
     Ok(Json(
         crate::db::record_search::page(&conn, ctx.org_id, "clients", query).await?,

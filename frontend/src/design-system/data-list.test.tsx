@@ -5,8 +5,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { BulkActionBar } from "./bulk-action-bar";
+import { Button } from "./controls";
 import { DataTable, selectionColumn, type DataTableProps } from "./data-table";
 import { FilterChips, ListHeader } from "./list-header";
+import { AdvancedFilterSection, ListingPanel } from "./operational-columns";
 import { RowActions } from "./row-actions";
 import { chooseOption, optionLabels, shownOption } from "../test/select";
 
@@ -421,5 +423,107 @@ describe("ListHeader and FilterChips", () => {
       <FilterChips chips={[]} onClearAll={vi.fn()} />,
     );
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("Operational Filters and Table options", () => {
+  it("seeds AdvancedFilterSection on open, respects manual toggles across rerenders, and reinitializes on reopen", async () => {
+    const user = userEvent.setup();
+    function Harness({ active }: { active: boolean }) {
+      return (
+        <ListingPanel title="Filters" mobile={false}>
+          {(close) => (
+            <div>
+              <AdvancedFilterSection initiallyOpen={active}>
+                <label>
+                  Issued from
+                  <input type="date" />
+                </label>
+              </AdvancedFilterSection>
+              <Button variant="secondary" onClick={close}>
+                Done
+              </Button>
+            </div>
+          )}
+        </ListingPanel>
+      );
+    }
+
+    const view = render(<Harness active={false} />);
+    const trigger = screen.getByRole("button", { name: "Filters" });
+    await user.click(trigger);
+    const summary = screen.getByText("Advanced");
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+
+    // User opens Advanced manually; rerender with active=true must not reset it.
+    await user.click(summary);
+    expect(summary.closest("details")).toHaveAttribute("open");
+    view.rerender(<Harness active={true} />);
+    expect(summary.closest("details")).toHaveAttribute("open");
+
+    // User closes Advanced manually while active=true; rerender must keep it closed.
+    await user.click(summary);
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+    view.rerender(<Harness active={true} />);
+    expect(summary.closest("details")).not.toHaveAttribute("open");
+
+    // Closing restores focus; reopening re-seeds from committed active state (true).
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(trigger).toHaveFocus();
+    await user.click(trigger);
+    expect(screen.getByText("Advanced").closest("details")).toHaveAttribute(
+      "open",
+    );
+  });
+
+  it("renders ListingPanel as a Dialog on mobile", async () => {
+    const user = userEvent.setup();
+    render(
+      <ListingPanel title="Filters" mobile={true}>
+        {(close) => (
+          <Button variant="secondary" onClick={close}>
+            Done
+          </Button>
+        )}
+      </ListingPanel>,
+    );
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByRole("dialog", { name: "Filters" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows Table options for configurable columns or density and omits it when no preferences exist", () => {
+    const mandatoryColumns: ColumnDef<Row>[] = [
+      { accessorKey: "name", header: "Name", enableHiding: false },
+    ];
+    const view = render(
+      <DataTable
+        mode="client"
+        label="Mandatory"
+        data={rows}
+        columns={mandatoryColumns}
+        getRowId={(r) => r.id}
+        operational={{ userId: 1, orgId: 1, tableId: "test.mandatory" }}
+      />,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Table options" }),
+    ).toBeNull();
+
+    view.rerender(
+      <DataTable
+        mode="client"
+        label="Density only"
+        data={rows}
+        columns={mandatoryColumns}
+        getRowId={(r) => r.id}
+        showDensityToggle
+        operational={{ userId: 1, orgId: 1, tableId: "test.density" }}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "Table options" }),
+    ).toBeVisible();
   });
 });

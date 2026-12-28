@@ -28,9 +28,10 @@
   flex-shrink: 0;
   position: sticky;
   top: calc(var(--header-height, var(--control-lg)) + var(--space-16, 16px));
-  max-height: calc(100dvh - var(--space-48, 48px));
+  max-height: calc(100dvh - var(--header-height, 3.5rem) - var(--space-24, 24px));
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding-inline-end: var(--space-8, 8px);
   padding-top: var(--space-4, 4px);
 }
@@ -229,10 +230,9 @@
 .settings-content-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: flex-end;
   gap: var(--space-16);
   padding-bottom: var(--space-16);
-  margin-bottom: var(--space-24);
   border-bottom: 1px solid var(--border);
 }
 .settings-content-heading {
@@ -358,12 +358,13 @@
 }
 .settings-form-actions[data-dirty="true"] {
   position: sticky;
-  bottom: var(--space-12);
+  bottom: 0;
   z-index: 20;
   padding: var(--space-12) var(--space-16);
+  padding-block-end: max(var(--space-12), env(safe-area-inset-bottom));
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-top: 1px solid var(--border);
+  border-radius: 0;
 }
 .settings-form-actions > .settings-inline-actions:last-child {
   margin-left: auto;
@@ -1172,14 +1173,23 @@ label.button:has(> input[type="file"]) {
 /* Unified Internal Settings Search & Focus Anchor Highlighting */
 .settings-internal-search {
   position: relative;
-  margin-bottom: var(--space-16);
+}
+.settings-internal-search .search-bar {
+  display: block;
+  max-width: none;
 }
 .settings-search-results {
-  margin-top: var(--space-8);
+  position: absolute;
+  top: calc(100% + var(--space-6, 6px));
+  right: 0;
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: 22rem;
+  overflow-y: auto;
+  z-index: 30;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);
   background: var(--surface);
-  overflow: hidden;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--text-primary, #0f172a) 12%, transparent);
 }
 .settings-search-result-row {
   display: flex;

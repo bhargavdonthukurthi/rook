@@ -37,20 +37,28 @@ import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
 import { queryKey } from "../../auth/session";
 import { employeesApi } from "../../api/employees";
+import { workforcePolicyApi } from "../../api/workforce-policy";
 import { PayGroupsManager } from "./pay-groups-manager";
 import { safeMessage } from "../../api/errors";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useEmployeeResource, workforceResources } from "./hooks";
 import {
   activeCompensation,
+  automaticCostingSupportIssue,
   currencyChoices,
   compensationWindow,
   compensationDefaults,
   compensationPayload,
+  compensationRevisionDefaults,
   compensationFormSchema,
+  isSupportedNewPayType,
+  isSupportedTimesheetCostPayType,
   overtimeBasisMinor,
+  payrollSupportIssue,
   payTypeInfo,
   payTypeLabel,
+  SUPPORTED_NEW_PAY_TYPES,
+  unsupportedDailyOptionReason,
   type Compensation,
   type CompensationForm,
 } from "./model";
@@ -70,11 +78,13 @@ const options = (values: readonly string[]) =>
 export function CompensationDialog({
   employeeId,
   current,
+  carryFrom,
   rows,
   close,
 }: {
   employeeId: number;
   current?: Compensation;
+  carryFrom?: Compensation;
   rows: Compensation[];
   close: () => void;
 }) {
@@ -85,12 +95,44 @@ export function CompensationDialog({
   const [managingGroups, setManagingGroups] = useState(false);
   const form = useForm<CompensationForm>({
     resolver: zodResolver(compensationFormSchema),
-    defaultValues: compensationDefaults(current, organization.currency),
+    defaultValues: current
+      ? compensationDefaults(current, organization.currency)
+      : carryFrom
+        ? compensationRevisionDefaults(carryFrom, organization.currency)
+        : compensationDefaults(undefined, organization.currency),
   });
   const fields = useFieldArray({ control: form.control, name: "components" });
   const values = useWatch({ control: form.control });
-  const payType = values.pay_type?.toLowerCase();
-  const info = payTypeInfo[payType ?? ""];
+  const payType = values.pay_type?.toLowerCase() ?? "";
+  const info = payTypeInfo[payType];
+  const isLegacyUnsupported = !isSupportedNewPayType(payType);
+  const dailyIssue =
+    payType === "daily"
+      ? unsupportedDailyOptionReason(
+          {
+            daily_method: values.daily_method,
+            daily_full_threshold: values.daily_full_threshold,
+            daily_half_threshold: values.daily_half_threshold,
+          },
+          Number(values.standard_hours_per_day) || 8,
+        )
+      : null;
+  const needsCostOverride =
+    isSupportedNewPayType(payType) && !isSupportedTimesheetCostPayType(payType);
+  const payTypeOptions = [
+    ...(current && !isSupportedNewPayType(current.pay_type)
+      ? [
+          {
+            value: current.pay_type,
+            label: `${payTypeLabel(current.pay_type)} (legacy — not supported)`,
+          },
+        ]
+      : []),
+    ...SUPPORTED_NEW_PAY_TYPES.map((value) => ({
+      value,
+      label: payTypeLabel(value),
+    })),
+  ];
   const exp = exponentForCurrency(values.currency || organization.currency);
   const basisMinor = overtimeBasisMinor(
     payType ?? "",
@@ -124,6 +166,47 @@ export function CompensationDialog({
     queryFn: ({ signal }) => employeesApi.payGroups(store.api, context, signal),
     retry: false,
   });
+  const orgPolicy = useQuery({
+    queryKey: queryKey(
+      context,
+      "workforce-policy",
+      "org",
+      values.effective_from || "today",
+    ),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.effective(
+        store.api,
+        context,
+        { date: values.effective_from || undefined },
+        signal,
+      ),
+    retry: false,
+  });
+  const whBasis = values.working_hours_basis ?? "INHERIT_ORG";
+  const otBasis = values.overtime_rates_basis ?? "INHERIT_ORG";
+  const orgHours = orgPolicy.data?.working_hours;
+  const orgWorkDaysCount =
+    orgPolicy.data?.workweek.work_days_of_week.length ?? 5;
+  const workerDay = Number(values.standard_hours_per_day) || 8;
+  const workerWeek = Number(values.standard_hours_per_week) || 40;
+  const scheduledExceedsWeekly =
+    whBasis !== "INHERIT_ORG" && orgWorkDaysCount * workerDay > workerWeek + 1e-6;
+  const overlappingOpenPrior =
+    !current &&
+    values.effective_from &&
+    rows.filter(
+      (r) =>
+        r.status?.toUpperCase() !== "CANCELLED" &&
+        !r.effective_to &&
+        r.effective_from < values.effective_from!,
+    ).length === 1
+      ? rows.find(
+          (r) =>
+            r.status?.toUpperCase() !== "CANCELLED" &&
+            !r.effective_to &&
+            r.effective_from < values.effective_from!,
+        )
+      : undefined;
   return (
     <Dialog
       open
@@ -133,11 +216,13 @@ export function CompensationDialog({
           ? "Manage pay groups"
           : current
             ? "Edit compensation revision"
-            : "Add compensation revision"
+            : carryFrom
+              ? "New revision (policy carried forward)"
+              : "Add compensation revision"
       }
       description={
         managingGroups
-          ? "Shared pay frequencies and standard hours selectable on any compensation agreement."
+          ? "Grouping labels for reference only — they do not control working hours or overtime."
           : "Effective pay agreement and all components."
       }
       dirty={!managingGroups && form.formState.isDirty}
@@ -159,7 +244,10 @@ export function CompensationDialog({
               form={formId}
               variant="primary"
               pending={action.pending}
-              disabled={!!window.error}
+              disabled={
+                (!!window.error && !values.close_previous_open) ||
+                (whBasis === "INHERIT_ORG" && orgPolicy.isError)
+              }
             >
               Save revision
             </Button>
@@ -181,7 +269,7 @@ export function CompensationDialog({
           event.preventDefault();
           if (action.pending) return;
           void form.handleSubmit(async (v) => {
-            if (window.error) {
+            if (window.error && !v.close_previous_open) {
               form.setError("effective_from", { message: window.error });
               return;
             }
@@ -211,12 +299,7 @@ export function CompensationDialog({
                 name="pay_type"
                 label="How is this person paid?"
                 hint={info?.help}
-                options={[
-                  ...new Set([
-                    current?.pay_type ?? "monthly_salary",
-                    ...Object.keys(payTypeInfo),
-                  ]),
-                ].map((value) => ({ value, label: payTypeLabel(value) }))}
+                options={payTypeOptions}
               />
             </div>
             <RHFSelect
@@ -233,13 +316,34 @@ export function CompensationDialog({
               label={info?.rateLabel ?? "Base rate"}
               hint={info ? `Per ${info.unit}` : undefined}
             />
-            {(payType === "monthly_timesheet_hours" ||
-              payType === "monthly_hourly_prorated") && (
+            {isLegacyUnsupported && (
               <div className="field-grid-wide">
-                <InlineAlert tone="info" title="Paid by timesheet hours">
-                  Monthly salary is divided by standard period hours (business
-                  days × standard hours per day) and multiplied by approved
-                  timesheet hours.
+                <InlineAlert
+                  tone="warning"
+                  title="Payroll and automatic timesheet costing not supported"
+                >
+                  This legacy arrangement remains readable, but payroll is
+                  blocked and this agreement cannot provide an automatic
+                  timesheet cost basis. Switch to a supported pay type before
+                  running new payroll. Timesheets need an effective project or
+                  site override for this worker, an assignment cost override, or
+                  an owner/admin manual cost rate.
+                </InlineAlert>
+              </div>
+            )}
+            {needsCostOverride && (
+              <div className="field-grid-wide">
+                <InlineAlert
+                  tone="warning"
+                  title="Timesheet costing: needs an explicit rate"
+                >
+                  {payType === "commission"
+                    ? "Payroll: supported (fixed base plus extra pay; not linked to sales). "
+                    : "Payroll: supported (fixed base plus overtime and extra pay). "}
+                  This agreement cannot provide an automatic timesheet cost
+                  basis, so timesheets need an effective project or site rate
+                  override for this worker, an assignment cost override, or an
+                  owner/admin manual cost rate.
                 </InlineAlert>
               </div>
             )}
@@ -259,44 +363,242 @@ export function CompensationDialog({
               />
             )}
             {payType === "daily" && (
-              <>
-                <RHFSelect
-                  control={form.control}
-                  name="daily_method"
-                  label="Daily qualification method"
-                  options={options([
-                    String(values.daily_method),
-                    "THRESHOLD",
-                    "PROPORTIONAL",
-                  ])}
-                />
-                <RHFField
-                  control={form.control}
-                  name="daily_full_threshold"
-                  label="Full day threshold (hours)"
-                />
-                <RHFField
-                  control={form.control}
-                  name="daily_half_threshold"
-                  label="Half day threshold (hours)"
-                />
-              </>
+              <div className="field-grid-wide">
+                {dailyIssue ? (
+                  <InlineAlert tone="warning" title="Unsupported daily option">
+                    <p>{dailyIssue}</p>
+                    <p>
+                      Saved values: method{" "}
+                      <strong>{values.daily_method || "THRESHOLD"}</strong>
+                      {values.daily_full_threshold
+                        ? `, full day ${values.daily_full_threshold}h`
+                        : ""}
+                      {values.daily_half_threshold
+                        ? `, half day ${values.daily_half_threshold}h`
+                        : ""}
+                      . Unrelated edits preserve these values unchanged.
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        form.setValue("daily_method", "THRESHOLD", {
+                          shouldDirty: true,
+                        });
+                        form.setValue("daily_full_threshold", "", {
+                          shouldDirty: true,
+                        });
+                        form.setValue("daily_half_threshold", "", {
+                          shouldDirty: true,
+                        });
+                      }}
+                    >
+                      Switch to supported Threshold mode
+                    </Button>
+                  </InlineAlert>
+                ) : (
+                  <InlineAlert tone="info" title="Daily payroll uses Threshold mode">
+                    Full day uses standard hours per day; half day uses half
+                    (minimum 0.5h). Proportional and custom threshold options
+                    are not available until implemented.
+                  </InlineAlert>
+                )}
+              </div>
             )}
-            {payType === "shift" && (
-              <RHFField
-                control={form.control}
-                name="night_shift_rate"
-                label="Night shift rate"
-              />
+            {payType === "shift" && values.night_shift_rate && (
+              <div className="field-grid-wide">
+                <p className="text-secondary">
+                  Saved legacy night shift rate:{" "}
+                  <MoneyText
+                    minor={toMinor(Number(values.night_shift_rate) || 0, exp)}
+                    currency={values.currency ?? ""}
+                  />{" "}
+                  (not applied by calculations; preserved until switched to a
+                  supported mode).
+                </p>
+              </div>
             )}
           </div>
+        </FormSection>
+
+        <FormSection
+          title="Working hours & overtime policy"
+          description="Choose whether this worker follows business defaults or uses an explicit effective-dated arrangement."
+        >
+          <ButtonGroup label="Working hours basis">
+            <Button
+              type="button"
+              variant="secondary"
+              aria-pressed={whBasis === "INHERIT_ORG"}
+              onClick={() =>
+                form.setValue("working_hours_basis", "INHERIT_ORG", {
+                  shouldDirty: true,
+                })
+              }
+            >
+              Use business defaults
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              aria-pressed={whBasis === "OVERRIDE"}
+              onClick={() =>
+                form.setValue("working_hours_basis", "OVERRIDE", {
+                  shouldDirty: true,
+                })
+              }
+            >
+              Set worker-specific hours
+            </Button>
+          </ButtonGroup>
+          {whBasis === "LEGACY_PINNED" && (
+            <InlineAlert tone="warning" title="Legacy pinned working hours">
+              Saved as {values.standard_hours_per_day}h/day ·{" "}
+              {values.standard_hours_per_week}h/week before business-default
+              tracking. Keeping this preserves past behavior. Choose Use
+              business defaults only if this worker should follow{" "}
+              {orgHours
+                ? `${orgHours.standard_hours_per_day}h/day · ${orgHours.standard_hours_per_week}h/week`
+                : "current business defaults"}{" "}
+              going forward.
+            </InlineAlert>
+          )}
+          {whBasis === "INHERIT_ORG" ? (
+            orgPolicy.isError ? (
+              <InlineAlert tone="error">
+                Business default hours could not load. Retry before saving.
+              </InlineAlert>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-secondary">
+                  {orgHours
+                    ? orgPolicy.data?.policy_initialized === false
+                      ? `Policy history is not initialized yet. Using current workspace settings as fallback: ${orgHours.standard_hours_per_day}h/day · ${orgHours.standard_hours_per_week}h/week (${orgHours.overtime_calculation_mode} overtime).`
+                      : `Follows business defaults: ${orgHours.standard_hours_per_day}h/day · ${orgHours.standard_hours_per_week}h/week (${orgHours.overtime_calculation_mode} overtime${orgPolicy.data?.org_policy_version_number ? ` · v${orgPolicy.data.org_policy_version_number}` : ""}). Updates automatically when business defaults change.`
+                    : "Loading business default hours…"}
+                </p>
+                {orgPolicy.data?.policy_initialized === false && (
+                  <InlineAlert tone="warning" title="Workspace policy not initialized">
+                    Versioned inheritance is not active yet. Initialize policy
+                    history in Settings → Timesheets &amp; Payroll to record a
+                    baseline version before relying on automatic business
+                    default updates.
+                  </InlineAlert>
+                )}
+              </div>
+            )
+          ) : (
+            <div className="field-grid">
+              <RHFField
+                control={form.control}
+                name="standard_hours_per_day"
+                label="Standard hours per day"
+              />
+              <RHFField
+                control={form.control}
+                name="standard_hours_per_week"
+                label="Standard hours per week"
+              />
+              <RHFSelect
+                control={form.control}
+                name="overtime_calculation_mode"
+                label="Overtime trigger"
+                options={[
+                  { value: "", label: "Use org trigger" },
+                  { value: "daily", label: "Daily threshold" },
+                  { value: "weekly", label: "Weekly threshold" },
+                  { value: "both", label: "Daily and weekly (whichever hits first)" },
+                ]}
+              />
+              <RHFField
+                control={form.control}
+                name="half_day_hours_threshold"
+                label="Half-day threshold (hours)"
+                hint="Leave blank for half of standard hours/day."
+              />
+              {orgHours && (
+                <div className="field-grid-wide">
+                  <p className="text-secondary">
+                    Business: {orgHours.standard_hours_per_day}h/day ·{" "}
+                    {orgHours.standard_hours_per_week}h/week → Worker:{" "}
+                    {workerDay}h/day · {workerWeek}h/week
+                  </p>
+                </div>
+              )}
+              {scheduledExceedsWeekly && (
+                <div className="field-grid-wide">
+                  <InlineAlert tone="warning">
+                    {orgWorkDaysCount} scheduled days × {workerDay}h exceeds the{" "}
+                    {workerWeek}h weekly regular threshold. Hours above{" "}
+                    {workerWeek}h count as overtime under weekly or combined
+                    modes; add a brief reason below if intentional.
+                  </InlineAlert>
+                </div>
+              )}
+              <div className="field-grid-wide">
+                <RHFField
+                  control={form.control}
+                  name="policy_reason"
+                  label="Reason for worker-specific hours"
+                  hint="Optional note explaining why this schedule differs from business defaults."
+                />
+              </div>
+            </div>
+          )}
         </FormSection>
 
         {info?.overtime !== false && (
           <FormSection
             title="Overtime"
-            description="Pay for approved overtime hours."
+            description={
+              payType === "daily"
+                ? "Applies to timesheet costing only. Daily payroll does not calculate overtime hours."
+                : "Pay for approved overtime hours."
+            }
           >
+            <ButtonGroup label="Overtime rate basis">
+              <Button
+                type="button"
+                variant="secondary"
+                aria-pressed={otBasis === "INHERIT_ORG"}
+                onClick={() =>
+                  form.setValue("overtime_rates_basis", "INHERIT_ORG", {
+                    shouldDirty: true,
+                  })
+                }
+              >
+                Use business default rate
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                aria-pressed={otBasis === "OVERRIDE"}
+                onClick={() =>
+                  form.setValue("overtime_rates_basis", "OVERRIDE", {
+                    shouldDirty: true,
+                  })
+                }
+              >
+                Set worker-specific rate
+              </Button>
+            </ButtonGroup>
+            {otBasis === "LEGACY_PINNED" && (
+              <p className="text-secondary">
+                Legacy pinned overtime settings are preserved until you choose
+                business default or a worker-specific rate.
+              </p>
+            )}
+            {otBasis === "INHERIT_ORG" ? (
+              <p className="text-secondary">
+                Uses the organization&apos;s overtime multiplier
+                {orgPolicy.data?.overtime_rates
+                  ? ` (${orgPolicy.data.overtime_rates.overtime_multiplier}×)`
+                  : ""}
+                .
+              </p>
+            ) : (
+              <>
             <ButtonGroup label="How overtime is set">
               <Button
                 variant="secondary"
@@ -385,6 +687,8 @@ export function CompensationDialog({
                 </>
               )}
             </p>
+              </>
+            )}
           </FormSection>
         )}
 
@@ -446,7 +750,14 @@ export function CompensationDialog({
               date. Without an end date nothing is paid.
             </InlineAlert>
           )}
-          {window.error && (
+          {overlappingOpenPrior && (
+            <RHFCheckbox
+              control={form.control}
+              name="close_previous_open"
+              label={`End previous open agreement (from ${overlappingOpenPrior.effective_from}) the day before this revision starts`}
+            />
+          )}
+          {window.error && !values.close_previous_open && (
             <InlineAlert tone="error">{window.error}</InlineAlert>
           )}
           {window.effect && <InlineAlert>{window.effect}</InlineAlert>}
@@ -547,10 +858,11 @@ export function CompensationDialog({
             <RHFSelect
               control={form.control}
               name="pay_group_id"
-              label="Pay group / schedule"
+              label="Pay group (grouping label only)"
+              hint="Organizes workers for reference — does not control working hours or overtime."
               disabled={groups.isPending || groups.isError}
               options={[
-                { value: "", label: "Default / none" },
+                { value: "", label: "No pay group" },
                 ...(groups.data ?? []).map((g) => ({
                   value: String(g.id),
                   label: `${g.name} (${g.frequency})`,
@@ -587,16 +899,6 @@ export function CompensationDialog({
                 "ACTIVE",
                 "INACTIVE",
               ])}
-            />
-            <RHFField
-              control={form.control}
-              name="standard_hours_per_day"
-              label="Standard hours per day"
-            />
-            <RHFField
-              control={form.control}
-              name="standard_hours_per_week"
-              label="Standard hours per week"
             />
             {groups.isError && (
               <div className="field-grid-wide">
@@ -641,10 +943,15 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
     failure.current = safeMessage(e);
   });
   const [editing, setEditing] = useState<Compensation | null | undefined>();
+  const [carryFrom, setCarryFrom] = useState<Compensation>();
   const [removing, setRemoving] = useState<Compensation>();
   const [date, setDate] = useState<string>(localCalendarDate(new Date()));
   const rows = query.data ?? [];
   const current = activeCompensation(rows, date);
+  const currentPayrollIssue = current ? payrollSupportIssue(current) : null;
+  const currentCostingIssue = current
+    ? automaticCostingSupportIssue(current)
+    : null;
 
   return (
     <div className="page-content">
@@ -656,7 +963,10 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
         actions={
           <Button
             disabled={query.isPending || query.isError}
-            onClick={() => setEditing(null)}
+            onClick={() => {
+              setCarryFrom(undefined);
+              setEditing(null);
+            }}
             size="sm"
           >
             <Plus aria-hidden="true" />
@@ -682,6 +992,16 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                       "period"}
                   </span>
                   <Badge tone="neutral">{payTypeLabel(current.pay_type)}</Badge>
+                  {currentPayrollIssue ? (
+                    <Badge tone="warning">Payroll: requires review</Badge>
+                  ) : currentCostingIssue ? (
+                    <Badge tone="success">Payroll: supported</Badge>
+                  ) : null}
+                  {currentCostingIssue && (
+                    <Badge tone="warning">
+                      Timesheet costing: needs an explicit rate
+                    </Badge>
+                  )}
                   {Number(current.meta_json.sunday_multiplier) > 0 && (
                     <Badge tone="warning">
                       Sunday {String(current.meta_json.sunday_multiplier)}×
@@ -710,6 +1030,32 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
             </FilterField>
           </div>
 
+          {current && (currentPayrollIssue || currentCostingIssue) && (
+            <InlineAlert
+              tone="warning"
+              title={
+                currentPayrollIssue && currentCostingIssue
+                  ? "Payroll: requires review · Timesheet costing: needs an explicit rate"
+                  : currentPayrollIssue
+                    ? "Payroll: requires review"
+                    : "Timesheet costing: needs an explicit rate"
+              }
+            >
+              {currentPayrollIssue && <p>{currentPayrollIssue} Existing records stay intact, but new payroll calculations using this agreement are blocked until it is reviewed.</p>}
+              {currentCostingIssue && (
+                <p>
+                  {!currentPayrollIssue
+                    ? current.pay_type.trim().toLowerCase() === "commission"
+                      ? "Payroll is supported for this agreement (not linked to sales). "
+                      : "Payroll is supported for this agreement. "
+                    : ""}
+                  {currentCostingIssue} This badge reflects the agreement alone
+                  and does not check individual project, site, or date
+                  overrides.
+                </p>
+              )}
+            </InlineAlert>
+          )}
           <DataTable<(typeof rows)[number]>
             mode="client"
             variant="embedded"
@@ -722,13 +1068,49 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
             emptyTitle="No compensation revisions"
             emptyDescription="Add a revision to record this worker's pay agreement."
             emptyAction={
-              <Button onClick={() => setEditing(null)}>Add revision</Button>
+              <Button
+                onClick={() => {
+                  setCarryFrom(undefined);
+                  setEditing(null);
+                }}
+              >
+                Add revision
+              </Button>
             }
             columns={[
               tableTokenColumn({
                 accessorKey: "pay_type",
                 header: "Pay type",
-                cell: ({ row }) => payTypeLabel(row.original.pay_type),
+                cell: ({ row }) => {
+                  const rowPayrollIssue = payrollSupportIssue(row.original);
+                  const rowCostingIssue = automaticCostingSupportIssue(
+                    row.original,
+                  );
+                  return (
+                    <span>
+                      {payTypeLabel(row.original.pay_type)}
+                      {rowPayrollIssue ? (
+                        <>
+                          {" "}
+                          <Badge tone="warning">Payroll: requires review</Badge>
+                        </>
+                      ) : rowCostingIssue ? (
+                        <>
+                          {" "}
+                          <Badge tone="success">Payroll: supported</Badge>
+                        </>
+                      ) : null}
+                      {rowCostingIssue ? (
+                        <>
+                          {" "}
+                          <Badge tone="warning">
+                            Timesheet costing: needs an explicit rate
+                          </Badge>
+                        </>
+                      ) : null}
+                    </span>
+                  );
+                },
               }),
               tableAmountColumn({
                 id: "rate",
@@ -811,6 +1193,14 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
                       }}
                       items={[
                         {
+                          label: "Revise (keep policy)",
+                          icon: <Plus />,
+                          onSelect: () => {
+                            setCarryFrom(row.original);
+                            setEditing(null);
+                          },
+                        },
+                        {
                           label: "Archive",
                           icon: <Trash2 />,
                           destructive: true,
@@ -830,8 +1220,12 @@ export function CompensationPanel({ employeeId }: { employeeId: number }) {
           <CompensationDialog
             employeeId={employeeId}
             current={editing ?? undefined}
+            carryFrom={carryFrom}
             rows={rows}
-            close={() => setEditing(undefined)}
+            close={() => {
+              setEditing(undefined);
+              setCarryFrom(undefined);
+            }}
           />
         )}
         {removing && (

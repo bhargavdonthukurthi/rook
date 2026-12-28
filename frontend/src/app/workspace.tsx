@@ -28,6 +28,7 @@ import {
 } from "../layouts";
 import { useAuth } from "../auth/provider";
 import { queryKey } from "../auth/session";
+import { OrgMidnightWatcher } from "./use-org-midnight-refresh";
 import { organizationsApi } from "../api/organizations";
 import { safeMessage } from "../api/errors";
 import { reportFrontendException } from "../observability/telemetry";
@@ -45,6 +46,7 @@ import {
   moduleRegistry,
   moduleVisible,
   navigation,
+  resolveRouteSearchContext,
   settingsAllowedFor,
 } from "./module-registry";
 import { useWorkspace, WorkspaceContext } from "./workspace-context";
@@ -233,6 +235,7 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
         returnToHref={isSettings ? `/org/${context.orgId}` : undefined}
         navigation={items}
         search={search}
+        searchContext={resolveRouteSearchContext(location.pathname)}
         headerActions={
           !isSettings && profile.data && modules.data ? (
             <QuickCreateMenu
@@ -303,9 +306,11 @@ function WorkspaceShell({ context }: { context: RequestContext }) {
           </DashboardPage>
         ) : (
           <WorkspaceContext.Provider value={workspaceValue}>
-            <DocumentImportWatcherProvider>
-              <Outlet />
-            </DocumentImportWatcherProvider>
+            <OrgMidnightWatcher>
+              <DocumentImportWatcherProvider>
+                <Outlet />
+              </DocumentImportWatcherProvider>
+            </OrgMidnightWatcher>
           </WorkspaceContext.Provider>
         )}
       </AppShell>

@@ -69,7 +69,7 @@ Whenever generating or reviewing code for Rook:
    $$\text{balance\_due} = \text{total} - \text{retention\_amount} - \sum(\text{payments\_received})$$
    Money is integer minor units (`*_minor`); retail quantities are `*_milli`.
 4. **Soft-Toggling**: Disabling a module must never delete database records; it only hides the module in the UI navigation.
-5. **Migrations**: additive and idempotent, appended in `rust_api/src/migrations/mod.rs` (latest is 48); never edit an applied step.
+5. **Migrations**: additive and idempotent, appended in `rust_api/src/migrations/mod.rs` (latest is 90); never edit an applied step.
 6. **PDF Glyph Safety**: the Flutter helpers `_safeCurrencySymbol()` / `_safeText()` went away with Flutter. The web client builds PDFs with pdf-lib and fontkit; check currency-symbol glyph coverage when touching PDF output (unverified for every symbol).
 
 ---

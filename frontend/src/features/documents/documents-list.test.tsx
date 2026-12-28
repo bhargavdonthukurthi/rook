@@ -77,84 +77,106 @@ async function open(
 }
 const tab = (name: RegExp) => screen.getByRole("tab", { name });
 
-test("status tabs show counts from the loaded list, use registry labels and persist in the URL", async () => {
+test("status tabs omit counts, use registry labels and persist in the URL", async () => {
   const { user, router } = await open();
-  await screen.findByRole("tab", { name: "All 4" });
-  expect(tab(/^Unpaid/)).toHaveAccessibleName("Unpaid 2");
-  expect(tab(/^Draft/)).toHaveAccessibleName("Draft 1");
-  // approved invoices read "Issued" and statuses are never shown as raw keys.
-  expect(tab(/^Issued/)).toHaveAccessibleName("Issued 2");
-  expect(tab(/^Pending approval/)).toHaveAccessibleName("Pending approval 0");
+  await screen.findByRole("tab", { name: "All" });
+  expect(tab(/^Unpaid$/)).toBeVisible();
+  expect(tab(/^Overdue$/)).toBeVisible();
+  expect(tab(/^Draft$/)).toBeVisible();
+  expect(screen.queryByRole("tab", { name: /^Issued/ })).toBeNull();
+  expect(screen.queryByRole("tab", { name: /^Pending approval/ })).toBeNull();
   expect(screen.queryByRole("tab", { name: /^Retention held/ })).toBeNull();
   expect(screen.queryByText("pending_approval")).toBeNull();
   expect(screen.queryByText(/pending approval$/)).toBeNull();
-  expect(tab(/^All/)).toHaveAttribute("aria-selected", "true");
+  expect(tab(/^All$/)).toHaveAttribute("aria-selected", "true");
+  const activeTab = tab(/^All$/);
+  const panelId = activeTab.getAttribute("aria-controls");
+  expect(panelId).toBeTruthy();
+  const panel = document.getElementById(panelId!);
+  expect(panel).toHaveAttribute("role", "tabpanel");
+  expect(panel).toHaveAttribute("aria-labelledby", activeTab.id);
 
-  await user.click(tab(/^Draft/));
+  await user.click(tab(/^Draft$/));
   expect(router.state.location.search).toContain("status=draft");
   const table = screen.getByRole("table");
   expect(within(table).getByText("INV-1")).toBeVisible();
   expect(within(table).queryByText("INV-2")).toBeNull();
-  expect(tab(/^Draft/)).toHaveAttribute("aria-selected", "true");
+  expect(tab(/^Draft$/)).toHaveAttribute("aria-selected", "true");
   // The status also shows as a removable chip.
   expect(
     screen.getByRole("button", { name: "Remove filter Status: Draft" }),
   ).toBeVisible();
 
-  await user.click(tab(/^All/));
+  await user.click(tab(/^All$/));
   expect(router.state.location.search).not.toContain("status=");
   expect(within(screen.getByRole("table")).getByText("INV-2")).toBeVisible();
 });
 
-test("a status in the URL is restored after reload and tab counts follow the client and issue-date filters", async () => {
+test("a non-quick status in the URL keeps records visible with valid ARIA and filters work inside Filters", async () => {
   const { user, router } = await open("/org/21/invoices?status=approved");
-  await screen.findByRole("tab", { name: "All 4" });
-  expect(tab(/^Issued/)).toHaveAttribute("aria-selected", "true");
+  await screen.findByRole("tab", { name: "All" });
+  // No quick tab is falsely selected; panel switches to a labeled region with no dangling aria-labelledby.
+  for (const t of screen.getAllByRole("tab")) {
+    expect(t).toHaveAttribute("aria-selected", "false");
+    const targetId = t.getAttribute("aria-controls");
+    expect(targetId && document.getElementById(targetId)).toBeTruthy();
+  }
+  const region = screen.getByRole("region", { name: "Invoices list" });
+  expect(region).not.toHaveAttribute("aria-labelledby");
   expect(within(screen.getByRole("table")).queryByText("INV-1")).toBeNull();
+  expect(within(screen.getByRole("table")).getByText("INV-2")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Remove filter Status: Issued" }),
+  ).toBeVisible();
 
-  // The client filter is a FilterField: its visible label "Client" is the accessible name.
+  // Client and full Status selectors are inline for invoices; Filters holds date/archive controls without a duplicate Status selector.
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Client" }),
     "Beta Ltd",
   );
   expect(router.state.location.search).toContain("client=Beta+Ltd");
-  expect(tab(/^All/)).toHaveAccessibleName("All 1");
-  expect(tab(/^Issued/)).toHaveAccessibleName("Issued 1");
+  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("approved");
 
-  await user.click(
-    screen.getByRole("button", { name: "Remove filter Client: Beta Ltd" }),
-  );
-  expect(tab(/^All/)).toHaveAccessibleName("All 4");
-
-  // Issue-date range (client-side only).
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.getAllByRole("combobox", { name: "Status" })).toHaveLength(1);
   fireEvent.change(screen.getByLabelText("Issued from"), {
     target: { value: "2026-03-01" },
   });
   expect(router.state.location.search).toContain("from=2026-03-01");
-  expect(tab(/^All/)).toHaveAccessibleName("All 3");
   fireEvent.change(screen.getByLabelText("Issued to"), {
     target: { value: "2026-06-30" },
   });
-  expect(tab(/^All/)).toHaveAccessibleName("All 2");
+  expect(router.state.location.search).toContain("to=2026-06-30");
+  await user.click(screen.getByRole("button", { name: "Done" }));
+
+  // Changing quick view updates the inline Status selector.
+  await user.click(tab(/^Draft$/));
+  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("draft");
+  await user.click(tab(/^All$/));
+  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("all");
+
+  await user.click(
+    screen.getByRole("button", { name: "Remove filter Client: Beta Ltd" }),
+  );
+  expect(router.state.location.search).not.toContain("client=");
 });
 
 test("filters that match nothing show the filtered-empty state and Clear filters restores the list", async () => {
   const { user, router } = await open();
-  await screen.findByRole("tab", { name: "All 4" });
-  // The client filter is a FilterField: its visible label "Client" is the accessible name.
+  await screen.findByRole("tab", { name: "All" });
   await chooseOption(
     user,
     screen.getByRole("combobox", { name: "Client" }),
     "Beta Ltd",
   );
-  await user.click(tab(/^Draft/));
+  await user.click(tab(/^Draft$/));
   expect(screen.getByText("No matching results")).toBeVisible();
   expect(screen.queryByText("No invoices yet")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(router.state.location.search).not.toMatch(/status=|client=/);
   expect(within(screen.getByRole("table")).getByText("INV-1")).toBeVisible();
-  expect(tab(/^All/)).toHaveAttribute("aria-selected", "true");
+  expect(tab(/^All$/)).toHaveAttribute("aria-selected", "true");
 });
 
 test("first use shows an empty state with a New invoice call to action", async () => {
@@ -169,7 +191,7 @@ test("first use shows an empty state with a New invoice call to action", async (
 
 test("row actions name the record: inline View plus a kebab with Edit and Duplicate as draft", async () => {
   const { user } = await open();
-  await screen.findByRole("tab", { name: "All 4" });
+  await screen.findByRole("tab", { name: "All" });
   expect(screen.getByRole("link", { name: "View INV-1" })).toHaveAttribute(
     "href",
     "/org/21/invoices/1",
@@ -189,7 +211,7 @@ test("row actions name the record: inline View plus a kebab with Edit and Duplic
 
 test("viewers can view rows but get no create or edit entry points", async () => {
   await open("/org/21/invoices", "viewer");
-  await screen.findByRole("tab", { name: "All 4" });
+  await screen.findByRole("tab", { name: "All" });
   expect(screen.getByRole("link", { name: "View INV-1" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Actions for INV-1" })).toBeNull();
   expect(screen.queryByRole("link", { name: "New invoice" })).toBeNull();
@@ -222,21 +244,27 @@ test("quotes use the quote status groups with a New quote action", async () => {
     quote(3, "pending_approval"),
     quote(4, "approved"),
   ]);
-  await screen.findByRole("tab", { name: "All 4" });
-  expect(tab(/^Draft/)).toHaveAccessibleName("Draft 1");
-  // The quote "Pending" group keeps its existing meaning: open plus pending approval.
-  expect(tab(/^Pending/)).toHaveAccessibleName("Pending 2");
-  expect(tab(/^Approved/)).toHaveAccessibleName("Approved 1");
-  expect(tab(/^Declined/)).toHaveAccessibleName("Declined 0");
+  await screen.findByRole("tab", { name: "All" });
+  expect(tab(/^Draft$/)).toBeVisible();
+  expect(tab(/^Open$/)).toBeVisible();
+  expect(tab(/^Approved$/)).toBeVisible();
+  expect(screen.queryByRole("tab", { name: /^Pending approval/ })).toBeNull();
   expect(screen.queryByRole("tab", { name: /^Unpaid/ })).toBeNull();
   expect(screen.getByRole("link", { name: "New quote" })).toHaveAttribute(
     "href",
     "/org/21/quotes/new",
   );
-  await user.click(tab(/^Pending/));
-  expect(router.state.location.search).toContain("status=pending");
+  // Quotes also keep the full Status selector inline while Filters is closed.
+  await chooseOption(
+    user,
+    screen.getByRole("combobox", { name: "Status" }),
+    "Pending approval",
+  );
+  expect(router.state.location.search).toContain("status=pending_approval");
+  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue(
+    "pending_approval",
+  );
   const table = screen.getByRole("table");
-  expect(within(table).getByText("Q-2")).toBeVisible();
   expect(within(table).getByText("Q-3")).toBeVisible();
   expect(within(table).queryByText("Q-1")).toBeNull();
 });
@@ -261,4 +289,198 @@ test("quotes Kanban pipeline renders columns and invokes backend issue command",
 
   await user.click(within(board).getByRole("button", { name: "Issue" }));
   await waitFor(() => expect(issuedId).toBe(1));
+});
+
+test("quick-view tabs support LTR arrow keys, Home/End, and keep the content node stable across quick and non-quick statuses", async () => {
+  const { user } = await open();
+  const allTab = await screen.findByRole("tab", { name: "All" });
+  const unpaidTab = tab(/^Unpaid$/);
+  const draftTab = tab(/^Draft$/);
+  const panelNode = document.getElementById(allTab.getAttribute("aria-controls")!)!;
+
+  allTab.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(unpaidTab).toHaveFocus();
+  expect(unpaidTab).toHaveAttribute("aria-selected", "true");
+  expect(unpaidTab).toHaveAttribute("tabindex", "0");
+  expect(allTab).toHaveAttribute("tabindex", "-1");
+
+  await user.keyboard("{End}");
+  expect(draftTab).toHaveFocus();
+  expect(draftTab).toHaveAttribute("aria-selected", "true");
+
+  // Wrapping past the end returns to All.
+  await user.keyboard("{ArrowRight}");
+  expect(allTab).toHaveFocus();
+  expect(allTab).toHaveAttribute("aria-selected", "true");
+
+  await user.keyboard("{Home}");
+  expect(allTab).toHaveFocus();
+
+  // Switching to a non-quick status via the inline Status selector keeps the exact same DOM node mounted.
+  await chooseOption(user, screen.getByRole("combobox", { name: "Status" }), "Issued");
+  expect(panelNode).toHaveAttribute("role", "region");
+  expect(panelNode).not.toHaveAttribute("aria-labelledby");
+  expect(document.getElementById(allTab.getAttribute("aria-controls")!)).toBe(panelNode);
+  expect(allTab).toHaveAttribute("tabindex", "0");
+  for (const t of screen.getAllByRole("tab")) {
+    expect(t).toHaveAttribute("aria-selected", "false");
+  }
+});
+
+test("quick-view tabs reverse horizontal arrow navigation in RTL", async () => {
+  document.documentElement.setAttribute("dir", "rtl");
+  try {
+    const { user } = await open();
+    const allTab = await screen.findByRole("tab", { name: "All" });
+    const unpaidTab = tab(/^Unpaid$/);
+    const draftTab = tab(/^Draft$/);
+
+    allTab.focus();
+    // In RTL, ArrowLeft advances visually to the next item (Unpaid).
+    await user.keyboard("{ArrowLeft}");
+    expect(unpaidTab).toHaveFocus();
+    expect(unpaidTab).toHaveAttribute("aria-selected", "true");
+
+    // ArrowRight moves back to All, then wraps to Draft.
+    await user.keyboard("{ArrowRight}");
+    expect(allTab).toHaveFocus();
+    await user.keyboard("{ArrowRight}");
+    expect(draftTab).toHaveFocus();
+    expect(draftTab).toHaveAttribute("aria-selected", "true");
+  } finally {
+    document.documentElement.removeAttribute("dir");
+  }
+});
+
+test("invoice advanced filters convert amounts in minor units, hide invoice-only fields on quotes, and pause invalid requests", async () => {
+  const requests: URL[] = [];
+  await open("/org/21/invoices");
+  server.use(
+    http.get(`${base}/organizations/21/documents`, ({ request }) => {
+      const url = new URL(request.url);
+      requests.push(url);
+      if (url.searchParams.get("paged") === "true") {
+        const limit = Number(url.searchParams.get("limit") ?? 20);
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return HttpResponse.json({
+          data: invoices.slice(offset, offset + limit),
+          total: invoices.length,
+          limit,
+          offset,
+        });
+      }
+      return HttpResponse.json(invoices);
+    }),
+  );
+
+  // Amount range without currency pauses requests and shows warning alert.
+  const { user, router } = await open(
+    "/org/21/invoices?total_min=10&table.size=10",
+  );
+  expect(
+    await screen.findByText(
+      /Select a currency before filtering by amount or balance range/,
+    ),
+  ).toBeVisible();
+  expect(requests).toHaveLength(0);
+
+  // Supplying KWD (3 decimals) sends exact integer minor units (12.500 -> 12500).
+  const beforeValid = requests.length;
+  await user.click(screen.getByRole("button", { name: "Filters" }));
+  const adv = await screen.findByText("Advanced");
+  await user.click(adv);
+  await user.type(screen.getByLabelText("Currency"), "KWD");
+  await user.clear(screen.getByLabelText("Total minimum"));
+  await user.type(screen.getByLabelText("Total minimum"), "12.500");
+  await user.type(screen.getByLabelText("Overdue at least days"), "30");
+  await waitFor(() => expect(requests.length).toBeGreaterThan(beforeValid));
+  const last = requests.at(-1)!.searchParams;
+  expect(last.get("paged")).toBe("true");
+  expect(last.get("currency")).toBe("KWD");
+  expect(last.get("total_min_minor")).toBe("12500");
+  expect(last.get("overdue_min_days")).toBe("30");
+
+  // Invoice-only controls are visible on Invoices.
+  expect(screen.getByLabelText("Outstanding minimum")).toBeVisible();
+  expect(screen.getByLabelText("Retention status")).toBeVisible();
+
+  await user.keyboard("{Escape}");
+  expect(screen.getByText("Currency: KWD")).toBeVisible();
+  expect(screen.getByText("Overdue ≥ 30d")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  await waitFor(() => {
+    expect(router.state.location.search).not.toContain("currency=");
+    expect(router.state.location.search).not.toContain("total_min=");
+    expect(router.state.location.search).toContain("table.size=10");
+  });
+
+  // Quotes hide invoice-only advanced controls.
+  const quoteCtx = await open("/org/21/quotes");
+  await quoteCtx.user.click(
+    screen.getByRole("button", { name: "Filters" }),
+  );
+  await quoteCtx.user.click(await screen.findByText("Advanced"));
+  expect(screen.getByLabelText("Currency")).toBeVisible();
+  expect(screen.getByLabelText("PO number")).toBeVisible();
+  expect(screen.queryByLabelText("Outstanding minimum")).toBeNull();
+  expect(screen.queryByLabelText("Retention status")).toBeNull();
+  expect(screen.queryByLabelText("Overdue at least days")).toBeNull();
+});
+
+test("Documents list uses server pagination/totals, forwards quick views, and Kanban stays unpaginated", async () => {
+  const requests: URL[] = [];
+  await open("/org/21/invoices");
+  server.use(
+    http.get(`${base}/organizations/21/documents`, ({ request }) => {
+      const url = new URL(request.url);
+      requests.push(url);
+      if (url.searchParams.get("paged") === "true") {
+        const limit = Number(url.searchParams.get("limit") ?? 10);
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        const status = url.searchParams.get("status");
+        if (status === "unpaid") {
+          return HttpResponse.json({
+            data: [invoices[1]],
+            total: 1,
+            limit,
+            offset,
+          });
+        }
+        return HttpResponse.json({
+          data: offset > 0 ? [invoices[2]] : [invoices[0]],
+          total: 25,
+          limit,
+          offset,
+        });
+      }
+      return HttpResponse.json(invoices);
+    }),
+  );
+
+  // Page 2 sends limit=10&offset=10 and renders server record beyond page 1.
+  await open("/org/21/invoices?table.size=10&table.page=1");
+  await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+  const pagedReq = requests.at(-1)!.searchParams;
+  expect(pagedReq.get("paged")).toBe("true");
+  expect(pagedReq.get("limit")).toBe("10");
+  expect(pagedReq.get("offset")).toBe("10");
+  expect(await screen.findByText("INV-3")).toBeVisible();
+
+  // Quick view sends status=unpaid and client URL param sends client_name to the server before pagination.
+  const { user } = await open("/org/21/invoices?table.size=10&client=Beta+Ltd");
+  await waitFor(() =>
+    expect(requests.at(-1)!.searchParams.get("client_name")).toBe("Beta Ltd"),
+  );
+  await user.click(await screen.findByRole("tab", { name: "Unpaid" }));
+  await waitFor(() =>
+    expect(requests.at(-1)!.searchParams.get("status")).toBe("unpaid"),
+  );
+  expect(await screen.findByText("INV-2")).toBeVisible();
+
+  // Quote Kanban keeps the unpaginated path (paged param omitted).
+  requests.length = 0;
+  await open("/org/21/quotes?view=kanban");
+  await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+  expect(requests.at(-1)!.searchParams.get("paged")).toBeNull();
 });

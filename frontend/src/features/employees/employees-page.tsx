@@ -18,7 +18,6 @@ import {
   Phone,
   Calendar,
   Eye,
-  Upload,
 } from "lucide-react";
 import {
   Badge,
@@ -31,6 +30,7 @@ import {
   EmptyState,
   ErrorState,
   FilterBar,
+  FilterChips,
   FilterField,
   ListHeader,
   MoneyText,
@@ -45,12 +45,13 @@ import {
   tableAmountColumn,
   tableTextColumn,
   tableTokenColumn,
+  useRegisterListingSearch,
   writeTableState,
   type DataTableState,
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspace } from "../../app/workspace-context";
 import { moduleVisible } from "../../app/module-registry";
 import { canEditNonRetail } from "../../auth/permissions";
@@ -70,11 +71,6 @@ import { useMonthlyTimesheets } from "../timesheets/public";
 import { EmployeeDialog, QuickAddEmployeeDialog } from "./employee-dialog";
 import { useEmployeeActions } from "./employee-actions";
 import { WorkerAvatar } from "./worker-avatar";
-import { ExportButton } from "../exports/public";
-import {
-  EMPLOYEES_IMPORT_CONFIG,
-  SpreadsheetImportDialog,
-} from "../imports/public";
 import "./employees.css";
 
 // Re-exported so existing imports of the avatar from this module keep working.
@@ -145,25 +141,37 @@ export default function EmployeesPage() {
   ).slice(0, 7);
   const [year, month] = currentMonth.split("-").map(Number);
   const lastDay = new Date(Date.UTC(year!, month!, 0)).getUTCDate();
+  const [attentionOpen, setAttentionOpen] = useState(false);
   const submittedTime = useMonthlyTimesheets(
     {
       status: "SUBMITTED",
       start_date: `${currentMonth}-01`,
       end_date: `${currentMonth}-${lastDay}`,
     },
-    !report && canManage(role) && moduleVisible("timesheets", modules, role),
+    !report &&
+      canManage(role) &&
+      attentionOpen &&
+      moduleVisible("timesheets", modules, role),
   );
   const claims = useQuery({
     queryKey: queryKey(context, "employee-finance", "all-reimbursements"),
     queryFn: ({ signal }) =>
       financeApi.list(store.api, context, "reimbursements", undefined, signal),
-    enabled: !report && canManage(role),
+    enabled: !report && canManage(role) && attentionOpen,
     retry: false,
   });
-  const query = useEmployees();
+  const tableState = readTableState(params);
+  const [debouncedSearch, setDebouncedSearch] = useState(tableState.globalFilter);
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setDebouncedSearch(tableState.globalFilter),
+      250,
+    );
+    return () => window.clearTimeout(timer);
+  }, [tableState.globalFilter]);
+  const query = useEmployees(true, debouncedSearch);
   const navigate = useNavigate();
   const [adding, setAdding] = useState<"quick" | "full" | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
   const actions = useEmployeeActions();
 
   // react-router's setSearchParams is not queued like setState; one tick can change several
@@ -188,7 +196,6 @@ export default function EmployeesPage() {
     ? workerParam
     : "";
   const view = params.get("view") === "cards" ? "cards" : "table";
-  const tableState = readTableState(params);
   const search = tableState.globalFilter;
 
   const setFilter = (key: string, value: string) =>
@@ -290,8 +297,8 @@ export default function EmployeesPage() {
     </>
   );
 
-  const viewToggle = (
-    <ButtonGroup label="Employee view" className="toolbar-end">
+  const renderViewToggle = (trailing: boolean) => (
+    <ButtonGroup label="Employee view" className={trailing ? "ms-auto" : undefined}>
       <Button
         variant="secondary"
         aria-pressed={view === "table"}
@@ -417,16 +424,11 @@ export default function EmployeesPage() {
         cell: ({ row }) => (
           <RowActions
             subject={employeeDisplayName(row.original)}
-            primary={{
-              label: "View profile",
-              icon: <Eye />,
-              onSelect: () => navigate(workerPath(row.original)),
-            }}
             items={actions.rowItems(row.original)}
           />
         ),
       },
-      "actions",
+      "actions-inline",
     ),
   ];
 
@@ -442,6 +444,14 @@ export default function EmployeesPage() {
     </Button>
   ) : undefined;
   const showTable = view === "table" || query.isPending || query.isError;
+  const headerCardSearchConnected = useRegisterListingSearch(
+    {
+      label: "Search employees",
+      value: search,
+      onChange: setSearch,
+    },
+    !showTable,
+  );
   if (report) {
     const obligation = workforceObligation(all, organization.currency);
     const activeCount = all.filter((r) => r.status === "Active").length;
@@ -505,6 +515,37 @@ export default function EmployeesPage() {
       </ModuleReportPage>
     );
   }
+  const filterChips = [
+    ...(department
+      ? [
+          {
+            id: "department",
+            label: `Department: ${department}`,
+            onRemove: () => setFilter("department", ""),
+          },
+        ]
+      : []),
+    ...(status
+      ? [
+          {
+            id: "status",
+            label: `Status: ${statusLabel("employee", status)}`,
+            onRemove: () => setFilter("status", ""),
+          },
+        ]
+      : []),
+    ...(worker
+      ? [
+          {
+            id: "worker",
+            label: `Worker type: ${
+              worker === "employee" ? "Direct staff" : "Contractors"
+            }`,
+            onRemove: () => setFilter("worker", ""),
+          },
+        ]
+      : []),
+  ];
   return (
     <ListPage
       operational
@@ -519,20 +560,6 @@ export default function EmployeesPage() {
           primaryAction={addButton}
           actions={
             <>
-              <ModuleReportLink />
-              {canEditNonRetail(role) && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setImportOpen(true)}
-                >
-                  <Upload aria-hidden="true" />
-                  Import
-                </Button>
-              )}
-              <ExportButton
-                spec={{ route: "employees/export", name: "employees" }}
-              />
               {moduleVisible("payroll", modules, role) && (
                 <Link
                   to={`/org/${context.orgId}/payroll`}
@@ -551,20 +578,26 @@ export default function EmployeesPage() {
         <details
           aria-label="Employee items needing attention"
           className="employee-attention"
+          open={attentionOpen}
+          onToggle={(event) => setAttentionOpen(event.currentTarget.open)}
         >
           <summary>
             Needs attention
-            {claims.isSuccess && ` · ${pendingClaims.length} reimbursements`}
+            {claims.isSuccess &&
+              pendingClaims.length > 0 &&
+              ` · ${pendingClaims.length} reimbursements`}
+            {all.some((employee) => employee.expiring_docs_count > 0) &&
+              ` · Expiring documents`}
           </summary>
-          {claims.isError ? (
+          {claims.isPending ? (
+            <p>Loading reimbursements…</p>
+          ) : claims.isError ? (
             <p>
               Could not load reimbursements.{" "}
               <Button variant="ghost" onClick={() => void claims.refetch()}>
                 Retry
               </Button>
             </p>
-          ) : claims.isPending ? (
-            <p>Loading reimbursements…</p>
           ) : (
             <ul>
               {pendingClaims.map((claim) => (
@@ -585,7 +618,7 @@ export default function EmployeesPage() {
                   </Link>
                 </li>
               ))}
-              {pendingClaims.length === 0 && (
+              {claims.isSuccess && pendingClaims.length === 0 && (
                 <li>No reimbursements need attention.</li>
               )}
             </ul>
@@ -635,12 +668,13 @@ export default function EmployeesPage() {
           getRowId={(r) => String(r.id)}
           state={tableState}
           onStateChange={changeTable}
-          defaultColumnVisibility={{ code: false }}
+          defaultColumnVisibility={{ code: false, contact: false, department: false }}
           loading={query.isPending}
           error={query.isError ? safeMessage(query.error) : undefined}
           onRetry={() => void query.refetch()}
           isFiltered={filtered}
           onResetFilters={resetFilters}
+          filterChips={filterChips}
           emptyTitle="No employees yet"
           emptyDescription="Add your first employee to track roles, pay and compliance documents."
           emptyAction={addButton}
@@ -649,7 +683,7 @@ export default function EmployeesPage() {
           filters={
             <>
               {filterControls}
-              {viewToggle}
+              {renderViewToggle(false)}
             </>
           }
         />
@@ -658,17 +692,20 @@ export default function EmployeesPage() {
       {!showTable && (
         <div className="space-y-4">
           <FilterBar onReset={filtered || search ? clearAll : undefined}>
-            <SearchBar
-              label="Search employees"
-              value={search}
-              onValueChange={setSearch}
-            />
+            {!headerCardSearchConnected && (
+              <SearchBar
+                label="Search employees"
+                value={search}
+                onValueChange={setSearch}
+              />
+            )}
             {filterControls}
-            {viewToggle}
+            {renderViewToggle(true)}
             <span className="toolbar-count" aria-live="polite">
               {cardRows.length} {cardRows.length === 1 ? "worker" : "workers"}
             </span>
           </FilterBar>
+          <FilterChips chips={filterChips} onClearAll={clearAll} />
 
           {cardRows.length === 0 ? (
             filtered || search ? (
@@ -768,11 +805,6 @@ export default function EmployeesPage() {
       {adding === "full" && (
         <EmployeeDialog close={() => setAdding(null)} onSaved={save} />
       )}
-      <SpreadsheetImportDialog
-        config={EMPLOYEES_IMPORT_CONFIG}
-        open={importOpen}
-        onOpenChange={setImportOpen}
-      />
     </ListPage>
   );
 }

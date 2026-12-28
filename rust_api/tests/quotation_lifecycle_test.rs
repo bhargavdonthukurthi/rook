@@ -408,6 +408,8 @@ async fn end_to_end_quotation_lifecycle_revisions_persistent_portal_and_conversi
             json!({
                 "decision": "changes_requested",
                 "responder_name": "Alice Buyer",
+                "expected_document_id": q1_id,
+                "idempotency_key": "revision-1-request-changes",
                 "responder_email": "buyer@acme.test",
                 "reason": "Please include Phase 2 installation"
             })
@@ -505,6 +507,8 @@ async fn end_to_end_quotation_lifecycle_revisions_persistent_portal_and_conversi
             json!({
                 "decision": "rejected",
                 "responder_name": "Alice Buyer",
+                "expected_document_id": q2_id,
+                "idempotency_key": "revision-2-decline",
                 "reason": "Need budget sign-off"
             })
             .to_string(),
@@ -534,6 +538,8 @@ async fn end_to_end_quotation_lifecycle_revisions_persistent_portal_and_conversi
             json!({
                 "decision": "accepted",
                 "responder_name": "Alice Buyer",
+                "expected_document_id": q2_id,
+                "idempotency_key": "revision-2-accept-after-reopen",
                 "responder_email": "buyer@acme.test"
             })
             .to_string(),
@@ -789,7 +795,13 @@ async fn portal_otp_verification_and_permissions_enforce_gates() {
         .header("x-portal-otp-session", otp_sess)
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({ "decision": "accepted", "responder_name": "Alice" }).to_string(),
+            json!({
+                "decision": "accepted",
+                "responder_name": "Alice",
+                "expected_document_id": q_id,
+                "idempotency_key": "otp-permission-denied-accept"
+            })
+            .to_string(),
         ))
         .unwrap();
     let (status, _) = read_json(app.oneshot(forbidden_accept).await.unwrap()).await;
@@ -1061,6 +1073,8 @@ async fn phase_abc_lifecycle_invariants_commercial_approval_manual_decision_and_
             json!({
                 "decision": "changes_requested",
                 "responder_name": "Tariq",
+                "expected_document_id": q2_id,
+                "idempotency_key": "phase-abc-request-changes",
                 "reason": "Update phase 2"
             })
             .to_string(),
@@ -1169,7 +1183,13 @@ async fn phase_abc_lifecycle_invariants_commercial_approval_manual_decision_and_
         .uri(format!("/api/v1/public/portal/{tok3}/respond"))
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({ "decision": "accepted", "responder_name": "Buyer A" }).to_string(),
+            json!({
+                "decision": "accepted",
+                "responder_name": "Buyer A",
+                "expected_document_id": q3_id,
+                "idempotency_key": "concurrent-buyer-a-accept"
+            })
+            .to_string(),
         ))
         .unwrap();
     let r_b = Request::builder()
@@ -1177,7 +1197,13 @@ async fn phase_abc_lifecycle_invariants_commercial_approval_manual_decision_and_
         .uri(format!("/api/v1/public/portal/{tok3}/respond"))
         .header("content-type", "application/json")
         .body(Body::from(
-            json!({ "decision": "rejected", "responder_name": "Buyer B" }).to_string(),
+            json!({
+                "decision": "rejected",
+                "responder_name": "Buyer B",
+                "expected_document_id": q3_id,
+                "idempotency_key": "concurrent-buyer-b-decline"
+            })
+            .to_string(),
         ))
         .unwrap();
     let (res_a, res_b) = tokio::join!(app.clone().oneshot(r_a), app.oneshot(r_b));

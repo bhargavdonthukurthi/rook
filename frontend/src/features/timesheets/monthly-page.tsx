@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
   BulkActionBar,
@@ -12,6 +12,8 @@ import {
   DateText,
   ErrorState,
   FilterField,
+  FilterChips,
+  type FilterChip,
   FormDialog,
   FormField,
   Input,
@@ -35,17 +37,19 @@ import {
   Timer,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { PeriodNav } from "./period-nav";
 import { formatHours } from "../../domain/number-format";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
+import { markReportStale } from "../../api/report-revisions";
 import { canManage } from "../../auth/permissions";
 import { localCalendarDate } from "../../domain/dates";
 import { useEmployees } from "../employees/public";
 import { useProjectSearch } from "../../api/record-search";
 import { timesheetsApi } from "../../api/timesheets";
+import { workforcePolicyApi } from "../../api/workforce-policy";
 import { safeMessage } from "../../api/errors";
 import { useWriteRecovery } from "../../api/write-recovery";
 import { useMonthlyTimesheets, timesheetResources } from "./hooks";
@@ -146,9 +150,10 @@ export function MonthlyTimesheets({
   const query = useMonthlyTimesheets(filter);
   const rosterEnabled = modules.includes("employees");
   const roster = useEmployees(rosterEnabled);
+  const isReport = params.get("section") === "report";
   const leaves = useLeaves(
     { start_date: range.start, end_date: range.end },
-    rosterEnabled,
+    rosterEnabled && !isReport && layout === "calendar",
   );
   const projects = useProjectSearch(modules.includes("projects"), Number(project) || undefined);
   const ready =
@@ -161,7 +166,44 @@ export function MonthlyTimesheets({
     !roster.isFetching &&
     (!modules.includes("projects") ||
       (!projects.isPending && !projects.isError));
-  const orgStandards = standards(organization.meta_json);
+  const baseOrgStandards = standards(organization.meta_json);
+  const effectivePolicy = useQuery({
+    queryKey: queryKey(context, "workforce-policy", "org", range.start),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.effective(
+        store.api,
+        context,
+        { date: range.start },
+        signal,
+      ),
+    retry: false,
+  });
+  const orgStandards = effectivePolicy.data
+    ? {
+        ...baseOrgStandards,
+        daily: effectivePolicy.data.working_hours.standard_hours_per_day,
+        weekly: effectivePolicy.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: effectivePolicy.data.workweek
+          .schedule as typeof baseOrgStandards.workWeekSchedule,
+        weekStartDay: (effectivePolicy.data.workweek.week_start_day === 6
+          ? 6
+          : 0) as 0 | 6,
+        workDays: effectivePolicy.data.workweek.work_days_of_week,
+        maxDaily: effectivePolicy.data.safety_limits.max_daily,
+        maxWeekly: effectivePolicy.data.safety_limits.max_weekly,
+        maxEnforcement: (effectivePolicy.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging:
+          effectivePolicy.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (effectivePolicy.data.working_hours
+          .overtime_calculation_mode === "weekly" ||
+        effectivePolicy.data.working_hours.overtime_calculation_mode === "both"
+          ? effectivePolicy.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : baseOrgStandards;
   const rows = buildMonthlyRoster(roster.data ?? [], query.data ?? []);
   const submittedIds = submittedEntryIds(rows, selectedIds);
   const submitted = new Set(submittedIds);
@@ -203,8 +245,9 @@ export function MonthlyTimesheets({
     setAction(undefined);
     setPayroll(false);
     setNotice("");
-  }, []);
+  }, [setSelectedIds, setDetail, setAction, setPayroll, setNotice]);
   // Browser history can also change the filtered month without using a control.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
   useLayoutEffect(() => { resetScope(); }, [month, project, status, resetScope]);
   const startAction = (kind: "APPROVED" | "REJECTED") => {
     if (ready && !statusRecovery.state.required && selectedEntries.length)
@@ -265,7 +308,6 @@ export function MonthlyTimesheets({
         }
         actions={
           <>
-            <ModuleReportLink />
             <Button
               variant="secondary"
               onClick={() => {
@@ -282,6 +324,11 @@ export function MonthlyTimesheets({
       {viewSwitch}
     </>
   );
+  const monthChips: FilterChip[] = [
+    ...(month !== today.slice(0, 7) ? [{ id: "month", label: `Month: ${month}`, onRemove: () => setMonth(today.slice(0, 7)) }] : []),
+    ...(project ? [{ id: "monthProject", label: `Project: ${projects.data.find((item) => String(item.id) === project)?.name ?? project}`, onRemove: () => setMonthFilter("monthProject", "") }] : []),
+    ...(status ? [{ id: "monthStatus", label: `Status: ${statusLabel("timesheet", status)}`, onRemove: () => setMonthFilter("monthStatus", "") }] : []),
+  ];
   const periodFilters = (
     <div className="timesheets-toolbar">
       <PeriodNav
@@ -423,6 +470,11 @@ export function MonthlyTimesheets({
     >
       <TabsContent value="monthly" className="timesheets-view monthly-owner-review">
         {periodFilters}
+        <FilterChips chips={monthChips} onClearAll={() => {
+          setParams((current) => patchParams(current, { [MONTH_PARAM]: null, monthProject: null, monthStatus: null }), { replace: true });
+          setTableState((current) => ({ ...current, globalFilter: "", pagination: { ...current.pagination, pageIndex: 0 } }));
+          resetScope();
+        }} />
         {notice && <InlineAlert tone="success">{notice}</InlineAlert>}
         {!rosterEnabled && (
           <InlineAlert tone="error">
@@ -716,6 +768,7 @@ function MonthlyStatusAction({
         rejection_reason: reason.trim(),
       });
       recovery.settled();
+      markReportStale(cache, context, "timesheets-summary");
       await Promise.all(
         timesheetResources.map((resource) =>
           cache.invalidateQueries({ queryKey: queryKey(context, resource) }),
@@ -734,6 +787,7 @@ function MonthlyStatusAction({
       }
     } catch (cause) {
       recovery.settled();
+      markReportStale(cache, context, "timesheets-summary");
       if (mounted.current && isScopeCurrent())
         setError(
           `The review outcome is uncertain: ${safeMessage(cause)}. Reload the persisted month before another approval or rejection.`,

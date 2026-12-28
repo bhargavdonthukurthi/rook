@@ -6,15 +6,16 @@ import {
   Button,
   ButtonGroup,
   EmptyState,
+  InlineAlert,
   ListHeader,
   buttonVariants,
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { ExportButton } from "../exports/public";
+import { dateOnly } from "../../domain/dates";
 import { paymentMethods } from "./model";
 import { ALL_METHODS, PaymentSummary, PaymentsTable } from "./payments-table";
 import { ReceivedPayments } from "./received-table";
@@ -27,6 +28,21 @@ import {
 } from "./received-model";
 
 const METHOD_PARAM = "method";
+const DATE_FROM_PARAM = "date_from";
+const DATE_TO_PARAM = "date_to";
+
+function readPaymentDateParam(params: URLSearchParams, name: string) {
+  const raw = (params.get(name) ?? "").trim();
+  if (!raw) return { raw: "", value: "", invalid: false };
+  try {
+    const valid = dateOnly(raw);
+    const year = Number(valid.slice(0, 4));
+    if (year < 1 || year > 9999) return { raw, value: "", invalid: true };
+    return { raw, value: valid, invalid: false };
+  } catch {
+    return { raw, value: "", invalid: true };
+  }
+}
 
 export default function PaymentsPage() {
   const [search, setSearch] = useSearchParams();
@@ -62,10 +78,44 @@ export default function PaymentsPage() {
     )
       ? requested
       : ALL_METHODS;
+  const dateFromState = readPaymentDateParam(search, DATE_FROM_PARAM);
+  const dateToState = readPaymentDateParam(search, DATE_TO_PARAM);
+  const dateFrom = dateFromState.value;
+  const dateTo = dateToState.value;
+  const reversedDates = dateFrom !== "" && dateTo !== "" && dateFrom > dateTo;
+  const invalidDateReasons: string[] = [];
+  if (dateFromState.invalid)
+    invalidDateReasons.push(`Start date "${dateFromState.raw}" is invalid.`);
+  if (dateToState.invalid)
+    invalidDateReasons.push(`End date "${dateToState.raw}" is invalid.`);
+  if (reversedDates)
+    invalidDateReasons.push("End date cannot be before start date.");
+  const hasInvalidDates = invalidDateReasons.length > 0;
   function changeMethod(next: string) {
     const params = new URLSearchParams(search);
     if (next === ALL_METHODS) params.delete(METHOD_PARAM);
     else params.set(METHOD_PARAM, next);
+    setSearch(params, { replace: true });
+  }
+  function changeDateRange(next: { dateFrom?: string; dateTo?: string }) {
+    const params = new URLSearchParams(search);
+    if (next.dateFrom !== undefined) {
+      if (next.dateFrom) params.set(DATE_FROM_PARAM, next.dateFrom);
+      else params.delete(DATE_FROM_PARAM);
+    }
+    if (next.dateTo !== undefined) {
+      if (next.dateTo) params.set(DATE_TO_PARAM, next.dateTo);
+      else params.delete(DATE_TO_PARAM);
+    }
+    if (params.has("table.page")) params.set("table.page", "0");
+    setSearch(params, { replace: true });
+  }
+  function clearAll() {
+    const params = new URLSearchParams(search);
+    params.delete(METHOD_PARAM);
+    params.delete(DATE_FROM_PARAM);
+    params.delete(DATE_TO_PARAM);
+    if (params.has("table.page")) params.set("table.page", "0");
     setSearch(params, { replace: true });
   }
   function changeSource(next: ReceivedSource) {
@@ -74,16 +124,40 @@ export default function PaymentsPage() {
     else params.set(SOURCE_PARAM, next);
     setSearch(params, { replace: true });
   }
-  const chips: FilterChip[] =
-    method === ALL_METHODS
-      ? []
-      : [
-          {
-            id: METHOD_PARAM,
-            label: `Method: ${method}`,
-            onRemove: () => changeMethod(ALL_METHODS),
-          },
-        ];
+  const chips: FilterChip[] = [];
+  if (method !== ALL_METHODS) {
+    chips.push({
+      id: METHOD_PARAM,
+      label: `Method: ${method}`,
+      onRemove: () => changeMethod(ALL_METHODS),
+    });
+  }
+  if (dateFrom) {
+    chips.push({
+      id: DATE_FROM_PARAM,
+      label: `From: ${dateFrom}`,
+      onRemove: () => changeDateRange({ dateFrom: "" }),
+    });
+  } else if (dateFromState.invalid) {
+    chips.push({
+      id: DATE_FROM_PARAM,
+      label: `From: invalid (${dateFromState.raw})`,
+      onRemove: () => changeDateRange({ dateFrom: "" }),
+    });
+  }
+  if (dateTo) {
+    chips.push({
+      id: DATE_TO_PARAM,
+      label: `To: ${dateTo}`,
+      onRemove: () => changeDateRange({ dateTo: "" }),
+    });
+  } else if (dateToState.invalid) {
+    chips.push({
+      id: DATE_TO_PARAM,
+      label: `To: invalid (${dateToState.raw})`,
+      onRemove: () => changeDateRange({ dateTo: "" }),
+    });
+  }
 
   if (availableSources.length === 0) {
     return (
@@ -114,6 +188,7 @@ export default function PaymentsPage() {
     );
   return (
     <ListPage
+      operational
       title="Payments"
       description={
         hasInvoicePayments && hasAccounts
@@ -128,7 +203,7 @@ export default function PaymentsPage() {
           objectLabel="Payments"
           title="All payments"
           chips={chips}
-          onClearChips={() => changeMethod(ALL_METHODS)}
+          onClearChips={clearAll}
           primaryAction={
             role !== "viewer" && (hasInvoicePayments || hasAccounts) ? (
               <div className="flex flex-wrap gap-2">
@@ -152,17 +227,8 @@ export default function PaymentsPage() {
             ) : undefined
           }
           actions={
-            <div className="flex flex-wrap items-center gap-2">
-              <ModuleReportLink />
-              {!mergedSource && hasInvoicePayments && (
-                <ExportButton
-                  spec={{
-                    route: "payments/export",
-                    name: "invoice-payments",
-                  }}
-                />
-              )}
-              {availableSources.length > 1 && (
+            availableSources.length > 1 ? (
+              <div className="flex flex-wrap items-center gap-2">
                 <ButtonGroup label="Payment source">
                   {availableSources.map((key) => (
                     <Button
@@ -175,20 +241,39 @@ export default function PaymentsPage() {
                     </Button>
                   ))}
                 </ButtonGroup>
-              )}
-            </div>
+              </div>
+            ) : undefined
           }
         />
       }
     >
+      {hasInvalidDates && (
+        <div className="mb-3">
+          <InlineAlert tone="warning">
+            {invalidDateReasons.join(" ")} Remove or fix the date filter to load
+            payments.
+          </InlineAlert>
+        </div>
+      )}
       {mergedSource ? (
         <ReceivedPayments
           source={mergedSource}
           method={method}
           onMethodChange={changeMethod}
+          dateFrom={dateFromState.raw}
+          dateTo={dateToState.raw}
+          onDateChange={changeDateRange}
+          invalidDates={hasInvalidDates}
         />
       ) : (
-        <PaymentsTable method={method} onMethodChange={changeMethod} />
+        <PaymentsTable
+          method={method}
+          onMethodChange={changeMethod}
+          dateFrom={dateFromState.raw}
+          dateTo={dateToState.raw}
+          onDateChange={changeDateRange}
+          invalidDates={hasInvalidDates}
+        />
       )}
       {hasInvoicePayments && (
         <AllocatePaymentDialog open={allocateOpen} onOpenChange={setAllocateOpen} />

@@ -364,7 +364,18 @@ function Composer({
   const clients = useClientSearch(clientsEnabled, Number(form.clientId) || undefined);
   const [baseline, setBaseline] = useState(() => formSnapshot(init.form));
   const [savedId, setSavedId] = useState<number | null>(row?.id ?? null);
-  const [draftState, setDraftState] = useState<{ id: number; revision: number } | null>(savedDraft ? { id: savedDraft.id, revision: savedDraft.revision } : null);
+  const initialDraftState = savedDraft
+    ? { id: savedDraft.id, revision: savedDraft.revision }
+    : null;
+  const [draftState, setDraftState] = useState<{ id: number; revision: number } | null>(initialDraftState);
+  const draftStateRef = useRef<{ id: number; revision: number } | null>(initialDraftState);
+  const draftSavePromiseRef = useRef<Promise<{ ok: boolean; error?: unknown }> | null>(null);
+  const draftEpochRef = useRef(0);
+  const finalizingRef = useRef(false);
+  const commitDraftState = (next: { id: number; revision: number } | null) => {
+    draftStateRef.current = next;
+    setDraftState(next);
+  };
   const [autoSaving, setAutoSaving] = useState(false);
   const [draftError, setDraftError] = useState("");
   const mounted = useRef(true);
@@ -459,27 +470,40 @@ function Composer({
   const canSave = can(role, "saveLetters");
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    if (!canSave || savedId !== null || !dirty || autoSaving || busy || saveDraftAction.pending || draftError) return;
+    if (!canSave || savedId !== null || !dirty || autoSaving || busy || finalizingRef.current || saveDraftAction.pending || draftError) return;
     const timer = window.setTimeout(() => {
+      if (!mounted.current || finalizingRef.current || draftSavePromiseRef.current) return;
+      const epoch = draftEpochRef.current;
+      const currentDraft = draftStateRef.current;
       const { documentId: _documentId, ...safeForm } = form;
       void _documentId;
       const snapshot = formSnapshot(form);
       setAutoSaving(true);
       const { schema: templateSchema, ...templateMeta } = template;
       const document = { form: safeForm, template_schema: templateSchema, template_meta: templateMeta };
-      const request = draftState
-        ? letterDraftsApi.update(store.api, context, draftState.id, draftState.revision, form.subject, document)
+      const request = currentDraft
+        ? letterDraftsApi.update(store.api, context, currentDraft.id, currentDraft.revision, form.subject, document)
         : letterDraftsApi.create(store.api, context, form.subject, document, draftCreateKey.current);
-      void request.then((result) => {
-        if (!mounted.current || !store.isCurrent(context)) return;
-        setDraftState(result);
-        setBaseline(snapshot);
-        void cache.invalidateQueries({ queryKey: queryKey(context, "letter-drafts") });
+      const tracked = request.then((result) => {
+        if (mounted.current && store.isCurrent(context) && epoch === draftEpochRef.current) {
+          commitDraftState(result);
+          setBaseline(snapshot);
+          void cache.invalidateQueries({ queryKey: queryKey(context, "letter-drafts") });
+        }
+        return { ok: true as const };
       }).catch((error: unknown) => {
-        if (mounted.current && store.isCurrent(context)) setDraftError(`Draft could not be saved. ${safeMessage(error)}`);
+        if (mounted.current && store.isCurrent(context) && epoch === draftEpochRef.current) {
+          setDraftError(`Draft could not be saved. ${safeMessage(error)}`);
+        }
+        return { ok: false as const, error };
       }).finally(() => {
+        if (draftSavePromiseRef.current === tracked) {
+          draftSavePromiseRef.current = null;
+        }
         if (mounted.current && store.isCurrent(context)) setAutoSaving(false);
       });
+      draftSavePromiseRef.current = tracked;
+      void tracked;
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [canSave, savedId, dirty, autoSaving, busy, saveDraftAction.pending, draftError, form, template, draftState, store, context, cache]);
@@ -593,7 +617,7 @@ function Composer({
     }
   }
   async function save(mode: "new" | "update") {
-    if (!canSave || busy) return;
+    if (!canSave || busy || finalizingRef.current) return;
     setActionError("");
     const missing = introspection.customFields.filter((field) => field.required && !(form.customValues[field.key] ?? "").trim());
     if (missing.length) return setActionError(`Fill in the required details before saving: ${missing.map((field) => field.label).join(", ")}.`);
@@ -603,12 +627,33 @@ function Composer({
       return setActionError("Choose a customer before saving.");
     const built = buildPayload(form, template, organization);
     if (!built.ok) return setActionError(built.message);
-    const snapshot = formSnapshot(form);
-    const renderedSnapshot = JSON.stringify({ form, schema, extraContext, runtimeData, organization });
-    if (!saveAttempt.current || saveAttempt.current.snapshot !== renderedSnapshot)
-      saveAttempt.current = { snapshot: renderedSnapshot, key: crypto.randomUUID() };
+    finalizingRef.current = true;
     setBusy("save");
     try {
+      if (mode === "new" && draftSavePromiseRef.current) {
+        const pendingDraftSave = await draftSavePromiseRef.current;
+        if (!pendingDraftSave.ok) {
+          setActionError(
+            `Your latest draft changes could not be confirmed saved. Save the draft or reload before saving to records. ${safeMessage(pendingDraftSave.error)}`,
+          );
+          return;
+        }
+      }
+      if (!mounted.current || !store.isCurrent(context)) return;
+      draftEpochRef.current += 1;
+      const draftBinding =
+        mode === "new" ? (draftStateRef.current ?? undefined) : undefined;
+      const snapshot = formSnapshot(form);
+      const renderedSnapshot = JSON.stringify({
+        form,
+        schema,
+        extraContext,
+        runtimeData,
+        organization,
+        draftBinding,
+      });
+      if (!saveAttempt.current || saveAttempt.current.snapshot !== renderedSnapshot)
+        saveAttempt.current = { snapshot: renderedSnapshot, key: crypto.randomUUID() };
       const pdf = saveAttempt.current.pdf ?? await draw();
       saveAttempt.current.pdf = pdf;
       let saved: LetterRow | null = null;
@@ -619,39 +664,43 @@ function Composer({
             `The letter could not be saved. Your work is still here. ${safeMessage(update.lastError.current)}`,
           );
       } else {
+        let createError: unknown = null;
         const ok = await create.run(
           async () => {
-            saved = await lettersApi.archive(
-              store.api,
-              context,
-              built.payload,
-              pdf,
-              filename,
-              saveAttempt.current!.key,
-            );
+            try {
+              saved = await lettersApi.archive(
+                store.api,
+                context,
+                built.payload,
+                pdf,
+                filename,
+                saveAttempt.current!.key,
+                draftBinding,
+              );
+            } catch (error) {
+              createError = error;
+              throw error;
+            }
           },
-          ["letters", "attachments"],
+          draftBinding
+            ? ["letters", "attachments", "letter-drafts"]
+            : ["letters", "attachments"],
           "Letter saved to records.",
         );
-        if (!ok)
+        if (!ok) {
+          const detail = createError ? safeMessage(createError) : "";
           setActionError(
-            "The letter could not be saved. Your work is still here; try again.",
+            detail
+              ? `The letter could not be saved. Your work is still here. ${detail}`
+              : "The letter could not be saved. Your work is still here; try again.",
           );
+        }
       }
       if (saved) {
         saveAttempt.current = null;
-        if (draftState) {
-          try {
-            try {
-              await letterDraftsApi.complete(store.api, context, draftState.id, draftState.revision, saved.id);
-            } catch {
-              await letterDraftsApi.complete(store.api, context, draftState.id, draftState.revision, saved.id);
-            }
-            setDraftState(null);
-            void cache.invalidateQueries({ queryKey: queryKey(context, "letter-drafts") });
-          } catch {
-            setActionError("The document was saved, but its draft is still listed. You can keep the draft for reference.");
-          }
+        if (mode === "new") {
+          commitDraftState(null);
+          setDraftError("");
         }
         setBaseline(snapshot);
         setSavedId(saved.id);
@@ -662,6 +711,7 @@ function Composer({
         `The letter could not be saved. Your work is still here. ${safeMessage(error)}`,
       );
     } finally {
+      finalizingRef.current = false;
       setBusy(null);
     }
   }
@@ -695,21 +745,42 @@ function Composer({
 
   const secondaryActions = (
     <>
-      {canSave && savedId === null && <Button type="button" variant="secondary" disabled={autoSaving} pending={saveDraftAction.pending} onClick={() => void (async () => {
+      {canSave && savedId === null && <Button type="button" variant="secondary" disabled={autoSaving || busy !== null} pending={saveDraftAction.pending} onClick={() => {
+        if (finalizingRef.current || busy !== null || draftSavePromiseRef.current) return;
         setDraftError("");
+        const epoch = draftEpochRef.current;
+        const currentDraft = draftStateRef.current;
         const { documentId: _documentId, ...safeForm } = form;
         void _documentId;
         const { schema: templateSchema, ...templateMeta } = template;
         const document = { form: safeForm, template_schema: templateSchema, template_meta: templateMeta };
         const snapshot = formSnapshot(form);
         let result: { id: number; revision: number } | null = null;
-        const ok = await saveDraftAction.run(async () => {
-          result = draftState
-            ? await letterDraftsApi.update(store.api, context, draftState.id, draftState.revision, form.subject, document)
-            : await letterDraftsApi.create(store.api, context, form.subject, document, draftCreateKey.current);
-        }, ["letter-drafts"], "Draft saved.");
-        if (ok && result) { setDraftState(result); setBaseline(snapshot); }
-      })()}>Save draft</Button>}
+        let draftSaveError: unknown = null;
+        const tracked = saveDraftAction.run(async () => {
+          try {
+            result = currentDraft
+              ? await letterDraftsApi.update(store.api, context, currentDraft.id, currentDraft.revision, form.subject, document)
+              : await letterDraftsApi.create(store.api, context, form.subject, document, draftCreateKey.current);
+          } catch (error) {
+            draftSaveError = error;
+            throw error;
+          }
+        }, ["letter-drafts"], "Draft saved.").then((ok) => {
+          if (ok && result && mounted.current && store.isCurrent(context) && epoch === draftEpochRef.current) {
+            commitDraftState(result);
+            setBaseline(snapshot);
+            return { ok: true as const };
+          }
+          return ok ? { ok: true as const } : { ok: false as const, error: draftSaveError };
+        }).finally(() => {
+          if (draftSavePromiseRef.current === tracked) {
+            draftSavePromiseRef.current = null;
+          }
+        });
+        draftSavePromiseRef.current = tracked;
+        void tracked;
+      }}>Save draft</Button>}
       <Button
         type="button"
         variant="secondary"

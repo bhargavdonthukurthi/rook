@@ -99,6 +99,26 @@ async fn setup_test_db() -> AppState {
     .await
     .unwrap();
 
+    // Project writes validate custom fields against the migration 91 schema.
+    conn.execute(
+        r#"CREATE TABLE custom_field_definitions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            entity_type TEXT NOT NULL,
+            field_key TEXT NOT NULL,
+            label TEXT NOT NULL,
+            field_type TEXT NOT NULL,
+            required INTEGER NOT NULL DEFAULT 0,
+            options_json TEXT NOT NULL DEFAULT '[]',
+            created_by_user_id INTEGER,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (org_id, entity_type, field_key)
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
     // 6. Events table (migration 6 schema)
     conn.execute(
         r#"CREATE TABLE events (
@@ -237,6 +257,19 @@ async fn setup_test_db() -> AppState {
         r#"CREATE TABLE employee_documents (
             id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
             document_type TEXT NOT NULL, title TEXT NOT NULL, expiry_date TEXT, meta_json TEXT NOT NULL DEFAULT '{}'
+        )"#,
+        (),
+    )
+    .await
+    .unwrap();
+
+    conn.execute(
+        r#"CREATE TABLE IF NOT EXISTS employee_assignments (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, employee_id INTEGER NOT NULL,
+            job_title TEXT NOT NULL DEFAULT '', department TEXT NOT NULL DEFAULT '',
+            manager_id INTEGER, location TEXT NOT NULL DEFAULT '', employment_type TEXT NOT NULL DEFAULT 'FULL_TIME',
+            effective_from TEXT NOT NULL, effective_to TEXT, notes TEXT NOT NULL DEFAULT '',
+            created_by_user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )"#,
         (),
     )
@@ -1950,7 +1983,7 @@ async fn test_all_modules_write_operations_emit_domain_events() {
         }))
         .unwrap();
     let conn = state.conn().unwrap();
-    let emp = rust_api::db::employees::save_employee(&conn, 1, Some(1), emp_payload, None)
+    let emp = rust_api::db::employees::save_employee(&conn, 1, Some(1), emp_payload, None, true)
         .await
         .unwrap();
     let emp_id = emp["id"].as_i64().unwrap();

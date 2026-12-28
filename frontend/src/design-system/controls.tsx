@@ -123,9 +123,15 @@ export type IconButtonProps = Omit<ButtonProps, "children" | "aria-label"> & {
  */
 export function TextTooltip({
   text,
+  side,
+  align,
+  sideOffset = 4,
   children,
 }: {
   text: string;
+  side?: "top" | "right" | "bottom" | "left";
+  align?: "start" | "center" | "end";
+  sideOffset?: number;
   children: ReactElement;
 }) {
   return (
@@ -133,7 +139,12 @@ export function TextTooltip({
       <Tooltip.Root>
         <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
         <Tooltip.Portal>
-          <Tooltip.Content className="tooltip" sideOffset={4}>
+          <Tooltip.Content
+            className="tooltip"
+            side={side}
+            align={align}
+            sideOffset={sideOffset}
+          >
             {text}
             <Tooltip.Arrow />
           </Tooltip.Content>
@@ -342,12 +353,14 @@ export type SearchBarProps = {
   value: string;
   onValueChange: (value: string) => void;
   disabled?: boolean;
+  placeholder?: string;
 };
 export function SearchBar({
   label,
   value,
   onValueChange,
   disabled,
+  placeholder = "Search…",
 }: SearchBarProps) {
   return (
     <label className="search-bar">
@@ -357,7 +370,7 @@ export function SearchBar({
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         disabled={disabled}
-        placeholder="Search…"
+        placeholder={placeholder}
       />
     </label>
   );

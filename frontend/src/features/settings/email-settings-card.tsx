@@ -307,18 +307,22 @@ function EmailSettingsForm({
               Active mode: {modeLabel(initial.mode)}
             </span>
             <Badge tone={initial.provider_configured ? "success" : "warning"}>
-              {initial.provider_configured ? "Configured" : "Needs configuration"}
+              {initial.provider_configured
+                ? "Provider configured"
+                : "Provider needs configuration"}
             </Badge>
             {initial.provider_configured && (
               <Badge tone={initial.provider_verified ? "success" : "neutral"}>
-                {initial.provider_verified ? "Verified" : "Untested"}
+                {initial.provider_verified
+                  ? "Test email accepted"
+                  : "Provider not tested"}
               </Badge>
             )}
           </div>
           <div className="text-muted-foreground">
             {initial.last_test_sent_at ? (
               <>
-                Last test succeeded:{" "}
+                Last test accepted:{" "}
                 <DateText value={initial.last_test_sent_at} kind="timestamp" />
               </>
             ) : (

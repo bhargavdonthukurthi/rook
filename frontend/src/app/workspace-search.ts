@@ -90,6 +90,7 @@ export function collectSearchEntries(
         add({
           id: `client:${id}`,
           group: "Client",
+          moduleId: "clients",
           label: display,
           detail: display !== legal ? legal : text(row.contact_name),
           href: `${base}/clients/${id}`,
@@ -103,6 +104,7 @@ export function collectSearchEntries(
         add({
           id: `project:${id}`,
           group: "Project",
+          moduleId: "projects",
           label: name,
           detail: text(row.tagline) || text(row.status),
           href: `${base}/projects/${id}`,
@@ -118,6 +120,7 @@ export function collectSearchEntries(
         add({
           id: `${kind}:${id}`,
           group: kind === "invoice" ? "Invoice" : "Quote",
+          moduleId: module,
           label:
             text(row.reference) ||
             `${kind === "invoice" ? "Invoice" : "Quote"} ${id}`,
@@ -137,6 +140,7 @@ export function collectSearchEntries(
         add({
           id: `employee:${id}`,
           group: "Employee",
+          moduleId: "employees",
           label: name,
           detail: text(row.role),
           href: `${base}/employees/${id}`,
@@ -155,6 +159,7 @@ export function collectSearchEntries(
         add({
           id: `item:${id}`,
           group: "Item",
+          moduleId: "price_book",
           label: name,
           detail: text(row.sku) || text(row.category),
           href: `${base}/price_book`,
@@ -173,6 +178,7 @@ export function collectSearchEntries(
         add({
           id: `sale:${id}`,
           group: "Sale",
+          moduleId: "sales",
           label: reference,
           detail: text(row.client_name),
           href: `${base}/sales/${id}`,

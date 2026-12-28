@@ -11,11 +11,11 @@ pub async fn list_drafts(
     status: Option<&str>,
     limit: usize,
 ) -> Result<Vec<JsonValue>, AppError> {
-    let mut conditions = vec!["org_id = ?".to_string()];
+    let mut conditions = vec!["nd.org_id = ?".to_string()];
     let mut params = vec![LibsqlValue::Integer(org_id)];
 
     if let Some(s) = status {
-        conditions.push("status = ?".to_string());
+        conditions.push("nd.status = ?".to_string());
         params.push(LibsqlValue::Text(s.to_string()));
     }
 
@@ -23,7 +23,18 @@ pub async fn list_drafts(
     params.push(LibsqlValue::Integer(lim as i64));
 
     let sql = format!(
-        "SELECT * FROM notification_drafts WHERE {} ORDER BY id DESC LIMIT ?",
+        "SELECT nd.*, d.kind AS document_kind, \
+                CASE WHEN nd.channel = 'email' \
+                     THEN COALESCE(NULLIF(TRIM(d.client_email), ''), NULLIF(TRIM(c.email), ''), '') \
+                     ELSE '' END AS current_recipient \
+         FROM notification_drafts nd \
+         LEFT JOIN documents d \
+           ON nd.channel = 'email' \
+          AND nd.entity_type IN ('document', 'documents', 'invoice', 'quote', 'credit_note', 'credit_notes') \
+          AND d.id = nd.entity_id AND d.org_id = nd.org_id \
+         LEFT JOIN clients c \
+           ON c.id = d.client_id AND c.org_id = nd.org_id \
+         WHERE {} ORDER BY nd.id DESC LIMIT ?",
         conditions.join(" AND ")
     );
 
@@ -42,7 +53,18 @@ pub async fn get_draft(
 ) -> Result<JsonValue, AppError> {
     let mut rows = conn
         .query(
-            "SELECT * FROM notification_drafts WHERE org_id = ? AND id = ?",
+            "SELECT nd.*, d.kind AS document_kind, \
+                    CASE WHEN nd.channel = 'email' \
+                         THEN COALESCE(NULLIF(TRIM(d.client_email), ''), NULLIF(TRIM(c.email), ''), '') \
+                         ELSE '' END AS current_recipient \
+             FROM notification_drafts nd \
+             LEFT JOIN documents d \
+               ON nd.channel = 'email' \
+              AND nd.entity_type IN ('document', 'documents', 'invoice', 'quote', 'credit_note', 'credit_notes') \
+              AND d.id = nd.entity_id AND d.org_id = nd.org_id \
+             LEFT JOIN clients c \
+               ON c.id = d.client_id AND c.org_id = nd.org_id \
+             WHERE nd.org_id = ? AND nd.id = ?",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(draft_id)],
         )
         .await?;

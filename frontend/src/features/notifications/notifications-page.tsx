@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Bell, Check, Copy, Mail, RefreshCw, Send, X } from "lucide-react";
@@ -43,7 +43,59 @@ const NOTIFICATION_VIEWS: readonly ListView[] = [
   { id: "dismissed", label: "Dismissed" },
 ];
 
+function resolveDocumentKind(draft: NotificationDraft): "invoice" | "quote" | "credit_note" | null {
+  const kind = draft.document_kind?.trim().toLowerCase();
+  if (kind === "invoice" || kind === "quote" || kind === "credit_note") return kind;
+  if (draft.entity_type === "invoice") return "invoice";
+  if (draft.entity_type === "quote") return "quote";
+  if (draft.entity_type === "credit_note" || draft.entity_type === "credit_notes")
+    return "credit_note";
+  return null;
+}
+
+function notificationDocumentRoute(
+  orgId: number | null,
+  draft: NotificationDraft,
+): string | null {
+  if (orgId === null || !draft.entity_id) return null;
+  const docKind = resolveDocumentKind(draft);
+  if (docKind === "invoice") return `/org/${orgId}/invoices/${draft.entity_id}`;
+  if (docKind === "quote") return `/org/${orgId}/quotes/${draft.entity_id}`;
+  if (docKind === "credit_note") return `/org/${orgId}/credit-notes/${draft.entity_id}`;
+  return null;
+}
+
+function notificationComposerRoute(
+  orgId: number | null,
+  draft: NotificationDraft,
+): string | null {
+  if (draft.channel !== "email") return null;
+  const docRoute = notificationDocumentRoute(orgId, draft);
+  return docRoute ? `${docRoute}/compose-email` : null;
+}
+
+function resolvedRecipient(draft: NotificationDraft): {
+  email: string;
+  updatedFromSnapshot: boolean;
+} {
+  if (draft.channel !== "email") {
+    return { email: "", updatedFromSnapshot: false };
+  }
+  const snapshot = draft.recipient.trim();
+  const live = draft.current_recipient?.trim() ?? "";
+  if (live) {
+    return { email: live, updatedFromSnapshot: live !== snapshot };
+  }
+  return { email: snapshot, updatedFromSnapshot: false };
+}
+
+function groupKeyForDraft(draft: NotificationDraft): string | null {
+  if (!draft.entity_type || !draft.entity_id) return null;
+  return `${draft.entity_type}:${draft.entity_id}`;
+}
+
 export default function NotificationsPage() {
+  const navigate = useNavigate();
   const { store } = useAuth();
   const { context, modules, role } = useWorkspace();
   const action = useResourceAction();
@@ -83,14 +135,54 @@ export default function NotificationsPage() {
     );
   }
 
+  const rawRows = query.data ?? [];
+  const groupedMeta = new Map<string, { count: number; latestId: number }>();
+  for (const draft of rawRows) {
+    const key = groupKeyForDraft(draft);
+    if (!key) continue;
+    const existing = groupedMeta.get(key);
+    if (!existing) groupedMeta.set(key, { count: 1, latestId: draft.id });
+    else {
+      existing.count += 1;
+      if (draft.id > existing.latestId) existing.latestId = draft.id;
+    }
+  }
+  const orderedRows =
+    status === "pending"
+      ? [...rawRows].sort((a, b) => {
+          const ka = groupKeyForDraft(a) ?? "";
+          const kb = groupKeyForDraft(b) ?? "";
+          if (ka && kb && ka !== kb) return ka.localeCompare(kb);
+          return b.id - a.id;
+        })
+      : rawRows;
+
   const columns: ColumnDef<NotificationDraft>[] = [
     tableTextColumn({
       accessorKey: "title",
       enableHiding: false,
       header: "Title",
-      cell: ({ row }) => (
-        <span className="font-medium">{row.original.title}</span>
-      ),
+      cell: ({ row }) => {
+        const key = groupKeyForDraft(row.original);
+        const group = key ? groupedMeta.get(key) : undefined;
+        const docTo = notificationDocumentRoute(context.orgId, row.original);
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            {docTo ? (
+              <Link to={docTo} className="font-medium underline">
+                {row.original.title}
+              </Link>
+            ) : (
+              <span className="font-medium">{row.original.title}</span>
+            )}
+            {status === "pending" && group && group.count > 1 && (
+              <Badge tone={row.original.id === group.latestId ? "info" : "neutral"}>
+                {row.original.id === group.latestId ? "Latest" : "Earlier"}
+              </Badge>
+            )}
+          </div>
+        );
+      },
     }),
     tableTextColumn({
       accessorKey: "body",
@@ -101,25 +193,49 @@ export default function NotificationsPage() {
       accessorKey: "recipient",
       header: "Recipient",
       cell: ({ row }) => {
-        const email = row.original.recipient.trim();
+        const { email, updatedFromSnapshot } = resolvedRecipient(row.original);
+        const composeTo = notificationComposerRoute(context.orgId, row.original);
+        const composeState = {
+          recipientEmail: email,
+          subject: row.original.title,
+          message: row.original.body,
+        };
+        const repairTo =
+          row.original.channel !== "internal"
+            ? notificationDocumentRoute(context.orgId, row.original) ??
+              (context.orgId !== null ? `/org/${context.orgId}/clients` : null)
+            : null;
         return (
           <div className="flex flex-wrap items-center gap-2">
             {email ? (
               <>
                 <code>{email}</code>
-                <a
-                  href={`mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(row.original.title)}`}
-                  aria-label="Open email"
-                >
-                  Open email
-                </a>
+                {updatedFromSnapshot && (
+                  <Badge tone="info">Current contact</Badge>
+                )}
+                {composeTo && (
+                  <Link
+                    to={composeTo}
+                    state={composeState}
+                    aria-label="Open email composer"
+                  >
+                    Open email
+                  </Link>
+                )}
               </>
             ) : (
-              <Badge tone="warning">
-                {row.original.channel === "internal"
-                  ? "Internal owner alert"
-                  : "No email on file"}
-              </Badge>
+              <>
+                <Badge tone="warning">
+                  {row.original.channel === "internal"
+                    ? "Internal owner alert"
+                    : "No email on file"}
+                </Badge>
+                {repairTo && (
+                  <Link to={repairTo} className="text-xs underline">
+                    Review recipient
+                  </Link>
+                )}
+              </>
             )}
           </div>
         );
@@ -157,7 +273,10 @@ export default function NotificationsPage() {
               message,
             );
           const reviewable = draft.status === "pending" && canManage(role);
-          const canSendEmail = reviewable && Boolean(draft.recipient?.trim());
+          const canSendEmail =
+            reviewable &&
+            draft.channel === "email" &&
+            Boolean(resolvedRecipient(draft).email);
           const items: RowActionItem[] = [
             ...(canSendEmail
               ? [
@@ -195,21 +314,26 @@ export default function NotificationsPage() {
                   "Copied to clipboard.",
                 ),
             },
-            ...(draft.recipient.trim()
-              ? [
-                  {
-                    label: "Open in email app",
-                    icon: <Mail />,
-                    href:
-                      "mailto:" +
-                      encodeURIComponent(draft.recipient) +
-                      "?subject=" +
-                      encodeURIComponent(draft.title) +
-                      "&body=" +
-                      encodeURIComponent(draft.body),
-                  },
-                ]
-              : []),
+            ...(() => {
+              const composeTo = notificationComposerRoute(context.orgId, draft);
+              const { email } = resolvedRecipient(draft);
+              return email && composeTo
+                ? [
+                    {
+                      label: "Open email composer",
+                      icon: <Mail />,
+                      onSelect: () =>
+                        void navigate(composeTo, {
+                          state: {
+                            recipientEmail: email,
+                            subject: draft.title,
+                            message: draft.body,
+                          },
+                        }),
+                    },
+                  ]
+                : [];
+            })(),
           ];
           return (
             <RowActions
@@ -292,6 +416,26 @@ export default function NotificationsPage() {
         </InlineAlert>
       )}
 
+      {status === "pending" && (() => {
+        const rows = query.data ?? [];
+        const groups = new Map<string, number>();
+        for (const draft of rows) {
+          if (!draft.entity_type || !draft.entity_id) continue;
+          const key = `${draft.entity_type}:${draft.entity_id}`;
+          groups.set(key, (groups.get(key) ?? 0) + 1);
+        }
+        const duplicates = [...groups.entries()].filter(([, count]) => count > 1);
+        if (duplicates.length === 0) return null;
+        return (
+          <InlineAlert tone="warning" title="Multiple pending reminders for the same record">
+            {duplicates
+              .map(([key, count]) => `${key.replace(":", " #")} (${count} drafts)`)
+              .join(", ")}
+            . Review older milestone drafts before sending or approving.
+          </InlineAlert>
+        );
+      })()}
+
       {query.isSuccess && query.data.length === 0 ? (
         <EmptyState
           title={`No ${status} notification drafts.`}
@@ -303,7 +447,7 @@ export default function NotificationsPage() {
           mode="client"
           label="Notification Drafts"
           itemLabel={["draft", "drafts"]}
-          data={query.data ?? []}
+          data={orderedRows}
           columns={columns}
           getRowId={(r) => String(r.id)}
           loading={query.isPending}

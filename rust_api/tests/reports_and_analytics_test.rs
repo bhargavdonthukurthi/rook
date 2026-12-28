@@ -330,7 +330,7 @@ async fn test_walkin_account_with_balance_matches_across_list_overview_and_aging
     .unwrap();
 
     let list = customer_accounts::list_customer_accounts(
-        &conn, 1, None, false, false, false, 50, 0, false,
+        &conn, 1, None, false, false, false, 50, 0, false, None,
     )
     .await
     .unwrap();

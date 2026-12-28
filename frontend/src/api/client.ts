@@ -19,21 +19,28 @@ export type RequestOptions<T> = {
   body?: unknown;
   schema?: z.ZodType<T>;
   response?: "json" | "blob" | "void";
-  query?: Readonly<Record<string, string | number | boolean | undefined>>;
+  query?: Readonly<
+    Record<string, string | number | boolean | readonly string[] | undefined>
+  >;
   signal?: AbortSignal;
   bearer?: string;
   refresh?: boolean;
   /** Existing org-scoped POST replay contract; callers own one opaque key per command. */
   idempotencyKey?: string;
   headers?: Readonly<Record<string, string>>;
+  /** Override the request deadline in milliseconds, or pass false to disable. Defaults to 20s for JSON requests and disabled for uploads/downloads. */
+  timeoutMs?: number | false;
 };
+const DEFAULT_JSON_TIMEOUT_MS = 20_000;
 export type SseFrame = {
   event: string;
   data: string;
 };
 export type StreamOptions = {
   context?: RequestContext;
-  query?: Readonly<Record<string, string | number | boolean | undefined>>;
+  query?: Readonly<
+    Record<string, string | number | boolean | readonly string[] | undefined>
+  >;
   signal?: AbortSignal;
   bearer?: string;
   refresh?: boolean;
@@ -124,8 +131,14 @@ export class ApiClient {
     const abort = () => controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     const url = new URL(this.baseUrl + path);
-    for (const [key, value] of Object.entries(query ?? {}))
-      if (value !== undefined) url.searchParams.set(key, String(value));
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value === undefined) continue;
+      if (Array.isArray(value)) {
+        for (const item of value) url.searchParams.append(key, item);
+      } else {
+        url.searchParams.set(key, String(value));
+      }
+    }
     const assertActive = () => {
       if (controller.signal.aborted || !active()) throw staleRequest();
     };
@@ -291,6 +304,19 @@ export class ApiClient {
       options.query,
       options.signal,
     );
+    const isTransfer = multipart || options.response === "blob";
+    const effectiveTimeoutMs =
+      options.timeoutMs === false
+        ? undefined
+        : (options.timeoutMs ?? (isTransfer ? undefined : DEFAULT_JSON_TIMEOUT_MS));
+    let timedOut = false;
+    const timeoutId =
+      effectiveTimeoutMs !== undefined && effectiveTimeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, effectiveTimeoutMs)
+        : undefined;
     const isCredentialedAuth = CREDENTIALED_AUTH_PATHS.has(path);
     const send = async (token: string | null | undefined) => {
       assertActive();
@@ -358,6 +384,15 @@ export class ApiClient {
         throw new ApiError(502, undefined, {}, undefined, responseRequestId(response));
       return parsed.data;
     } catch (error) {
+      if (timedOut && active() && !options.signal?.aborted) {
+        const message =
+          method === "GET"
+            ? "The request timed out. Try again."
+            : "The request timed out. The action may already have completed. Check the latest record or activity before trying again.";
+        const apiError = new ApiError(0, message);
+        reportApiFailure(apiError);
+        throw apiError;
+      }
       if (error instanceof ApiError) {
         reportApiFailure(error);
         throw error;
@@ -368,6 +403,7 @@ export class ApiClient {
       reportApiFailure(apiError);
       throw apiError;
     } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
       this.controllers.delete(controller);
       options.signal?.removeEventListener("abort", abort);
     }

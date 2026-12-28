@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Package, Plus, Users } from "lucide-react";
 import {
@@ -16,7 +16,7 @@ import {
   type FilterChip,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useGoodsList, useGoodsSummary } from "../../api/goods";
 import { useClientSearch } from "../../api/record-search";
 import { safeMessage } from "../../api/errors";
@@ -32,12 +32,10 @@ import { goodsColumns } from "./goods-columns";
 import {
   OLD_HOLDING_DAYS,
   goodsStatusOptions,
-  isHeldLongerThan,
   readStatus,
   type GoodsStatusParam,
 } from "./model";
 import { useDebouncedValue } from "./use-debounced";
-import { ExportButton } from "../exports/public";
 import { useGoodsDialogs } from "./use-goods-dialogs";
 
 /** URL parameters that carry the filters next to the shared `table.*` state. */
@@ -83,11 +81,16 @@ function GoodsRecords() {
   const older = params.get(OLDER_PARAM) === "1";
   const tableState = readTableState(params);
   const search = useDebouncedValue(tableState.globalFilter.trim());
-  const clients = useClientSearch(true, Number(customer) || undefined);
+  const [customerSearchOpen, setCustomerSearchOpen] = useState(false);
+  const clients = useClientSearch(
+    customerSearchOpen || Boolean(customer),
+    Number(customer) || undefined,
+  );
   const list = useGoodsList({
     status,
     clientId: customer ? Number(customer) : undefined,
     q: search,
+    olderThanDays: older ? OLD_HOLDING_DAYS : undefined,
     limit: tableState.pagination.pageSize,
     offset: tableState.pagination.pageIndex * tableState.pagination.pageSize,
   });
@@ -142,20 +145,14 @@ function GoodsRecords() {
       ? [
           {
             id: OLDER_PARAM,
-            label: `Held over ${OLD_HOLDING_DAYS} days (this page)`,
+            label: `Held over ${OLD_HOLDING_DAYS} days`,
             onRemove: () => changeFilters({ older: false }),
           },
         ]
       : []),
   ];
   const filtered = status !== DEFAULT_STATUS || customer !== "" || older;
-  // The list API cannot filter by age, so this works on the rows that are loaded (the current page).
-  const rows = useMemo(() => {
-    const loaded = list.data?.data ?? [];
-    return older
-      ? loaded.filter((row) => isHeldLongerThan(row, OLD_HOLDING_DAYS, today))
-      : loaded;
-  }, [list.data, older, today]);
+  const rows = useMemo(() => list.data?.data ?? [], [list.data]);
 
   const columns = useMemo(
     () =>
@@ -184,32 +181,12 @@ function GoodsRecords() {
       operational
       title="Goods held"
       description={`Goods you hold for customers. Each receipt stays on the list until it is released.${counter ? "" : " You can view goods held but not change it."}`}
-      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<Package />}
           objectLabel="Goods held"
           title="All holdings"
           primaryAction={takeInGoods}
-          actions={
-            <ExportButton
-              // "Held over 30 days" is applied in the browser; the export route cannot reproduce it.
-              unavailableReason={
-                older
-                  ? `Clear the Held over ${OLD_HOLDING_DAYS} days filter to export`
-                  : undefined
-              }
-              spec={{
-                route: "goods-ledger/export",
-                name: "goods-held",
-                query: {
-                  status,
-                  client_id: customer ? Number(customer) : undefined,
-                  q: search,
-                },
-              }}
-            />
-          }
           chips={chips}
           onClearChips={() =>
             changeFilters({ status: DEFAULT_STATUS, customer: "", older: false })
@@ -238,6 +215,7 @@ function GoodsRecords() {
         filters={
           <>
             <FilterField label="Customer">
+              <div onFocusCapture={() => { if (!customerSearchOpen) setCustomerSearchOpen(true); }}>
               <Combobox
                 aria-label="Customer"
                 value={customer || null}
@@ -245,11 +223,15 @@ function GoodsRecords() {
                 options={customers.map((c) => ({ value: String(c.id), label: clientDisplayName(c) }))}
                 placeholder="All customers"
                 clearable
-                onQueryChange={clients.setQuery}
+                onQueryChange={(q) => {
+                  if (!customerSearchOpen) setCustomerSearchOpen(true);
+                  clients.setQuery(q);
+                }}
                 filterOptions={false}
                 loading={clients.isFetching}
                 emptyText={clients.isError ? "Could not load customers." : "No matching customers."}
               />
+              </div>
             </FilterField>
             <FilterField label="Status">
               <Select
@@ -270,7 +252,7 @@ function GoodsRecords() {
               aria-pressed={older}
               onClick={() => changeFilters({ older: !older })}
             >
-              Held over {OLD_HOLDING_DAYS} days (this page)
+              Held over {OLD_HOLDING_DAYS} days
             </Button>
           </>
         }

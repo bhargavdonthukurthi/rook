@@ -59,6 +59,67 @@ export function today(
   return localCalendarDate(clock);
 }
 
+/**
+ * Resolves the organization-local calendar date using its IANA `timezone`, explicitly falling
+ * back to `"UTC"` (never the browser timezone) when missing or invalid. Matches backend
+ * `org_today_for_tz`.
+ */
+export function orgCalendarDate(
+  timeZone: string | null | undefined,
+  clock: Date = new Date(),
+): { date: DateOnly; timeZone: string; timeZoneValid: boolean } {
+  const zone = typeof timeZone === "string" ? timeZone.trim() : "";
+  if (zone) {
+    try {
+      return {
+        date: localCalendarDate(clock, zone),
+        timeZone: zone,
+        timeZoneValid: true,
+      };
+    } catch {
+      // Invalid IANA timezone falls back explicitly to UTC.
+    }
+  }
+  return {
+    date: localCalendarDate(clock, "UTC"),
+    timeZone: "UTC",
+    timeZoneValid: false,
+  };
+}
+
+/**
+ * Returns milliseconds until the next local midnight in `timeZone` without assuming 24-hour days
+ * (handles 23h spring-forward and 25h fall-back DST transitions via Intl calendar comparisons).
+ */
+export function msUntilNextLocalMidnight(
+  timeZone: string,
+  clock: Date = new Date(),
+): number {
+  const { date: todayDate, timeZone: tz } = orgCalendarDate(timeZone, clock);
+  const startMs = clock.getTime();
+  // Step forward in 1-hour increments until the calendar date advances (bounded at 30h).
+  let hi = startMs;
+  let lo = startMs;
+  let found = false;
+  for (let h = 1; h <= 30; h++) {
+    const candidate = startMs + h * 3_600_000;
+    if (localCalendarDate(new Date(candidate), tz) !== todayDate) {
+      lo = candidate - 3_600_000;
+      hi = candidate;
+      found = true;
+      break;
+    }
+  }
+  if (!found) return 3_600_000;
+  // Binary search within the boundary hour down to 1-second precision.
+  while (hi - lo > 1_000) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (localCalendarDate(new Date(mid), tz) === todayDate) lo = mid;
+    else hi = mid;
+  }
+  return Math.max(1_000, Math.min(36 * 3_600_000, hi - startMs));
+}
+
 export type CalendarDateStyle = "day" | "month-day" | "month";
 const calendarFormats: Record<CalendarDateStyle, Intl.DateTimeFormatOptions> = {
   day: { year: "numeric", month: "short", day: "numeric" },

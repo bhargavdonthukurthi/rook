@@ -13,7 +13,11 @@ import {
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
-import { grantableRoles, roleDescription } from "../../auth/permissions";
+import {
+  grantableRoles,
+  roleDescription,
+  supportsCashierRole,
+} from "../../auth/permissions";
 import { mapFormError } from "../../auth/form-errors";
 import { ApiError, isAbort, safeMessage } from "../../api/errors";
 import { teamApi } from "../../api/team";
@@ -42,9 +46,10 @@ const roleOptions = (roles: readonly string[]) =>
   roles.map((role) => ({ value: role, label: statusLabel("team_role", role) }));
 
 export function AddMemberDialog({ close, run }: DialogProps) {
-  const { context, role } = useWorkspace();
+  const { context, role, modules } = useWorkspace();
   const { store } = useAuth();
   const [error, setError] = useState("");
+  const allowed = grantableRoles(role, modules);
   const form = useForm<AddForm>({
     resolver: zodResolver(addSchema),
     defaultValues: {
@@ -64,7 +69,7 @@ export function AddMemberDialog({ close, run }: DialogProps) {
   async function add(values: AddForm) {
     setError("");
     try {
-      if (!grantableRoles(role).includes(values.role)) throw new ApiError(403);
+      if (!allowed.includes(values.role)) throw new ApiError(403);
       const done = await run(
         () =>
           teamApi.add(store.api, context, {
@@ -119,7 +124,7 @@ export function AddMemberDialog({ close, run }: DialogProps) {
         control={form.control}
         name="role"
         label="Access role"
-        options={roleOptions(grantableRoles(role))}
+        options={roleOptions(allowed)}
         hint={roleDescription(chosenRole)}
       />
       <RHFField
@@ -163,18 +168,32 @@ export function RoleDialog({
   run,
 }: { member: Member } & DialogProps) {
   const { store } = useAuth();
-  const { context, role } = useWorkspace();
+  const { context, role, modules } = useWorkspace();
   const [error, setError] = useState("");
-  const allowed = grantableRoles(role);
+  const allowed = grantableRoles(role, modules);
+  const cashierDisabled = !supportsCashierRole(modules);
+  const requiresExplicitReplacement =
+    member.role === "employee" || (member.role === "cashier" && cashierDisabled);
+  const [selectedRole, setSelectedRole] = useState<string>(
+    requiresExplicitReplacement ? "" : member.role,
+  );
   const form = useForm<RoleForm>({
     resolver: zodResolver(roleFormSchema),
-    defaultValues: { role: member.role === "employee" ? "viewer" : member.role },
+    defaultValues: {
+      role: (requiresExplicitReplacement ? "" : member.role) as RoleForm["role"],
+    },
   });
   const submitting = form.formState.isSubmitting;
+  const dirty = requiresExplicitReplacement
+    ? selectedRole !== ""
+    : selectedRole !== member.role;
   async function change(values: RoleForm) {
     setError("");
     try {
-      if (!allowed.includes(values.role)) throw new ApiError(403);
+      if (!selectedRole || !allowed.includes(values.role)) {
+        setError("Choose a valid replacement role before saving.");
+        return;
+      }
       const done = await run(async () => {
         await teamApi.role(store.api, context, member.user_id, values);
         await store.refreshOrgs();
@@ -187,25 +206,70 @@ export function RoleDialog({
       }
     }
   }
+  const roleSelectOptions = requiresExplicitReplacement
+    ? [
+        { value: "", label: "Select a replacement role…" },
+        ...roleOptions(allowed),
+      ]
+    : roleOptions(allowed);
+  const selectedIsValid =
+    selectedRole !== "" && allowed.includes(selectedRole as RoleForm["role"]);
   return (
     <FormDialog
       open
       title={`Change role: ${member.display_name}`}
       description="The server checks role grants and protects the final owner."
       submitLabel="Save role"
-      dirty={form.formState.isDirty}
+      dirty={dirty}
       error={error}
-      onSubmit={form.handleSubmit(change)}
+      onSubmit={(event) => {
+        if (!selectedIsValid) {
+          event.preventDefault();
+          setError("Choose a valid replacement role before saving.");
+          return;
+        }
+        void form.handleSubmit(change)(event);
+      }}
       onOpenChange={(open) => {
         if (!open && !submitting) close();
       }}
     >
+      <p className="text-xs text-muted-foreground">
+        Current role:{" "}
+        <strong className="text-foreground">
+          {statusLabel("team_role", member.role)}
+        </strong>
+      </p>
+      {member.role === "cashier" && cashierDisabled && (
+        <p className="text-xs text-muted-foreground">
+          Cashier is unavailable while counter workflows (Sales, Customer
+          Accounts, or Goods Ledger) are disabled. Choosing a replacement such
+          as Viewer grants back-office read access, so select the intended role
+          explicitly.
+        </p>
+      )}
+      {member.role === "employee" && (
+        <p className="text-xs text-muted-foreground">
+          This account uses the worker self-service role. Explicitly choose a
+          replacement organization role only if this worker should gain broader
+          workspace access.
+        </p>
+      )}
       <RHFSelect
         control={form.control}
         name="role"
         label="Organization role"
-        options={roleOptions(allowed)}
-        hint={roleDescription(form.watch("role"))}
+        required={requiresExplicitReplacement}
+        options={roleSelectOptions}
+        onValueChange={(next) => {
+          setSelectedRole(next);
+          setError("");
+        }}
+        hint={
+          selectedIsValid
+            ? roleDescription(selectedRole as RoleForm["role"])
+            : "Select a replacement role to continue."
+        }
       />
     </FormDialog>
   );

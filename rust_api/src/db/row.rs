@@ -30,8 +30,10 @@ pub fn row_to_json_map(row: &Row) -> Result<Map<String, JsonValue>, AppError> {
                 .map(JsonValue::Number)
                 .unwrap_or(JsonValue::Null),
             LibsqlValue::Text(s) => {
-                let should_parse_json =
-                    col_name.ends_with("_json") || col_name == "enabled_modules";
+                // Keep `employee_ids_json` raw so callers distinguish SQL NULL (all eligible)
+                // from stored TEXT `"null"` or malformed JSON (which must fail closed verbatim).
+                let should_parse_json = col_name != "employee_ids_json"
+                    && (col_name.ends_with("_json") || col_name == "enabled_modules");
 
                 if should_parse_json {
                     let is_array_col = col_name == "enabled_modules"

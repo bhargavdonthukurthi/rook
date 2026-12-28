@@ -480,7 +480,9 @@ pub async fn stream_org_bundle_zip(
         }
     }
     if wants("timesheets") {
-        if let Ok(res) = exports::export_timesheets(&conn, org_id, None, None, df, dt, None).await {
+        if let Ok(res) =
+            exports::export_timesheets(&conn, org_id, None, None, df, dt, None, true).await
+        {
             write_bundle_csv(
                 &mut zip,
                 "csv/timesheets.csv",

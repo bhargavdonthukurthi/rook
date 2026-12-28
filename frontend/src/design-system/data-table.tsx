@@ -1,7 +1,7 @@
 /* Below 600px the card layout changes table display types, which drops native table semantics in some
    browsers; explicit table roles restore them (see .data-table-cards in components-data.css). */
 /* eslint-disable jsx-a11y/no-redundant-roles, jsx-a11y/no-interactive-element-to-noninteractive-role */
-import { Fragment, useState, useEffect, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -19,6 +19,7 @@ import {
   type RowSelectionState,
   type OnChangeFn,
 } from "@tanstack/react-table";
+import { Columns3, Funnel } from "lucide-react";
 import { Button, SearchBar, FilterBar } from "./controls";
 import { Select } from "./select";
 import { EmptyState, ErrorState, LoadingState } from "./display";
@@ -26,10 +27,17 @@ import { BulkActionBar } from "./bulk-action-bar";
 import { cn } from "./utils";
 import { FilterChips, type FilterChip } from "./list-header";
 import { InlineAlert } from "./inline-alert";
-import { ColumnEditor, ColumnResize, ListingPanel } from "./operational-columns";
+import { useRegisterListingSearch } from "./listing-search";
+import { CompactRowActionsContext } from "./row-actions";
 import {
-  listingColumns, reconcileListing, useListingPreferences,
-  type ListingController, type OperationalTableScope,
+  AdvancedFilterSection,
+  ColumnEditor,
+  ListingPanel,
+  type CustomFieldEditorConfig,
+} from "./operational-columns";
+import {
+  listingColumns, listingColumnKind, reconcileListing, useListingPreferences,
+  type ListingController, type ListingColumnKind, type OperationalTableScope,
 } from "./operational-table-preferences";
 export type { OperationalTableScope } from "./operational-table-preferences";
 declare module "@tanstack/react-table" {
@@ -41,6 +49,8 @@ declare module "@tanstack/react-table" {
     headerClassName?: string;
     cellClassName?: string;
     sticky?: "left" | "right";
+    /** Semantic role for automatic operational sizing; never a pixel width. */
+    listingKind?: ListingColumnKind;
     _rowType?: TData;
     _valueType?: TValue;
   }
@@ -64,12 +74,18 @@ type SharedProps<T> = {
   filters?: ReactNode;
   /**
    * Enables the record workspace for caller-authorized columns only. Supply stable IDs/accessor keys,
-   * `enableHiding: false` for mandatory fields, and `size`/`minSize`/`maxSize` for pixel widths.
+   * `enableHiding: false` for mandatory fields and `meta.listingKind` for automatic semantic sizing.
    * This presentation state is independent of controlled sorting, filters, pagination and selection.
    */
   operational?: OperationalTableScope;
-  /** Additional operational filters. Their state belongs to the caller, outside the panel. */
+  /** Common operational filters rendered first inside the `Filters` panel. */
+  filterPanel?: ReactNode;
+  /** Additional operational filters. With `filterPanel`, rendered inside a collapsible `Advanced` section. */
   advancedFilters?: ReactNode;
+  /** Initial open seed for the `Advanced` section when `Filters` opens (user can freely toggle afterward). */
+  advancedFiltersActive?: boolean;
+  /** Optional custom-field creation config inside Customize columns (only for entities with backend support). */
+  customFields?: CustomFieldEditorConfig;
   filterChips?: readonly FilterChip[];
   /** Atomic reset for URL-backed search and domain filters sharing one URL update. */
   onClearAllFilters?: (next: DataTableState) => void;
@@ -138,6 +154,93 @@ function OperationalTable<T>({ scope, ...props }: DataTableProps<T> & { scope: O
   return <TableView {...props} listing={listing} />;
 }
 
+type WidthSpec = { min: number; preferred: number; max: number; flex: number; fixed?: boolean };
+/* Semantic floors; the framework, not the module, decides the final pixel width. */
+const WIDTH_SPECS: Record<ListingColumnKind, WidthSpec> = {
+  selection: { min: 36, preferred: 40, max: 48, flex: 0, fixed: true },
+  actions: { min: 40, preferred: 44, max: 52, flex: 0, fixed: true },
+  "actions-inline": { min: 116, preferred: 132, max: 176, flex: 0, fixed: true },
+  identity: { min: 150, preferred: 220, max: 520, flex: 1.3 },
+  text: { min: 160, preferred: 240, max: 900, flex: 1.6 },
+  date: { min: 88, preferred: 100, max: 128, flex: 0.1 },
+  currency: { min: 128, preferred: 148, max: 320, flex: 0.35 },
+  status: { min: 88, preferred: 104, max: 144, flex: 0.1 },
+  reference: { min: 92, preferred: 108, max: 160, flex: 0.2 },
+  default: { min: 100, preferred: 140, max: 320, flex: 0.5 },
+};
+function computeColumnWidths(
+  ids: string[],
+  kinds: Record<string, ListingColumnKind>,
+  floors: Record<string, number>,
+  availableWidth: number,
+) {
+  if (ids.length === 0) return {} as Record<string, number>;
+  const specs = ids.map((id) => {
+    const spec = WIDTH_SPECS[kinds[id] ?? "default"] ?? WIDTH_SPECS.default;
+    const floorValue = floors[id] ?? 0;
+    const floor = Math.ceil(floorValue);
+    const need = Math.max(spec.min, floor);
+    return { id, ...spec, max: Math.max(spec.max, need), need };
+  });
+  const width = Math.max(availableWidth, specs.reduce((sum, s) => sum + s.need, 0));
+  const out: Record<string, number> = {};
+  const flex: typeof specs = [];
+  let remaining = width;
+  for (const spec of specs) {
+    if (spec.fixed) {
+      const value = Math.min(spec.max, Math.max(spec.need, spec.preferred));
+      out[spec.id] = value;
+      remaining -= value;
+    } else {
+      flex.push(spec);
+    }
+  }
+  let flexRemaining = Math.max(
+    flex.reduce((sum, s) => sum + s.need, 0),
+    remaining,
+  );
+  for (const spec of flex) {
+    const outValue = out[spec.id] ?? spec.need;
+    out[spec.id] = outValue;
+    flexRemaining -= spec.need;
+  }
+  // Grow toward each column's comfortable width first, then share leftovers by flexibility.
+  for (const spec of flex) {
+    const outValue = out[spec.id] ?? spec.need;
+    const give = Math.min(Math.max(0, spec.preferred - outValue), Math.max(0, flexRemaining));
+    out[spec.id] = outValue + give;
+    flexRemaining -= give;
+  }
+  const totalFlex = flex.reduce((sum, s) => sum + s.flex, 0) || 1;
+  for (let pass = 0; pass < 4 && flexRemaining > 1; pass++) {
+    let used = 0;
+    for (const spec of flex) {
+      const outValue = out[spec.id] ?? spec.need;
+      const give = Math.min(spec.max - outValue, flexRemaining * (spec.flex / totalFlex));
+      if (give > 0) { out[spec.id] = outValue + give; used += give; }
+    }
+    if (used < 0.5) break;
+    flexRemaining -= used;
+  }
+  // Round without drifting from the measured table width.
+  let total = 0;
+  for (const id of ids) {
+    const outValue = out[id] ?? 0;
+    out[id] = Math.floor(outValue);
+    total += outValue;
+  }
+  let drift = Math.round(width - total);
+  for (const spec of specs) {
+    if (drift === 0) break;
+    const outValue = out[spec.id] ?? spec.need;
+    const room = drift > 0 ? spec.max - outValue : outValue - spec.need;
+    const give = Math.min(room, Math.abs(drift)) * Math.sign(drift);
+    out[spec.id] = outValue + give;
+    drift -= give;
+  }
+  return out;
+}
+
 function TableView<T>({
   data,
   columns,
@@ -149,7 +252,10 @@ function TableView<T>({
   emptyAction,
   filters,
   listing,
+  filterPanel,
   advancedFilters,
+  advancedFiltersActive = false,
+  customFields,
   filterChips = [],
   onClearAllFilters,
   onResetFilters,
@@ -224,7 +330,6 @@ function TableView<T>({
   const table = useReactTable({
     data,
     columns,
-    ...(listing && { defaultColumn: { size: undefined, minSize: undefined, maxSize: undefined } }),
     getRowId,
     state: { ...state, rowSelection },
     onRowSelectionChange,
@@ -254,6 +359,21 @@ function TableView<T>({
         columnVisibility: resolve(update, state.columnVisibility ?? {}),
       }),
   });
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const update = () => setViewportWidth(node.clientWidth);
+    update();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loading, error]);
   const available = listing ? listingColumns(table.getAllFlatColumns(), defaultColumnVisibility ?? state.columnVisibility, listing.mobile) : [];
   const prefs = listing ? reconcileListing(available, listing.value) : null;
   if (prefs) {
@@ -262,6 +382,63 @@ function TableView<T>({
       state: { ...options.state, columnVisibility: prefs.columnVisibility, columnOrder: prefs.columnOrder },
     }));
   }
+  const visibleLeafColumns = table.getVisibleLeafColumns();
+  const columnKinds = useMemo(() => {
+    const kinds: Record<string, ListingColumnKind> = {};
+    for (const column of table.getAllFlatColumns()) kinds[column.id] = listingColumnKind(column);
+    return kinds;
+  }, [table]);
+  const operational = Boolean(listing);
+  const visibleColumnIds = useMemo(() => visibleLeafColumns.map((column) => column.id), [visibleLeafColumns]);
+  const pageRows = table.getRowModel().rows;
+  /* Measure one inert, intrinsically sized copy of the current page. Measuring the live
+     allocated cell width feeds layout back into itself and can grow widths on every render. */
+  const [contentFloors, setContentFloors] = useState<Record<string, number>>({});
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    const source = container?.querySelector("table");
+    if (!operational || !container || !source || loading || error) return;
+    const measure = source.cloneNode(true) as HTMLTableElement;
+    measure.classList.add("data-table-measure");
+    measure.setAttribute("aria-hidden", "true");
+    measure.inert = true;
+    measure.querySelector("colgroup")?.remove();
+    measure.style.width = "max-content";
+    measure.style.minWidth = "0";
+    measure.style.maxWidth = "none";
+    measure.style.tableLayout = "auto";
+    measure.querySelectorAll<HTMLElement>("[id]").forEach((node) => node.removeAttribute("id"));
+    measure.querySelectorAll<HTMLTableCellElement>("th, td").forEach((cell) => {
+      cell.style.width = "auto";
+      cell.style.minWidth = "0";
+      cell.style.maxWidth = "none";
+      cell.style.whiteSpace = "nowrap";
+    });
+    container.append(measure);
+    const next: Record<string, number> = {};
+    try {
+      measure.querySelectorAll<HTMLTableCellElement>("[data-column-id]").forEach((cell) => {
+        const id = cell.dataset.columnId;
+        const kind = id ? columnKinds[id] : undefined;
+        if (!id || !visibleColumnIds.includes(id) || kind === "text" || kind === "identity" ||
+            kind === "selection" || kind === "actions" || kind === "actions-inline") return;
+        next[id] = Math.max(next[id] ?? 0, Math.ceil(cell.getBoundingClientRect().width));
+      });
+    } finally {
+      measure.remove();
+    }
+    setContentFloors((previous) => {
+      const keys = new Set([...Object.keys(previous), ...Object.keys(next)]);
+      return [...keys].some((key) => Math.abs((previous[key] ?? 0) - (next[key] ?? 0)) > 1) ? next : previous;
+    });
+  }, [operational, loading, error, data, pageRows, visibleColumnIds, columnKinds, viewportWidth, activeDensity]);
+  const columnLayout = useMemo(() => {
+    if (!listing) return null;
+    const ids = visibleLeafColumns.map((column) => column.id);
+    const widths = computeColumnWidths(ids, columnKinds, contentFloors, viewportWidth);
+    const total = ids.reduce((sum, id) => sum + (widths[id] ?? 0), 0);
+    return { ids, widths, total, needsScroll: viewportWidth > 0 ? total > viewportWidth + 1 : false };
+  }, [listing, visibleLeafColumns, columnKinds, contentFloors, viewportWidth]);
   const total =
     mode.mode === "server"
       ? mode.rowCount
@@ -289,6 +466,14 @@ function TableView<T>({
       table.setPageIndex(pageIndex);
     }
   }, [table, canNormalize, requestedPageIndex, pageIndex]);
+  const headerSearchConnected = useRegisterListingSearch(
+    {
+      label: `Search ${label}`,
+      value: state.globalFilter,
+      onChange: filter,
+    },
+    Boolean(listing) && !embedded,
+  );
   const start = total === 0 ? 0 : pageIndex * state.pagination.pageSize + 1;
   const end = Math.min(
     total,
@@ -297,8 +482,6 @@ function TableView<T>({
   );
   const pageCount = Math.max(1, Math.ceil(total / state.pagination.pageSize));
   const showPager = !embedded || pageCount > 1;
-  const showToolbar =
-    !!listing || !embedded || !!filters || showDensityToggle || onResetFilters !== undefined;
   const selectedIds = Object.keys(rowSelection).filter(
     (id) => rowSelection[id],
   );
@@ -314,9 +497,28 @@ function TableView<T>({
   if (listing && state.globalFilter) chips.push({
     id: "__table-search", label: `Search: ${state.globalFilter}`, onRemove: () => filter(""),
   });
+  const hasConfigurableColumns =
+    Boolean(prefs) &&
+    (available.some((col) => !col.internal && !col.required) ||
+      Boolean(customFields?.canCreate));
+  const hasTableOptions = Boolean(listing) && (hasConfigurableColumns || showDensityToggle);
+  const hasFiltersPanel = Boolean(listing) && (Boolean(filterPanel) || Boolean(advancedFilters));
+  const hasSearch = !embedded && !headerSearchConnected;
+  const hasResetButton = !(
+    (listing && chips.length > 0) ||
+    (embedded && !filters) ||
+    !filtered
+  );
+  const showToolbar =
+    hasSearch ||
+    Boolean(filters) ||
+    hasFiltersPanel ||
+    hasTableOptions ||
+    (!listing && showDensityToggle) ||
+    hasResetButton;
   const sortSummary = (listing ? state.sorting : state.sorting.slice(0, 1)).flatMap((sort) => {
     const column = table.getAllFlatColumns().find((candidate) => candidate.id === sort.id);
-    return column ? [`${columnTitle(column)} (${sort.desc ? "descending" : "ascending"})`] : [];
+    return column ? [`${columnTitle(column)}${column.getIsVisible() ? "" : " (hidden column)"} (${sort.desc ? "descending" : "ascending"})`] : [];
   }).join(", ");
   const summary = [
     `${total} ${total === 1 ? itemLabel[0] : itemLabel[1]}`,
@@ -359,7 +561,7 @@ function TableView<T>({
           }
           disabled={loading}
         >
-          {!embedded && (
+          {!embedded && !headerSearchConnected && (
             <SearchBar
               label={`Search ${label}`}
               value={state.globalFilter}
@@ -368,21 +570,98 @@ function TableView<T>({
             />
           )}
           {filters}
-          {listing && advancedFilters && (
-            <ListingPanel title="Filters" mobile={listing.mobile}>
-              {(close) => <div className="listing-column-editor">{advancedFilters}
-                <Button variant="secondary" onClick={close}>Done</Button></div>}
+          {hasFiltersPanel && listing && (
+            <ListingPanel
+              title="Filters"
+              triggerIcon={<Funnel aria-hidden="true" />}
+              mobile={listing.mobile}
+            >
+              {(close) => (
+                <div className="listing-filter-editor">
+                  {filterPanel && (
+                    <div className="listing-filter-fields">{filterPanel}</div>
+                  )}
+                  {advancedFilters &&
+                    (filterPanel ? (
+                      <AdvancedFilterSection
+                        initiallyOpen={advancedFiltersActive}
+                      >
+                        {advancedFilters}
+                      </AdvancedFilterSection>
+                    ) : (
+                      <div className="listing-filter-fields">
+                        {advancedFilters}
+                      </div>
+                    ))}
+                  <div className="listing-filter-footer">
+                    <Button variant="secondary" onClick={close}>
+                      Done
+                    </Button>
+                  </div>
+                </div>
+              )}
             </ListingPanel>
           )}
-          {listing && prefs && (
-            <ListingPanel key={listing.boundary} title="Columns" mobile={listing.mobile}>
-              {(close) => <ColumnEditor columns={available} current={prefs} onApply={(value) => {
-                const defaults = reconcileListing(available, null);
-                listing.apply(JSON.stringify(defaults) === JSON.stringify(value) ? null : value);
-              }} close={close} />}
+          {hasTableOptions && listing && (
+            <ListingPanel
+              key={listing.boundary}
+              title="Table options"
+              triggerLabel="Table options"
+              triggerIcon={<Columns3 aria-hidden="true" />}
+              triggerVariant="ghost"
+              triggerClassName="listing-table-options-trigger"
+              description={
+                hasConfigurableColumns
+                  ? "Choose display options, visible columns, and field order."
+                  : "Adjust table display options."
+              }
+              mobile={listing.mobile}
+            >
+              {(close) => (
+                <div className="listing-column-editor">
+                  {showDensityToggle && (
+                    <Button
+                      variant="secondary"
+                      aria-pressed={activeDensity === "comfortable"}
+                      onClick={() =>
+                        chooseDensity(
+                          activeDensity === "comfortable"
+                            ? "compact"
+                            : "comfortable",
+                        )
+                      }
+                    >
+                      Comfortable rows
+                    </Button>
+                  )}
+                  {hasConfigurableColumns && prefs && (
+                    <ColumnEditor
+                      columns={available}
+                      current={prefs}
+                      customFields={customFields}
+                      onApply={(value) => {
+                        const defaults = reconcileListing(available, null);
+                        listing.apply(
+                          JSON.stringify(defaults) === JSON.stringify(value)
+                            ? null
+                            : value,
+                        );
+                      }}
+                      close={close}
+                    />
+                  )}
+                  {!hasConfigurableColumns && (
+                    <div className="listing-filter-footer">
+                      <Button variant="secondary" onClick={close}>
+                        Done
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </ListingPanel>
           )}
-          {showDensityToggle && (
+          {!listing && showDensityToggle && (
             <Button
               variant="secondary"
               aria-pressed={activeDensity === "comfortable"}
@@ -394,11 +673,6 @@ function TableView<T>({
             >
               Comfortable rows
             </Button>
-          )}
-          {resultCount && !listing && !loading && !error && (
-            <p className="data-table-result-count" aria-live="polite">
-              {summary}
-            </p>
           )}
         </FilterBar>
         {listing && bulkBar}
@@ -449,28 +723,36 @@ function TableView<T>({
       ) : (
         <>
           <div
+            ref={scrollRef}
             className="table-scroll"
             style={scrollStyle}
             role="region"
             aria-label={`${label} table`}
             tabIndex={0}
           >
-            <table role="table" style={prefs ? {
-              minWidth: table.getVisibleLeafColumns().reduce((sum, c) => sum + (prefs.columnWidths[c.id] ?? 0), 0),
-            } : undefined}>
+            <table
+              role="table"
+              className={cn(columnLayout?.needsScroll && "data-table-layout-scroll")}
+              style={columnLayout && columnLayout.total > 0 ? { width: columnLayout.total, minWidth: columnLayout.total } : undefined}
+            >
               <caption className="sr-only">{label}</caption>
-              {prefs && <colgroup>{table.getVisibleLeafColumns().map((c) =>
-                <col key={c.id} style={{ width: prefs.columnWidths[c.id] }} />)}</colgroup>}
+              {columnLayout && columnLayout.ids.length > 0 && (
+                <colgroup>
+                  {visibleLeafColumns.map((column) => (
+                    <col key={column.id} style={{ width: columnLayout.widths[column.id] }} />
+                  ))}
+                </colgroup>
+              )}
               <thead role="rowgroup">
                 {table.getHeaderGroups().map((group) => (
                   <tr key={group.id} role="row">
                     {group.headers.map((header) => {
                       const meta = header.column.columnDef.meta;
-                      const column = available.find((c) => c.id === header.column.id);
                       return (
                         <th
                           key={header.id}
                           scope="col"
+                          data-column-id={header.column.id}
                           colSpan={header.colSpan}
                           role="columnheader"
                           className={cn(
@@ -513,12 +795,6 @@ function TableView<T>({
                               header.getContext(),
                             )
                           )}
-                          {listing && prefs && column && !listing.mobile && !header.isPlaceholder && (
-                            <ColumnResize column={column} width={prefs.columnWidths[column.id] ?? column.width}
-                              onResize={(width) => listing.apply(reconcileListing(available, {
-                                ...prefs, columnWidths: { ...prefs.columnWidths, [column.id]: width },
-                              }))} />
-                          )}
                         </th>
                       );
                     })}
@@ -538,6 +814,7 @@ function TableView<T>({
                         <td
                           key={cell.id}
                           role="cell"
+                          data-column-id={cell.column.id}
                           className={cn(
                             `align-${meta?.align ?? "left"}`,
                             !listing && meta?.sticky === "right" && "data-table-sticky-right",
@@ -556,6 +833,8 @@ function TableView<T>({
                               <span aria-hidden="true">—</span>
                               <span className="sr-only">Not set</span>
                             </span>
+                          ) : listing && columnKinds[cell.column.id] === "actions" ? (
+                            <CompactRowActionsContext.Provider value={true}>{value}</CompactRowActionsContext.Provider>
                           ) : value}
                         </td>
                       );
@@ -592,7 +871,7 @@ function TableView<T>({
       {showPager && (
         <div className="pagination">
           <span aria-live="polite">
-            {start}–{end} of {total}
+            {start}–{end} of {total}{listing && sortSummary ? ` · Sorted by ${sortSummary}` : ""}
           </span>
           {!embedded && (
             <label>

@@ -6,6 +6,7 @@ import {
   Button,
   CurrencyAmount,
   DataTable,
+  DateField,
   DateText,
   FilterField,
   InlineAlert,
@@ -20,7 +21,6 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useAccountPayments } from "../../api/account-payments";
 import { safeMessage } from "../../api/errors";
-import { ExportButton } from "../exports/public";
 import { usePayments } from "./hooks";
 import { ALL_METHODS } from "./payments-table";
 import {
@@ -48,11 +48,19 @@ export function ReceivedPayments({
   source,
   method,
   onMethodChange,
+  dateFrom = "",
+  dateTo = "",
+  onDateChange,
+  invalidDates = false,
   report = false,
 }: {
   source: Exclude<ReceivedSource, "invoices">;
   method: string;
   onMethodChange: (method: string) => void;
+  dateFrom?: string;
+  dateTo?: string;
+  onDateChange?: (next: { dateFrom?: string; dateTo?: string }) => void;
+  invalidDates?: boolean;
   report?: boolean;
 }) {
   const { context, organization } = useWorkspace();
@@ -60,10 +68,17 @@ export function ReceivedPayments({
   const accountCode = method === ALL_METHODS ? undefined : accountMethodCode(method);
   // Check and Other only exist on invoice payments: asking the server for them would only return an empty list.
   const withAccounts = method === ALL_METHODS || accountCode !== null;
-  const invoices = usePayments(undefined, withInvoices);
+  const dateRange =
+    !invalidDates && (dateFrom || dateTo)
+      ? { date_from: dateFrom || undefined, date_to: dateTo || undefined }
+      : undefined;
+  const invoices = usePayments(undefined, withInvoices && !invalidDates, dateRange);
   const accounts = useAccountPayments(
-    accountCode ? { method: accountCode } : {},
-    withAccounts,
+    {
+      ...(accountCode ? { method: accountCode } : {}),
+      ...(dateRange ?? {}),
+    },
+    withAccounts && !invalidDates,
   );
 
   const invoiceRows = useMemo(
@@ -257,28 +272,33 @@ export function ReceivedPayments({
           </Link>
         }
         filters={
-          <>
-            <FilterField label="Method">
-              <Select value={method} onChange={(e) => onMethodChange(e.target.value)}>
-                {[ALL_METHODS, ...receivedMethods].map((m) => (
-                  <option key={m} value={m}>
-                    {m === ALL_METHODS ? "All methods" : m}
-                  </option>
-                ))}
-              </Select>
-            </FilterField>
-            {/* Only the customer-account payments export (invoice payments have no export); not offered for a method they do not have. */}
-            {withAccounts && (
-              <ExportButton
-                label={withInvoices ? "Export customer payments" : "Export"}
-                spec={{
-                  route: "customer-accounts/payments/export",
-                  name: "payments-received",
-                  query: { method: accountCode },
-                }}
-              />
-            )}
-          </>
+          <FilterField label="Method">
+            <Select value={method} onChange={(e) => onMethodChange(e.target.value)}>
+              {[ALL_METHODS, ...receivedMethods].map((m) => (
+                <option key={m} value={m}>
+                  {m === ALL_METHODS ? "All methods" : m}
+                </option>
+              ))}
+            </Select>
+          </FilterField>
+        }
+        filterPanel={
+          onDateChange ? (
+            <>
+              <FilterField label="Payment date from">
+                <DateField
+                  value={dateFrom}
+                  onValueChange={(value) => onDateChange({ dateFrom: value })}
+                />
+              </FilterField>
+              <FilterField label="Payment date to">
+                <DateField
+                  value={dateTo}
+                  onValueChange={(value) => onDateChange({ dateTo: value })}
+                />
+              </FilterField>
+            </>
+          ) : undefined
         }
       />
       {hasMore && (

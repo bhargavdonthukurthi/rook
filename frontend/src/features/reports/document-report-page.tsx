@@ -17,7 +17,7 @@ const labels = { quote: "Quotes", invoice: "Invoices", credit_note: "Credit note
 const lists = { quote: "quotes", invoice: "invoices", credit_note: "credit-notes" } as const;
 const quoteValues = [
   ["total", "Total quoted", "All priced quotes"],
-  ["approved", "Approved quotes", "Approved or paid"],
+  ["approved", "Accepted quotes", "Accepted or paid"],
   ["pending", "Other quotes", "All other statuses"],
 ] as const;
 const receivables = [
@@ -40,7 +40,7 @@ function QuoteNegotiation() {
   const a = query.data;
   return (
     <section aria-label="Quotation negotiation analytics" className="metric-grid">
-      <StatCard label="Win rate" scope="Approved vs declined" value={`${a.win_rate_percent}%`} />
+      <StatCard label="Win rate" scope="Accepted vs declined" value={`${a.win_rate_percent}%`} />
       <StatCard label="Converted to invoice" scope="Distinct quotes linked by active invoices" value={a.converted_count} />
       <StatCard label="Avg revisions" scope="Latest active quote revisions" value={a.avg_revisions} />
       <StatCard label="Avg approval rounds" scope="Per quotation with a customer response" value={a.avg_approval_rounds} />
@@ -78,7 +78,7 @@ function DocumentReport({ kind }: { kind: Kind }) {
                 {values.map(([key, label, scope]) => (
                   <StatCard key={key} label={label} scope={scope} value={<MoneyText currency={group.currency} minor={group[key]} />} />
                 ))}
-                {kind === "invoice" && <StatCard label="Average days to pay" scope="Paid invoices, issue to last update" value={group.paidCount ? `${Math.round(group.paidDays / group.paidCount)} days` : "No paid history"} />}
+                {kind === "invoice" && <StatCard label="Avg. days (issue to update)" scope="Paid invoices proxy: issue date to last update" value={group.paidCount ? `${Math.round(group.paidDays / group.paidCount)} days` : "No paid history"} />}
               </div>
             </section>
           ))}

@@ -2,7 +2,8 @@ import { useState } from "react";
 import { FileText, Pencil, Trash2, Copy } from "lucide-react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
-import { Button } from "../src/design-system/controls";
+import { Button, FilterField, Input } from "../src/design-system/controls";
+import { Select } from "../src/design-system/select";
 import { StatusBadge } from "../src/design-system/display";
 import {
   DataTable,
@@ -339,4 +340,51 @@ export const FilterChipsOnly: Story = {
         onClearAll={() => undefined}
       />,
     ),
+};
+
+export const OperationalFiltersAndTableOptions: Story = {
+  render: function OperationalExample() {
+    const [status, setStatus] = useState("all");
+    const [from, setFrom] = useState("");
+    const chips: FilterChip[] = [
+      ...(status !== "all"
+        ? [{ id: "status", label: `Status: ${status}`, onRemove: () => setStatus("all") }]
+        : []),
+      ...(from
+        ? [{ id: "from", label: `From: ${from}`, onRemove: () => setFrom("") }]
+        : []),
+    ];
+    return frame(
+      <DataTable<Invoice>
+        mode="client"
+        label="invoices"
+        data={invoices}
+        columns={columns}
+        getRowId={(row) => row.id}
+        pageSize={5}
+        operational={{ userId: 1, orgId: 1, tableId: "story.operational" }}
+        filterPanel={
+          <FilterField label="Status">
+            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="all">All statuses</option>
+              <option value="draft">Draft</option>
+              <option value="approved">Issued</option>
+              <option value="paid">Paid</option>
+            </Select>
+          </FilterField>
+        }
+        advancedFilters={
+          <FilterField label="Issued from">
+            <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </FilterField>
+        }
+        advancedFiltersActive={Boolean(from)}
+        filterChips={chips}
+        onResetFilters={() => {
+          setStatus("all");
+          setFrom("");
+        }}
+      />,
+    );
+  },
 };

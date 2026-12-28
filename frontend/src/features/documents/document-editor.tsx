@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -8,7 +7,9 @@ import {
 } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { queryKey } from "../../auth/session";
 import {
   Badge,
   Button,
@@ -22,13 +23,12 @@ import {
   DropdownMenuTrigger,
   FormErrorSummary,
   InlineAlert,
-  Select,
   StatusBadge,
   statusLabel,
   buttonVariants,
   cn,
 } from "../../design-system";
-import { FormPage } from "../../layouts";
+import { FormPage, useBreadcrumbLabel } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
 import { canEditNonRetail, canManage } from "../../auth/permissions";
@@ -185,7 +185,6 @@ export function DocumentEditor({
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
-  const statusHintId = useId();
   const [barInView, setBarInView] = useState(true);
   const commandBarRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<string | null>(null);
@@ -198,11 +197,22 @@ export function DocumentEditor({
     resolver: zodResolver(documentFormSchema),
     defaultValues: formDefaults(initial),
   });
+  const navigate = useNavigate();
+  const approvalPolicy = useQuery({
+    queryKey: queryKey(context, "quote-approval-policy"),
+    queryFn: ({ signal }) => documentsApi.getApprovalPolicy(store.api, context, signal),
+    enabled: initial.kind === "quote" && canManage(role),
+  });
+  const approvalHistory = useQuery({
+    queryKey: queryKey(context, "quote-revisions", saved?.id),
+    queryFn: ({ signal }) => documentsApi.listRevisions(store.api, context, saved!.id, signal),
+    enabled: initial.kind === "quote" && Boolean(saved?.id) && canManage(role) && approvalPolicy.data?.enabled === true,
+  });
   const values = form.watch();
   const transitions = useTransitions(saved?.id ?? null);
   const recordLocked = Boolean(saved && (
     initial.kind === "quote"
-      ? saved.issued_at || ["approved", "rejected", "changes_requested", "superseded", "expired"].includes(saved.status)
+      ? saved.issued_at || ["approved", "rejected", "superseded", "expired"].includes(saved.status)
       : !preIssue(saved.status)
   ));
   const locked =
@@ -402,7 +412,7 @@ export function DocumentEditor({
     ],
   );
   const save = useCallback(
-    async (v: DocumentForm, mode: "draft" | "issue" | "changes") => {
+    async (v: DocumentForm, mode: "draft" | "issue" | "changes" | "send" | "share" | "review") => {
       if (pending || recordLocked || !canEditNonRetail(role) || !active()) return;
       const invalidTable = v.isCustomTable ? invalidTableMessage(tables) : null;
       if (invalidTable) {
@@ -425,14 +435,21 @@ export function DocumentEditor({
           orgBank
             ? { ...draft, bankDetails: orgBank }
             : draft;
-        await adopt(
-          await workflow.save(finalizedDraft, version, mode, canManage(role)),
+        const result = await workflow.save(
+          mode === "review" ? { ...finalizedDraft, status: "pending_approval" } : finalizedDraft,
+          version,
+          mode === "send" || mode === "share" || mode === "review" ? "draft" : mode,
+          canManage(role),
         );
+        await adopt(result);
+        if ((mode === "send" || mode === "share") && result.step === "complete" && workflow.saved && active()) {
+          void navigate(`/org/${context.orgId}/quotes/${workflow.saved.id}${mode === "send" ? "/compose-email" : ""}`, mode === "share" ? { state: { openShare: true } } : undefined);
+        }
       } finally {
         if (active()) setPending(false);
       }
     },
-    [pending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables],
+    [pending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables, navigate, context.orgId],
   );
   async function previewPdf() {
     if (pending) return;
@@ -485,7 +502,14 @@ export function DocumentEditor({
   } catch {
     /* Honest incomplete input state. */
   }
-  const pre = !recordLocked && preIssue(saved?.status ?? base.status);
+  const pre = !recordLocked && (preIssue(saved?.status ?? base.status) || (initial.kind === "quote" && !(saved?.issued_at ?? current?.issued_at) && (saved?.status ?? base.status) === "changes_requested"));
+  const internallyApproved = approvalHistory.data?.internal_approvals.some((entry) => entry.document_id === saved?.id && entry.revision_number === saved?.revision_number && entry.decision === "approved" && !entry.invalidated_at);
+  const quoteApprovalRequired = initial.kind === "quote" && (!canManage(role) || (!internallyApproved && (
+    approvalPolicy.data?.enabled && (
+      (values.currencyCode || base.currencyCode || organization.currency).toUpperCase() !== organization.currency.toUpperCase() ||
+      (breakdown?.total ?? 0) >= approvalPolicy.data.threshold_minor
+    )
+  )));
   const unfinished = failure?.step === "status" || failure?.step === "pdf";
 
   // The command bar stays static (documented decision); a compact save strip takes over once it scrolls
@@ -537,6 +561,7 @@ export function DocumentEditor({
     ? saved.reference ||
       `${base.kind === "invoice" ? "Invoice" : "Quote"} #${saved.id}`
     : `New ${base.kind === "invoice" ? "Invoice" : "Quote"}`;
+  useBreadcrumbLabel(saved?.reference || values.reference || null);
 
   const viewer = !canEditNonRetail(role);
   const controlsDisabled = pending || viewer || unfinished;
@@ -547,7 +572,12 @@ export function DocumentEditor({
       ? "Finish the failed step before changing the status."
       : "";
 
-  /** Save, finish and issue actions; rendered in the command bar and again in the save strip. */
+  const statusTargets = saved ? (transitions.data?.allowed ?? []).filter((target) =>
+    target !== saved.status && (base.kind !== "quote" || target !== "pending_approval" ||
+      (!saved.issued_at && ["draft", "changes_requested"].includes(saved.status) && Boolean(quoteApprovalRequired))),
+  ) : [];
+
+  /** Save actions live in the static command bar and its compact scroll companion. */
   const saveActions = (
     <>
       {!viewer && !recordLocked && (
@@ -581,16 +611,15 @@ export function DocumentEditor({
           variant="primary"
           size="sm"
           pending={pending}
-          disabled={unfinished || initialClientPending}
-          onClick={form.handleSubmit(() => setConfirm(true))}
+          disabled={unfinished || initialClientPending || (initial.kind === "quote" && canManage(role) && (!approvalPolicy.data || (Boolean(saved) && approvalPolicy.data.enabled && (approvalHistory.isPending || approvalHistory.isError))))}
+          onClick={initial.kind === "quote"
+            ? form.handleSubmit((v) => { void save(v, quoteApprovalRequired ? "review" : "send"); })
+            : form.handleSubmit(() => setConfirm(true))}
         >
           <Check aria-hidden="true" />
           <span>
-            {canManage(role)
-              ? base.kind === "invoice"
-                ? "Save & issue"
-                : "Save & issue quote"
-              : "Submit for approval"}
+            {initial.kind === "quote" ? quoteApprovalRequired ? "Submit for approval" : saved?.issued_at ? "Save and send" : "Issue and send"
+              : canManage(role) ? "Save and issue" : "Submit for approval"}
           </span>
         </Button>
       )}
@@ -606,8 +635,10 @@ export function DocumentEditor({
       onSubmit={form.handleSubmit((v) => { if (!initialClientPending && !recordLocked) void save(v, pre ? "draft" : "changes"); })}
       actions={null}
     >
+      {initial.kind === "quote" && approvalHistory.isError && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalHistory.refetch()}>Try again</Button>}>Could not load internal approval history. Save a draft or retry before continuing.</InlineAlert>}
+      {initial.kind === "quote" && approvalPolicy.isError && <InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalPolicy.refetch()}>Try again</Button>}>Could not load quotation approval requirements. You can still save a draft.</InlineAlert>}
       <div className="document-editor-page">
-        {/* The command bar stays static (design-standard section 9, decision 2). */}
+        {/* Static command bar and compact save strip follow the shared editor convention. */}
         <div ref={commandBarRef} className="document-editor-commandbar">
           {/* Left: Back Link & Document Title */}
           <div className="document-editor-command-title">
@@ -627,54 +658,14 @@ export function DocumentEditor({
                 ? `${base.kind === "invoice" ? "Invoice" : "Quote"} ${values.reference}`
                 : docTitle}
             </h1>
-            {/* Status: server-validated transitions for managers, a badge for everyone else */}
-            {saved && canManage(role) ? (
-              <div className="document-editor-status-field">
-                <div className="document-editor-status-wrap">
-                  <Select
-                    value={saved.status}
-                    data-status={saved.status.toLowerCase()}
-                    aria-label="Document status"
-                    aria-describedby={statusHint ? statusHintId : undefined}
-                    disabled={
-                      pending || dirty || unfinished || !transitions.data
-                    }
-                    onChange={(e) => {
-                      if (e.target.value !== saved.status)
-                        setStatusTarget(e.target.value);
-                    }}
-                    className="document-editor-status-select"
-                  >
-                    {[
-                      saved.status,
-                      ...(transitions.data?.allowed.filter(
-                        (v) => v !== saved.status,
-                      ) ?? []),
-                    ].map((s) => (
-                      <option key={s} value={s}>
-                        {statusLabel(base.kind, s)}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                {statusHint && (
-                  <span
-                    id={statusHintId}
-                    className="document-editor-status-hint"
-                  >
-                    {statusHint}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <StatusBadge
-                domain={base.kind}
-                value={saved?.status ?? base.status}
-              />
-            )}
+            {/* Status badge in the heading; lifecycle transitions live under More document actions. */}
+            <StatusBadge
+              domain={base.kind}
+              value={saved?.status ?? base.status}
+            />
           </div>
 
-          {/* Right: Live total, Preview, More, Duplicate, Save and the primary action */}
+          {/* Live total, secondary tools and save actions. */}
           <div className="document-editor-command-actions">
             <div
               role="group"
@@ -689,6 +680,16 @@ export function DocumentEditor({
               </span>
             </div>
 
+            {!viewer && (
+              <span
+                className="text-xs text-muted-foreground whitespace-nowrap hidden sm:inline"
+                role="status"
+                aria-live="polite"
+              >
+                {pending ? "Saving…" : dirty ? "Unsaved changes" : saved ? "Saved" : "Draft"}
+              </span>
+            )}
+
             <Button
               type="button"
               variant="ghost"
@@ -700,7 +701,11 @@ export function DocumentEditor({
               <span>Preview PDF</span>
             </Button>
 
-            {!draftSourceKey && !locked && !viewer && (
+            {((!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired) ||
+              (!draftSourceKey && !locked && !viewer) ||
+              (saved &&
+                canManage(role) &&
+                statusTargets.length > 0)) && (
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <IconButton
@@ -713,17 +718,37 @@ export function DocumentEditor({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem
-                    disabled={pending || dirty}
-                    description={
-                      dirty
-                        ? "Save or discard your current changes first."
-                        : "Recover a draft left on this device by the Flutter app."
-                    }
-                    onSelect={() => setLegacyImport(true)}
-                  >
-                    Import Flutter draft
-                  </DropdownMenuItem>
+                  {!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired && (
+                    <DropdownMenuItem disabled={pending || unfinished || initialClientPending} onSelect={() => { void form.handleSubmit((v) => save(v, "share"))(); }}>
+                      Issue and share link
+                    </DropdownMenuItem>
+                  )}
+                  {saved &&
+                    canManage(role) &&
+                    (statusTargets
+                      .map((s) => (
+                        <DropdownMenuItem
+                          key={s}
+                          disabled={pending || dirty || unfinished}
+                          description={statusHint || undefined}
+                          onSelect={() => setStatusTarget(s)}
+                        >
+                          Change status to {statusLabel(base.kind, s)}
+                        </DropdownMenuItem>
+                      )))}
+                  {!draftSourceKey && !locked && !viewer && (
+                    <DropdownMenuItem
+                      disabled={pending || dirty}
+                      description={
+                        dirty
+                          ? "Save or discard your current changes first."
+                          : "Recover a draft left on this device by the Flutter app."
+                      }
+                      onSelect={() => setLegacyImport(true)}
+                    >
+                      Import Flutter draft
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -977,15 +1002,8 @@ export function DocumentEditor({
           </InlineAlert>
         )}
 
-        {/* One full-width document flow; no inspector can reduce table space. */}
+        {/* One full-width document flow; Customer & dates lead above Appearance. */}
         <div className="document-editor-workspace document-editor-linear">
-          <DocumentDesignRow
-            form={form}
-            kind={base.kind}
-            disabled={controlsDisabled || recordLocked}
-            readOnly={viewer}
-            followClient={saved ? undefined : clientDefaultDesign}
-          />
           <fieldset
             disabled={controlsDisabled}
             className="document-editor-linear-fields"
@@ -1034,6 +1052,23 @@ export function DocumentEditor({
               }
             />
           </fieldset>
+          <details className="document-editor-appearance">
+            <summary className="cursor-pointer text-sm font-medium text-foreground">
+              Appearance
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                Template &amp; printed layout
+              </span>
+            </summary>
+            <div className="pt-3">
+              <DocumentDesignRow
+                form={form}
+                kind={base.kind}
+                disabled={controlsDisabled || recordLocked}
+                readOnly={viewer}
+                followClient={saved ? undefined : clientDefaultDesign}
+              />
+            </div>
+          </details>
           {saved?.storage_key && (
             <p className="document-editor-save-receipt">
               <Check aria-hidden="true" />

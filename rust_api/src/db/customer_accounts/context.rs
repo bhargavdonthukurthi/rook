@@ -1,17 +1,51 @@
 use super::*;
+use std::str::FromStr;
 
-pub async fn org_today(db: &Connection, org_id: i64) -> Result<String, AppError> {
+/// Resolves today's YYYY-MM-DD in the given IANA timezone name, falling back to UTC if missing/invalid.
+/// Returns `(date_yyyy_mm_dd, effective_timezone, is_valid)`.
+pub fn org_today_for_tz(raw_tz: Option<&str>) -> (String, String, bool) {
+    let trimmed = raw_tz.map(str::trim).unwrap_or("");
+    if !trimmed.is_empty()
+        && let Ok(tz) = chrono_tz::Tz::from_str(trimmed)
+    {
+        let date = Utc::now().with_timezone(&tz).format("%Y-%m-%d").to_string();
+        return (date, trimmed.to_string(), true);
+    }
+    if !trimmed.is_empty() {
+        tracing::warn!(
+            timezone = trimmed,
+            "Invalid organization timezone configured; falling back to UTC"
+        );
+    }
+    (
+        Utc::now().format("%Y-%m-%d").to_string(),
+        "UTC".to_string(),
+        false,
+    )
+}
+
+pub async fn org_today_with_tz(
+    db: &Connection,
+    org_id: i64,
+) -> Result<(String, String, bool), AppError> {
+    let mut raw_tz: Option<String> = None;
     if let Ok(stmt) = db.prepare("SELECT timezone FROM orgs WHERE id = ?").await
         && let Ok(mut rows) = stmt.query([LibsqlValue::Integer(org_id)]).await
         && let Ok(Some(r)) = rows.next().await
     {
-        let _tz = r
-            .get::<Option<String>>(0)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "UTC".to_string());
+        raw_tz = r.get::<Option<String>>(0).ok().flatten();
     }
-    Ok(Utc::now().format("%Y-%m-%d").to_string())
+    Ok(org_today_for_tz(raw_tz.as_deref()))
+}
+
+pub async fn org_today_naive(db: &Connection, org_id: i64) -> Result<NaiveDate, AppError> {
+    let (date_str, _, _) = org_today_with_tz(db, org_id).await?;
+    NaiveDate::parse_from_str(&date_str, "%Y-%m-%d").or_else(|_| Ok(Utc::now().date_naive()))
+}
+
+pub async fn org_today(db: &Connection, org_id: i64) -> Result<String, AppError> {
+    let (date_str, _, _) = org_today_with_tz(db, org_id).await?;
+    Ok(date_str)
 }
 
 pub async fn org_settings(db: &Connection, org_id: i64) -> Result<(String, i64), AppError> {

@@ -1586,8 +1586,8 @@ async function renderPass(
     currency: string,
     columnAlign: PdfTable["columnAlign"] = undefined,
     reserveAfter = 0,
-    /** True for every table block but the last: it then ends with its own Subtotal row when the style asks for one. */
-    notLastTable = false,
+    /** True for non-standalone item table blocks: they end with their own Subtotal row when the style asks for one. */
+    allowSubtotalRow = false,
     /** Typography of the heading row and of the body cells (`PdfTable.headerStyle` / `bodyStyle`). */
     headerStyle?: PdfTextStyle,
     bodyStyle?: PdfTextStyle,
@@ -1612,7 +1612,7 @@ async function renderPass(
         ? { ...normalized, fontSize: Math.max(6.5, bs.size) }
         : normalized;
     const subtotal =
-      notLastTable && spec.tableStyle?.showSubtotals === true
+      allowSubtotalRow && spec.tableStyle?.showSubtotals === true
         ? withSubtotalRow(source, currency, spec.tableStyle.subtotalLabel)
         : null;
     const table = subtotal ? subtotal.table : source;
@@ -2785,10 +2785,6 @@ async function renderPass(
     if (!run) return 0;
     return gap + moneyRunHeight(at, run);
   };
-  // Position of the last table block: every table before it may end with its own Subtotal row.
-  let lastTableAt = -1;
-  for (const [index, block] of spec.blocks.entries())
-    if (block.type === "table" && !block.standalone) lastTableAt = index;
   // Keep-together groups: where each one started, so its outcome is known when the next block is not part of it.
   const keepOutcomes: KeepOutcome[] = [];
   const keep: {
@@ -2850,7 +2846,7 @@ async function renderPass(
         block.currency,
         block.columnAlign,
         totalsReserve(index + 1),
-        index < lastTableAt && !block.standalone,
+        !block.standalone,
         block.headerStyle,
         block.bodyStyle,
       );

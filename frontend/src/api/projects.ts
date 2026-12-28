@@ -164,7 +164,21 @@ export const affectedContractInvoiceSchema = z.object({
   issues: z.array(z.string()),
 });
 export const projectsApi = {
-  search: (api: ApiClient, context: RequestContext, query: { q?: string; id?: number; ids?: string; limit?: number; offset?: number; client_id?: number; archived?: boolean; include_archived?: boolean; status?: string; sort?: string; desc?: boolean }, signal?: AbortSignal) => api.request(`${orgPath(context)}/projects/search`, { context, signal, query, schema: z.object({ data: z.array(projectSchema), total: z.number().int(), limit: z.number().int(), offset: z.number().int() }) }),
+  search: (api: ApiClient, context: RequestContext, query: { q?: string; id?: number; ids?: string; limit?: number; offset?: number; client_id?: number; archived?: boolean; include_archived?: boolean; status?: string; sort?: string; desc?: boolean; customFilters?: Readonly<Record<string, readonly string[]>>; customRanges?: Readonly<Record<string, string>> }, signal?: AbortSignal) => {
+    const { customFilters, customRanges, ...rest } = query;
+    const wireQuery: Record<string, string | number | boolean | readonly string[] | undefined> = { ...rest };
+    if (customFilters) {
+      for (const [key, values] of Object.entries(customFilters)) {
+        if (values.length > 0) wireQuery[`cf.${key}`] = values;
+      }
+    }
+    if (customRanges) {
+      for (const [paramKey, value] of Object.entries(customRanges)) {
+        if (value !== "") wireQuery[paramKey] = value;
+      }
+    }
+    return api.request(`${orgPath(context)}/projects/search`, { context, signal, query: wireQuery, schema: z.object({ data: z.array(projectSchema), total: z.number().int(), limit: z.number().int(), offset: z.number().int() }) });
+  },
   archivedRecords: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses", query?: { q?: string; limit?: number; offset?: number }) => api.request(`${orgPath(context)}/project-record-archives/${kind}`, { context, query, schema: z.array(z.object({ id: z.number().int(), project_id: z.number().int(), name: z.string(), project_name: z.string(), can_delete: z.boolean() })) }),
   archiveRecord: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses", id: number) => api.request(`${orgPath(context)}/project-record-archives/${kind}/${id}/archive`, { context, method: "POST", response: "void" }),
   restoreRecord: (api: ApiClient, context: RequestContext, kind: "milestones" | "expenses", id: number) => api.request(`${orgPath(context)}/project-record-archives/${kind}/${id}/restore`, { context, method: "POST", response: "void" }),

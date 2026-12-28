@@ -7,11 +7,20 @@
 .page-record .page-content {
   gap: var(--space-16);
 }
+.page.page-form {
+  display: flex;
+  flex-direction: column;
+  padding-block-end: 0;
+}
+.page.page-form:not(.page-embedded) { flex: 1; }
 .form-page-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   max-width: 100%;
-  /* Room for the sticky form-actions bar. */
-  padding-bottom: calc(var(--space-64) + var(--space-48));
+  /* The action bar occupies normal flow; no trailing spacer can lift it. */
+  padding-bottom: 0;
 }
 
 /* ---- RecordHeader / HighlightsPanel ---- */
@@ -31,6 +40,7 @@
 }
 .record-header-main {
   display: flex;
+  flex: 1 1 320px;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-12);
@@ -64,22 +74,44 @@
 }
 .record-header-actions {
   display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.record-actions {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-8);
+  min-width: 0;
 }
+.record-action-primary,
+.record-action-secondary {
+  display: inline-flex;
+  min-width: 0;
+}
+/* Flexible rows: financial values keep their digits together; names and notes wrap. */
 .highlights-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
-  gap: var(--space-12) var(--space-16);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12) var(--space-24);
   margin: 0;
   padding-top: var(--space-12);
   border-top: 1px solid var(--border);
 }
 .highlights-field {
   display: grid;
+  flex: 1 1 12rem;
   gap: var(--space-2);
-  min-width: 0;
+  min-width: min(100%, 12rem);
+}
+.highlights-field[data-financial="true"] {
+  flex: 1 1 max-content;
+  min-width: min(100%, 10rem);
 }
 .highlights-field dt {
   color: var(--text-secondary);
@@ -90,6 +122,11 @@
   margin: 0;
   color: var(--text-primary);
   overflow-wrap: anywhere;
+}
+.highlights-field[data-financial="true"] dd {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-variant-numeric: tabular-nums;
 }
 .highlights-field[data-emphasis="true"] dd {
   font-size: var(--font-metric);
@@ -108,8 +145,13 @@
 }
 @media (max-width: 599px) {
   .highlights-fields {
-    grid-template-columns: minmax(0, 1fr);
+    flex-direction: column;
     gap: var(--space-12);
+  }
+  .highlights-field,
+  .highlights-field[data-financial="true"] {
+    flex-basis: auto;
+    min-width: 0;
   }
   .highlights-panel[data-expanded="false"] .highlights-field-extra {
     display: none;
@@ -332,3 +374,27 @@
   padding: 0;
   margin-inline: 0;
 }
+
+.record-header-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+.record-header-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+}
+.record-action-secondary { flex-wrap: wrap; gap: var(--space-8); }
+
+.record-disclosure { min-width: 0; border-top: 1px solid var(--border); }
+.record-disclosure > summary {
+  cursor: pointer;
+  padding-block: var(--space-12);
+  font-weight: 500;
+}
+.record-disclosure[open] > summary { margin-bottom: var(--space-8); }
+.record-disclosure > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: var(--space-2); }

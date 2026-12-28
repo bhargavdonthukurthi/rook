@@ -34,6 +34,9 @@ the employee portal identity and renders the personal timesheet screen.
 | Relative path | Page or behavior | Additional router boundary |
 | --- | --- | --- |
 | `dashboard` | Dashboard | `dashboard` module |
+| `reports` | Module-aware report directory | Back office |
+| `reports/commercial` | Quotation financial and negotiation KPIs | `quotes` module |
+| `reports/financial/invoices`, `reports/financial/credit-notes` | Document financial reports | `invoices` module |
 | `team`, `settings/team` | Team | Back office |
 | `settings/notifications` | Redirect to `../notifications` | Back office |
 | `settings`, `settings/:section` | Settings | Back office |
@@ -54,12 +57,13 @@ the employee portal identity and renders the personal timesheet screen.
 | `suppliers`, `suppliers/:supplierId` | Supplier list and detail | `suppliers` module |
 | `projects`, `projects/:projectId` | Project list and detail | `projects` module |
 | `documents/templates`, `documents/templates/:templateId` | Template gallery and editor | Document-templates boundary |
-| `quotes`, `quotes/new`, `quotes/recurring`, `quotes/:documentId`, `quotes/:documentId/edit` | Quote list, form, recurring, detail | `quotes` module |
+| `quotes`, `quotes/new`, `quotes/:documentId`, `quotes/:documentId/edit` | Quote list, form, detail | `quotes` module |
 | `invoices`, `invoices/new`, `invoices/recurring`, `invoices/:documentId`, `invoices/:documentId/edit` | Invoice list, form, recurring, detail | `invoices` module |
 | `invoices/linked/quote/:sourceId` | Linked invoice | `invoices` and `quotes` modules |
 | `invoices/linked/milestone/:sourceId` | Linked invoice | `invoices` and `projects` modules |
 | `invoices/linked/retention/:sourceId` | Linked invoice | `invoices` module; capability requiring projects, invoices, and `milestone_billing` |
 | `credit-notes`, `credit-notes/:documentId` | Credit-note list and detail | `invoices` module |
+| `quotes/:documentId/compose-email`, `invoices/:documentId/compose-email`, `credit-notes/:documentId/compose-email` | Dedicated composer | Corresponding document module; edit role checked by page and server |
 | `payments` | Payments | `payments` module |
 | `employees`, `employees/:employeeId` | Employee list and detail | `employees` module |
 | `timesheets` | Timesheets | `timesheets` module |
@@ -74,3 +78,6 @@ and capability boundary implementations are in [workspace.tsx](../../frontend/sr
 The dynamic `:section` and `:view` paths do not guarantee that every value
 represents a supported settings section or report; those page-level cases
 remain to be audited.
+## UI redesign coverage
+
+The [UI/UX implementation handover](../engineering/ui-ux-implementation-handover.md) records source-level changes and the current report destinations. All operational summary routes use `?section=report`; timesheets additionally use `view=weekly` or `view=monthly`. The route inventory is source evidence only. No runtime or visual acceptance is implied.

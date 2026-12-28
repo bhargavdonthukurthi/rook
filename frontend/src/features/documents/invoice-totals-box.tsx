@@ -31,6 +31,7 @@ export function InvoiceTotalsBox({
   adjustment = 0,
   roundOff = 0,
   retentionPercent = 0,
+  kind = "invoice",
 }: {
   breakdown: MoneyBreakdown;
   currency: string;
@@ -41,6 +42,7 @@ export function InvoiceTotalsBox({
   adjustment?: number;
   roundOff?: number;
   retentionPercent?: number;
+  kind?: "quote" | "invoice";
 }) {
   const safeCurrency = currency || "USD";
 
@@ -135,7 +137,7 @@ export function InvoiceTotalsBox({
             value={<>-{money(breakdown.retention)}</>}
           />
           <div className="document-editor-totals-row document-editor-totals-payable">
-            <dt>Payable now</dt>
+            <dt>{kind === "quote" ? "Total after retention" : "Payable now"}</dt>
             <dd>{money(breakdown.balance)}</dd>
           </div>
         </>

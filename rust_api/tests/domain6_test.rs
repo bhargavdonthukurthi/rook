@@ -446,7 +446,7 @@ async fn setup_domain6_test_db() -> AppState {
     .unwrap();
     conn.execute("CREATE TABLE client_template_defaults (org_id INTEGER, client_id INTEGER, kind TEXT, template_id TEXT, updated_at TEXT, PRIMARY KEY(org_id, client_id, kind))", ()).await.unwrap();
     conn.execute(
-        "CREATE TABLE letters (org_id INTEGER, template_id TEXT)",
+        "CREATE TABLE letters (org_id INTEGER, template_id TEXT, created_by_user_id INTEGER)",
         (),
     )
     .await

@@ -801,7 +801,15 @@ pub async fn list_items_with_pricing(
                 .replace('%', "\\%")
                 .replace('_', "\\_")
         );
-        where_clauses.push("(i.name LIKE ? ESCAPE '\\' OR i.sku LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\')".to_string());
+        let safe_meta = "CASE WHEN json_valid(i.meta_json) THEN i.meta_json ELSE '{}' END";
+        where_clauses.push(format!(
+            "(i.name LIKE ? ESCAPE '\\' OR i.sku LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\' OR \
+             (CASE WHEN json_type({safe_meta}) = 'object' \
+               AND json_type({safe_meta}, '$.hsn_code') = 'text' \
+               THEN json_extract({safe_meta}, '$.hsn_code') \
+               ELSE NULL END) LIKE ? ESCAPE '\\')"
+        ));
+        params.push(LibsqlValue::Text(pattern.clone()));
         params.push(LibsqlValue::Text(pattern.clone()));
         params.push(LibsqlValue::Text(pattern.clone()));
         params.push(LibsqlValue::Text(pattern));

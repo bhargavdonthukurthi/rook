@@ -51,6 +51,12 @@ export const timesheetSchema = z.object({
   currency: rowText,
   meta_json: metadataSchema,
 });
+export const timesheetCurrencyGroupSchema = z.object({
+  currency: z.string(),
+  minor: minor.nullable(),
+  overflow: z.boolean(),
+  count: minor,
+});
 export const timesheetSummarySchema = z.preprocess(
   (raw) => {
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -66,17 +72,63 @@ export const timesheetSummarySchema = z.preprocess(
     return raw;
   },
   z.object({
+    history_policy: z
+      .enum(["processed_and_active", "active_only", "all"])
+      .optional(),
     entries_count: minor,
-    total_hours: rowNumber,
-    regular_hours: rowNumber,
-    overtime_hours: rowNumber,
-    billable_hours: rowNumber,
-    non_billable_hours: rowNumber,
-    billable_amount_minor: minor,
+    distinct_workers_count: minor.optional(),
+    total_hours: rowNumber.nullable(),
+    regular_hours: rowNumber.nullable(),
+    overtime_hours: rowNumber.nullable(),
+    billable_hours: rowNumber.nullable(),
+    non_billable_hours: rowNumber.nullable(),
+    total_hours_milli: minor.nullish(),
+    regular_hours_milli: minor.nullish(),
+    overtime_hours_milli: minor.nullish(),
+    billable_hours_milli: minor.nullish(),
+    non_billable_hours_milli: minor.nullish(),
+    billable_amount_minor: minor.nullable(),
+    billable_by_currency: z.array(timesheetCurrencyGroupSchema).default([]),
+    billable_entries_count: minor.optional(),
+    billable_completeness: z
+      .enum(["empty", "complete", "partial", "unavailable"])
+      .optional(),
+    billable_missing_currency_count: minor.default(0),
+    billable_invalid_currency_count: minor.default(0),
+    missing_currency_count: minor.default(0),
+    invalid_currency_count: minor.default(0),
     cost_amount_minor: minor.nullish(),
+    cost_by_currency: z.array(timesheetCurrencyGroupSchema).optional(),
+    cost_completeness: z
+      .enum(["empty", "complete", "partial", "unavailable"])
+      .optional(),
+    cost_missing_currency_count: minor.optional(),
+    cost_invalid_currency_count: minor.optional(),
     status_breakdown: z.record(z.string(), minor),
+    daily_totals: z
+      .array(
+        z.object({
+          work_date: z.string(),
+          entries_count: minor,
+          total_hours_milli: minor.nullish(),
+          regular_hours_milli: minor.nullish(),
+          overtime_hours_milli: minor.nullish(),
+          total_hours: rowNumber.nullable(),
+          regular_hours: rowNumber.nullable(),
+          overtime_hours: rowNumber.nullable(),
+        }),
+      )
+      .optional(),
+    overflow: z
+      .object({
+        hours: z.boolean(),
+        billable: z.boolean(),
+        cost: z.boolean(),
+      })
+      .optional(),
   }),
 );
+export type TimesheetSummary = z.infer<typeof timesheetSummarySchema>;
 export type Timesheet = z.infer<typeof timesheetSchema>;
 export type Standards = {
   daily: number;
@@ -107,6 +159,25 @@ function presetWorkDays(
   }
 }
 
+const FINITE_DECIMAL_STRING =
+  /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** Matches backend `meta_f64`: finite JSON numbers or trimmed decimal/scientific strings (rejects 0x/0b/0o, junk, NaN/Inf). */
+function parseMetaNumber(raw: unknown): number | undefined {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return undefined;
+    return raw === 0 ? 0 : raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed || !FINITE_DECIMAL_STRING.test(trimmed)) return undefined;
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return undefined;
+    return parsed === 0 ? 0 : parsed;
+  }
+  return undefined;
+}
+
 export function standards(
   meta: Record<string, unknown>,
   comp?: {
@@ -114,19 +185,8 @@ export function standards(
     standard_hours_per_week?: number;
   } | null,
 ): Standards {
-  const numeric = (key: string, fallback: number) =>
-    typeof meta[key] === "number" && Number.isFinite(meta[key])
-      ? (meta[key] as number)
-      : fallback;
-  const numericOrString = (key: string, fallback: number) => {
-    const raw = meta[key];
-    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-    if (typeof raw === "string" && raw.trim() !== "") {
-      const parsed = Number(raw);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-    return fallback;
-  };
+  const numericOrString = (key: string, fallback: number) =>
+    parseMetaNumber(meta[key]) ?? fallback;
   const countryRaw =
     typeof meta.country === "string" ? meta.country.trim().toUpperCase() : "";
   const defaultSched =
@@ -160,11 +220,11 @@ export function standards(
   const daily =
     (comp?.standard_hours_per_day ?? 0) > 0
       ? comp!.standard_hours_per_day!
-      : numeric("standard_hours_per_day", 8);
+      : numericOrString("standard_hours_per_day", 8);
   const weekly =
     (comp?.standard_hours_per_week ?? 0) > 0
       ? comp!.standard_hours_per_week!
-      : numeric(
+      : numericOrString(
           "standard_hours_per_week",
           workDays ? workDays.length * daily : 40,
         );
@@ -463,13 +523,18 @@ export function previewWeek(rows: readonly WeekRow[], s: Standards) {
   let overtime: number;
   if (mode === "weekly") {
     overtime = s.weekly > 0 ? Math.max(0, sumHours([total, -s.weekly])) : 0;
-  } else {
+  } else if (mode === "both") {
     const dailyOt = sumHours(
       days.map((v, i) => (isRestDay(i, s) ? v : Math.max(0, v - s.daily))),
     );
     const weeklyExtra =
       s.weekly > 0 ? Math.max(0, sumHours([total, -dailyOt]) - s.weekly) : 0;
     overtime = sumHours([dailyOt, weeklyExtra]);
+  } else {
+    // B2: daily mode applies only the daily threshold and rest days; never clamps by s.weekly.
+    overtime = sumHours(
+      days.map((v, i) => (isRestDay(i, s) ? v : Math.max(0, v - s.daily))),
+    );
   }
   return { days, total, overtime, regular: sumHours([total, -overtime]) };
 }
@@ -516,9 +581,13 @@ export function weekOperations(
         if (!Number.isFinite(h) || h > 24)
           throw Error(`${label}: Hours must be between 0 and 24.`);
         const regCandidate =
-          mode === "weekly" ? Math.min(h, remainingWeekly) : Math.min(h, remainingDaily, remainingWeekly);
+          mode === "weekly"
+            ? Math.min(h, remainingWeekly)
+            : mode === "both"
+              ? Math.min(h, remainingDaily, remainingWeekly)
+              : Math.min(h, remainingDaily);
         if (mode !== "weekly") remainingDaily = Math.max(0, remainingDaily - regCandidate);
-        remainingWeekly = Math.max(0, remainingWeekly - regCandidate);
+        if (mode !== "daily") remainingWeekly = Math.max(0, remainingWeekly - regCandidate);
         ops.push({
           kind: "save",
           id: existing?.id,
@@ -583,6 +652,7 @@ export type TimesheetWeekPayload = {
   entries: (TimesheetPayload & { row_index?: number })[];
   delete_ids: number[];
   override_reason?: string;
+  expected_policy_token?: string;
 };
 export const timesheetWeekResultSchema = z.object({
   entries: z.array(timesheetSchema),

@@ -36,12 +36,12 @@ export const workforceResources = [
   "profitability",
   "portfolio",
 ] as const;
-export function useEmployees(enabled = true) {
+export function useEmployees(enabled = true, q?: string) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
-    queryKey: queryKey(context, "employees"),
-    queryFn: ({ signal }) => employeesApi.list(store.api, context, signal),
+    queryKey: queryKey(context, "employees", q?.trim() ?? ""),
+    queryFn: ({ signal }) => employeesApi.list(store.api, context, signal, q),
     enabled,
     retry: false,
   });

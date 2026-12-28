@@ -24,10 +24,12 @@ const members = [
   person(9, "Reader", "viewer"),
 ];
 const CASHIER_LINE =
-  "Records sales, payments and returns at the counter; cannot change prices, stock, or refund; cost prices hidden.";
+  "Records authorized counter sales, payments and line returns; cannot change catalog prices, record standalone stock movements, or refund; cost prices hidden.";
 
-async function openTeam(role: Role = "owner") {
-  const setup = await coreSetup("/org/21/team", role, ["team"]);
+const RETAIL_MODULES = ["sales", "customer_accounts", "clients", "team"];
+
+async function openTeam(role: Role = "owner", modules: string[] = RETAIL_MODULES) {
+  const setup = await coreSetup("/org/21/team", role, modules);
   server.use(
     http.get(`${base}/organizations/21/members`, () => HttpResponse.json(members)),
   );
@@ -102,4 +104,29 @@ test("change role offers Cashier with its description and sends it", async () =>
   expect(within(dialog).getByText(CASHIER_LINE)).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Save role" }));
   await waitFor(() => expect(changed).toEqual({ role: "cashier" }));
+});
+
+test("non-retail workspace hides Cashier on Add member and requires explicit replacement for existing Cashier", async () => {
+  const { user } = await openTeam("owner", ["clients", "invoices", "team"]);
+  expect(
+    await screen.findByText(/counter workflows.*disabled/i),
+  ).toBeVisible();
+
+  await user.click(await screen.findByRole("button", { name: "Add member" }));
+  const addDialog = await screen.findByRole("dialog");
+  expect(
+    await optionLabels(user, within(addDialog).getByLabelText("Access role")),
+  ).toEqual(["Owner", "Admin", "Member", "Viewer"]);
+  await user.click(within(addDialog).getByRole("button", { name: "Cancel" }));
+
+  const row = screen.getByRole("row", { name: /Till Person/ });
+  await user.click(within(row).getByRole("button", { name: /^Actions for/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Change role" }));
+  const roleDialog = await screen.findByRole("dialog");
+  expect(within(roleDialog).getByText(/Current role:/i)).toBeVisible();
+  expect(within(roleDialog).getByText(/Select a replacement role to continue/i)).toBeVisible();
+  await user.click(within(roleDialog).getByRole("button", { name: "Save role" }));
+  expect(
+    await within(roleDialog).findByText("Choose a valid replacement role before saving."),
+  ).toBeVisible();
 });

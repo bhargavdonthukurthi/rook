@@ -20,11 +20,35 @@ import {
 import { ApiError } from "./errors";
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/employees${id === undefined ? "" : `/${id}`}`;
+export const employeeLookupSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  employee_code: z.string(),
+  status: z.string(),
+});
+export type EmployeeLookupItem = z.infer<typeof employeeLookupSchema>;
 export const employeesApi = {
+  lookup: (
+    a: ApiClient,
+    c: RequestContext,
+    params: { q?: string; id?: number } = {},
+    signal?: AbortSignal,
+  ) =>
+    a.request(`${path(c)}/lookup`, {
+      context: c,
+      signal,
+      query: params,
+      schema: z.array(employeeLookupSchema),
+    }),
   archived: (a: ApiClient, c: RequestContext, q: string, offset: number) =>
     a.request(`${path(c)}/archived`, { context: c, query: { q: q.trim() || undefined, offset }, schema: z.array(z.object({ id: z.number().int(), name: z.string() })) }),
-  list: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
-    a.request(path(c), { context: c, signal, schema: z.array(employeeSchema) }),
+  list: (a: ApiClient, c: RequestContext, signal?: AbortSignal, q?: string) =>
+    a.request(path(c), {
+      context: c,
+      signal,
+      query: q?.trim() ? { q: q.trim() } : undefined,
+      schema: z.array(employeeSchema),
+    }),
   get: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>
     a.request(path(c, id), { context: c, signal, schema: employeeSchema }),
   /** Audited reveal is deliberately a direct request, never a Query or Mutation. */
@@ -179,7 +203,15 @@ export const employeesApi = {
     a: ApiClient,
     c: RequestContext,
     id: number,
-    body: CompensationPayload,
+    body: CompensationPayload & {
+      working_hours_basis?: "INHERIT_ORG" | "OVERRIDE" | "LEGACY_PINNED";
+      overtime_rates_basis?: "INHERIT_ORG" | "OVERRIDE" | "LEGACY_PINNED";
+      policy_reason?: string | null;
+      half_day_hours_threshold?: number | null;
+      overtime_calculation_mode?: string | null;
+      weekend_overtime_multiplier?: number | null;
+      close_previous_open?: boolean;
+    },
     comp?: number,
   ) =>
     a.request(

@@ -296,9 +296,12 @@ const overviewTotalsSchema = z.object({
     .transform((value) => value ?? 0),
 });
 export const accountsOverviewSchema = z.object({
+  scope: z.enum(["operational", "report"]).optional(),
   currency: text,
   as_of: z.string(),
-  totals: overviewTotalsSchema,
+  has_overdue: z.boolean().optional(),
+  has_over_limit: z.boolean().optional(),
+  totals: overviewTotalsSchema.nullable(),
   trend: z.array(
     z.object({
       date: z.string(),
@@ -491,6 +494,15 @@ export type AccountsListParams = {
   overdue?: boolean;
   include_walk_in?: boolean;
   over_limit?: boolean;
+  sort?:
+    | "name_asc"
+    | "name_desc"
+    | "balance_asc"
+    | "balance_desc"
+    | "overdue_asc"
+    | "overdue_desc"
+    | "last_payment_asc"
+    | "last_payment_desc";
   limit?: number;
   offset?: number;
 };
@@ -535,11 +547,12 @@ export const accountsApi = {
     context: RequestContext,
     days: number,
     signal?: AbortSignal,
+    scope: "operational" | "report" = "report",
   ) =>
     api.request(`${root(context)}/overview`, {
       context,
       signal,
-      query: { days },
+      query: { days, scope },
       schema: accountsOverviewSchema,
     }),
   statement: (
@@ -761,17 +774,18 @@ export function useCustomerSearch(q: string, enabled = true) {
 export function useAccountsOverview(
   days: number = OVERVIEW_DEFAULT_DAYS,
   enabled = true,
+  scope: "operational" | "report" = "report",
 ) {
   const { store } = useAuth();
   const { context } = useWorkspace();
   return useQuery({
-    queryKey: queryKey(context, "accounts", "overview", days),
+    queryKey: queryKey(context, "accounts", "overview", scope, days),
     queryFn: ({ signal }) =>
-      accountsApi.getOverview(store.api, context, days, signal),
+      accountsApi.getOverview(store.api, context, days, signal, scope),
     enabled,
     // Keep the previous window on screen, but never across organizations or sessions.
     placeholderData: keepPreviousWithin(
-      queryKey(context, "accounts", "overview"),
+      queryKey(context, "accounts", "overview", scope),
     ),
     retry: false,
   });

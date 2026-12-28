@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQuery } from "@tanstack/react-query";
 import { queryKey } from "../../auth/session";
-import { Building2, FilePlus, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import { Building2, FilePlus, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   Button,
   ConfirmDialog,
@@ -35,11 +35,6 @@ import {
 import { useWorkspace } from "../../app/workspace-context";
 import { useNewDeepLink } from "../../app/use-new-deep-link";
 import { ClientDialog } from "./client-dialog";
-import { ExportButton } from "../exports/public";
-import {
-  CLIENTS_IMPORT_CONFIG,
-  SpreadsheetImportDialog,
-} from "../imports/public";
 import { clientDisplayName, clientStatuses } from "./schemas";
 /** URL parameter that carries the status filter next to the shared `table.*` state. */
 const STATUS_PARAM = "status";
@@ -62,8 +57,8 @@ export default function ClientsPage() {
   const [editing, setEditing] = useState<Client | "new" | null>(null);
   const [deleting, setDeleting] = useState<Client | null>(null);
   const [lifecycle, setLifecycle] = useState<{client: Client; kind: "archive" | "restore"} | null>(null);
-  const [showArchived, setShowArchived] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const ARCHIVED_PARAM = "archived";
+  const showArchived = params.get(ARCHIVED_PARAM) === "1";
   useNewDeepLink(() => setEditing("new"));
   const base = `/org/${context.orgId}`;
   const status = params.get(STATUS_PARAM) ?? "";
@@ -91,21 +86,43 @@ export default function ClientsPage() {
     if (status && !values.includes(status)) values.push(status);
     return values;
   }, [clients, status]);
-  // DataTable resets its search and our status in one click ("Clear filters"); both write the
-  // URL from this render's params, so the newest status is kept here and re-applied to each write.
+  // DataTable resets its search and our filters in one click ("Clear filters"); both write the
+  // URL from this render's params, so the newest values are kept here and re-applied to each write.
   const latestStatus = useRef(status);
+  const latestArchived = useRef(showArchived);
   useEffect(() => {
     latestStatus.current = status;
-  }, [status]);
-  function withStatus(updated: URLSearchParams, value: string) {
-    if (value) updated.set(STATUS_PARAM, value);
+    latestArchived.current = showArchived;
+  }, [status, showArchived]);
+  function withFilters(
+    updated: URLSearchParams,
+    nextStatus: string,
+    nextArchived: boolean,
+  ) {
+    if (nextStatus) updated.set(STATUS_PARAM, nextStatus);
     else updated.delete(STATUS_PARAM);
+    if (nextArchived) updated.set(ARCHIVED_PARAM, "1");
+    else updated.delete(ARCHIVED_PARAM);
     return updated;
   }
   function changeStatus(next: string) {
     latestStatus.current = next;
-    const updated = withStatus(new URLSearchParams(params), next);
+    const updated = withFilters(
+      new URLSearchParams(params),
+      next,
+      latestArchived.current,
+    );
     // A different filter starts on the first page.
+    if (updated.has("table.page")) updated.set("table.page", "0");
+    setParams(updated, { replace: true });
+  }
+  function changeArchived(next: boolean) {
+    latestArchived.current = next;
+    const updated = withFilters(
+      new URLSearchParams(params),
+      latestStatus.current,
+      next,
+    );
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
   }
@@ -224,31 +241,24 @@ export default function ClientsPage() {
           icon={<Building2 />}
           objectLabel="Clients"
           title="All clients"
-          actions={
-            <>
-              {canEdit && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => setImportOpen(true)}
-                >
-                  <Upload aria-hidden="true" />
-                  Import
-                </Button>
-              )}
-              <ExportButton
-                spec={{ route: "clients/export", name: "clients" }}
-              />
-            </>
-          }
           primaryAction={addClient}
-          chips={chips}
-          onClearChips={() => changeStatus("")}
         />
       }
     >
       <DataTable
         operational={{ userId: context.userId, orgId: context.orgId, tableId: "clients.list" }}
+        filterChips={[
+          ...chips,
+          ...(showArchived
+            ? [
+                {
+                  id: "archived",
+                  label: "Archived records",
+                  onRemove: () => changeArchived(false),
+                },
+              ]
+            : []),
+        ]}
         mode="server"
         rowCount={query.data?.total ?? 0}
         label="Clients"
@@ -259,13 +269,15 @@ export default function ClientsPage() {
         state={tableState}
         onStateChange={(state) =>
           setParams(
-            withStatus(writeTableState(params, state), latestStatus.current),
+            withFilters(
+              writeTableState(params, state),
+              latestStatus.current,
+              latestArchived.current,
+            ),
             { replace: true },
           )
         }
         filters={
-          <>
-          <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => { setShowArchived(event.target.value === "archived"); const next = new URLSearchParams(params); next.set("table.page", "0"); setParams(next, { replace: true }); }}><option value="active">Active clients</option><option value="archived">Archived clients</option></Select></FilterField>
           <FilterField label="Status">
             <Select
               value={status}
@@ -279,13 +291,27 @@ export default function ClientsPage() {
               ))}
             </Select>
           </FilterField>
-          </>
+        }
+        filterPanel={
+          <FilterField label="View">
+            <Select
+              value={showArchived ? "archived" : "active"}
+              onChange={(event) =>
+                changeArchived(event.target.value === "archived")
+              }
+            >
+              <option value="active">Active clients</option>
+              <option value="archived">Archived clients</option>
+            </Select>
+          </FilterField>
         }
         isFiltered={status !== "" || showArchived}
         onClearAllFilters={(next) => {
-          setShowArchived(false);
           latestStatus.current = "";
-          setParams(withStatus(writeTableState(params, next), ""), { replace: true });
+          latestArchived.current = false;
+          setParams(withFilters(writeTableState(params, next), "", false), {
+            replace: true,
+          });
         }}
         resultCount
         emptyTitle="No clients yet"
@@ -306,11 +332,6 @@ export default function ClientsPage() {
         />
       )}
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "archive" ? "Archive" : "Restore"} client`} description={lifecycle.kind === "archive" ? `Archive ${clientDisplayName(lifecycle.client)}? Existing records remain available.` : `Restore ${clientDisplayName(lifecycle.client)}?`} confirmLabel={lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { const ok = await action.run(() => clientsApi[lifecycle.kind](store.api, context, lifecycle.client.id), ["clients"], "Client updated."); if (!ok) throw new Error(failure.current || "Client could not be updated."); setLifecycle(null); }} />}
-      <SpreadsheetImportDialog
-        config={CLIENTS_IMPORT_CONFIG}
-        open={importOpen}
-        onOpenChange={setImportOpen}
-      />
       {deleting && (
         <ConfirmDialog
           open

@@ -472,6 +472,18 @@ export default function RecurringInvoicesPage() {
               />
             </FormField>
           </div>
+          <p className="text-xs text-muted-foreground">
+            Every{" "}
+            {frequency === "weekly"
+              ? "week"
+              : frequency === "quarterly"
+                ? "quarter"
+                : "month"}
+            {nextRunDate ? `, starting ${nextRunDate}` : ""}; payment due in{" "}
+            {Math.max(0, Number(dueDays) || 0)} day
+            {Number(dueDays) === 1 ? "" : "s"}. Generated invoices start as
+            drafts for review.
+          </p>
           {modules.includes("projects") && (
             <FormField label="Project (optional)">
               <Combobox

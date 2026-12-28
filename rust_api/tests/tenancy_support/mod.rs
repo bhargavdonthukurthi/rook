@@ -19,7 +19,7 @@ use rust_api::{
     routes::create_router, state::AppState, storage::ObjectStorage,
 };
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tower::ServiceExt;
 
@@ -28,6 +28,23 @@ pub mod matrix;
 pub use matrix::ORG_PREFIX;
 
 pub const JWT_SECRET: &str = "test_jwt_secret_at_least_32_bytes_long";
+
+static TEST_ENCRYPTION_SETUP: Once = Once::new();
+
+fn configure_test_encryption() {
+    TEST_ENCRYPTION_SETUP.call_once(|| {
+        let configured = std::env::var("PII_ENCRYPTION_KEY")
+            .or_else(|_| std::env::var("ROOK_PII_KEYS"))
+            .is_ok_and(|value| !value.trim().is_empty());
+        if !configured {
+            // All harnesses initialize here before creating state or handling requests.
+            // Keep one test-only key for the process so parallel fixtures never rotate it.
+            unsafe {
+                std::env::set_var("PII_ENCRYPTION_KEY", fernet::Fernet::generate_key());
+            }
+        }
+    });
+}
 
 // ---------------------------------------------------------------------------------------------
 // Actors
@@ -325,6 +342,7 @@ pub struct Harness {
 
 impl Harness {
     pub async fn new() -> Self {
+        configure_test_encryption();
         let db_path =
             std::env::temp_dir().join(format!("test_tenancy_{}.db", uuid::Uuid::new_v4()));
         let db = Builder::new_local(db_path.to_str().unwrap())

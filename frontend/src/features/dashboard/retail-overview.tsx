@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Clock, HandCoins, ReceiptText, Wallet } from "lucide-react";
 import {
-  Badge,
   Button,
   ButtonGroup,
   buttonVariants,
@@ -22,17 +21,19 @@ import {
 } from "../../design-system";
 import { cn } from "../../design-system/utils";
 import {
+  accountsApi,
   useAccountsOverview,
   type AccountsOverview,
-  type OverviewDebtor,
   type OverviewEntry,
 } from "../../api/accounts";
+import { useReportGeneration } from "../../api/use-report-generation";
+import { useAuth } from "../../auth/provider";
+import { useWorkspace } from "../../app/workspace-context";
 import { safeMessage } from "../../api/errors";
 import { formatMoney } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import {
   DEFAULT_TREND_WINDOW,
-  overdueLabel,
   plural,
   TREND_LABELS,
   TREND_WINDOWS,
@@ -115,47 +116,6 @@ function Tiles({
   );
 }
 
-function debtorColumns(base: string, currency: string): ColumnDef<OverviewDebtor>[] {
-  return [
-    {
-      id: "name",
-      header: "Customer",
-      enableSorting: false,
-      cell: ({ row }) => (
-        <Link to={`${base}/customer_accounts/${row.original.client_id}`}>
-          {row.original.name || `Customer ${row.original.client_id}`}
-        </Link>
-      ),
-    },
-    {
-      id: "balance",
-      header: "Balance",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => (
-        <MoneyText minor={row.original.balance_minor} currency={currency} />
-      ),
-    },
-    {
-      id: "overdue",
-      header: "Overdue",
-      enableSorting: false,
-      meta: { align: "right" },
-      cell: ({ row }) => {
-        const { overdue_minor: overdue, oldest_overdue_days: days } =
-          row.original;
-        if (overdue <= 0) return <None />;
-        return (
-          <span className="retail-overdue">
-            <MoneyText minor={overdue} currency={currency} />
-            {days !== null && <Badge tone="danger">{overdueLabel(days)}</Badge>}
-          </span>
-        );
-      },
-    },
-  ];
-}
-
 function entryColumns(base: string, currency: string): ColumnDef<OverviewEntry>[] {
   return [
     {
@@ -229,24 +189,33 @@ function RetailAttentionBanner({
   currency: string;
 }) {
   if (!overview) return null;
-  const overdueMinor = overview.totals.overdue_minor ?? 0;
-  const overdueAccounts = overview.totals.overdue_accounts_count ?? 0;
-  const overLimitCount = overview.totals.customers_over_limit ?? 0;
-  if (overdueMinor <= 0 && overLimitCount <= 0) return null;
+  const totals = overview.totals;
+  const overdueMinor = totals?.overdue_minor ?? 0;
+  const overdueAccounts = totals?.overdue_accounts_count ?? 0;
+  const overLimitCount = totals?.customers_over_limit ?? 0;
+  const hasOverdue = totals ? overdueMinor > 0 : Boolean(overview.has_overdue);
+  const hasOverLimit = totals
+    ? overLimitCount > 0
+    : Boolean(overview.has_over_limit);
+  if (!hasOverdue && !hasOverLimit) return null;
 
   const parts: string[] = [];
-  if (overdueMinor > 0) {
+  if (hasOverdue) {
     parts.push(
-      `${formatMoney(overdueMinor, currency)} overdue${
-        overdueAccounts > 0
-          ? ` across ${formatNumber(overdueAccounts)} ${plural(overdueAccounts, "customer", "customers")}`
-          : ""
-      }`,
+      totals
+        ? `${formatMoney(overdueMinor, currency)} overdue${
+            overdueAccounts > 0
+              ? ` across ${formatNumber(overdueAccounts)} ${plural(overdueAccounts, "customer", "customers")}`
+              : ""
+          }`
+        : "One or more customer accounts have overdue balances",
     );
   }
-  if (overLimitCount > 0) {
+  if (hasOverLimit) {
     parts.push(
-      `${formatNumber(overLimitCount)} ${plural(overLimitCount, "account", "accounts")} over credit limit`,
+      totals
+        ? `${formatNumber(overLimitCount)} ${plural(overLimitCount, "account", "accounts")} over credit limit`
+        : "One or more customer accounts are over their credit limit",
     );
   }
 
@@ -294,30 +263,183 @@ export function AccountsOverviewSections({
   sales?: boolean;
   report?: boolean;
 }) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
   const [trendWindow, setWindow] = useTabParam(
     TREND_WINDOWS,
     DEFAULT_TREND_WINDOW,
     "days",
   );
   const days = trendDays(trendWindow);
-  const query = useAccountsOverview(days);
-  const overview = query.data;
+  const operationalQuery = useAccountsOverview(days, !report, "operational");
+  const overviewReport = useReportGeneration<AccountsOverview, { days: number }>({
+    context,
+    reportId: "retail-overview",
+    isCurrent: (captured) => store.isCurrent(captured),
+    fetchReport: (scope, signal) =>
+      accountsApi.getOverview(store.api, context, scope.days, signal, "report"),
+  });
 
-  if (query.isError)
+  const accounts = `${base}/customer_accounts`;
+
+  if (report) {
+    const generated = overviewReport.result?.data;
+    const draftDirty = overviewReport.isScopeDirty({ days });
+    return (
+      <div className="retail-overview-stack">
+        <DetailPanel
+          title="Sales and money in"
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <ButtonGroup label="Chart period">
+                {TREND_WINDOWS.map((key) => (
+                  <Button
+                    key={key}
+                    variant="secondary"
+                    size="sm"
+                    aria-pressed={trendWindow === key}
+                    onClick={() => setWindow(key)}
+                  >
+                    {TREND_LABELS[key]}
+                  </Button>
+                ))}
+              </ButtonGroup>
+              <Button
+                type="button"
+                size="sm"
+                pending={overviewReport.generating}
+                onClick={() => void overviewReport.generate({ days })}
+              >
+                {generated ? "Refresh" : "Generate"}
+              </Button>
+              {overviewReport.generating && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={overviewReport.cancel}
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            {overviewReport.error && (
+              <ErrorState
+                title="Customer accounts report failed"
+                description={
+                  generated
+                    ? `${overviewReport.error} Showing previous results for last ${overviewReport.result!.scope.days} days.`
+                    : overviewReport.error
+                }
+                onRetry={
+                  overviewReport.failedScope
+                    ? () => void overviewReport.generate(overviewReport.failedScope!)
+                    : undefined
+                }
+              />
+            )}
+            {overviewReport.dataStale && generated && (
+              <InlineAlert
+                tone="warning"
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={overviewReport.generating}
+                    onClick={() =>
+                      void overviewReport.generate(overviewReport.result!.scope)
+                    }
+                  >
+                    Refresh
+                  </Button>
+                }
+              >
+                Local account or sales data changed since this report was generated.
+                (Changes by other users or devices require manual Refresh.)
+              </InlineAlert>
+            )}
+            {draftDirty && generated && (
+              <InlineAlert
+                tone="warning"
+                action={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={overviewReport.generating}
+                    onClick={() => void overviewReport.generate({ days })}
+                  >
+                    Generate {days} days
+                  </Button>
+                }
+              >
+                Period changed — showing results for the last{" "}
+                {overviewReport.result!.scope.days} days.
+              </InlineAlert>
+            )}
+            {generated ? (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Generated{" "}
+                  <DateText
+                    value={overviewReport.result!.generatedAt}
+                    kind="timestamp"
+                  />{" "}
+                  · Scope: last {overviewReport.result!.scope.days} days.
+                </p>
+                <div className="retail-slot-metrics">
+                  <Tiles
+                    overview={generated}
+                    currency={currency}
+                    pending={false}
+                  />
+                </div>
+                <div className="retail-chart-slot">
+                  <Suspense
+                    fallback={<SkeletonCard lines={4} label="Loading chart" />}
+                  >
+                    <RetailChart
+                      trend={generated.trend}
+                      currency={currency}
+                      label={`Sales and money in, last ${overviewReport.result!.scope.days} days`}
+                    />
+                  </Suspense>
+                </div>
+              </>
+            ) : (
+              !overviewReport.generating &&
+              !overviewReport.error && (
+                <p className="text-sm text-secondary">
+                  Select a period and click Generate to load customer account totals
+                  and sales trends.
+                </p>
+              )
+            )}
+          </div>
+        </DetailPanel>
+      </div>
+    );
+  }
+
+  const overview = operationalQuery.data;
+  if (operationalQuery.isError)
     return (
       <ErrorState
         title="Customer accounts are unavailable"
-        description={safeMessage(query.error)}
-        onRetry={() => void query.refetch()}
+        description={safeMessage(operationalQuery.error)}
+        onRetry={() => void operationalQuery.refetch()}
       />
     );
 
-  const pending = query.isPending;
-  const accounts = `${base}/customer_accounts`;
+  const pending = operationalQuery.isPending;
 
   return (
     <div className="retail-overview-stack">
-      {!report && overview && canEdit && (
+      {overview && canEdit && (
         <div className="retail-slot-getting-started">
           <GettingStarted
             base={base}
@@ -327,80 +449,12 @@ export function AccountsOverviewSections({
           />
         </div>
       )}
-      {!report && <RetailAttentionBanner
+      <RetailAttentionBanner
         overview={overview}
         accountsPath={accounts}
         currency={currency}
-      />}
-      {report && <div className="retail-slot-metrics">
-        <Tiles overview={overview} currency={currency} pending={pending} />
-      </div>}
-      <div className="page-content">
-        {report ? (
-        <DetailPanel
-          title="Sales and money in"
-          actions={
-            <ButtonGroup label="Chart period">
-              {TREND_WINDOWS.map((key) => (
-                <Button
-                  key={key}
-                  variant="secondary"
-                  size="sm"
-                  aria-pressed={trendWindow === key}
-                  onClick={() => setWindow(key)}
-                >
-                  {TREND_LABELS[key]}
-                </Button>
-              ))}
-            </ButtonGroup>
-          }
-        >
-          <div
-            className="retail-chart-slot"
-            aria-busy={query.isPlaceholderData || pending || undefined}
-          >
-            {overview ? (
-              <Suspense
-                fallback={<SkeletonCard lines={4} label="Loading chart" />}
-              >
-                <RetailChart
-                  trend={overview.trend}
-                  currency={currency}
-                  label={`Sales and money in, last ${days} days`}
-                />
-              </Suspense>
-            ) : (
-              <SkeletonCard lines={4} label="Loading chart" />
-            )}
-          </div>
-        </DetailPanel>
-        ) : (
-        <RelatedList
-          title="Who owes you"
-          state={
-            pending
-              ? "loading"
-              : overview && overview.top_debtors.length === 0
-                ? "empty"
-                : "ready"
-          }
-          emptyText="Nobody owes you anything right now."
-          viewAllTo={`${accounts}?show=owing`}
-          viewAllLabel="View all customers"
-          flush
-        >
-          <DataTable
-            mode="client"
-            variant="embedded"
-            label="Who owes you"
-            data={overview?.top_debtors ?? []}
-            columns={debtorColumns(base, currency)}
-            getRowId={(debtor) => String(debtor.client_id)}
-          />
-        </RelatedList>
-        )}
-      </div>
-      {!report && <div className="retail-slot-recent">
+      />
+      <div className="retail-slot-recent">
         <RelatedList
           title="Recent activity"
           state={
@@ -415,8 +469,8 @@ export function AccountsOverviewSections({
               ? "No sales or payments yet. Record a sale to see it here."
               : "No sales or payments have been recorded yet."
           }
-          viewAllTo={sales ? `${base}/sales` : undefined}
-          viewAllLabel={sales ? "View all sales" : undefined}
+          viewAllTo={sales ? `${base}/sales` : `${accounts}?show=owing`}
+          viewAllLabel={sales ? "View all sales" : "View customers who owe"}
           flush
         >
           <DataTable
@@ -428,7 +482,7 @@ export function AccountsOverviewSections({
             getRowId={(entry) => String(entry.id)}
           />
         </RelatedList>
-      </div>}
+      </div>
     </div>
   );
 }

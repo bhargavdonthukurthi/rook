@@ -210,7 +210,7 @@ pub async fn update_item_price(
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "price_book").await?;
-    ctx.require_counter()?;
+    ctx.require_edit()?;
     let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
     let mut item = db_update_item_price(
         &conn,

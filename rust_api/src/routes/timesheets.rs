@@ -36,6 +36,8 @@ pub struct TimesheetsSummaryQuery {
     pub project_id: Option<i64>,
     pub start_date: Option<String>,
     pub end_date: Option<String>,
+    pub status: Option<String>,
+    pub history: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,6 +101,8 @@ pub async fn get_timesheets_summary_handler(
         query.project_id,
         query.start_date.as_deref(),
         query.end_date.as_deref(),
+        query.status.as_deref(),
+        query.history.as_deref(),
         is_admin,
     )
     .await?;
@@ -281,6 +285,18 @@ pub async fn update_timesheet_status_handler(
         "updated": count,
         "status": payload.status,
     })))
+}
+
+pub async fn preview_timesheet_week_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member"])?;
+    ctx.require_timesheets(&conn).await?;
+    let res = crate::db::timesheets::preview_timesheet_week(&conn, ctx.org_id, &payload).await?;
+    Ok(Json(res))
 }
 
 pub async fn save_timesheet_week_handler(

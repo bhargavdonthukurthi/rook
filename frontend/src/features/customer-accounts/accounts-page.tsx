@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -7,7 +7,6 @@ import {
   HandCoins,
   Plus,
   ReceiptText,
-  Upload,
   UsersRound,
 } from "lucide-react";
 import {
@@ -35,26 +34,18 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
+import { ModuleReportPage } from "../../layouts/module-report";
 import { useAccountsList, type AccountRow } from "../../api/accounts";
 import { safeMessage } from "../../api/errors";
 import { useWorkspace } from "../../app/workspace-context";
-import { can, canEditRecords, canUseCounter } from "../../auth/permissions";
+import { canEditRecords, canUseCounter } from "../../auth/permissions";
 import { ChooseCustomerDialog } from "./choose-customer-dialog";
-import { accountSortIds, sortAccounts } from "./model";
+import { accountSortIds } from "./model";
 import { openFromMenu } from "./menu-focus";
 import { PaymentDialog } from "./payment-dialog";
 import { saleNewPath } from "./public";
 import { useReceiptOffer } from "./receipt-flow";
 import { useDebounced } from "./use-debounced";
-import { ExportButton } from "../exports/public";
-
-// The import needs the spreadsheet reader: loaded only when the dialog opens.
-const CustomerImportDialog = lazy(() =>
-  import("./customer-import-dialog").then((module) => ({
-    default: module.CustomerImportDialog,
-  })),
-);
 
 /** URL parameter for the balance filter, next to the shared `table.*` state. */
 const SHOW_PARAM = "show";
@@ -69,8 +60,6 @@ const showLabels: Record<(typeof SHOW_VALUES)[number], string> = {
 const SEARCH_DELAY_MS = 300;
 /** URL parameter other pages use to open a dialog on arrival: `?new=sale` or `?new=payment`. */
 const NEW_PARAM = "new";
-/** The server's page maximum. The server orders by balance only, so another sort loads this many and sorts them here. */
-const SORT_LOAD = 200;
 
 function Unset() {
   return (
@@ -103,13 +92,19 @@ function useAccountListing(params: URLSearchParams) {
     sort && (accountSortIds as readonly string[]).includes(sort.id)
       ? sort
       : undefined;
+  const sortParam = sorting
+    ? (`${sorting.id}_${sorting.desc ? "desc" : "asc"}` as NonNullable<
+        Parameters<typeof useAccountsList>[0]["sort"]
+      >)
+    : undefined;
   const query = useAccountsList({
     q: search || undefined,
     only_owing: show === "owing" ? true : undefined,
     overdue: show === "overdue" ? true : undefined,
     over_limit: show === "over_limit" ? true : undefined,
-    limit: sorting ? SORT_LOAD : pageSize,
-    offset: sorting ? 0 : pageIndex * pageSize,
+    sort: sortParam,
+    limit: pageSize,
+    offset: pageIndex * pageSize,
   });
   return { table, show, search, pageSize, pageIndex, sorting, query };
 }
@@ -119,7 +114,6 @@ function AccountRecords() {
   const currency = organization.currency;
   const canEdit = canUseCounter(role);
   const canAddCustomer = canEditRecords(role);
-  const canImport = can(role, "importCustomers");
   const base = `/org/${context.orgId}/customer_accounts`;
   const clientsHref = `/org/${context.orgId}/clients`;
   const [params, setParams] = useSearchParams();
@@ -141,21 +135,9 @@ function AccountRecords() {
     setParams(updated, { replace: true });
   }, [wanted, canEdit, params, setParams]);
 
-  const { table, show, search, pageSize, pageIndex, sorting, query } = useAccountListing(params);
-  const loaded = useMemo(() => query.data?.data ?? [], [query.data]);
-  // Sorted here (the server orders by balance only): the loaded customers are sorted, then paged.
-  const rows = useMemo(
-    () =>
-      sorting
-        ? sortAccounts(loaded, sorting).slice(
-            pageIndex * pageSize,
-            (pageIndex + 1) * pageSize,
-          )
-        : loaded,
-    [loaded, sorting, pageIndex, pageSize],
-  );
+  const { table, show, query } = useAccountListing(params);
+  const rows = useMemo(() => query.data?.data ?? [], [query.data]);
   const total = query.data?.total ?? 0;
-  const sortCapped = sorting !== undefined && total > loaded.length;
   const summary = query.data?.summary;
 
   // "Clear filters" resets the search and our own filter in one click; both write the URL from this render's params,
@@ -311,18 +293,12 @@ function AccountRecords() {
             );
           },
         },
-        "actions",
+        "actions-inline",
       ),
     ],
     [base, context.orgId, currency, canEdit],
   );
 
-  const importCustomers = canImport ? (
-    <Button variant="secondary" onClick={() => setDialog({ kind: "import" })}>
-      <Upload aria-hidden="true" />
-      Import customers
-    </Button>
-  ) : undefined;
   const recordSale = canEdit ? (
     <>
       <Link to={saleNewPath(context.orgId!)} className={buttonVariants()}>
@@ -336,7 +312,6 @@ function AccountRecords() {
         <Banknote aria-hidden="true" />
         Record payment
       </Button>
-      {importCustomers}
     </>
   ) : undefined;
   // With no customers at all the one thing to do is add one; sales and payments need somebody to record them for.
@@ -356,41 +331,20 @@ function AccountRecords() {
       operational
       title="Customer accounts"
       description="What each customer owes, what is overdue, and their statements."
-      actions={<ModuleReportLink />}
       filters={
         <ListHeader
           icon={<HandCoins />}
           objectLabel="Customer accounts"
           title="All customers"
           primaryAction={recordSale}
-          actions={
-            <ExportButton
-              // The export route has no over-limit filter: the file would list every customer, not the ones on screen.
-              unavailableReason={
-                show === "over_limit"
-                  ? "Clear the over credit limit filter to export"
-                  : undefined
-              }
-              spec={{
-                route: "customer-accounts/export",
-                name: "customers",
-                query: {
-                  q: search,
-                  only_owing: show === "owing",
-                  overdue: show === "overdue",
-                },
-              }}
-            />
-          }
           chips={chips}
           onClearChips={() => changeShow("")}
         />
       }
     >
-      {sortCapped && (
-        <p className="text-secondary" role="status">
-          Sorting covers the first {loaded.length} of {total} customers. Search
-          to narrow the list.
+      {query.isError && (
+        <p className="text-danger" role="alert">
+          {safeMessage(query.error)}
         </p>
       )}
       <DataTable
@@ -401,7 +355,7 @@ function AccountRecords() {
         data={rows}
         columns={columns}
         getRowId={(r) => String(r.client_id)}
-        rowCount={sorting ? loaded.length : total}
+        rowCount={total}
         state={table}
         onStateChange={(next) =>
           setParams(
@@ -460,11 +414,6 @@ function AccountRecords() {
             receipts.announcePayment(entry, name, dialog.row.phone)
           }
         />
-      )}
-      {dialog?.kind === "import" && (
-        <Suspense fallback={null}>
-          <CustomerImportDialog close={() => setDialog(null)} />
-        </Suspense>
       )}
       {receipts.view}
     </ListPage>

@@ -120,13 +120,26 @@ function goodsServer(
       log.push({ method: "GET", path: "list", search });
       const status = search.status ?? "held";
       const q = (search.q ?? "").toLowerCase();
-      const matching = rows.filter(
-        (row) =>
-          (status === "all" ||
-            (status === "held" ? row.held_milli > 0 : row.held_milli === 0)) &&
-          (!search.client_id || row.client_id === Number(search.client_id)) &&
-          (!q || row.description.toLowerCase().includes(q)),
-      );
+      const olderThan = Number(search.older_than_days ?? 0);
+      const matching = rows.filter((row) => {
+        if (
+          !(
+            status === "all" ||
+            (status === "held" ? row.held_milli > 0 : row.held_milli === 0)
+          )
+        )
+          return false;
+        if (search.client_id && row.client_id !== Number(search.client_id))
+          return false;
+        if (q && !row.description.toLowerCase().includes(q)) return false;
+        if (olderThan > 0) {
+          if (row.held_milli <= 0) return false;
+          const cutoff = new Date();
+          cutoff.setUTCDate(cutoff.getUTCDate() - olderThan);
+          if (row.entry_date >= cutoff.toISOString().slice(0, 10)) return false;
+        }
+        return true;
+      });
       const limit = Number(search.limit ?? 50);
       const offset = Number(search.offset ?? 0);
       return HttpResponse.json({
@@ -744,7 +757,7 @@ test("a held-over-30-days filter keeps only loaded rows that are old enough and 
   await screen.findByText("Two suitcases");
   expect(screen.getByText("Dusty trunk")).toBeVisible();
   const toggle = screen.getByRole("button", {
-    name: "Held over 30 days (this page)",
+    name: "Held over 30 days",
   });
   expect(toggle).toHaveAttribute("aria-pressed", "false");
   await user.click(toggle);

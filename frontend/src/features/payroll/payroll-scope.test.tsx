@@ -33,12 +33,60 @@ const run = {
 };
 test("legacy absent and null employee scope decode as all eligible", () => {
   expect(payrollRunSchema.parse(run).employee_ids).toBeNull();
+  expect(payrollRunSchema.parse(run).employee_ids_invalid).toBe(false);
   expect(
     payrollRunSchema.parse({ ...run, employee_ids: null }).employee_ids,
   ).toBeNull();
   expect(
     payrollRunSchema.parse({ ...run, employee_ids: [7, 8] }).employee_ids,
   ).toEqual([7, 8]);
+  expect(
+    payrollRunSchema.parse({
+      ...run,
+      employee_ids: null,
+      employee_ids_invalid: true,
+    }),
+  ).toMatchObject({
+    employee_ids: null,
+    employee_ids_invalid: true,
+  });
+});
+test("invalid saved employee selection warns clearly and resets only on explicit save", async () => {
+  let updated: Record<string, unknown> | undefined;
+  server.use(
+    http.get(`${base}/organizations/21/payroll-runs/1`, () =>
+      HttpResponse.json({
+        ...run,
+        employee_ids: null,
+        employee_ids_invalid: true,
+      }),
+    ),
+    http.get(`${base}/organizations/21/payslips`, () => HttpResponse.json([])),
+    http.put(`${base}/organizations/21/payroll-runs/1`, async ({ request }) => {
+      updated = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({
+        ...run,
+        ...updated,
+        employee_ids_invalid: false,
+      });
+    }),
+  );
+  const app = await coreSetup("/org/21/payroll/1", "owner", [
+    "employees",
+    "payroll",
+  ]);
+  expect(await screen.findByText("Invalid saved selection")).toBeVisible();
+  expect(
+    screen.getByText(/invalid saved employee selection and cannot be calculated/i),
+  ).toBeVisible();
+  await app.user.click(screen.getByRole("button", { name: "Edit" }));
+  expect(
+    await screen.findByText(
+      /saved employee selection is invalid.*reset this run to all eligible employees/i,
+    ),
+  ).toBeVisible();
+  await app.user.click(screen.getByRole("button", { name: "Save payroll" }));
+  await waitFor(() => expect(updated?.employee_ids).toBeNull());
 });
 test("monthly preparation defaults keep selected employee IDs and exact dates", () => {
   expect(

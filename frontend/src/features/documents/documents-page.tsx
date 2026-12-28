@@ -1,14 +1,18 @@
 import { isRatesOnly } from "../../domain/quote-pricing";
+import {
+  formatQuoteRevision,
+  formatQuoteRevisionBadge,
+} from "../../domain/quote-revision";
 import { QuoteKanbanBoard } from "./quote-kanban-board";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ChevronDown, Copy, Pencil, Plus, Upload } from "lucide-react";
+import { ChevronDown, Copy, Funnel, Pencil, Plus } from "lucide-react";
 import {
+  Badge,
   Button,
   ButtonGroup,
   ConfirmDialog,
-  Combobox,
   buttonVariants,
   CurrencyAmount,
   DataTable,
@@ -21,52 +25,92 @@ import {
   EmptyState,
   ErrorState,
   FilterChips,
+  Input,
+  ListingPanel,
+  AdvancedFilterSection,
   LoadingState,
   DateText,
   StatusBadge,
   Select,
   InlineAlert,
+  QuickViewPanel,
+  QuickViewTabs,
   RowActions,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
   readTableState,
   statusLabel,
   tableAmountColumn,
   tableTextColumn,
   tableTokenColumn,
+  useRegisterListingSearch,
   writeTableState,
   type FilterChip,
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
+import { currencyExponent, normalizeCurrency } from "../../domain/money";
+import { dateOnly } from "../../domain/dates";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { useAnyDocuments, useDocumentPage } from "./hooks";
+import { useAnyDocuments, useAnyDocumentsPaged } from "./hooks";
 import {
   filterDocuments,
+  calendarToday,
   effectiveCurrency,
   currencyConflict,
   savedMinor,
-  calendarToday,
   type AnyDocumentRow,
 } from "./model";
 import { safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
 import { canEditNonRetail, canManage } from "../../auth/permissions";
-import { useResourceAction } from "../../api/resource-hooks";
 import { ExportButton } from "../exports/public";
 import { documentReportRoutes } from "../reports/public";
-import { DraftImportDialog } from "./draft-import-dialog";
+import { useResourceAction } from "../../api/resource-hooks";
 
 /** URL parameters that carry the list filters next to the shared `table.*` state. */
 const STATUS_PARAM = "status";
 const CLIENT_PARAM = "client";
 const FROM_PARAM = "from";
 const TO_PARAM = "to";
+const CURRENCY_PARAM = "currency";
+const PO_PARAM = "po";
+const TOTAL_MIN_PARAM = "total_min";
+const TOTAL_MAX_PARAM = "total_max";
+const BALANCE_MIN_PARAM = "balance_min";
+const BALANCE_MAX_PARAM = "balance_max";
+const DUE_FROM_PARAM = "due_from";
+const DUE_TO_PARAM = "due_to";
+const OVERDUE_DAYS_PARAM = "overdue_days";
+const RETENTION_STATUS_PARAM = "retention_status";
 const ALL = "all";
+
+/** Exact string-to-minor-unit conversion with integer math only (zero floating point). */
+function decimalToMinor(raw: string, exponent: number): number | null {
+  const trimmed = raw.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return null;
+  const negative = trimmed.startsWith("-");
+  const unsigned = negative ? trimmed.slice(1) : trimmed;
+  const [intPart = "0", fracPart = ""] = unsigned.split(".");
+  if (fracPart.length > exponent) return null;
+  const padded = intPart + fracPart.padEnd(exponent, "0");
+  const num = Number(padded);
+  if (!Number.isSafeInteger(num)) return null;
+  const signed = negative ? -num : num;
+  return Object.is(signed, -0) ? 0 : signed;
+}
+
+function isStrictDocDate(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
+  try {
+    const valid = dateOnly(trimmed);
+    const year = Number(valid.slice(0, 4));
+    return year >= 1 && year <= 9999;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Status tabs per kind. The values are the existing `filterDocuments` filters (so saved URLs keep
@@ -76,7 +120,8 @@ const STATUS_TABS = {
   quote: [
     ALL,
     "draft",
-    "pending",
+    "open",
+    "pending_approval",
     "changes_requested",
     "approved",
     "rejected",
@@ -99,10 +144,16 @@ const STATUS_TABS = {
   credit_note: [ALL, "draft", "pending_approval", "approved", "void"],
 } as const;
 
+const QUICK_STATUS_TABS = {
+  quote: [ALL, "draft", "open", "approved"],
+  invoice: [ALL, "unpaid", "overdue", "draft"],
+  credit_note: [ALL, "draft", "approved", "void"],
+} as const;
+
 function tabLabel(kind: "quote" | "invoice" | "credit_note", value: string) {
   if (value === ALL) return "All";
   if (value === "unpaid") return "Unpaid";
-  if (kind === "quote" && value === "pending") return "Pending";
+  if (kind === "quote" && value === "pending") return "Awaiting review & customer";
   return statusLabel(kind === "credit_note" ? "invoice" : kind, value);
 }
 
@@ -152,8 +203,177 @@ export default function DocumentsPage() {
   const action = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
   const [lifecycle, setLifecycle] = useState<{doc: AnyDocumentRow; kind: "archive" | "restore" | "delete"} | null>(null);
   const capabilities = useWorkspaceCapabilities();
-  const [importOpen, setImportOpen] = useState(false);
   const [params, setParams] = useSearchParams();
+  const isInvoice = kind === "invoice";
+
+  // Advanced URL-driven server filters
+  const advCurrencyRaw = (params.get(CURRENCY_PARAM) ?? "").trim();
+  const advCurrency = advCurrencyRaw ? normalizeCurrency(advCurrencyRaw) : null;
+  const advPo = (params.get(PO_PARAM) ?? "").trim();
+  const advTotalMinRaw = (params.get(TOTAL_MIN_PARAM) ?? "").trim();
+  const advTotalMaxRaw = (params.get(TOTAL_MAX_PARAM) ?? "").trim();
+  const advBalanceMinRaw = (params.get(BALANCE_MIN_PARAM) ?? "").trim();
+  const advBalanceMaxRaw = (params.get(BALANCE_MAX_PARAM) ?? "").trim();
+  const advDueFromRaw = (params.get(DUE_FROM_PARAM) ?? "").trim();
+  const advDueToRaw = (params.get(DUE_TO_PARAM) ?? "").trim();
+  const advOverdueDaysRaw = (params.get(OVERDUE_DAYS_PARAM) ?? "").trim();
+  const advRetentionStatus = isInvoice
+    ? (params.get(RETENTION_STATUS_PARAM) ?? "").trim()
+    : "";
+
+  const advExp = advCurrency ? currencyExponent(advCurrency) : 2;
+  const advErrors: string[] = [];
+  const hasTotalRange = advTotalMinRaw !== "" || advTotalMaxRaw !== "";
+  const hasBalanceRange =
+    isInvoice && (advBalanceMinRaw !== "" || advBalanceMaxRaw !== "");
+  if (advCurrencyRaw && !advCurrency) {
+    advErrors.push(`Currency "${advCurrencyRaw}" is not recognized.`);
+  }
+  if ((hasTotalRange || hasBalanceRange) && !advCurrency) {
+    advErrors.push("Select a currency before filtering by amount or balance range.");
+  }
+  const totalMinMinor =
+    advTotalMinRaw && advCurrency ? decimalToMinor(advTotalMinRaw, advExp) : undefined;
+  const totalMaxMinor =
+    advTotalMaxRaw && advCurrency ? decimalToMinor(advTotalMaxRaw, advExp) : undefined;
+  if (advTotalMinRaw && advCurrency && totalMinMinor === null)
+    advErrors.push(`Total minimum "${advTotalMinRaw}" is invalid for ${advCurrency}.`);
+  if (advTotalMaxRaw && advCurrency && totalMaxMinor === null)
+    advErrors.push(`Total maximum "${advTotalMaxRaw}" is invalid for ${advCurrency}.`);
+  if (
+    typeof totalMinMinor === "number" &&
+    typeof totalMaxMinor === "number" &&
+    totalMinMinor > totalMaxMinor
+  ) {
+    advErrors.push("Total minimum cannot exceed maximum.");
+  }
+  const balanceMinMinor =
+    isInvoice && advBalanceMinRaw && advCurrency
+      ? decimalToMinor(advBalanceMinRaw, advExp)
+      : undefined;
+  const balanceMaxMinor =
+    isInvoice && advBalanceMaxRaw && advCurrency
+      ? decimalToMinor(advBalanceMaxRaw, advExp)
+      : undefined;
+  if (isInvoice && advBalanceMinRaw && advCurrency && balanceMinMinor === null)
+    advErrors.push(`Outstanding minimum "${advBalanceMinRaw}" is invalid for ${advCurrency}.`);
+  if (isInvoice && advBalanceMaxRaw && advCurrency && balanceMaxMinor === null)
+    advErrors.push(`Outstanding maximum "${advBalanceMaxRaw}" is invalid for ${advCurrency}.`);
+  if (
+    typeof balanceMinMinor === "number" &&
+    typeof balanceMaxMinor === "number" &&
+    balanceMinMinor > balanceMaxMinor
+  ) {
+    advErrors.push("Outstanding minimum cannot exceed maximum.");
+  }
+  if (isInvoice && advDueFromRaw && !isStrictDocDate(advDueFromRaw))
+    advErrors.push(`Due date from "${advDueFromRaw}" is not a valid YYYY-MM-DD date.`);
+  if (isInvoice && advDueToRaw && !isStrictDocDate(advDueToRaw))
+    advErrors.push(`Due date to "${advDueToRaw}" is not a valid YYYY-MM-DD date.`);
+  if (
+    isInvoice &&
+    advDueFromRaw &&
+    advDueToRaw &&
+    isStrictDocDate(advDueFromRaw) &&
+    isStrictDocDate(advDueToRaw) &&
+    advDueFromRaw > advDueToRaw
+  ) {
+    advErrors.push("Due date from cannot be after due date to.");
+  }
+  const overdueMinDays =
+    isInvoice && advOverdueDaysRaw !== ""
+      ? /^\d+$/.test(advOverdueDaysRaw)
+        ? Number(advOverdueDaysRaw)
+        : -1
+      : undefined;
+  if (
+    overdueMinDays !== undefined &&
+    (overdueMinDays < 1 || overdueMinDays > 3650)
+  ) {
+    advErrors.push("Overdue days must be a whole number between 1 and 3650.");
+  }
+  const hasInvalidAdv = advErrors.length > 0;
+  const serverDocFilters = useMemo(
+    () =>
+      hasInvalidAdv
+        ? undefined
+        : {
+            currency: advCurrency ?? undefined,
+            po_number: advPo || undefined,
+            total_min_minor: typeof totalMinMinor === "number" ? totalMinMinor : undefined,
+            total_max_minor: typeof totalMaxMinor === "number" ? totalMaxMinor : undefined,
+            balance_min_minor:
+              isInvoice && typeof balanceMinMinor === "number"
+                ? balanceMinMinor
+                : undefined,
+            balance_max_minor:
+              isInvoice && typeof balanceMaxMinor === "number"
+                ? balanceMaxMinor
+                : undefined,
+            due_from: isInvoice && advDueFromRaw ? advDueFromRaw : undefined,
+            due_to: isInvoice && advDueToRaw ? advDueToRaw : undefined,
+            overdue_min_days:
+              isInvoice && overdueMinDays !== undefined && overdueMinDays >= 1
+                ? overdueMinDays
+                : undefined,
+            retention_status:
+              isInvoice && advRetentionStatus ? advRetentionStatus : undefined,
+          },
+    [
+      hasInvalidAdv,
+      advCurrency,
+      advPo,
+      totalMinMinor,
+      totalMaxMinor,
+      isInvoice,
+      balanceMinMinor,
+      balanceMaxMinor,
+      advDueFromRaw,
+      advDueToRaw,
+      overdueMinDays,
+      advRetentionStatus,
+    ],
+  );
+  const hasActiveAdv = Boolean(
+    advCurrencyRaw ||
+      advPo ||
+      advTotalMinRaw ||
+      advTotalMaxRaw ||
+      (isInvoice &&
+        (advBalanceMinRaw ||
+          advBalanceMaxRaw ||
+          advDueFromRaw ||
+          advDueToRaw ||
+          advOverdueDaysRaw ||
+          advRetentionStatus)),
+  );
+  function setAdvParam(key: string, value: string) {
+    const updated = new URLSearchParams(params);
+    if (value) updated.set(key, value);
+    else updated.delete(key);
+    if (updated.has("table.page")) updated.set("table.page", "0");
+    setParams(updated, { replace: true });
+  }
+  function clearAllAdvParams(target: URLSearchParams) {
+    for (const key of [
+      CURRENCY_PARAM,
+      PO_PARAM,
+      TOTAL_MIN_PARAM,
+      TOTAL_MAX_PARAM,
+      BALANCE_MIN_PARAM,
+      BALANCE_MAX_PARAM,
+      DUE_FROM_PARAM,
+      DUE_TO_PARAM,
+      OVERDUE_DAYS_PARAM,
+      RETENTION_STATUS_PARAM,
+    ]) {
+      target.delete(key);
+    }
+    return target;
+  }
+
+  const isKanban = kind === "quote" && params.get("view") === "kanban";
+  const tableState = readTableState(params);
   const filters: Filters = {
     status: params.get(STATUS_PARAM) ?? ALL,
     client: params.get(CLIENT_PARAM) ?? "",
@@ -163,47 +383,74 @@ export default function DocumentsPage() {
   };
   const { status, client, from, to, archived } = filters;
   const showArchived = archived === "1";
-  const isKanban = kind === "quote" && params.get("view") === "kanban";
-  const rawTableState = readTableState(params);
-  const tableState = { ...rawTableState, sorting: rawTableState.sorting.slice(0, 1) };
-  const [searchQuery, setSearchQuery] = useState(tableState.globalFilter);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setSearchQuery(tableState.globalFilter), 250);
-    return () => window.clearTimeout(timer);
-  }, [tableState.globalFilter]);
-  const sort = tableState.sorting[0];
-  const pageQuery = useDocumentPage(kind, {
-    status,
-    client_name: client || undefined,
-    date_from: from || undefined,
-    date_to: to || undefined,
-    archived: showArchived,
-    q: searchQuery || undefined,
-    sort: sort?.id,
-    descending: sort?.desc,
-    today: calendarToday(),
-    limit: tableState.pagination.pageSize,
-    offset: tableState.pagination.pageIndex * tableState.pagination.pageSize,
-  }, !isKanban);
-  const boardQuery = useAnyDocuments(kind, isKanban);
-  const query = isKanban ? boardQuery : pageQuery;
-  useEffect(() => {
-    if (isKanban || !pageQuery.data || tableState.pagination.pageIndex === 0) return;
-    const lastPage = Math.max(0, Math.ceil(pageQuery.data.total / tableState.pagination.pageSize) - 1);
-    if (tableState.pagination.pageIndex > lastPage) {
-      const next = new URLSearchParams(params);
-      next.set("table.page", String(lastPage));
-      setParams(next, { replace: true });
-    }
-  }, [isKanban, pageQuery.data, tableState.pagination.pageIndex, tableState.pagination.pageSize, params, setParams]);
+  const SERVER_SORTS = new Set([
+    "created_at",
+    "reference",
+    "issue_date",
+    "due_date",
+    "total",
+    "balance_due",
+    "status",
+  ]);
+  const activeSort = tableState.sorting[0];
+  const pagedFilters = useMemo(
+    () =>
+      hasInvalidAdv
+        ? undefined
+        : {
+            ...serverDocFilters,
+            q: tableState.globalFilter.trim() || undefined,
+            status: status !== ALL ? status : undefined,
+            client_name: client || undefined,
+            archived: showArchived,
+            issue_from: from || undefined,
+            issue_to: to || undefined,
+            sort:
+              activeSort && SERVER_SORTS.has(activeSort.id)
+                ? activeSort.id
+                : undefined,
+            desc:
+              activeSort && SERVER_SORTS.has(activeSort.id)
+                ? activeSort.desc
+                : undefined,
+            limit: tableState.pagination.pageSize,
+            offset:
+              tableState.pagination.pageIndex * tableState.pagination.pageSize,
+          },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      hasInvalidAdv,
+      serverDocFilters,
+      tableState.globalFilter,
+      status,
+      client,
+      showArchived,
+      from,
+      to,
+      activeSort?.id,
+      activeSort?.desc,
+      tableState.pagination.pageSize,
+      tableState.pagination.pageIndex,
+    ],
+  );
+  // List view uses opt-in server pagination; Quote Kanban keeps the complete-data path.
+  const pagedQuery = useAnyDocumentsPaged(
+    kind,
+    !isKanban && !hasInvalidAdv,
+    pagedFilters,
+  );
+  const kanbanQuery = useAnyDocuments(
+    kind,
+    isKanban && !hasInvalidAdv,
+    serverDocFilters,
+  );
+  const query = isKanban ? kanbanQuery : pagedQuery;
   function changeFilters(patch: Partial<Filters>) {
     const updated = applyFilters(new URLSearchParams(params), { ...filters, ...patch });
     // A different filter starts on the first page.
     if (updated.has("table.page")) updated.set("table.page", "0");
     setParams(updated, { replace: true });
   }
-  const clearFilters = () => changeFilters(emptyFilters);
-
   const path = `/org/${context.orgId}/${
     kind === "quote"
       ? "quotes"
@@ -220,14 +467,49 @@ export default function DocumentsPage() {
           accessorKey: "reference",
           enableHiding: false,
           header: "Reference",
-          cell: ({ row }) => (
-            <Link to={`${path}/${row.original.id}`} aria-label={`View ${row.original.reference || `draft ${noun} ${row.original.id}`}`}>
-              {row.original.reference || "Draft"}
-              {kind === "quote" && row.original.revision_number > 1
-                ? ` (Rev ${row.original.revision_number})`
-                : ""}
-            </Link>
-          ),
+          cell: ({ row, table }) => {
+            const revNum = row.original.revision_number;
+            const isEarlier = !row.original.is_latest_revision;
+            const revBadge =
+              kind === "quote" ? formatQuoteRevisionBadge(revNum) : null;
+            const showQuoteRev =
+              kind === "quote" && (revBadge !== null || isEarlier);
+            const revLabel =
+              revBadge ?? (isEarlier ? "Original" : null);
+            const revColVisible =
+              kind === "quote" &&
+              (table.getColumn("revision_number")?.getIsVisible() ?? true);
+            const refLabel = row.original.reference || "Draft";
+            const a11yRev = showQuoteRev
+              ? ` (${revLabel}${isEarlier ? ", earlier revision" : ""})`
+              : "";
+            return (
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <Link
+                  to={`${path}/${row.original.id}`}
+                  aria-label={`View ${row.original.reference || `draft ${noun} ${row.original.id}`}${a11yRev}`}
+                >
+                  {refLabel}
+                </Link>
+                {showQuoteRev && (
+                  <span
+                    className={
+                      revColVisible
+                        ? "inline-flex items-center gap-1 md:hidden"
+                        : "inline-flex items-center gap-1"
+                    }
+                  >
+                    {revLabel && (
+                      <span className="text-xs text-secondary whitespace-nowrap">
+                        {revLabel}
+                      </span>
+                    )}
+                    {isEarlier && <Badge tone="neutral">Earlier</Badge>}
+                  </span>
+                )}
+              </span>
+            );
+          },
         },
         "reference",
       ),
@@ -253,10 +535,11 @@ export default function DocumentsPage() {
         cell: ({ row }) => <DateText value={row.original.issue_date} />,
       }),
       tableTokenColumn({
-        accessorKey: "due_date",
+        id: "due_date",
+        accessorFn: (row) => kind === "quote" ? row.quote_expires_at || row.due_date : row.due_date,
         meta: { mobileHidden: true },
         header: kind === "quote" ? "Valid until" : "Due date",
-        cell: ({ row }) => <DateText value={row.original.due_date} />,
+        cell: ({ row }) => <DateText value={kind === "quote" ? row.original.quote_expires_at || row.original.due_date : row.original.due_date} />,
       }),
       tableTokenColumn({
         accessorKey: "status",
@@ -305,23 +588,45 @@ export default function DocumentsPage() {
               ),
           }),
         ),
+      ...(kind === "quote" ? [
+        tableTokenColumn<AnyDocumentRow>(
+          {
+            accessorKey: "revision_number",
+            header: "Revision",
+            meta: { mobileHidden: true },
+            cell: ({ row }) => {
+              const revNum = row.original.revision_number;
+              const isEarlier = !row.original.is_latest_revision;
+              return (
+                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                  <span>{formatQuoteRevision(revNum)}</span>
+                  {isEarlier && <Badge tone="neutral">Earlier</Badge>}
+                </span>
+              );
+            },
+          },
+          "reference",
+        ),
+        tableTokenColumn<AnyDocumentRow>({ accessorKey: "next_follow_up_at", header: "Next follow-up", meta: { mobileHidden: true }, cell: ({ row }) => <DateText value={row.original.next_follow_up_at} /> }, "date"),
+      ] : []),
+      ...(kind === "invoice" ? [tableAmountColumn<AnyDocumentRow>({
+        id: "retention_amount", header: "Retention",
+        accessorFn: (row) => savedMinor(row.retention_amount_minor, row.retention_amount, effectiveCurrency(row, organization.currency)),
+        cell: ({ row }) => <CurrencyAmount minor={savedMinor(row.original.retention_amount_minor, row.original.retention_amount, effectiveCurrency(row.original, organization.currency))} currency={effectiveCurrency(row.original, organization.currency)} />,
+      })] : []),
       ...(canManage(role) || (canEdit && kind !== "credit_note") ? [tableTokenColumn<AnyDocumentRow>(
         {
           id: "actions",
-          size: 116,
-          minSize: 116,
           meta: { mobileLabel: "Actions" },
           header: () => <span className="sr-only">Actions</span>,
           enableSorting: false,
           enableHiding: false,
           cell: ({ row }) => {
             const doc = row.original;
-            const issuedQuote = kind === "quote" && (Boolean(doc.issued_at) || ["approved", "rejected", "changes_requested", "superseded", "expired"].includes(doc.status));
-            const issuedInvoice = kind === "invoice" && !["draft", "open", "pending_approval"].includes(doc.status);
             const items: RowActionItem[] =
               canEdit && !doc.archived_at && kind !== "credit_note"
                 ? [
-                    ...(!issuedQuote && !issuedInvoice ? [{
+                    ...((doc.kind === "quote" && !doc.issued_at || doc.kind === "invoice" && ["draft", "open", "pending_approval"].includes(doc.status)) ? [{
                       label: `Edit ${noun}`,
                       icon: <Pencil />,
                       href: `${path}/${doc.id}/edit`,
@@ -351,48 +656,71 @@ export default function DocumentsPage() {
     [path, kind, noun, organization.currency, canEdit, capabilities.projects, role],
   );
 
-  const rows = useMemo(() => isKanban ? boardQuery.data ?? [] : pageQuery.data?.data ?? [], [isKanban, boardQuery.data, pageQuery.data]);
-  // The pipeline applies its filters locally; paged list counts come from the server.
+  const rows = useMemo(
+    () =>
+      isKanban ? (kanbanQuery.data ?? []) : (pagedQuery.data?.data ?? []),
+    [isKanban, kanbanQuery.data, pagedQuery.data],
+  );
+  // List view uses authoritative server predicates directly (zero post-page client filtering).
+  // Quote Kanban keeps full client-side scoping/filtering over its unpaginated dataset.
   const scoped = useMemo(
     () =>
-      rows.filter((r) => {
-        if (Boolean(r.archived_at) !== showArchived) return false;
-        if (client && clientName(r) !== client) return false;
-        const issued = r.issue_date.slice(0, 10);
-        if (from && issued < from) return false;
-        if (to && issued > to) return false;
-        return true;
-      }),
-    [rows, client, from, to, showArchived],
+      isKanban
+        ? rows.filter((r) => {
+            if (Boolean(r.archived_at) !== showArchived) return false;
+            if (client && clientName(r) !== client) return false;
+            const issued = r.issue_date.slice(0, 10);
+            if (from && issued < from) return false;
+            if (to && issued > to) return false;
+            return true;
+          })
+        : rows,
+    [rows, isKanban, client, from, to, showArchived],
   );
   const data = useMemo(
-    () => isKanban ? filterDocuments(scoped, kind, status) : rows,
-    [scoped, kind, status, isKanban, rows],
+    () => (isKanban ? filterDocuments(scoped, kind, status) : scoped),
+    [isKanban, scoped, kind, status],
   );
   const hasRetentionHistory = useMemo(
     () =>
-      isKanban ? rows.some(
+      rows.some(
         (r) =>
           r.retention_amount > 0 ||
           (r.retention_amount_minor ?? 0) > 0 ||
           r.status === "paid_retention",
-      ) : Boolean(pageQuery.data?.has_retention_history),
-    [rows, isKanban, pageQuery.data],
+      ),
+    [rows],
   );
-  const tabValues: string[] = [...STATUS_TABS[kind]].filter(
+  const statusOptions: string[] = [...STATUS_TABS[kind]].filter(
     (tab) =>
       tab !== "paid_retention" ||
       capabilities.progressiveInvoices ||
       hasRetentionHistory ||
       status === "paid_retention",
   );
-  // A status from an old link that has no tab still gets one so the active filter stays visible.
-  if (!tabValues.includes(status)) tabValues.push(status);
+  // Preserve any bookmarked/unknown status so it remains selectable and visible.
+  if (!statusOptions.includes(status)) statusOptions.push(status);
+  const quickTabValues: readonly string[] = QUICK_STATUS_TABS[kind];
+  const activeTabValue = quickTabValues.includes(status) ? status : "";
+  const panelId = useId();
+  const pageTitle =
+    kind === "quote"
+      ? "Quotes"
+      : kind === "credit_note"
+        ? "Credit notes"
+        : "Invoices";
+  const statusGroupLabel = `${
+    kind === "quote"
+      ? "Quote"
+      : kind === "credit_note"
+        ? "Credit note"
+        : "Invoice"
+  } status`;
   const clients = useMemo(() => {
-    const names = new Set(isKanban ? rows.map(clientName).filter(Boolean) : pageQuery.data?.clients ?? []);
+    const names = new Set(rows.map(clientName).filter(Boolean));
     if (client) names.add(client);
     return [...names].sort((a, b) => a.localeCompare(b));
-  }, [rows, client, isKanban, pageQuery.data]);
+  }, [rows, client]);
   const isFiltered = status !== ALL || !!client || !!from || !!to || showArchived;
   const chips: FilterChip[] = [
     ...(status !== ALL ? [{ id: STATUS_PARAM, label: `Status: ${tabLabel(kind, status)}`, onRemove: () => changeFilters({ status: ALL }) }] : []),
@@ -426,16 +754,6 @@ export default function DocumentsPage() {
       : []),
   ];
 
-  const exportQuery = {
-    status: status === ALL ? undefined : status,
-    date_from: from || undefined,
-    date_to: to || undefined,
-    archived: showArchived,
-    client_name: client || undefined,
-    q: isKanban ? undefined : tableState.globalFilter.trim() || undefined,
-    today: calendarToday(),
-  };
-
   const newDocument =
     kind === "credit_note" ? (
       <Link
@@ -446,49 +764,89 @@ export default function DocumentsPage() {
       </Link>
     ) : canEdit ? (
       <div className="flex flex-wrap items-center gap-2">
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button variant="secondary">
-              Manage
-              <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem asChild>
-              <Link to={`/org/${context.orgId}/documents/templates?kind=${kind}`}>
-                Templates
-              </Link>
-            </DropdownMenuItem>
-            {kind === "invoice" && (
-              <>
-                <DropdownMenuItem asChild>
-                  <Link to={`/org/${context.orgId}/credit-notes`}>
-                    Credit notes
-                  </Link>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link to={`${path}/recurring`}>
-                    Recurring invoices
-                  </Link>
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => setImportOpen(true)}
-        >
-          <Upload aria-hidden="true" />
-          Import draft
-        </Button>
+        {kind === "invoice" ? (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="secondary">
+                Manage
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem asChild>
+                <Link to={`/org/${context.orgId}/documents/templates?kind=${kind}`}>
+                  Templates
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to={`/org/${context.orgId}/credit-notes`}>
+                  Credit notes
+                </Link>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to={`${path}/recurring`}>
+                  Recurring invoices
+                </Link>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Link
+            to={`/org/${context.orgId}/documents/templates?kind=${kind}`}
+            className={buttonVariants({ variant: "secondary" })}
+          >
+            Templates
+          </Link>
+        )}
         <Link to={`${path}/new`} className={buttonVariants()}>
           <Plus aria-hidden="true" />
           New {noun}
         </Link>
       </div>
     ) : undefined;
+  const kanbanNeedle = tableState.globalFilter.trim().toLowerCase();
+  const kanbanData = useMemo(() => {
+    if (!isKanban || !kanbanNeedle) return data;
+    return data.filter((row) =>
+      [row.reference, clientName(row), row.recipient, row.project, row.status]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(kanbanNeedle)),
+    );
+  }, [isKanban, kanbanNeedle, data]);
+  useRegisterListingSearch(
+    {
+      label: "Search quotations",
+      value: tableState.globalFilter,
+      onChange: (value) =>
+        setParams(
+          writeTableState(params, {
+            ...tableState,
+            globalFilter: value,
+            pagination: { ...tableState.pagination, pageIndex: 0 },
+          }),
+          { replace: true },
+        ),
+    },
+    isKanban,
+  );
+  const kanbanChips: FilterChip[] = kanbanNeedle
+    ? [
+        ...chips,
+        {
+          id: "__table-search",
+          label: `Search: ${tableState.globalFilter}`,
+          onRemove: () =>
+            setParams(
+              writeTableState(params, {
+                ...tableState,
+                globalFilter: "",
+                pagination: { ...tableState.pagination, pageIndex: 0 },
+              }),
+              { replace: true },
+            ),
+        },
+      ]
+    : chips;
   const viewSwitcher = kind === "quote" && (
     <ButtonGroup label="Quote display">
       {(["list", "kanban"] as const).map((view) => {
@@ -506,31 +864,262 @@ export default function DocumentsPage() {
     </ButtonGroup>
   );
 
-  return (
-    // Radix Tabs needs one root around the tab list (filters slot) and the panel (table).
-    <Tabs
-      value={status}
-      onValueChange={(next) => changeFilters({ status: next })}
-      style={{ display: "contents" }}
-    >
-      <ListPage
-        operational
-        title={
-          kind === "quote"
-            ? "Quotes"
-            : kind === "credit_note"
-              ? "Credit notes"
-              : "Invoices"
-        }
-        actions={
-          <>
-            <Link
-              to={`/org/${context.orgId}/${documentReportRoutes[kind]}`}
-              className={buttonVariants({ variant: "ghost", size: "sm" })}
+  const clientFilterControl = (
+    <FilterField label="Client">
+      <Select
+        value={client}
+        onChange={(event) => changeFilters({ client: event.target.value })}
+      >
+        <option value="">All clients</option>
+        {clients.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </Select>
+    </FilterField>
+  );
+  const statusFilterControl = (
+    <FilterField label="Status">
+      <Select
+        value={status}
+        onChange={(event) => changeFilters({ status: event.target.value })}
+      >
+        {statusOptions.map((value) => (
+          <option key={value} value={value}>
+            {tabLabel(kind, value)}
+          </option>
+        ))}
+      </Select>
+    </FilterField>
+  );
+  const basicFiltersPanel = (
+    <>
+      <FilterField label="View">
+        <Select
+          value={showArchived ? "archived" : "active"}
+          onChange={(event) =>
+            changeFilters({
+              archived: event.target.value === "archived" ? "1" : "",
+            })
+          }
+        >
+          <option value="active">Active {noun}s</option>
+          <option value="archived">Archived {noun}s</option>
+        </Select>
+      </FilterField>
+      <FilterField label="Issued from">
+        <DateField
+          value={from}
+          max={to || undefined}
+          onValueChange={(value) => changeFilters({ from: value })}
+        />
+      </FilterField>
+      <FilterField label="Issued to">
+        <DateField
+          value={to}
+          min={from || undefined}
+          onValueChange={(value) => changeFilters({ to: value })}
+        />
+      </FilterField>
+    </>
+  );
+  const advChips: FilterChip[] = [];
+  if (advCurrencyRaw)
+    advChips.push({
+      id: CURRENCY_PARAM,
+      label: `Currency: ${advCurrency ?? advCurrencyRaw}`,
+      onRemove: () => setAdvParam(CURRENCY_PARAM, ""),
+    });
+  if (advPo)
+    advChips.push({
+      id: PO_PARAM,
+      label: `PO: ${advPo}`,
+      onRemove: () => setAdvParam(PO_PARAM, ""),
+    });
+  if (advTotalMinRaw || advTotalMaxRaw)
+    advChips.push({
+      id: "total_range",
+      label: `Total: ${advTotalMinRaw || "—"} – ${advTotalMaxRaw || "—"}`,
+      onRemove: () => {
+        const updated = new URLSearchParams(params);
+        updated.delete(TOTAL_MIN_PARAM);
+        updated.delete(TOTAL_MAX_PARAM);
+        if (updated.has("table.page")) updated.set("table.page", "0");
+        setParams(updated, { replace: true });
+      },
+    });
+  if (isInvoice && (advBalanceMinRaw || advBalanceMaxRaw))
+    advChips.push({
+      id: "balance_range",
+      label: `Outstanding: ${advBalanceMinRaw || "—"} – ${advBalanceMaxRaw || "—"}`,
+      onRemove: () => {
+        const updated = new URLSearchParams(params);
+        updated.delete(BALANCE_MIN_PARAM);
+        updated.delete(BALANCE_MAX_PARAM);
+        if (updated.has("table.page")) updated.set("table.page", "0");
+        setParams(updated, { replace: true });
+      },
+    });
+  if (isInvoice && (advDueFromRaw || advDueToRaw))
+    advChips.push({
+      id: "due_range",
+      label: `Due: ${advDueFromRaw || "—"} – ${advDueToRaw || "—"}`,
+      onRemove: () => {
+        const updated = new URLSearchParams(params);
+        updated.delete(DUE_FROM_PARAM);
+        updated.delete(DUE_TO_PARAM);
+        if (updated.has("table.page")) updated.set("table.page", "0");
+        setParams(updated, { replace: true });
+      },
+    });
+  if (isInvoice && advOverdueDaysRaw)
+    advChips.push({
+      id: OVERDUE_DAYS_PARAM,
+      label: `Overdue ≥ ${advOverdueDaysRaw}d`,
+      onRemove: () => setAdvParam(OVERDUE_DAYS_PARAM, ""),
+    });
+  if (isInvoice && advRetentionStatus)
+    advChips.push({
+      id: RETENTION_STATUS_PARAM,
+      label: `Retention: ${advRetentionStatus}`,
+      onRemove: () => setAdvParam(RETENTION_STATUS_PARAM, ""),
+    });
+  const advancedFiltersPanel = (
+    <>
+      <FilterField label="Currency">
+        <Input
+          aria-label="Currency"
+          placeholder="e.g. AED"
+          value={advCurrencyRaw}
+          onChange={(e) => setAdvParam(CURRENCY_PARAM, e.target.value)}
+        />
+      </FilterField>
+      <FilterField label="PO number">
+        <Input
+          aria-label="PO number"
+          value={advPo}
+          onChange={(e) => setAdvParam(PO_PARAM, e.target.value)}
+        />
+      </FilterField>
+      <div className="grid grid-cols-2 gap-2">
+        <FilterField label="Total min">
+          <Input
+            type="text"
+            inputMode="decimal"
+            aria-label="Total minimum"
+            value={advTotalMinRaw}
+            onChange={(e) => setAdvParam(TOTAL_MIN_PARAM, e.target.value)}
+          />
+        </FilterField>
+        <FilterField label="Total max">
+          <Input
+            type="text"
+            inputMode="decimal"
+            aria-label="Total maximum"
+            value={advTotalMaxRaw}
+            onChange={(e) => setAdvParam(TOTAL_MAX_PARAM, e.target.value)}
+          />
+        </FilterField>
+      </div>
+      {isInvoice && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <FilterField label="Outstanding min">
+              <Input
+                type="text"
+                inputMode="decimal"
+                aria-label="Outstanding minimum"
+                value={advBalanceMinRaw}
+                onChange={(e) => setAdvParam(BALANCE_MIN_PARAM, e.target.value)}
+              />
+            </FilterField>
+            <FilterField label="Outstanding max">
+              <Input
+                type="text"
+                inputMode="decimal"
+                aria-label="Outstanding maximum"
+                value={advBalanceMaxRaw}
+                onChange={(e) => setAdvParam(BALANCE_MAX_PARAM, e.target.value)}
+              />
+            </FilterField>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <FilterField label="Due from">
+              <DateField
+                aria-label="Due date from"
+                value={advDueFromRaw}
+                onValueChange={(value) => setAdvParam(DUE_FROM_PARAM, value)}
+              />
+            </FilterField>
+            <FilterField label="Due to">
+              <DateField
+                aria-label="Due date to"
+                value={advDueToRaw}
+                onValueChange={(value) => setAdvParam(DUE_TO_PARAM, value)}
+              />
+            </FilterField>
+          </div>
+          <FilterField label="Overdue at least (days)">
+            <Input
+              type="text"
+              inputMode="numeric"
+              aria-label="Overdue at least days"
+              value={advOverdueDaysRaw}
+              onChange={(e) => setAdvParam(OVERDUE_DAYS_PARAM, e.target.value)}
+            />
+          </FilterField>
+          <FilterField label="Retention status">
+            <Select
+              aria-label="Retention status"
+              value={advRetentionStatus}
+              onChange={(e) => setAdvParam(RETENTION_STATUS_PARAM, e.target.value)}
             >
-              View reports
-            </Link>
-            {
+              <option value="">Any</option>
+              <option value="held">Held</option>
+              <option value="released">Released</option>
+            </Select>
+          </FilterField>
+        </>
+      )}
+    </>
+  );
+  const sharedQuoteFilterTrigger =
+    kind === "quote" && isKanban ? (
+      <ListingPanel title="Filters" triggerIcon={<Funnel aria-hidden="true" />}>
+        {(close) => (
+          <div className="listing-filter-editor">
+            <div className="listing-filter-fields">{basicFiltersPanel}</div>
+            <AdvancedFilterSection initiallyOpen={hasActiveAdv}>
+              {advancedFiltersPanel}
+            </AdvancedFilterSection>
+            <div className="listing-filter-footer">
+              <Button variant="secondary" onClick={close}>
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
+      </ListingPanel>
+    ) : null;
+
+  const exportQuery = {
+    status: status === ALL ? undefined : status,
+    date_from: from || undefined,
+    date_to: to || undefined,
+    archived: showArchived,
+    client_name: client || undefined,
+    q: isKanban ? undefined : tableState.globalFilter.trim() || undefined,
+    today: calendarToday(),
+  };
+
+  return (
+    <ListPage
+      operational
+      title={pageTitle}
+      actions={<>
+        <Link to={`/org/${context.orgId}/${documentReportRoutes[kind]}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>View reports</Link>
+        {!hasActiveAdv && (
                 kind === "invoice" ? (
                   <ExportButton
                     spec={{
@@ -581,128 +1170,98 @@ export default function DocumentsPage() {
                     }}
                   />
                 )
-              }
-            {newDocument}
-          </>
-        }
-        filters={
-          <>
-            <TabsList
-              label={`${
-                kind === "quote"
-                  ? "Quote"
-                  : kind === "credit_note"
-                    ? "Credit note"
-                    : "Invoice"
-              } status`}
-            >
-              {tabValues.map((value) => (
-                <TabsTrigger
-                  key={value}
-                  value={value}
-                  count={
-                    query.isSuccess
-                      ? isKanban ? filterDocuments(scoped, kind, value).length : pageQuery.data?.counts[value] ?? 0
-                      : undefined
-                  }
-                >
-                  {tabLabel(kind, value)}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </>
-        }
+              )}
+        {newDocument}
+      </>}
+      filters={
+        <QuickViewTabs
+          label={statusGroupLabel}
+          panelId={panelId}
+          value={activeTabValue}
+          items={quickTabValues.map((value) => ({
+            value,
+            label: tabLabel(kind, value),
+          }))}
+          onValueChange={(next) => changeFilters({ status: next })}
+        />
+      }
+    >
+      {rows.some(currencyConflict) && (
+        <InlineAlert tone="warning">
+          Stored document currency is used. Metadata contains a different
+          currency; no conversion has been made.
+        </InlineAlert>
+      )}
+      {hasInvalidAdv && (
+        <InlineAlert tone="warning">
+          {advErrors.join(" ")} Correct or remove the invalid filter to load
+          matching {noun}s.
+        </InlineAlert>
+      )}
+      <QuickViewPanel
+        id={panelId}
+        activeValue={activeTabValue}
+        label={`${pageTitle} list`}
       >
-        {rows.some(currencyConflict) && (
-          <InlineAlert tone="warning">
-            Stored document currency is used. Metadata contains a different
-            currency; no conversion has been made.
-          </InlineAlert>
-        )}
-        <TabsContent value={status}>
-          {isKanban && context.orgId !== null ? (
-            <>
+        {isKanban && context.orgId !== null ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              {clientFilterControl}
+              {statusFilterControl}
               {viewSwitcher}
-              <FilterChips chips={chips} onClearAll={clearFilters} />
-              {query.isPending ? <LoadingState label="Loading quotes" /> :
-                query.isError ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
-                !data.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered} onClear={clearFilters} title={isFiltered ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered ? undefined : newDocument} /> :
-                <QuoteKanbanBoard rows={data} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
+              {sharedQuoteFilterTrigger}
+            </div>
+            <FilterChips chips={[...kanbanChips, ...advChips]} onClearAll={() => setParams(clearAllAdvParams(applyFilters(writeTableState(params, { ...tableState, globalFilter: "", pagination: { ...tableState.pagination, pageIndex: 0 } }), emptyFilters)), { replace: true })} />
+            {query.isPending && !hasInvalidAdv ? <LoadingState label="Loading quotes" /> :
+              query.isError && !hasInvalidAdv ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
+              !kanbanData.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered || hasActiveAdv || Boolean(kanbanNeedle)} onClear={() => setParams(clearAllAdvParams(applyFilters(writeTableState(params, { ...tableState, globalFilter: "", pagination: { ...tableState.pagination, pageIndex: 0 } }), emptyFilters)), { replace: true })} title={hasInvalidAdv ? "Fix invalid filter to view quotes" : isFiltered || hasActiveAdv || kanbanNeedle ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered || hasActiveAdv || kanbanNeedle ? undefined : newDocument} /> :
+              <QuoteKanbanBoard rows={kanbanData} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
+          </>
+        ) : (
+        <DataTable
+          label={pageTitle}
+          operational={{ userId: context.userId, orgId: context.orgId, tableId: `documents.${kind}` }}
+          itemLabel={[noun, `${noun}s`]}
+          defaultColumnVisibility={{ next_follow_up_at: false, retention_amount: false }}
+          mode="server"
+          rowCount={hasInvalidAdv ? 0 : (pagedQuery.data?.total ?? 0)}
+          state={tableState}
+          onStateChange={(state) => setParams(writeTableState(params, state), { replace: true })}
+          onClearAllFilters={(state) => setParams(clearAllAdvParams(applyFilters(writeTableState(params, state), emptyFilters)), { replace: true })}
+          data={hasInvalidAdv ? [] : data}
+          columns={columns}
+          getRowId={(r) => String(r.id)}
+          filters={
+            <>
+              {clientFilterControl}
+              {statusFilterControl}
+              {viewSwitcher}
             </>
-          ) : (
-          <DataTable
-            label={kind === "quote" ? "Quotes" : kind === "credit_note" ? "Credit notes" : "Invoices"}
-            operational={{ userId: context.userId, orgId: context.orgId, tableId: `documents.${kind}` }}
-            itemLabel={[noun, `${noun}s`]}
-            mode="server"
-            rowCount={pageQuery.data?.total ?? 0}
-            state={tableState}
-            onStateChange={(state) => setParams(writeTableState(params, { ...state, sorting: state.sorting.slice(0, 1) }), { replace: true })}
-            onClearAllFilters={(state) => setParams(applyFilters(writeTableState(params, state), emptyFilters), { replace: true })}
-            data={data}
-            columns={columns}
-            getRowId={(r) => String(r.id)}
-            filters={
-              <>
-                <FilterField label="Client">
-                  <Combobox
-                    aria-label="Client"
-                    value={client || null}
-                    clearable
-                    onValueChange={(value) => changeFilters({ client: value ?? "" })}
-                    options={clients.map((name) => ({ value: name, label: name }))}
-                    placeholder="Search clients"
-                    emptyText="No matching clients"
-                  />
-                </FilterField>
-                {viewSwitcher}
-              </>
-            }
-            filterChips={chips}
-            advancedFilters={
-              <>
-                <FilterField label="View"><Select value={showArchived ? "archived" : "active"} onChange={(event) => changeFilters({ archived: event.target.value === "archived" ? "1" : "" })}><option value="active">Active {noun}s</option><option value="archived">Archived {noun}s</option></Select></FilterField>
-                <FilterField label="Issued from">
-                  <DateField
-                    value={from}
-                    max={to || undefined}
-                    onValueChange={(value) => changeFilters({ from: value })}
-                  />
-                </FilterField>
-                <FilterField label="Issued to">
-                  <DateField
-                    value={to}
-                    min={from || undefined}
-                    onValueChange={(value) => changeFilters({ to: value })}
-                  />
-                </FilterField>
-              </>
-            }
-            isFiltered={isFiltered}
-            resultCount
-            emptyTitle={`No ${noun}s yet`}
-            emptyDescription={
-              kind === "credit_note" ? "Credit notes will appear here when issued against invoices." : canEdit
+          }
+          filterPanel={basicFiltersPanel}
+          advancedFilters={advancedFiltersPanel}
+          advancedFiltersActive={hasActiveAdv}
+          filterChips={[...chips, ...advChips]}
+          isFiltered={isFiltered || hasActiveAdv}
+          resultCount
+          emptyTitle={hasInvalidAdv ? `Fix invalid filter to view ${noun}s` : `No ${noun}s yet`}
+          emptyDescription={
+            hasInvalidAdv
+              ? "Correct or remove the highlighted filter above to load matching records."
+              : kind === "credit_note" ? "Credit notes will appear here when issued against invoices." : canEdit
                 ? kind === "quote"
                   ? "Create a quote to send a proposal or estimate to a client."
                   : "Create an invoice to bill a client and track what is outstanding."
                 : `${kind === "quote" ? "Quotes" : "Invoices"} will appear here when they are created.`
-            }
-            emptyAction={newDocument}
-            loading={query.isPending || searchQuery !== tableState.globalFilter}
-            error={query.isError ? safeMessage(query.error) : undefined}
-            onRetry={() => void query.refetch()}
-          />
-          )}
-        </TabsContent>
-      </ListPage>
-      {importOpen && kind !== "credit_note" && (
-        <DraftImportDialog
-          kind={kind}
-          onClose={() => setImportOpen(false)}
+          }
+          emptyAction={hasInvalidAdv ? undefined : newDocument}
+          loading={!hasInvalidAdv && query.isPending}
+          error={!hasInvalidAdv && query.isError ? safeMessage(query.error) : undefined}
+          onRetry={() => void query.refetch()}
         />
-      )}
+        )}
+      </QuickViewPanel>
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "delete" ? "Delete" : lifecycle.kind === "archive" ? "Archive" : "Restore"} ${noun}?`} description={lifecycle.kind === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.doc.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle.kind === "delete" ? "Confirm deletion" : lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await action.run(() => lifecycle.kind === "delete" ? documentsApi.remove(store.api, context, lifecycle.doc.id) : documentsApi[lifecycle.kind](store.api, context, lifecycle.doc.id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); setLifecycle(null); }} />}
-    </Tabs>
+    </ListPage>
   );
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -12,7 +13,6 @@ import {
   CurrencyAmount,
   DataTable,
   DateText,
-  ErrorState,
   FilterBar,
   FilterField,
   FormDialog,
@@ -20,14 +20,10 @@ import {
   InlineAlert,
   Input,
   ListHeader,
-  LoadingState,
-  MoneyText,
   RHFTextarea,
   RowActions,
   Select,
   StatusBadge,
-  SummaryStrip,
-  SummaryTile,
   Tabs,
   TabsContent,
   TabsList,
@@ -42,10 +38,8 @@ import {
   writeTableState,
 } from "../../design-system";
 import {
-  Banknote,
   CalendarDays,
   Clock,
-  Timer,
   Users,
   Plus,
   Send,
@@ -55,22 +49,16 @@ import {
   Pencil,
   Trash2,
   Lock,
-  Upload,
   FileSignature,
   ShieldCheck,
 } from "lucide-react";
 import { ListPage } from "../../layouts";
-import { ModuleReportLink, ModuleReportPage } from "../../layouts/module-report";
-import { ExportButton } from "../exports/public";
-import {
-  SpreadsheetImportDialog,
-  TIMESHEETS_IMPORT_CONFIG,
-} from "../imports/public";
 import { PeriodNav } from "./period-nav";
 import { useWorkspace } from "../../app/workspace-context";
+import { useOrgToday } from "../../app/use-org-midnight-refresh";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
-import { localCalendarDate } from "../../domain/dates";
 import { formatHours } from "../../domain/number-format";
 import { normalizeCurrency, sumMinor } from "../../domain/money";
 import { useEmployees } from "../employees/public";
@@ -78,12 +66,12 @@ import type { Employee } from "../employees/public";
 import type { Project } from "../../api/resource-schemas";
 import { useProjectSearch } from "../../api/record-search";
 import { timesheetsApi } from "../../api/timesheets";
+import { workforcePolicyApi } from "../../api/workforce-policy";
 import { projectsApi } from "../../api/projects";
 import { safeMessage } from "../../api/errors";
 import { useOwnedAction } from "../../api/owned-action";
 import {
   useTimesheets,
-  useTimesheetSummary,
   useLeaves,
   timesheetResources,
 } from "./hooks";
@@ -107,6 +95,8 @@ import { LeaveDialog } from "./leave-dialog";
 import { leaveLabel, leaveOn } from "./leave-model";
 import { executeWeek, type WeekReceipt } from "./workflow";
 import { MonthlyTimesheets } from "./monthly-page";
+import { TimesheetsReportView } from "./timesheets-report-view";
+import { monthRange } from "./monthly-model";
 import {
   VIEW_PARAM,
   WEEK_PARAM,
@@ -164,9 +154,49 @@ const VIEWS = ["monthly", "weekly"] as const;
 type View = (typeof VIEWS)[number];
 
 function TimesheetsWorkspace() {
-  const { role, modules, organization } = useWorkspace();
-  const orgStandards = standards(organization.meta_json);
+  const { store } = useAuth();
+  const { context, role, modules, organization } = useWorkspace();
   const [params, setParams] = useSearchParams();
+  const today = useOrgToday();
+  const baseOrgStandards = standards(organization.meta_json);
+  const requestedWeekDate = params.get(WEEK_PARAM) || today;
+  const effectivePolicy = useQuery({
+    queryKey: queryKey(context, "workforce-policy", "org", requestedWeekDate),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.effective(
+        store.api,
+        context,
+        { date: requestedWeekDate },
+        signal,
+      ),
+    retry: false,
+  });
+  const orgStandards = effectivePolicy.data
+    ? {
+        ...baseOrgStandards,
+        daily: effectivePolicy.data.working_hours.standard_hours_per_day,
+        weekly: effectivePolicy.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: effectivePolicy.data.workweek
+          .schedule as typeof baseOrgStandards.workWeekSchedule,
+        weekStartDay: (effectivePolicy.data.workweek.week_start_day === 6
+          ? 6
+          : 0) as 0 | 6,
+        workDays: effectivePolicy.data.workweek.work_days_of_week,
+        maxDaily: effectivePolicy.data.safety_limits.max_daily,
+        maxWeekly: effectivePolicy.data.safety_limits.max_weekly,
+        maxEnforcement: (effectivePolicy.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging:
+          effectivePolicy.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (effectivePolicy.data.working_hours
+          .overtime_calculation_mode === "weekly" ||
+        effectivePolicy.data.working_hours.overtime_calculation_mode === "both"
+          ? effectivePolicy.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : baseOrgStandards;
   const linkedEmployee = Number(params.get("employee_id"));
   const linkedProject = Number(params.get("project_id"));
   const hasWeeklyLink = [linkedEmployee, linkedProject].some(
@@ -177,7 +207,6 @@ function TimesheetsWorkspace() {
       ? "monthly"
       : "weekly";
   const [view] = useTabParam(VIEWS, defaultView, VIEW_PARAM);
-  const today = localCalendarDate(new Date());
   /** Switching keeps the period: the week's month, or a week inside the month. */
   const switchView = (next: View) => {
     if (next === view) return;
@@ -230,6 +259,23 @@ function TimesheetsWorkspace() {
     </TabsList>
   );
   // Only the active view is mounted, so there is one h1 and no hidden duplicate page.
+  // Report mode returns BEFORE mounting either operational view (no full entries, roster, or leaves).
+  if (params.get("section") === "report") {
+    const isMonthly = view === "monthly";
+    const defaultPeriod = isMonthly
+      ? monthRange(parseMonthParam(params.get(MONTH_PARAM), today))
+      : (() => {
+          const w = weekDates(parseWeekParam(params.get(WEEK_PARAM), today, orgStandards), orgStandards);
+          return { start: w[0]!, end: w[6]! };
+        })();
+    return (
+      <TimesheetsReportView
+        title={isMonthly ? "Monthly timesheets report" : "Weekly timesheets report"}
+        defaultStart={defaultPeriod.start}
+        defaultEnd={defaultPeriod.end}
+      />
+    );
+  }
   return (
     <Tabs value={view} onValueChange={(next) => switchView(next as View)}>
       {view === "monthly" ? (
@@ -255,16 +301,57 @@ function Timesheets({
   onNavigationConsumed: () => void;
 }) {
   const [params, setParams] = useSearchParams();
-  const report = params.get("section") === "report";
   const initialId = (key: string) => {
     const id = Number(params.get(key));
     return Number.isSafeInteger(id) && id > 0 ? String(id) : "";
   };
   const { context, modules, role, organization } = useWorkspace();
-  const orgStandards = standards(organization.meta_json);
-  const weekDayNames = dayNamesFor(orgStandards);
+  const { store } = useAuth();
+  const baseOrgStandards = standards(organization.meta_json);
+  const weekDayNamesBase = dayNamesFor(baseOrgStandards);
   const [deleteReceipts, setDeleteReceipts] = useState<WeekReceipt[]>([]);
-  const today = localCalendarDate(new Date());
+  const today = useOrgToday();
+  const requestedWeekDate = params.get(WEEK_PARAM) || today;
+  const effectivePolicy = useQuery({
+    queryKey: queryKey(context, "workforce-policy", "org", requestedWeekDate),
+    queryFn: ({ signal }) =>
+      workforcePolicyApi.effective(
+        store.api,
+        context,
+        { date: requestedWeekDate },
+        signal,
+      ),
+    retry: false,
+  });
+  const orgStandards = effectivePolicy.data
+    ? {
+        ...baseOrgStandards,
+        daily: effectivePolicy.data.working_hours.standard_hours_per_day,
+        weekly: effectivePolicy.data.working_hours.standard_hours_per_week,
+        workWeekSchedule: effectivePolicy.data.workweek
+          .schedule as typeof baseOrgStandards.workWeekSchedule,
+        weekStartDay: (effectivePolicy.data.workweek.week_start_day === 6
+          ? 6
+          : 0) as 0 | 6,
+        workDays: effectivePolicy.data.workweek.work_days_of_week,
+        maxDaily: effectivePolicy.data.safety_limits.max_daily,
+        maxWeekly: effectivePolicy.data.safety_limits.max_weekly,
+        maxEnforcement: (effectivePolicy.data.safety_limits.max_enforcement ===
+        "admin_override"
+          ? "admin_override"
+          : "hard_block") as "hard_block" | "admin_override",
+        allowRestDayLogging:
+          effectivePolicy.data.safety_limits.allow_rest_day_logging,
+        overtimeMode: (effectivePolicy.data.working_hours
+          .overtime_calculation_mode === "weekly" ||
+        effectivePolicy.data.working_hours.overtime_calculation_mode === "both"
+          ? effectivePolicy.data.working_hours.overtime_calculation_mode
+          : "daily") as "daily" | "weekly" | "both",
+      }
+    : baseOrgStandards;
+  const weekDayNames = effectivePolicy.data
+    ? dayNamesFor(orgStandards)
+    : weekDayNamesBase;
   const week = parseWeekParam(params.get(WEEK_PARAM), today, orgStandards);
   const currentWeek = weekDates(today, orgStandards)[0]!;
   const setWeek = (next: string) =>
@@ -285,7 +372,6 @@ function Timesheets({
     setParams((current) => patchParams(current, { [VIEW_PARAM]: "weekly", [key]: value || null, "table.page": null }), { replace: true });
   const [notice, setNotice] = useState(""),
     [layout, setLayout] = useState<"worker" | "day">("worker"),
-    [importOpen, setImportOpen] = useState(false),
     [leaveEditor, setLeaveEditor] = useState<{ employee?: number }>(),
     [dayIndex, setDayIndex] = useState<number>(),
     [editor, setEditor] = useState<{ employee?: number; project?: number } | undefined>(
@@ -317,7 +403,6 @@ function Timesheets({
   };
 
   const query = useTimesheets({ ...filter, status: status || undefined }),
-    summary = useTimesheetSummary(filter, report),
     employees = useEmployees(modules.includes("employees")),
     projects = useProjectSearch(modules.includes("projects"), Number(project) || undefined),
     leaves = useLeaves(
@@ -415,8 +500,7 @@ function Timesheets({
         name: e.project_name || `Project #${e.project_id}`,
       });
 
-  const currency = normalizeCurrency(organization.currency),
-    metrics = summary.data;
+  const currency = normalizeCurrency(organization.currency);
   const dates = weekDates(week, orgStandards);
   const weekEnd = dates[6]!;
   // The day view opens on today when it falls in this week, otherwise on the first day.
@@ -478,26 +562,6 @@ function Timesheets({
         }
         actions={
           <>
-            <ModuleReportLink />
-            {role !== "viewer" && (
-              <Button variant="secondary" onClick={() => setImportOpen(true)}>
-                <Upload aria-hidden="true" />
-                Import
-              </Button>
-            )}
-            <ExportButton
-              spec={{
-                route: "timesheets/export",
-                query: {
-                  employee_id: employee ? Number(employee) : undefined,
-                  project_id: project ? Number(project) : undefined,
-                  start_date: week,
-                  end_date: weekDates(week, orgStandards)[6],
-                  status: status || undefined,
-                },
-                name: `timesheets-${week}`,
-              }}
-            />
             {canManage(role) && modules.includes("employees") && (
               <Button variant="secondary" onClick={() => setLeaveEditor({})}>
                 <CalendarDays aria-hidden="true" />
@@ -519,48 +583,6 @@ function Timesheets({
       />
       {viewSwitch}
     </>
-  );
-  const weeklySummary = report && metrics && (
-    <SummaryStrip>
-      <SummaryTile
-        label="Total Logged Hours"
-        icon={Clock}
-        tone="info"
-        value={formatHours(metrics.total_hours)}
-        scope={`${metrics.entries_count} recorded shifts`}
-      />
-      <SummaryTile
-        label="Regular / Overtime"
-        icon={Timer}
-        tone={metrics.overtime_hours > 0 ? "warning" : "success"}
-        value={`${formatHours(metrics.regular_hours)} / ${formatHours(metrics.overtime_hours)}`}
-        scope={`${metrics.overtime_hours > 0 ? "Overtime logged" : "No overtime"}`}
-      />
-      <SummaryTile
-        label="Billable Value"
-        icon={Banknote}
-        tone="success"
-        value={<TimesheetMoney minor={metrics.billable_amount_minor} currency={currency} />}
-        scope={`${formatHours(metrics.billable_hours)} billable time`}
-      />
-      {canManage(role) && metrics.cost_amount_minor != null ? (
-        <SummaryTile
-          label="Direct Labor Cost"
-          icon={Banknote}
-          tone="neutral"
-          value={<TimesheetMoney minor={metrics.cost_amount_minor} currency={currency} />}
-          scope="Compensation base cost"
-        />
-      ) : (
-        <SummaryTile
-          label="Active Workers"
-          icon={Users}
-          tone="neutral"
-          value={new Set(entries.map((entry) => entry.employee_id)).size}
-          scope="Workers with hours this week"
-        />
-      )}
-    </SummaryStrip>
   );
   const periodFilters = (
     <div className="timesheets-toolbar">
@@ -626,7 +648,6 @@ function Timesheets({
   );
   const dayView = (
     <DayView
-      summaryOnly={report}
       dates={dates}
       dayIndex={activeDay}
       onDayIndex={setDayIndex}
@@ -641,48 +662,6 @@ function Timesheets({
       onRetry={() => void query.refetch()}
     />
   );
-  if (report)
-    return (
-      <ModuleReportPage title="Weekly timesheet report">
-        {viewSwitch}
-        <TabsContent value="weekly" className="timesheets-view">
-          {periodFilters}
-          <p className="text-secondary">
-            Weekly summary covers the selected worker and project across all statuses. Active workers and week
-            totals reflect the status filter.
-          </p>
-          {query.isError || summary.isError ? (
-            <ErrorState
-              description={safeMessage(query.error ?? summary.error)}
-              onRetry={() => {
-                void query.refetch();
-                void summary.refetch();
-              }}
-            />
-          ) : query.isPending || summary.isPending ? (
-            <LoadingState label="Loading weekly timesheet report" />
-          ) : (
-            <>
-              {weeklySummary}
-              {rows.length > 0 && weekTotals()}
-              {modules.includes("employees") && (employees.isPending || leaves.isPending) ? (
-                <LoadingState label="Loading daily roster" />
-              ) : modules.includes("employees") && (employees.isError || leaves.isError) ? (
-                <ErrorState
-                  description={safeMessage(employees.error ?? leaves.error)}
-                  onRetry={() => {
-                    void employees.refetch();
-                    void leaves.refetch();
-                  }}
-                />
-              ) : (
-                dayView
-              )}
-            </>
-          )}
-        </TabsContent>
-      </ModuleReportPage>
-    );
   return (
     <ListPage
       operational
@@ -1219,12 +1198,6 @@ function Timesheets({
           />
         )}
 
-        <SpreadsheetImportDialog
-          config={TIMESHEETS_IMPORT_CONFIG}
-          open={importOpen}
-          onOpenChange={setImportOpen}
-        />
-
         {deleteReceipts.length > 0 && (
           <section aria-label="Weekly archive receipts" className="timesheets-receipts">
             <Receipts receipts={deleteReceipts} />
@@ -1261,62 +1234,6 @@ function Timesheets({
       </TabsContent>
     </ListPage>
   );
-
-  function weekTotals() {
-    const totals = [{
-      key: "grand-total",
-      days: dates.map((date) => sumHours(rows.flatMap((r) =>
-        r.entries.filter((e) => e.work_date === date).map((e) => e.total_hours),
-      ))),
-      total: sumHours(rows.flatMap((r) => r.entries.map((e) => e.total_hours))),
-      billableMinor: sumMinor(rows.flatMap((r) => r.entries.map((e) => e.billable_amount_minor))),
-      billableHours: sumHours(rows.flatMap((r) =>
-        r.entries.filter((e) => e.is_billable).map((e) => e.total_hours),
-      )),
-    }];
-    return (
-      <DataTable<(typeof totals)[number]>
-        mode="client"
-        variant="embedded"
-        label="Week totals"
-        data={totals}
-        getRowId={(r) => r.key}
-        columns={[
-          tableTextColumn({
-            id: "label",
-            header: "Week totals",
-            cell: () => <strong>All workers</strong>,
-          }),
-          ...dates.map((date, i) =>
-            tableAmountColumn<(typeof totals)[number]>({
-              id: date,
-              header: formatDayHeading(date, i, orgStandards),
-              cell: ({ row }) => (
-                <span className="timesheets-num">
-                  {row.original.days[i]! > 0 ? formatHours(row.original.days[i]!) : "—"}
-                </span>
-              ),
-            }),
-          ),
-          tableAmountColumn({
-            id: "total",
-            header: "Total",
-            cell: ({ row }) => <strong className="timesheets-num">{formatHours(row.original.total)}</strong>,
-          }),
-          tableAmountColumn({
-            id: "billable",
-            header: "Billable Value",
-            cell: ({ row }) => (
-              <div className="timesheets-num text-right">
-                {currency ? <CurrencyAmount minor={row.original.billableMinor} currency={currency} /> : <span>Currency unavailable</span>}
-                <span className="field-hint">({formatHours(row.original.billableHours)})</span>
-              </div>
-            ),
-          }),
-        ]}
-      />
-    );
-  }
 }
 
 const reasonSchema = z.object({ reason: z.string() });
@@ -1699,19 +1616,5 @@ function WeekFormAction({
         </p>
       )}
     </FormDialog>
-  );
-}
-
-function TimesheetMoney({
-  minor,
-  currency,
-}: {
-  minor: number;
-  currency: string | null;
-}) {
-  return currency ? (
-    <MoneyText minor={minor} currency={currency} />
-  ) : (
-    <span>Currency unavailable</span>
   );
 }

@@ -92,7 +92,7 @@ test("global + quick-create menu shows retail and subcontracting actions by pres
   ]);
   const header = await screen.findByRole("banner");
   const trigger = await within(header).findByRole("button", {
-    name: /Quick create/,
+    name: /Create new/,
   });
   expect(trigger).toBeVisible();
   await user.click(trigger);

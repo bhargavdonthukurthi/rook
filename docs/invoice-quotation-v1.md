@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-27. Working branch began at `9270754e`. Verification is pending; no tests have been run or added for this work.
 
-The work was prepared from `9270754e`. At publication, `origin/feature/business-documents-redesign` had advanced to `22fcd0a1` with six additional commits. Reconcile those commits with this branch before merging; do not overwrite either branch.
+The work was prepared from `9270754e`. Reconciliation in progress: `origin/main` at `d694e7cc` includes the redesign branch (`22fcd0a1`) and later work. The `feature/invoice-quotation-v1` branch merges this newer main history for handoff. Conflict markers have been resolved, but the combined workflows need further review and developer verification before the branch is ready to merge into main. Database migrations from this branch have been renumbered to 95 and 96 after main migrations 91–94.
 
 ## Direction
 
@@ -72,7 +72,7 @@ These are code observations, not end-to-end validation:
 - [x] Generate and store a quotation PDF before issuing from the editor, detail page or pipeline. The issue endpoint now requires a matching stored PDF; issuing again after a lost response returns the existing open revision. Later uploads cannot replace an issued quote's captured PDF, while an identical upload is replayable. Editing an unissued quotation invalidates its previously rendered PDF. Upload requires the document version for an unissued quotation and checks it before and after storage upload.
 - [x] Prefer the issued quotation PDF snapshot for authenticated downloads, customer portal downloads and outgoing email.
 - [x] Omit inactive editor-only items/tables from document list summaries to avoid downloading potentially large recovery data for every list row. Full document fetches retain it. No performance measurement has been made.
-- [x] Record automatic internal approval and the quotation issue transition in the same transaction as issuance. Internal approval and rejection routes also use transactions; rejecting an unissued quote returns it to an editable draft. Migration 91 preserves approval history by marking approvals invalidated after an edit instead of deleting them, and issue checks the latest valid decision.
+- [x] Record automatic internal approval and the quotation issue transition in the same transaction as issuance. Internal approval and rejection routes also use transactions; rejecting an unissued quote returns it to an editable draft. Migration 95 preserves approval history by marking approvals invalidated after an edit instead of deleting them, and issue checks the latest valid decision.
 - [x] Expose “Return for changes” on quotations awaiting internal approval, with a required explanation and an explicit note that the customer is not notified.
 - [x] Generate and store the PDF before issuing an invoice from the editor or detail status controls. Retrying the editor issue step recognizes an invoice that was already issued.
 - [x] Require an invoice draft with a matching saved PDF before backend issuance, check storage availability, retain the issued PDF key and reject its replacement. Issued invoices are locked against direct document edits; use a credit note or new invoice for corrections. Snapshot bank details when preparing the draft for PDF generation. Authenticated downloads, email and portal downloads prefer the issued PDF.
@@ -92,8 +92,8 @@ These are code observations, not end-to-end validation:
 
 ## Important remaining risks
 
-- Invoice and quotation issuance now require a saved PDF and retain its object key; issued PDFs are protected against replacement in the normal upload route. Migration 92 adds a monotonic content revision that changes on document content edits and invalidates a stale draft PDF; uploads must match that revision before and after storage upload. This is unverified and relies on object storage retaining the file. Existing issued documents without a snapshot may need recovery. Review issuance, upload, download, concurrent edits and retry behavior before relying on the guarantee.
-- Migration 91 adds approval invalidation fields and must be applied by the normal migration process. These changes are unverified: review approval history, approval/rejection, edits, issue retries and concurrent changes, including behavior for development data with previously deleted approval history.
+- Invoice and quotation issuance now require a saved PDF and retain its object key; issued PDFs are protected against replacement in the normal upload route. Migration 96 adds a monotonic content revision that changes on document content edits and invalidates a stale draft PDF; uploads must match that revision before and after storage upload. This is unverified and relies on object storage retaining the file. Existing issued documents without a snapshot may need recovery. Review issuance, upload, download, concurrent edits and retry behavior before relying on the guarantee.
+- Migration 95 adds approval invalidation fields and must be applied by the normal migration process. These changes are unverified: review approval history, approval/rejection, edits, issue retries and concurrent changes, including behavior for development data with previously deleted approval history.
 - The new paged list contract, search, tab counts, sort order, exports and mobile behavior are unverified. SQLite's built-in case folding is limited for non-ASCII search. The quotation Kanban view, allocation dialog and other existing consumers still fetch full summaries; distinct customer options also grow with the number of customers. No production performance measurement has been made.
 - A new item uses the organization's price-book currency; when the document currency differs, the existing document rate is retained instead of silently converting it.
 - Payment and document-create replay are implemented but unverified. Keys survive reload in the same browser tab when session storage is available; closing the tab or blocked storage can still lose them. Check history before starting another attempt. Requests without a key are not replay protected. Verify concurrent requests, changed payloads, organization isolation, transaction failure, and a successful write followed by a lost response.
@@ -108,10 +108,11 @@ Verification: PENDING (to be executed by developer). No `.verification/runs/late
 
 ## Next handoff
 
-1. Review the editor and financial changes in the current working tree, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
-2. Review payment replay and currency selection, especially ambiguous failures across dialog close/reload and concurrent requests.
-3. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 91–92 and unavailable storage together.
-4. Finish the remaining P0 editor/mobile work, review paged-list parity and the unpaged Kanban/allocation consumers, then address the remaining P1 lifecycle gaps identified by the audit.
-5. Complete the verified Refrens/Zoho comparison when the environment can reach their documentation. Update this document, rather than opening a separate handoff file. Another request on 2026-12-27 returned proxy HTTP 403.
+1. Finish reviewing the merge against `origin/main`: in particular advanced list filters and export parity, full-scope customer options and counts, quote dispatch with immutable PDFs, payment allocation retries, and approval/portal lifecycle. Changes are unverified; do not claim merge completion until reviewed.
+2. Review the editor and financial changes in the current working tree, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
+3. Review payment replay and currency selection, especially ambiguous failures across dialog close/reload and concurrent requests.
+4. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 95–96 and unavailable storage together.
+5. Finish the remaining P0 editor/mobile work, review paged-list parity and the unpaged Kanban/allocation consumers, then address the remaining P1 lifecycle gaps identified by the audit.
+6. Complete the verified Refrens/Zoho comparison when the environment can reach their documentation. Update this document, rather than opening a separate handoff file. Another request on 2026-12-27 returned proxy HTTP 403.
 
 Do not create or run tests per the owner's instruction. Repository verification policy also requires developer-run verification; see `scripts/verify.sh` and `docs/engineering/verification-policy.md`.

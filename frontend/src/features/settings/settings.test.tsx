@@ -188,7 +188,7 @@ test("saved empty currency opens editable preferences with only source currency 
   expect(screen.getByLabelText("Next quote number")).toHaveValue("18");
   expect(screen.queryByLabelText("Standard hours per day")).toBeNull();
 });
-test("malformed persisted hours remain editable in Timesheets & Payroll and validate inline before saving repairs without losing metadata", async () => {
+test("malformed persisted hours remain editable in Timesheets & Payroll and validate inline before saving a policy version", async () => {
   const { user } = await coreSetup(
     "/org/21/settings/workforce",
     "owner",
@@ -199,14 +199,138 @@ test("malformed persisted hours remain editable in Timesheets & Payroll and vali
     },
   );
   let saved: Record<string, unknown> | undefined;
+  let cancelledId: number | undefined;
+  let versions = [
+    {
+      id: 1,
+      version_number: 1,
+      status: "ACTIVE",
+      lifecycle: "ACTIVE",
+      effective_from: "2026-01-01",
+      effective_to: null,
+      work_week_schedule: "mon_fri",
+      week_start_day: 0,
+      work_days_of_week: [0, 1, 2, 3, 4],
+      standard_hours_per_day: 8,
+      standard_hours_per_week: 40,
+      overtime_calculation_mode: "daily",
+      half_day_hours_threshold: 4,
+      overtime_multiplier: 1.5,
+      weekend_overtime_multiplier: 2,
+      max_hours_per_day: 24,
+      max_hours_per_week: 0,
+      max_hours_enforcement: "hard_block",
+      allow_rest_day_logging: true,
+      team_lead_approval: false,
+      require_timesheet_approval_for_payroll: false,
+      source: "backfill_from_org_meta",
+      notes: "",
+      updated_at: "",
+      warnings: [],
+    },
+    {
+      id: 2,
+      version_number: 2,
+      status: "ACTIVE",
+      lifecycle: "SCHEDULED",
+      effective_from: "2030-01-07",
+      effective_to: null,
+      work_week_schedule: "mon_fri",
+      week_start_day: 0,
+      work_days_of_week: [0, 1, 2, 3, 4],
+      standard_hours_per_day: 8,
+      standard_hours_per_week: 40,
+      overtime_calculation_mode: "daily",
+      half_day_hours_threshold: 4,
+      overtime_multiplier: 1.5,
+      weekend_overtime_multiplier: 2,
+      max_hours_per_day: 12,
+      max_hours_per_week: 0,
+      max_hours_enforcement: "hard_block",
+      allow_rest_day_logging: true,
+      team_lead_approval: false,
+      require_timesheet_approval_for_payroll: false,
+      source: "owner_update",
+      notes: "Future policy",
+      updated_at: "",
+      warnings: [],
+    },
+  ];
   server.use(
-    http.put(`${base}/organizations/21`, async ({ request }) => {
-      saved = (await request.json()) as Record<string, unknown>;
-      return HttpResponse.json({ ...coreOrg, ...saved });
-    }),
+    http.get(`${base}/organizations/21/workforce-policies`, () =>
+      HttpResponse.json({
+        org_today: "2026-10-12",
+        timezone: "UTC",
+        timezone_valid: true,
+        effective: {
+          org_id: 21,
+          as_of_date: "2026-10-12",
+          org_today: "2026-10-12",
+          timezone: "UTC",
+          timezone_valid: true,
+          policy_token: "tok-1",
+          org_policy_version_id: 1,
+          org_policy_version_number: 1,
+          effective_window: { from: "2026-01-01", to: null },
+          workweek: {
+            schedule: "mon_fri",
+            week_start_day: 0,
+            work_days_of_week: [0, 1, 2, 3, 4],
+            source: "ORG_POLICY",
+          },
+          safety_limits: {
+            max_daily: 24,
+            max_weekly: 0,
+            max_enforcement: "hard_block",
+            allow_rest_day_logging: true,
+            source: "ORG_POLICY",
+          },
+          approvals: {
+            team_lead_approval: false,
+            require_timesheet_approval_for_payroll: false,
+          },
+          working_hours: {
+            standard_hours_per_day: 8,
+            standard_hours_per_week: 40,
+            overtime_calculation_mode: "daily",
+            half_day_hours_threshold: 4,
+            source: "INHERIT_ORG",
+            source_label: "Business default · v1",
+            effective_from: "2026-01-01",
+            effective_to: null,
+          },
+          warnings: [],
+          mixed_versions: false,
+        },
+        versions,
+      }),
+    ),
+    http.post(
+      `${base}/organizations/21/workforce-policies`,
+      async ({ request }) => {
+        saved = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({ ...versions[1]!, ...saved, id: 3, version_number: 3 });
+      },
+    ),
+    http.post(
+      `${base}/organizations/21/workforce-policies/:vid/cancel`,
+      ({ params }) => {
+        cancelledId = Number(params.vid);
+        versions = versions.map((v) =>
+          v.id === cancelledId
+            ? { ...v, status: "CANCELLED", lifecycle: "CANCELLED" }
+            : v,
+        );
+        return HttpResponse.json(versions.find((v) => v.id === cancelledId)!);
+      },
+    ),
   );
   const hours = await screen.findByLabelText("Standard hours per day");
   expect(hours).toHaveValue("broken");
+  const ack = screen.queryByLabelText(
+    /I understand this effective date may block payroll calculation/i,
+  );
+  if (ack) await user.click(ack);
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   expect(await screen.findByText("Enter a finite number")).toBeVisible();
   expect(saved).toBeUndefined();
@@ -218,17 +342,150 @@ test("malformed persisted hours remain editable in Timesheets & Payroll and vali
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() =>
     expect(saved).toMatchObject({
-      currency: "KWD",
-      logo_url: "logo-kept",
-      next_quote_number: 18,
-      meta_json: {
-        unknown: { keep: 1 },
-        standard_hours_per_day: 8,
-        standard_hours_per_week: 40,
-        max_hours_per_day: 12,
-      },
+      standard_hours_per_day: 8,
+      standard_hours_per_week: 40,
+      max_hours_per_day: 12,
     }),
   );
+  expect(String(saved?.effective_from)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  await user.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(cancelledId).toBe(2));
+});
+
+test("uninitialized policy offers explicit dry-run and backfill confirm, and D3 warns on split payroll periods", async () => {
+  const { user } = await coreSetup(
+    "/org/21/settings/workforce",
+    "owner",
+    ["employees", "timesheets", "payroll"],
+    coreOrg,
+  );
+  let backfillCalls = 0;
+  let initialized = false;
+  server.use(
+    http.get(`${base}/organizations/21/workforce-policies`, () =>
+      HttpResponse.json({
+        org_today: "2026-12-25",
+        timezone: "UTC",
+        timezone_valid: true,
+        initialized,
+        effective: {
+          org_id: 21,
+          as_of_date: "2026-12-25",
+          org_today: "2026-12-25",
+          timezone: "UTC",
+          timezone_valid: true,
+          policy_initialized: initialized,
+          policy_token: initialized ? "tok-init" : "tok-uninit",
+          effective_window: { from: "1970-01-01", to: null },
+          workweek: {
+            schedule: "mon_fri",
+            week_start_day: 0,
+            work_days_of_week: [0, 1, 2, 3, 4],
+            source: initialized ? "ORG_POLICY" : "LEGACY_FALLBACK",
+          },
+          safety_limits: {
+            max_daily: 24,
+            max_weekly: 0,
+            max_enforcement: "hard_block",
+            allow_rest_day_logging: true,
+            source: "ORG_POLICY",
+          },
+          approvals: {
+            team_lead_approval: false,
+            require_timesheet_approval_for_payroll: false,
+          },
+          working_hours: {
+            standard_hours_per_day: 8,
+            standard_hours_per_week: 40,
+            overtime_calculation_mode: "daily",
+            half_day_hours_threshold: 4,
+            source: initialized ? "INHERIT_ORG" : "MISSING_FALLBACK",
+            source_label: initialized
+              ? "Business default · v1"
+              : "Workspace fallback (uninitialized)",
+            effective_from: "1970-01-01",
+            effective_to: null,
+          },
+          warnings: [],
+          mixed_versions: false,
+        },
+        versions: [],
+        open_payroll_periods: [
+          {
+            id: 91,
+            run_number: "PR-2026-12",
+            status: "CALCULATED",
+            period_start: "2026-12-01",
+            period_end: "2026-12-31",
+          },
+        ],
+        open_payroll_periods_truncated: false,
+      }),
+    ),
+    http.get(`${base}/organizations/21/workforce-policies/backfill-dry-run`, () =>
+      HttpResponse.json({
+        org_id: 21,
+        org_missing_policy: true,
+        compensations_to_mark_legacy_pinned: 3,
+        compensations_40h_in_non_40h_org_ids: [10],
+        overlapping_compensation_windows: [],
+        same_effective_from_duplicate_ids: [],
+        invalid_date_strings_comp_ids: [],
+        std_hours_exceeding_org_max_ids: [],
+        unimplemented_pay_type_counts_by_type: {},
+        malformed_payroll_employee_ids_json_run_ids: [],
+      }),
+    ),
+    http.post(`${base}/organizations/21/workforce-policies/backfill`, () => {
+      backfillCalls++;
+      initialized = true;
+      return HttpResponse.json({
+        org_id: 21,
+        initialized: true,
+        org_seeded: true,
+        compensations_marked_legacy_pinned: 3,
+        overlapping_count: 0,
+        invalid_date_count: 0,
+      });
+    }),
+  );
+
+  expect(
+    await screen.findByText("Policy history not initialized"),
+  ).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: "Preview initialization" }),
+  );
+  expect(
+    await screen.findByText(/3 agreement\(s\) would be marked legacy-pinned/i),
+  ).toBeVisible();
+  expect(backfillCalls).toBe(0);
+
+  await user.click(
+    screen.getByRole("button", { name: "Initialize policy history" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Initialize policy history" }),
+  );
+  await waitFor(() => expect(backfillCalls).toBe(1));
+  expect(await screen.findByText(/Policy history initialized/i)).toBeVisible();
+
+  // Set effective date inside PR-2026-12 (2026-12-01..2026-12-31) -> known split warning blocks save until acknowledged.
+  const eff = screen.getByLabelText("Effective from");
+  fireEvent.change(eff, { target: { value: "2026-12-28" } });
+  expect(await screen.findByText("Known payroll period conflict")).toBeVisible();
+  expect(
+    screen.getByText(/This change may prevent payroll calculation/i),
+  ).toBeVisible();
+  expect(screen.getByText(/PR-2026-12 \(CALCULATED, 2026-12-01 to 2026-12-31\)/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await user.click(
+    screen.getByLabelText(
+      /I understand this effective date may block payroll calculation/i,
+    ),
+  );
+  expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
 });
 
 test("general preferences hides workforce and quote/receipt sequences when those capabilities are disabled", async () => {

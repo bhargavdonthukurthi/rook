@@ -10,6 +10,7 @@ pub mod compensation_archives;
 pub mod compliance;
 pub mod contract_archives;
 pub mod contracts;
+pub mod custom_fields;
 pub mod customer_accounts;
 pub mod document_imports;
 pub mod document_templates;
@@ -45,6 +46,7 @@ pub mod tax_rates;
 pub mod tenant;
 pub mod timesheets;
 pub mod workflows;
+pub mod workforce_policy;
 
 use crate::{
     rate_limit::{RateLimiter, rate_limit_middleware},
@@ -227,6 +229,10 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/clients/{client_id}/template-defaults",
             get(document_templates::get_client_template_defaults)
                 .put(document_templates::set_client_template_default),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/custom-fields",
+            get(custom_fields::list_custom_fields).post(custom_fields::create_custom_field),
         )
         .route("/api/v1/organizations/{org_id}/projects/search", get(projects::search_projects))
         .route(
@@ -560,6 +566,7 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/employees/import",
             post(employees::import_employees_handler),
         )
+        .route("/api/v1/organizations/{org_id}/employees/lookup", get(employees::lookup_employees))
         .route("/api/v1/organizations/{org_id}/employees/archived", get(employees::archived_employees))
         .route(
             "/api/v1/organizations/{org_id}/employees/{employee_id}",
@@ -759,6 +766,31 @@ pub fn create_router(state: AppState) -> Router {
             post(timesheets::save_timesheet_week_handler),
         )
         .route(
+            "/api/v1/organizations/{org_id}/timesheets/preview",
+            post(timesheets::preview_timesheet_week_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies",
+            get(workforce_policy::list_workforce_policies_handler)
+                .post(workforce_policy::create_workforce_policy_version_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/effective",
+            get(workforce_policy::get_effective_workforce_policy_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/backfill-dry-run",
+            get(workforce_policy::backfill_dry_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/backfill",
+            post(workforce_policy::execute_backfill_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/workforce-policies/{version_id}/cancel",
+            post(workforce_policy::cancel_workforce_policy_version_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/timesheets/client-sign",
             post(timesheets::client_sign_timesheets_handler),
         )
@@ -790,6 +822,10 @@ pub fn create_router(state: AppState) -> Router {
             post(employee_portal::my_save_week_handler),
         )
         .route(
+            "/api/v1/organizations/{org_id}/me/workforce-policy",
+            get(workforce_policy::my_workforce_policy_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/me/timesheets/submit",
             post(employee_portal::my_submit_week_handler),
         )
@@ -809,6 +845,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/payroll-runs/capabilities",
             get(payroll::get_payroll_capabilities_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/summary",
+            get(payroll::get_payroll_runs_summary_handler),
         )
         .route(
             "/api/v1/organizations/{org_id}/payroll-runs/{run_id}",
@@ -1512,6 +1552,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/share-links/{link_id}",
             patch(portal::update_org_share_link).delete(portal::revoke_org_share_link),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/share-links/{link_id}/url",
+            get(portal::retrieve_org_share_link_url),
         )
         .route(
             "/api/v1/webhooks/email/{provider}",

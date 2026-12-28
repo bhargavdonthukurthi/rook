@@ -117,6 +117,42 @@ async fn current_manager_role(
     Ok(role)
 }
 
+pub async fn validate_assignable_member_role(
+    db: &Connection,
+    org_id: i64,
+    role: &str,
+) -> Result<(), AppError> {
+    let normalized = role.trim();
+    if normalized == "employee" {
+        return Err(AppError::UnprocessableEntity(
+            "The employee self-service role can only be assigned through linked worker onboarding, not generic team membership."
+                .to_string(),
+        ));
+    }
+    if !matches!(
+        normalized,
+        "owner" | "admin" | "member" | "cashier" | "viewer"
+    ) {
+        return Err(AppError::UnprocessableEntity(format!(
+            "Unsupported role: '{normalized}'. Allowed roles are owner, admin, member, cashier, and viewer."
+        )));
+    }
+    if normalized == "cashier" {
+        // Use the canonical authorization resolver (`org_modules` -> `orgs.enabled_modules` -> `business_type` presets).
+        let enabled: Vec<String> = crate::auth::active_modules_for_org(db, org_id)
+            .await?
+            .into_iter()
+            .collect();
+        if !crate::modules::supports_cashier_role(&enabled) {
+            return Err(AppError::UnprocessableEntity(
+                "The cashier role requires an enabled counter workflow (Sales, Customer Accounts, or Goods Ledger) with all of its dependencies."
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub async fn check_member_change(
     db: &Connection,
     org_id: i64,
@@ -152,6 +188,9 @@ pub async fn check_member_change(
 
     if let Some(nr) = new_role {
         check_role_grant(actor_role, nr)?;
+        if target_role.as_deref() != Some(nr) {
+            validate_assignable_member_role(db, org_id, nr).await?;
+        }
     }
 
     if let Some(ref r) = target_role {
@@ -700,6 +739,7 @@ pub async fn add_member(
     salary: Option<f64>,
 ) -> Result<JsonValue, AppError> {
     check_role_grant(actor_role, role)?;
+    validate_assignable_member_role(db, org_id, role).await?;
     let clean_email = email.trim().to_lowercase();
     let clean_name = if display_name.trim().is_empty() {
         clean_email.split('@').next().unwrap_or("User").to_string()
@@ -750,6 +790,8 @@ pub async fn add_member(
         .await?;
     let live_role = current_manager_role(&tx, org_id, invited_by, is_super_admin).await?;
     check_role_grant(&live_role, role)?;
+    // Revalidate workspace eligibility inside the write transaction (covers both existing and new accounts).
+    validate_assignable_member_role(&tx, org_id, role).await?;
     let mut rows = tx
         .query(
             "SELECT id FROM users WHERE email = ? COLLATE NOCASE LIMIT 1",

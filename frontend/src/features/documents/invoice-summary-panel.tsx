@@ -1,8 +1,8 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
   Button,
-  Input,
+  Checkbox,
   RHFField,
   RHFTextarea,
   RHFBankDetails,
@@ -43,9 +43,9 @@ export function DocumentMetadata({
   locked: boolean;
   kind: "quote" | "invoice";
 }) {
-  const paymentAppToggleId = useId();
   const capabilities = useOptionalWorkspaceCapabilities();
   const currentCurrency = form.watch("currencyCode") || "";
+  const currentReference = form.watch("reference") || "";
   const documentTitle = form.watch("documentTitle") || "";
   const [headerFieldOpen, setHeaderFieldOpen] = useState(
     () => documentTitle.trim() !== "",
@@ -88,7 +88,13 @@ export function DocumentMetadata({
             control={form.control}
             name="reference"
             label={kind === "invoice" ? "Invoice number" : "Quote reference"}
-            hint="Leave blank to assign a number when approved or shared."
+            hint={
+              currentReference.trim()
+                ? undefined
+                : kind === "quote"
+                  ? "Leave blank to assign a reference when issued, sent, or shared."
+                  : "Leave blank to assign an invoice number when issued or sent."
+            }
             inputProps={{
               disabled: locked,
               "aria-label": "Reference",
@@ -112,23 +118,25 @@ export function DocumentMetadata({
         </div>
         <DocumentDateFields form={form} locked={locked} kind={kind} />
         {kind === "invoice" && (capabilities?.progressiveBilling || documentTitle.trim() !== "") && (
-          <div className="pt-2 border-t border-border space-y-2">
-            <label
-              htmlFor={paymentAppToggleId}
-              className="flex items-center gap-2 text-sm font-medium cursor-pointer"
-            >
-              <Input
-                id={paymentAppToggleId}
-                type="checkbox"
-                className="h-4 w-4 shrink-0"
+          <details
+            className="pt-2 border-t border-border space-y-2"
+            open={isPaymentApplication || documentTitle.trim() !== ""}
+          >
+            <summary className="text-xs font-medium text-secondary cursor-pointer">
+              Document heading
+              {documentTitle.trim() ? ` · ${documentTitle.trim()}` : ""}
+            </summary>
+            <div className="space-y-2 pt-1">
+              <Checkbox
                 checked={isPaymentApplication}
                 disabled={locked}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setHeaderFieldOpen(checked);
+                label="Use Payment Application heading"
+                onCheckedChange={(checked) => {
+                  const isChecked = checked === true;
+                  setHeaderFieldOpen(isChecked);
                   form.setValue(
                     "documentTitle",
-                    checked
+                    isChecked
                       ? /payment\s+application/i.test(documentTitle)
                         ? documentTitle
                         : "PAYMENT APPLICATION"
@@ -137,22 +145,24 @@ export function DocumentMetadata({
                   );
                 }}
               />
-              <span>Mark header as Payment Application</span>
-            </label>
-            {(headerFieldOpen || documentTitle.trim() !== "") && (
-              <RHFField
-                control={form.control}
-                name="documentTitle"
-                label="Invoice header text"
-                hint="Overrides the template heading on the PDF (for example PAYMENT APPLICATION #1)."
-                inputProps={{
-                  disabled: locked,
-                  placeholder: "PAYMENT APPLICATION",
-                  maxLength: 80,
-                }}
-              />
-            )}
-          </div>
+              <p className="text-xs text-secondary">
+                Changes the printed PDF title only; it does not change the billing workflow.
+              </p>
+              {(headerFieldOpen || documentTitle.trim() !== "") && (
+                <RHFField
+                  control={form.control}
+                  name="documentTitle"
+                  label="Printed heading text"
+                  hint="Overrides the template heading on the PDF (for example PAYMENT APPLICATION #1)."
+                  inputProps={{
+                    disabled: locked,
+                    placeholder: "PAYMENT APPLICATION",
+                    maxLength: 80,
+                  }}
+                />
+              )}
+            </div>
+          </details>
         )}
       </div>
     </section>
@@ -228,6 +238,7 @@ export function DocumentFinancials({
         </div>
         <div className="pt-1">
           {breakdown ? <InvoiceTotalsBox
+            kind={kind}
             breakdown={breakdown}
             currency={currencyCode}
             discountValue={Number(values.discountValue) || 0}

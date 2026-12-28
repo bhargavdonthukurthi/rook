@@ -145,7 +145,8 @@ export function PayGroupsManager({
     if (selectedId === group.id) onSelectedCleared();
   };
 
-  if (editing !== null)
+  if (editing !== null) {
+    const editingExisting = editing !== "new" ? editing : undefined;
     return (
       <form
         noValidate
@@ -155,6 +156,10 @@ export function PayGroupsManager({
         }}
       >
         <fieldset className="field-stack" disabled={action.pending}>
+          <InlineAlert tone="info" title="Grouping label only">
+            Pay groups organize workers for reference. They do not control
+            working hours, overtime thresholds, or payroll calculations.
+          </InlineAlert>
           <div className="field-grid">
             <div className="field-grid-wide">
               <RHFField
@@ -167,26 +172,30 @@ export function PayGroupsManager({
             <RHFSelect
               control={form.control}
               name="frequency"
-              label="Pay frequency"
+              label="Pay frequency (label)"
               options={PAY_GROUP_FREQUENCIES.map((value) => ({
                 value,
                 label: frequencyLabel(value),
               }))}
             />
-            <RHFField
-              control={form.control}
-              name="standard_hours_per_day"
-              label="Standard hours per day"
-              inputProps={{ inputMode: "decimal" }}
-              required
-            />
-            <RHFField
-              control={form.control}
-              name="standard_hours_per_week"
-              label="Standard hours per week"
-              inputProps={{ inputMode: "decimal" }}
-              required
-            />
+            {editingExisting && (
+              <>
+                <RHFField
+                  control={form.control}
+                  name="standard_hours_per_day"
+                  label="Legacy day hours (inactive)"
+                  hint="Stored for reference only; does not affect calculations."
+                  inputProps={{ inputMode: "decimal", readOnly: true }}
+                />
+                <RHFField
+                  control={form.control}
+                  name="standard_hours_per_week"
+                  label="Legacy week hours (inactive)"
+                  hint="Stored for reference only; does not affect calculations."
+                  inputProps={{ inputMode: "decimal", readOnly: true }}
+                />
+              </>
+            )}
             <div className="field-grid-wide">
               <RHFTextarea
                 control={form.control}
@@ -216,6 +225,7 @@ export function PayGroupsManager({
         </div>
       </form>
     );
+  }
 
   return (
     <div className="field-stack">

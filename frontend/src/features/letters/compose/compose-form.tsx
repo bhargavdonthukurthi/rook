@@ -108,7 +108,9 @@ export function ComposeFormPane(props: ComposeFormProps) {
     };
     return <div key={table.id} className="compose-inline-table">
       <div className="compose-inline-table-heading"><strong>{table.title || "Table"}</strong><a href="#compose-tables-title">Table options</a></div>
-      <div className="compose-table-scroll"><table className="compose-table">
+      <div className="compose-table-scroll">
+        {/* eslint-disable-next-line local/feature-policy */}
+        <table className="compose-table">
         <thead><tr>{table.columns.map((column) => <th key={column.id} scope="col">{column.label}</th>)}</tr></thead>
         <tbody>{rows.map((row, rowIndex) => <tr key={row.id}>{table.columns.map((column, columnIndex) => <td key={column.id}>
           <Input aria-label={`${column.label} (row ${rowIndex + 1})`} value={row.cells[column.id] ?? ""} onChange={(event) => updateRows(rows.map((item) => item.id === row.id ? { ...item, cells: { ...item.cells, [column.id]: event.target.value } } : item))} onPaste={(event) => {

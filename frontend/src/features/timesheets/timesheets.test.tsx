@@ -57,6 +57,49 @@ function setup() {
     http.get(`${base}/organizations/:org/employees`, () =>
       HttpResponse.json([employee]),
     ),
+    http.get(`${base}/organizations/:org/workforce-policies/effective`, () =>
+      HttpResponse.json({
+        org_id: 21,
+        employee_id: 7,
+        as_of_date: "2026-10-12",
+        org_today: "2026-10-12",
+        timezone: "UTC",
+        timezone_valid: true,
+        policy_token: "tok-ts-v1",
+        org_policy_version_id: 1,
+        org_policy_version_number: 1,
+        effective_window: { from: "2026-01-01", to: null },
+        workweek: {
+          schedule: "mon_sat",
+          week_start_day: 0,
+          work_days_of_week: [0, 1, 2, 3, 4, 5],
+          source: "ORG_POLICY",
+        },
+        safety_limits: {
+          max_daily: 24,
+          max_weekly: 0,
+          max_enforcement: "hard_block",
+          allow_rest_day_logging: true,
+          source: "ORG_POLICY",
+        },
+        approvals: {
+          team_lead_approval: false,
+          require_timesheet_approval_for_payroll: false,
+        },
+        working_hours: {
+          standard_hours_per_day: 8,
+          standard_hours_per_week: 48,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: 4,
+          source: "INHERIT_ORG",
+          source_label: "Business default · v1",
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        warnings: [],
+        mixed_versions: false,
+      }),
+    ),
     http.get(`${base}/organizations/:org/timesheets`, () => {
       reads++;
       return HttpResponse.json(rows);
@@ -191,6 +234,88 @@ test("weekly editor quick fill honors compensation, clear deletes existing, mult
     overtime_hours: 4,
   });
   expect(deletes).toEqual([1]);
+});
+test("POLICY_CHANGED 409 preserves entered hours and refetches policy", async () => {
+  setup();
+  let policyFetches = 0;
+  server.use(
+    http.get(`${base}/organizations/:org/workforce-policies/effective`, () => {
+      policyFetches++;
+      return HttpResponse.json({
+        org_id: 21,
+        employee_id: 7,
+        as_of_date: "2026-10-12",
+        org_today: "2026-10-12",
+        timezone: "UTC",
+        timezone_valid: true,
+        policy_token: policyFetches === 1 ? "tok-old" : "tok-new",
+        org_policy_version_id: policyFetches,
+        org_policy_version_number: policyFetches,
+        effective_window: { from: "2026-01-01", to: null },
+        workweek: {
+          schedule: "mon_sat",
+          week_start_day: 0,
+          work_days_of_week: [0, 1, 2, 3, 4, 5],
+          source: "ORG_POLICY",
+        },
+        safety_limits: {
+          max_daily: 24,
+          max_weekly: 0,
+          max_enforcement: "hard_block",
+          allow_rest_day_logging: true,
+          source: "ORG_POLICY",
+        },
+        approvals: {
+          team_lead_approval: false,
+          require_timesheet_approval_for_payroll: false,
+        },
+        working_hours: {
+          standard_hours_per_day: 8,
+          standard_hours_per_week: policyFetches === 1 ? 48 : 40,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: 4,
+          source: "INHERIT_ORG",
+          source_label: `Business default · v${policyFetches}`,
+          effective_from: "2026-01-01",
+          effective_to: null,
+        },
+        warnings: [],
+        mixed_versions: false,
+      });
+    }),
+    weekSaveHandler({
+      template: entry,
+      rows: { get: () => rows, set: (next) => (rows = next) },
+      writes,
+      reject: (body) =>
+        (body as Record<string, unknown>).expected_policy_token === "tok-old"
+          ? HttpResponse.json(
+              {
+                detail: {
+                  code: "POLICY_CHANGED",
+                  message: "changed",
+                  current_policy_token: "tok-new",
+                },
+              },
+              { status: 409 },
+            )
+          : undefined,
+    }),
+  );
+  const { user } = await openWeek();
+  await user.click(
+    await screen.findByRole("button", { name: /log week timesheet/i }),
+  );
+  const dialog = screen.getByRole("dialog");
+  await within(dialog).findByText("Business default · v1");
+  await user.type(within(dialog).getByLabelText("Site Tue hours"), "6");
+  await user.click(
+    within(dialog).getByRole("button", { name: "Save Timesheet" }),
+  );
+  expect(await within(dialog).findByText("Policy changed")).toBeVisible();
+  expect(within(dialog).getByLabelText("Site Tue hours")).toHaveValue("6");
+  await waitFor(() => expect(policyFetches).toBeGreaterThanOrEqual(2));
+  expect(await within(dialog).findByText("Business default · v2")).toBeVisible();
 });
 test("a week the server rejects saves nothing, keeps the typed hours and saves once fixed", async () => {
   setup();
