@@ -3351,6 +3351,9 @@ pub async fn save_document_with_modules(
                         "Document line quantity and price must be finite numbers".to_string(),
                     ));
                 }
+                if itype != "descriptionOnly" && (price != 0.0 || (itype == "standard" && qty != 1.0)) && desc.trim().is_empty() {
+                    return Err(AppError::UnprocessableEntity("Add a description for each priced or modified-quantity item.".into()));
+                }
                 let gross_minor = line_total_minor(itype, qty, price, exponent);
                 if gross_minor.unsigned_abs() > MAX_MINOR as u64 {
                     return Err(AppError::UnprocessableEntity(
@@ -4788,6 +4791,9 @@ pub async fn set_document_status(
     let issuing_credit = kind == "credit_note" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
     let issuing_document_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
     if issuing_credit || issuing_document_invoice {
+        if document.get("recipient").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) {
+            return Err(AppError::UnprocessableEntity("Enter the customer name before issuing this document.".into()));
+        }
         let issue_date = document.get("issue_date").and_then(Value::as_str).filter(|value| !value.trim().is_empty())
             .ok_or_else(|| AppError::UnprocessableEntity("Enter an issue date before issuing this document.".into()))?;
         parse_doc_date(issue_date, "issue_date")?;
@@ -5598,6 +5604,9 @@ async fn issue_quote_revision_in_transaction(
         )));
     }
 
+    if doc.get("recipient").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) {
+        return Err(AppError::UnprocessableEntity("Enter the customer name before issuing this quotation.".into()));
+    }
     let issue_date = doc.get("issue_date").and_then(Value::as_str).filter(|value| !value.trim().is_empty())
         .ok_or_else(|| AppError::UnprocessableEntity("Enter an issue date before issuing this quotation.".into()))?;
     parse_doc_date(issue_date, "issue_date")?;

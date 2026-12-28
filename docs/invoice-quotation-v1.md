@@ -58,6 +58,7 @@ These are code observations, not end-to-end validation:
 - [x] Use selected customer pricing in the item picker, and preserve custom payment terms when changing date or retention presets.
 - [x] Reject changes to issued invoices' stored client tax number, display name and salutation; other issued-document and PDF snapshot guarantees remain incomplete.
 - [x] Avoid presenting a fabricated zero total when required numeric input is incomplete.
+- [x] Require a customer name before issuing and reject priced or modified-quantity lines without descriptions at the API boundary, matching the editor. Unverified.
 - [x] Validate document issue, due and retention dates in the API and require a valid issue date before issuing invoices, quotations or credit notes. Legacy non-date-only values need review. Unverified.
 - [x] Validate document tax, retention, discount and adjustment bounds before financial arithmetic; the editor also rejects tax or percentage discounts over 100% and negative discounts.
 - [x] Validate newly linked price-book item IDs against the organization in bounded batches. Archived items already on the document or inherited from its source quotation or credited invoice remain available as snapshots; newly selecting an archived item is rejected. Unverified.
