@@ -318,7 +318,7 @@ export default function RecurringInvoicesPage() {
     const ok = await action.run(
       async () => {
         if (editing) {
-          await recurringApi.update(store.api, context, editing.id, payload);
+          await recurringApi.update(store.api, context, editing.id, { ...payload, expected_run_date: editing.next_run_date });
         } else {
           await recurringApi.create(store.api, context, payload, scheduleWrite.key());
           scheduleWrite.renew();
@@ -431,7 +431,11 @@ export default function RecurringInvoicesPage() {
               <Combobox
                 aria-label="Client"
                 value={clientId || null}
-                onValueChange={(value) => setClientId(value ?? "")}
+                onValueChange={(value) => {
+                  const next = value ?? "";
+                  if (next !== clientId) setProjectId("");
+                  setClientId(next);
+                }}
                 options={clients.map((client) => ({ value: String(client.id), label: client.name }))}
                 onQueryChange={clientsQuery.setQuery}
                 filterOptions={false}
@@ -504,7 +508,7 @@ export default function RecurringInvoicesPage() {
                 aria-label="Project (optional)"
                 value={projectId || null}
                 onValueChange={(value) => setProjectId(value ?? "")}
-                options={projects.map((project) => ({ value: String(project.id), label: project.name }))}
+                options={projects.filter((project) => !project.client_id || String(project.client_id) === clientId || String(project.id) === projectId).map((project) => ({ value: String(project.id), label: project.name }))}
                 onQueryChange={projectsQuery.setQuery}
                 filterOptions={false}
                 loading={projectsQuery.isFetching}

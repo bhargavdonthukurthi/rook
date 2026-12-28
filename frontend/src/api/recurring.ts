@@ -54,6 +54,7 @@ export type CreateRecurringPayload = {
   title: string;
   frequency: "weekly" | "monthly" | "quarterly";
   next_run_date: string;
+  expected_run_date?: string;
   due_days?: number;
   tax_rate?: number;
   lines: { description: string; quantity: number; unit_price_minor: number }[];

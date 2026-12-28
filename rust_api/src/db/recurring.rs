@@ -26,6 +26,8 @@ pub struct CreateRecurringPayload {
     #[serde(default = "default_frequency")]
     pub frequency: String,
     pub next_run_date: String,
+    #[serde(default)]
+    pub expected_run_date: Option<String>,
     #[serde(default = "default_due_days")]
     pub due_days: i64,
     #[serde(default)]
@@ -164,6 +166,9 @@ pub async fn create_recurring(
             .is_some_and(|value| !value.is_null())
         {
             return Err(AppError::UnprocessableEntity("Project is archived".into()));
+        }
+        if project.get("client_id").and_then(Value::as_i64).is_some_and(|id| id != payload.client_id) {
+            return Err(AppError::UnprocessableEntity("The project belongs to a different customer.".into()));
         }
     }
 
@@ -360,6 +365,9 @@ async fn generate_invoice(
         if project.get("archived_at").is_some_and(|value| !value.is_null()) {
             return Err(AppError::Conflict("Restore the project before generating an invoice.".into()));
         }
+        if project.get("client_id").and_then(Value::as_i64).is_some_and(|id| id != client_id) {
+            return Err(AppError::Conflict("The project's customer changed. Review the schedule before generating an invoice.".into()));
+        }
     }
     let title = sched["title"].as_str().unwrap_or("Retainer Invoice");
     let freq = sched["frequency"].as_str().unwrap_or("monthly");
@@ -459,6 +467,8 @@ pub async fn update_recurring(
     payload: CreateRecurringPayload,
 ) -> Result<Value, AppError> {
     validate_schedule(&payload)?;
+    let expected_run_date = payload.expected_run_date.as_deref().map(str::trim).filter(|value| !value.is_empty())
+        .ok_or_else(|| AppError::UnprocessableEntity("Reload the schedule before editing it.".into()))?;
     let title = payload.title.trim();
     if title.is_empty() {
         return Err(AppError::UnprocessableEntity(
@@ -487,6 +497,9 @@ pub async fn update_recurring(
         if project.get("archived_at").is_some_and(|value| !value.is_null()) {
             return Err(AppError::UnprocessableEntity("Project is archived".into()));
         }
+        if project.get("client_id").and_then(Value::as_i64).is_some_and(|id| id != payload.client_id) {
+            return Err(AppError::UnprocessableEntity("The project belongs to a different customer.".into()));
+        }
     }
     let lines_json = serde_json::to_string(
         &payload
@@ -509,7 +522,7 @@ pub async fn update_recurring(
                 client_id = ?, project_id = ?, title = ?, frequency = ?,
                 next_run_date = ?, due_days = ?, tax_rate = ?, lines_json = ?, note = ?,
                 schedule_day = CASE WHEN next_run_date = ? AND frequency = ? THEN schedule_day ELSE ? END
-               WHERE org_id = ? AND id = ? AND archived_at IS NULL"#,
+               WHERE org_id = ? AND id = ? AND archived_at IS NULL AND next_run_date = ?"#,
             [
                 LibsqlValue::Integer(payload.client_id),
                 payload
@@ -528,11 +541,12 @@ pub async fn update_recurring(
                 LibsqlValue::Integer(i64::from(NaiveDate::parse_from_str(payload.next_run_date.trim(), "%Y-%m-%d").map_err(|_| AppError::UnprocessableEntity("Enter a valid next run date.".to_string()))?.day())),
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(id),
+                LibsqlValue::Text(expected_run_date.to_string()),
             ],
         )
         .await?;
     if affected == 0 {
-        return Err(AppError::NotFound);
+        return Err(AppError::Conflict("The schedule changed or generated an invoice. Reload it before saving.".into()));
     }
     list_recurring(db, org_id).await
 }
