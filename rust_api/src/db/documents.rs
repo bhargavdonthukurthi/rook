@@ -6154,6 +6154,7 @@ pub async fn issue_quote_revision_with_role(
     user_role: &str,
     quote_id: i64,
     expires_at: Option<&str>,
+    checked_pdf_key: Option<&str>,
 ) -> Result<Value, AppError> {
     let tx = db.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
     let document = find_by_id(&tx, org_id, quote_id)
@@ -6169,6 +6170,9 @@ pub async fn issue_quote_revision_with_role(
         let result = issue_quote_revision_in_transaction(&tx, org_id, user_id, quote_id, expires_at).await?;
         tx.commit().await?;
         return Ok(result);
+    }
+    if document.get("storage_key").and_then(Value::as_str).filter(|value| !value.trim().is_empty()) != checked_pdf_key {
+        return Err(AppError::Conflict("The saved PDF changed while issuing. Reload and try again.".to_string()));
     }
     if document.get("storage_key").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())
         || document.get("reference").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())

@@ -544,18 +544,28 @@ pub async fn update_document_status(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
 
-    if matches!(kind, "invoice" | "credit_note")
+    let issuing = matches!(kind, "invoice" | "credit_note")
         && crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft"))
-        && crate::db::documents::normalize_status(&payload.status) == "approved"
-        && let Some(key) = document.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
-    {
-        // Confirm the saved file is reachable before the database freezes this invoice.
-        drop(state.storage.download_response(key).await?);
-    }
+        && crate::db::documents::normalize_status(&payload.status) == "approved";
+    let checked_key = if issuing {
+        let key = document.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty());
+        if let Some(key) = key {
+            drop(state.storage.download_response(key).await?);
+        }
+        key.map(str::to_owned)
+    } else {
+        None
+    };
 
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+    if issuing {
+        let locked = find_by_id(&tx, ctx.org_id, document_id).await?.ok_or(AppError::ResourceNotFound)?;
+        if locked.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty()) != checked_key.as_deref() {
+            return Err(AppError::Conflict("The saved PDF changed while issuing. Reload and try again.".to_string()));
+        }
+    }
     let doc = set_document_status(
         &tx,
         ctx.org_id,
@@ -1118,12 +1128,17 @@ pub async fn issue_quote_revision(
     ctx.require_manage()?;
     ctx.require_module(&conn, "quotes").await?;
     let current = find_by_id(&conn, ctx.org_id, quote_id).await?.ok_or(AppError::ResourceNotFound)?;
-    if current.get("kind").and_then(Value::as_str) == Some("quote")
+    let checked_key = if current.get("kind").and_then(Value::as_str) == Some("quote")
         && current.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())
-        && let Some(key) = current.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
     {
-        drop(state.storage.download_response(key).await?);
-    }
+        let key = current.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty());
+        if let Some(key) = key {
+            drop(state.storage.download_response(key).await?);
+        }
+        key.map(str::to_owned)
+    } else {
+        None
+    };
     let expires_at = body.and_then(|b| b.0.expires_at);
     let issued = db_issue_quote_revision(
         &conn,
@@ -1132,6 +1147,7 @@ pub async fn issue_quote_revision(
         &ctx.role,
         quote_id,
         expires_at.as_deref(),
+        checked_key.as_deref(),
     )
     .await?;
     Ok(Json(issued))
