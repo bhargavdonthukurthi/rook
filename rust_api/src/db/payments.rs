@@ -671,6 +671,27 @@ pub async fn release_retention(
         None => return Err(AppError::ResourceNotFound),
     };
 
+    let original_status = original.get("status").and_then(Value::as_str).unwrap_or("draft");
+    if original.get("kind").and_then(Value::as_str) != Some("invoice")
+        || original.get("archived_at").is_some_and(|value| !value.is_null())
+        || !matches!(original_status, "paid" | "paid_retention")
+    {
+        return Err(AppError::Conflict("Retention can only be released from an active settled invoice.".into()));
+    }
+    let original_client = original.get("client_id").and_then(Value::as_i64);
+    if payload.client_id.is_some() && payload.client_id != original_client {
+        return Err(AppError::UnprocessableEntity("The retention invoice must use the original customer.".into()));
+    }
+    payload.client_id = original_client;
+    let original_currency = original.get("currency").and_then(Value::as_str).unwrap_or("AED");
+    if payload.currency.as_deref().is_some_and(|currency| !currency.trim().eq_ignore_ascii_case(original_currency.trim())) {
+        return Err(AppError::UnprocessableEntity("The retention invoice must use the original currency.".into()));
+    }
+    payload.currency = Some(original_currency.to_string());
+    payload.recipient = original.get("recipient").and_then(Value::as_str).map(str::to_owned);
+    payload.client_email = original.get("client_email").and_then(Value::as_str).unwrap_or("").to_string();
+    payload.client_address = original.get("client_address").and_then(Value::as_str).unwrap_or("").to_string();
+
     if payload.contract_id.is_none() {
         payload.contract_id = original.get("contract_id").and_then(|v| v.as_i64());
     }
@@ -723,6 +744,15 @@ pub async fn release_retention(
     meta.remove("retention_percent");
     meta.remove("retention_status");
     meta.remove("retention_release_date");
+    if let Some(original_meta) = original.get("meta_json").and_then(Value::as_object) {
+        for key in ["client_tax_id", "client_display_name", "salutation"] {
+            if let Some(value) = original_meta.get(key) {
+                meta.insert(key.to_string(), value.clone());
+            } else {
+                meta.remove(key);
+            }
+        }
+    }
     meta.insert("is_retention_release".to_string(), json!(true));
     meta.insert(
         "retention_release_for_invoice_id".to_string(),
@@ -750,7 +780,19 @@ pub async fn release_retention(
         ));
     }
 
+    let exp = currency_exponent(Some(original_currency));
+    let original_total = original.get("total_minor").and_then(Value::as_i64).unwrap_or_else(|| to_minor(original.get("total").and_then(Value::as_f64).unwrap_or(0.0), exp));
+    let retained = original.get("retention_amount_minor").and_then(Value::as_i64).unwrap_or_else(|| to_minor(retention_amt, exp));
+    let paid = get_paid_minor(&tx, org_id, invoice_id).await?;
+    let credited = get_credited_minor(&tx, org_id, invoice_id).await?;
+    let remaining = original_total.saturating_sub(paid).saturating_sub(credited).max(0);
+    if remaining <= 0 || remaining > retained {
+        return Err(AppError::Conflict("There is no eligible retained balance to release.".into()));
+    }
     let saved_invoice = save_document_with_opts(&tx, org_id, payload, None, user_id, true).await?;
+    if saved_invoice.get("total_minor").and_then(Value::as_i64) != Some(remaining) {
+        return Err(AppError::UnprocessableEntity("The retention invoice total must equal the remaining retained balance.".into()));
+    }
 
     let updated_rows = tx
         .execute(
