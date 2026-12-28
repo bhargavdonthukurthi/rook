@@ -353,7 +353,12 @@ pub async fn detect_overdue_invoices(
         let custom_thresholds: Option<Vec<i64>> = org_meta
             .get("reminder_days")
             .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|x| x.as_i64()).collect())
+            .map(|arr| {
+                let mut days: Vec<i64> = arr.iter().filter_map(|x| x.as_i64()).collect();
+                days.sort_unstable();
+                days.dedup();
+                days
+            })
             .filter(|v: &Vec<i64>| !v.is_empty());
         let active_thresholds: &[i64] = custom_thresholds.as_deref().unwrap_or(thresholds);
 
