@@ -2333,9 +2333,11 @@ async fn list_by_org_and_kind_filtered_impl(
             " AND (LOWER(COALESCE(reference, '')) LIKE ? ESCAPE '\\' \
              OR LOWER(COALESCE(recipient, '')) LIKE ? ESCAPE '\\' \
              OR LOWER(COALESCE(project, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(status, '')) LIKE ? ESCAPE '\\' \
+             OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.client_display_name') = 'text' THEN json_extract({safe_meta}, '$.client_display_name') ELSE NULL END, '')) LIKE ? ESCAPE '\\' \
              OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END, '')) LIKE ? ESCAPE '\\')"
         ));
-        for _ in 0..4 {
+        for _ in 0..6 {
             args.push(LibsqlValue::Text(like.clone()));
         }
     }

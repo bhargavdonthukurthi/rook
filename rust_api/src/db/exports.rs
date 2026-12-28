@@ -1551,8 +1551,8 @@ pub async fn export_documents_filtered(
     if let Some(q) = search.map(str::trim).filter(|value| !value.is_empty()) {
         let escaped = q.to_lowercase().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
         let like = format!("%{escaped}%");
-        sql.push_str(&format!(" AND (LOWER(COALESCE(reference, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(recipient, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(project, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END, '')) LIKE ? ESCAPE '\\')"));
-        for _ in 0..4 { args.push(LibsqlValue::Text(like.clone())); }
+        sql.push_str(&format!(" AND (LOWER(COALESCE(reference, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(recipient, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(project, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(status, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.client_display_name') = 'text' THEN json_extract({safe_meta}, '$.client_display_name') ELSE NULL END, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END, '')) LIKE ? ESCAPE '\\')"));
+        for _ in 0..6 { args.push(LibsqlValue::Text(like.clone())); }
     }
     if let Some(po) = filters.po_number.map(str::trim).filter(|value| !value.is_empty()) {
         sql.push_str(&format!(" AND (CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END) = ?"));

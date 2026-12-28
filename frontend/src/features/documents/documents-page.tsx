@@ -52,9 +52,8 @@ import { currencyExponent, normalizeCurrency } from "../../domain/money";
 import { dateOnly } from "../../domain/dates";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { useAnyDocuments, useAnyDocumentsPaged, useDocumentCustomerOptions } from "./hooks";
+import { useAnyDocumentsInfinite, useAnyDocumentsPaged, useDocumentCustomerOptions } from "./hooks";
 import {
-  filterDocuments,
   calendarToday,
   effectiveCurrency,
   currencyConflict,
@@ -434,16 +433,16 @@ export default function DocumentsPage() {
       tableState.pagination.pageIndex,
     ],
   );
-  // List view uses opt-in server pagination; Quote Kanban keeps the complete-data path.
+  // Both views use bounded server pages. The pipeline loads additional pages on demand.
   const pagedQuery = useAnyDocumentsPaged(
     kind,
     !isKanban && !hasInvalidAdv,
     pagedFilters,
   );
-  const kanbanQuery = useAnyDocuments(
+  const kanbanQuery = useAnyDocumentsInfinite(
     kind,
     isKanban && !hasInvalidAdv,
-    serverDocFilters,
+    pagedFilters,
   );
   const optionsQuery = useDocumentCustomerOptions(kind, showArchived);
   const query = isKanban ? kanbanQuery : pagedQuery;
@@ -658,31 +657,13 @@ export default function DocumentsPage() {
     [path, kind, noun, organization.currency, canEdit, capabilities.projects, role],
   );
 
-  const rows = useMemo(
-    () =>
-      isKanban ? (kanbanQuery.data ?? []) : (pagedQuery.data?.data ?? []),
-    [isKanban, kanbanQuery.data, pagedQuery.data],
-  );
-  // List view uses authoritative server predicates directly (zero post-page client filtering).
-  // Quote Kanban keeps full client-side scoping/filtering over its unpaginated dataset.
-  const scoped = useMemo(
-    () =>
-      isKanban
-        ? rows.filter((r) => {
-            if (Boolean(r.archived_at) !== showArchived) return false;
-            if (client && clientName(r) !== client) return false;
-            const issued = r.issue_date.slice(0, 10);
-            if (from && issued < from) return false;
-            if (to && issued > to) return false;
-            return true;
-          })
-        : rows,
-    [rows, isKanban, client, from, to, showArchived],
-  );
-  const data = useMemo(
-    () => (isKanban ? filterDocuments(scoped, kind, status) : scoped),
-    [isKanban, scoped, kind, status],
-  );
+  const rows = useMemo(() => {
+    if (!isKanban) return pagedQuery.data?.data ?? [];
+    const loaded = kanbanQuery.data?.pages.flatMap((page) => page.data) ?? [];
+    return Array.from(new Map(loaded.map((row) => [row.id, row])).values());
+  }, [isKanban, kanbanQuery.data, pagedQuery.data]);
+  // Both views use the same authoritative server predicates.
+  const data = rows;
   const hasRetentionHistory = useMemo(
     () =>
       rows.some(
@@ -808,14 +789,7 @@ export default function DocumentsPage() {
       </div>
     ) : undefined;
   const kanbanNeedle = tableState.globalFilter.trim().toLowerCase();
-  const kanbanData = useMemo(() => {
-    if (!isKanban || !kanbanNeedle) return data;
-    return data.filter((row) =>
-      [row.reference, clientName(row), row.recipient, row.project, row.status]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(kanbanNeedle)),
-    );
-  }, [isKanban, kanbanNeedle, data]);
+  const kanbanData = data;
   useRegisterListingSearch(
     {
       label: "Search quotations",
@@ -1222,6 +1196,8 @@ export default function DocumentsPage() {
               query.isError && !hasInvalidAdv ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
               !kanbanData.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered || hasActiveAdv || Boolean(kanbanNeedle)} onClear={() => setParams(clearAllAdvParams(applyFilters(writeTableState(params, { ...tableState, globalFilter: "", pagination: { ...tableState.pagination, pageIndex: 0 } }), emptyFilters)), { replace: true })} title={hasInvalidAdv ? "Fix invalid filter to view quotes" : isFiltered || hasActiveAdv || kanbanNeedle ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered || hasActiveAdv || kanbanNeedle ? undefined : newDocument} /> :
               <QuoteKanbanBoard rows={kanbanData} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
+            {kanbanQuery.data && <p className="text-sm text-muted-foreground">Loaded {rows.length} of {kanbanQuery.data.pages[0]?.total ?? 0} matching documents. Superseded revisions appear in List view.</p>}
+            {kanbanQuery.hasNextPage && <Button type="button" variant="secondary" pending={kanbanQuery.isFetchingNextPage} onClick={() => void kanbanQuery.fetchNextPage()}>Load more quotes</Button>}
           </>
         ) : (
         <DataTable

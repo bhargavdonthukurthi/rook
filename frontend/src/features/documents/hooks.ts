@@ -65,6 +65,26 @@ export function useAnyDocuments(
     retry: false,
   });
 }
+export function useAnyDocumentsInfinite(
+  kind: "invoice" | "quote" | "credit_note",
+  enabled: boolean,
+  filters?: Parameters<typeof documentsApi.listAnyPaged>[4],
+) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  return useInfiniteQuery({
+    queryKey: queryKey(context, "documents", kind, "pipeline-pages", filters ?? null),
+    queryFn: ({ pageParam, signal }) => documentsApi.listAnyPaged(store.api, context, kind, signal, { ...filters, limit: 100, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.data.length, 0);
+      return loaded < last.total && last.data.length > 0 ? loaded : undefined;
+    },
+    enabled,
+    retry: false,
+  });
+}
+
 export function useAnyDocumentsPaged(
   kind: "invoice" | "quote" | "credit_note",
   enabled = true,
