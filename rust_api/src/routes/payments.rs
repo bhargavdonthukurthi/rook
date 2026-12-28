@@ -228,3 +228,18 @@ pub async fn reverse(
     db_reverse_payment(&conn, ctx.org_id, ctx.user_id, id, Some(&actx)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// Explicit group action: every allocation is reversed together or none are.
+pub async fn reverse_group(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    ctx: OrgContext,
+    Path((_org, id)): Path<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    ctx.require_manage()?;
+    let conn = state.conn()?;
+    ctx.require_invoice_payments(&conn).await?;
+    let actx = audit_ctx.with_org_context(&ctx, None);
+    crate::db::payments::reverse_payment_group_with_audit(&conn, ctx.org_id, ctx.user_id, id, &actx).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -620,11 +620,12 @@ export const documentsApi = {
     }),
 };
 export const paymentsApi = {
-  archived: (api: ApiClient, context: RequestContext) => api.request(`${orgPath(context)}/payment-archives`, { context, schema: z.array(z.object({ id: z.number().int(), invoice_ref: z.string().nullish(), payment_date: z.string(), amount_minor: z.number().int().safe(), currency: z.string(), can_reverse: z.boolean(), reverse_reason: z.string().nullish() })) }),
+  archived: (api: ApiClient, context: RequestContext) => api.request(`${orgPath(context)}/payment-archives`, { context, schema: z.array(z.object({ id: z.number().int(), invoice_ref: z.string().nullish(), payment_date: z.string(), amount_minor: z.number().int().safe(), currency: z.string(), can_reverse: z.boolean(), reverse_reason: z.string().nullish(), group_size: z.number().int().nonnegative().default(0) })) }),
   reversals: (api: ApiClient, context: RequestContext) => api.request(`${orgPath(context)}/payment-reversals`, { context, schema: z.array(z.object({ id: z.number().int(), invoice_ref: z.string().nullish(), reversed_at: z.string(), amount_minor: z.number().int().safe().nullish(), currency: z.string() })) }),
   archive: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/payments/${id}/archive`, { context, method: "POST", response: "void" }),
   restore: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/payments/${id}/restore`, { context, method: "POST", response: "void" }),
   reverse: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/payments/${id}/reverse`, { context, method: "POST", response: "void" }),
+  reverseGroup: (api: ApiClient, context: RequestContext, id: number) => api.request(`${orgPath(context)}/payments/${id}/reverse-group`, { context, method: "POST", response: "void" }),
   list: (
     api: ApiClient,
     context: RequestContext,

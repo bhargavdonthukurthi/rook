@@ -1182,3 +1182,100 @@ pub async fn list_payment_allocations(
         "allocations": alloc_list,
     }))
 }
+
+/// Reverse every allocation from a split payment in one transaction. The caller
+/// must explicitly choose the group action after archiving all its entries.
+pub async fn reverse_payment_group_with_audit(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    payment_id: i64,
+    audit_ctx: &crate::audit::AuditContext,
+) -> Result<(), AppError> {
+    let tx = db.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let mut selected = tx.query(
+        "SELECT payment_group_id FROM invoice_payments WHERE org_id = ? AND id = ? AND archived_at IS NOT NULL",
+        [org_id, payment_id],
+    ).await?;
+    let group_id = match selected.next().await? {
+        Some(row) => row.get::<Option<String>>(0)?.filter(|id| !id.trim().is_empty()),
+        None => None,
+    }.ok_or_else(|| AppError::Conflict("Select an archived split payment to reverse.".into()))?;
+    drop(selected);
+
+    let mut rows = tx.query(
+        "SELECT * FROM invoice_payments WHERE org_id = ? AND payment_group_id = ? ORDER BY id",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Text(group_id.clone())],
+    ).await?;
+    let mut payments = Vec::new();
+    while let Some(row) = rows.next().await? {
+        payments.push(row_to_json(&row)?);
+    }
+    drop(rows);
+    if payments.is_empty() {
+        return Err(AppError::ResourceNotFound);
+    }
+
+    // Validate the entire group before changing any row, including protected
+    // external references and the invoices that will be recalculated.
+    let catalog = crate::db::references::ReferenceCatalog::load(&tx).await?;
+    let mut prepared = Vec::new();
+    for payment in payments {
+        let id = payment.get("id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
+        let invoice_id = payment.get("invoice_id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
+        if payment.get("archived_at").is_none_or(Value::is_null) {
+            return Err(AppError::Conflict("Archive every entry in this split payment before reversing the group.".into()));
+        }
+        if payment.get("unapplied_minor").and_then(Value::as_i64).unwrap_or(0) != 0 {
+            return Err(AppError::Conflict("A split payment with an unapplied balance cannot be reversed here.".into()));
+        }
+        if catalog.has_references(&tx, org_id, id, &["payment_id"], &["payment_allocations", "payment_reversals"]).await? {
+            return Err(AppError::Conflict("This split payment has protected linked records.".into()));
+        }
+        let invoice = find_by_id(&tx, org_id, invoice_id).await?.ok_or(AppError::ResourceNotFound)?;
+        if invoice.get("kind").and_then(Value::as_str) != Some("invoice")
+            || invoice.get("archived_at").is_some_and(|v| !v.is_null())
+            || invoice.get("status").and_then(Value::as_str) == Some("void")
+        {
+            return Err(AppError::Conflict("Restore each active invoice before reversing this split payment.".into()));
+        }
+        let currency = invoice.get("currency").and_then(Value::as_str).unwrap_or("AED").to_string();
+        let amount = payment.get("amount_minor").and_then(Value::as_i64).unwrap_or(0);
+        if amount <= 0 {
+            return Err(AppError::Conflict("This split payment has an invalid amount and needs manual review.".into()));
+        }
+        let mut allocations = tx.query(
+            "SELECT * FROM payment_allocations WHERE org_id = ? AND payment_id = ? ORDER BY id",
+            [org_id, id],
+        ).await?;
+        let mut allocation_history = Vec::new();
+        while let Some(row) = allocations.next().await? {
+            allocation_history.push(row_to_json(&row)?);
+        }
+        drop(allocations);
+        if allocation_history.len() != 1
+            || allocation_history[0].get("invoice_id").and_then(Value::as_i64) != Some(invoice_id)
+            || allocation_history[0].get("amount_minor").and_then(Value::as_i64) != Some(amount)
+        {
+            return Err(AppError::Conflict("This split payment has unexpected allocations and needs manual review.".into()));
+        }
+        prepared.push((id, invoice_id, amount, currency, payment, allocation_history));
+    }
+
+    for (id, invoice_id, amount, currency, payment, allocations) in prepared {
+        tx.execute(
+            "INSERT INTO payment_reversals (org_id, payment_id, invoice_id, amount_minor, currency, payment_json, allocations_json, reversed_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id), LibsqlValue::Integer(invoice_id), LibsqlValue::Integer(amount), LibsqlValue::Text(currency), LibsqlValue::Text(payment.to_string()), LibsqlValue::Text(Value::Array(allocations).to_string()), LibsqlValue::Integer(user_id)],
+        ).await?;
+        tx.execute("DELETE FROM payment_allocations WHERE org_id = ? AND payment_id = ?", [org_id, id]).await?;
+        if tx.execute("DELETE FROM invoice_payments WHERE org_id = ? AND id = ?", [org_id, id]).await? != 1 {
+            return Err(AppError::ResourceNotFound);
+        }
+        crate::db::documents::sync_credited_invoice_balance(&tx, org_id, invoice_id, user_id).await?;
+        let event = crate::audit::AuditEvent::from_context(audit_ctx, "payment.reversed", crate::audit::AuditCategory::Financial, "documents", Some(invoice_id))
+            .with_metadata(json!({ "payment_id": id, "payment_group_id": group_id.clone(), "amount_minor": amount }));
+        crate::audit::persist_audit_event(&tx, &event).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}

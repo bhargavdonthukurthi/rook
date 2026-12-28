@@ -542,6 +542,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/v1/organizations/{org_id}/payments/{payment_id}/archive", post(payments::archive))
         .route("/api/v1/organizations/{org_id}/payments/{payment_id}/restore", post(payments::restore))
         .route("/api/v1/organizations/{org_id}/payments/{payment_id}/reverse", post(payments::reverse))
+        .route("/api/v1/organizations/{org_id}/payments/{payment_id}/reverse-group", post(payments::reverse_group))
         .route(
             "/api/v1/organizations/{org_id}/payments/{payment_id}",
             delete(payments::remove_payment),

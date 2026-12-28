@@ -18,15 +18,18 @@ pub async fn list(db: &Connection, org: i64) -> Result<Vec<Value>, AppError> {
             .get("id")
             .and_then(Value::as_i64)
             .ok_or_else(|| AppError::Internal("Payment missing id".into()))?;
-        let grouped = payment
-            .get("payment_group_id")
-            .and_then(Value::as_str)
-            .is_some_and(|value| !value.is_empty())
-            || payment
-                .get("unapplied_minor")
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
-                != 0;
+        let group_id = payment.get("payment_group_id").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+        let unapplied = payment.get("unapplied_minor").and_then(Value::as_i64).unwrap_or(0) != 0;
+        let (group_size, unarchived_count) = if let Some(group) = group_id {
+            let mut group_rows = db.query(
+                "SELECT COUNT(*), COALESCE(SUM(CASE WHEN archived_at IS NULL THEN 1 ELSE 0 END), 0) FROM invoice_payments WHERE org_id = ? AND payment_group_id = ?",
+                [libsql::Value::Integer(org), libsql::Value::Text(group.to_string())],
+            ).await?;
+            match group_rows.next().await? {
+                Some(row) => (row.get::<i64>(0)?, row.get::<i64>(1)?),
+                None => (0, 0),
+            }
+        } else { (0, 0) };
         let currency = payment
             .get("invoice_currency")
             .and_then(Value::as_str)
@@ -46,8 +49,10 @@ pub async fn list(db: &Connection, org: i64) -> Result<Vec<Value>, AppError> {
             &["payment_allocations", "payment_reversals"],
         )
         .await?;
-        let reason = if grouped {
-            Some("Grouped payments cannot be reversed individually.")
+        let reason = if unapplied {
+            Some("Payments with an unapplied balance need manual review.")
+        } else if group_id.is_some() && unarchived_count > 0 {
+            Some("Archive every entry in the split payment before reversing the group.")
         } else if linked {
             Some("Linked payment history is protected.")
         } else if invoice_archived {
@@ -55,7 +60,7 @@ pub async fn list(db: &Connection, org: i64) -> Result<Vec<Value>, AppError> {
         } else {
             None
         };
-        result.push(json!({"id": id, "invoice_ref": payment["invoice_ref"], "payment_date": payment["payment_date"], "amount_minor": amount_minor, "currency": currency, "can_reverse": reason.is_none(), "reverse_reason": reason}));
+        result.push(json!({"id": id, "invoice_ref": payment["invoice_ref"], "payment_date": payment["payment_date"], "amount_minor": amount_minor, "currency": currency, "can_reverse": reason.is_none(), "reverse_reason": reason, "group_size": group_size}));
     }
     Ok(result)
 }

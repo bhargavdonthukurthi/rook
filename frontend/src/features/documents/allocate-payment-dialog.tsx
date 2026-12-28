@@ -386,7 +386,6 @@ export function AllocatePaymentDialog({
       onSubmit={onSubmit}
     >
       <div className="space-y-4">
-        <InlineAlert tone="warning">Split payments cannot currently be reversed in Rook. Check the customer, invoices and amounts carefully before saving.</InlineAlert>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         {error && <InlineAlert tone="warning">Check payment history before starting another allocation. If this payment was already recorded, close this dialog. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setError(null); }}>I checked history; start a new allocation</Button></InlineAlert>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
