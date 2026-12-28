@@ -217,7 +217,7 @@ export function QuoteRevisionsPanel({
             {canCompare && compareQuery.isError && <InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void compareQuery.refetch()}>Retry</Button>}>{safeMessage(compareQuery.error)}</InlineAlert>}
             {canCompare && compareQuery.data && (
               <div className="space-y-3">
-                {!compareQuery.data.currency && <InlineAlert tone="info">{compareQuery.data.financial_delta_reason === "rates_only" ? "A rates-only quotation has no fixed total to compare. Review the line changes below." : "These revisions use different or unspecified currencies. Their amounts cannot be compared without an exchange rate."}</InlineAlert>}
+                {!compareQuery.data.currency && <InlineAlert tone="info">{compareQuery.data.financial_delta_reason === "rates_only" ? "A rates-only quotation has no fixed total to compare. Review the line changes below." : compareQuery.data.financial_delta_reason === "missing_financials" ? "Some saved financial amounts are unavailable, so a reliable difference cannot be calculated." : "These revisions use different or unspecified currencies. Their amounts cannot be compared without an exchange rate."}</InlineAlert>}
                 {compareQuery.data.currency && compareQuery.data.subtotal_delta_minor !== null && compareQuery.data.tax_delta_minor !== null && compareQuery.data.total_delta_minor !== null && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border border-border p-3 text-xs">
                   <div>
                     <div className="text-muted-foreground">Subtotal delta</div>

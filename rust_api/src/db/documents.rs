@@ -5953,18 +5953,25 @@ pub async fn compare_quote_revisions(
         }));
     }
 
-    let get_i64 = |doc: &Value, key: &str| doc.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
+    let delta = |key: &str| from_doc.get(key).and_then(Value::as_i64)
+        .zip(to_doc.get(key).and_then(Value::as_i64))
+        .and_then(|(from, to)| to.checked_sub(from))
+        .filter(|difference| difference.unsigned_abs() <= 9_007_199_254_740_991);
     let currency = |doc: &Value| doc.get("currency").and_then(Value::as_str).and_then(|value| normalize_currency(Some(value)));
     let from_currency = currency(&from_doc);
     let to_currency = currency(&to_doc);
     let rates_only = |doc: &Value| doc.get("meta_json").and_then(Value::as_object).and_then(|meta| meta.get("quote_pricing_mode")).and_then(Value::as_str) == Some("rates_only");
     let same_currency = from_currency.is_some() && from_currency == to_currency;
     let no_fixed_total = rates_only(&from_doc) || rates_only(&to_doc);
-    let comparable = same_currency && !no_fixed_total;
-    // Prices in different currencies cannot be subtracted without an exchange rate.
-    let subtotal_delta_minor = comparable.then(|| get_i64(&to_doc, "subtotal_minor") - get_i64(&from_doc, "subtotal_minor"));
-    let tax_delta_minor = comparable.then(|| get_i64(&to_doc, "tax_amount_minor") - get_i64(&from_doc, "tax_amount_minor"));
-    let total_delta_minor = comparable.then(|| get_i64(&to_doc, "total_minor") - get_i64(&from_doc, "total_minor"));
+    let subtotal = delta("subtotal_minor");
+    let tax = delta("tax_amount_minor");
+    let total = delta("total_minor");
+    let has_financials = subtotal.is_some() && tax.is_some() && total.is_some();
+    let comparable = same_currency && !no_fixed_total && has_financials;
+    // Prices in different currencies or incomplete financial snapshots cannot be subtracted.
+    let subtotal_delta_minor = if comparable { subtotal } else { None };
+    let tax_delta_minor = if comparable { tax } else { None };
+    let total_delta_minor = if comparable { total } else { None };
 
     Ok(json!({
         "from_revision": from_rev,
@@ -5972,7 +5979,7 @@ pub async fn compare_quote_revisions(
         "from_document": from_doc,
         "to_document": to_doc,
         "currency": if comparable { from_currency } else { None },
-        "financial_delta_reason": if no_fixed_total { Some("rates_only") } else if !same_currency { Some("currency") } else { None },
+        "financial_delta_reason": if no_fixed_total { Some("rates_only") } else if !same_currency { Some("currency") } else if !has_financials { Some("missing_financials") } else { None },
         "subtotal_delta_minor": subtotal_delta_minor,
         "tax_delta_minor": tax_delta_minor,
         "total_delta_minor": total_delta_minor,
@@ -5985,51 +5992,40 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
         .query(
             "SELECT \
                 COUNT(DISTINCT COALESCE(quote_family_id, id)) AS total_families, \
-                SUM(CASE WHEN is_latest_revision = 1 AND status = 'draft' THEN 1 ELSE 0 END) AS draft_count, \
-                SUM(CASE WHEN is_latest_revision = 1 AND status = 'open' AND issued_at IS NOT NULL AND trim(issued_at) != '' THEN 1 ELSE 0 END) AS awaiting_response_count, \
-                SUM(CASE WHEN is_latest_revision = 1 AND status = 'changes_requested' THEN 1 ELSE 0 END) AS changes_requested_count, \
-                SUM(CASE WHEN is_latest_revision = 1 AND status = 'approved' THEN 1 ELSE 0 END) AS approved_count, \
-                SUM(CASE WHEN is_latest_revision = 1 AND status = 'rejected' THEN 1 ELSE 0 END) AS declined_count, \
-                SUM(CASE WHEN is_latest_revision = 1 AND status = 'expired' THEN 1 ELSE 0 END) AS expired_count, \
-                COALESCE(AVG(CASE WHEN is_latest_revision = 1 THEN revision_number END), 1.0) AS avg_revisions \
+                COALESCE(SUM(CASE WHEN is_latest_revision = 1 AND status = 'draft' THEN 1 ELSE 0 END), 0) AS draft_count, \
+                COALESCE(SUM(CASE WHEN is_latest_revision = 1 AND status = 'open' AND issued_at IS NOT NULL AND trim(issued_at) != '' THEN 1 ELSE 0 END), 0) AS awaiting_response_count, \
+                COALESCE(SUM(CASE WHEN is_latest_revision = 1 AND status = 'changes_requested' THEN 1 ELSE 0 END), 0) AS changes_requested_count, \
+                COALESCE(SUM(CASE WHEN is_latest_revision = 1 AND status = 'approved' THEN 1 ELSE 0 END), 0) AS approved_count, \
+                COALESCE(SUM(CASE WHEN is_latest_revision = 1 AND status = 'rejected' THEN 1 ELSE 0 END), 0) AS declined_count, \
+                COALESCE(SUM(CASE WHEN is_latest_revision = 1 AND status = 'expired' THEN 1 ELSE 0 END), 0) AS expired_count, \
+                COALESCE(AVG(CASE WHEN is_latest_revision = 1 THEN revision_number END), 0.0) AS avg_revisions \
              FROM documents \
              WHERE org_id = ? AND kind = 'quote' AND archived_at IS NULL",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
-    let summary_row = rows.next().await?;
-    let mut total_families = 0_i64;
-    let mut draft_count = 0_i64;
-    let mut awaiting_count = 0_i64;
-    let mut changes_requested_count = 0_i64;
-    let mut approved_count = 0_i64;
-    let mut declined_count = 0_i64;
-    let mut expired_count = 0_i64;
-    let mut avg_revisions = 1.0_f64;
-    if let Some(r) = summary_row {
-        total_families = r.get::<i64>(0).unwrap_or(0);
-        draft_count = r.get::<i64>(1).unwrap_or(0);
-        awaiting_count = r.get::<i64>(2).unwrap_or(0);
-        changes_requested_count = r.get::<i64>(3).unwrap_or(0);
-        approved_count = r.get::<i64>(4).unwrap_or(0);
-        declined_count = r.get::<i64>(5).unwrap_or(0);
-        expired_count = r.get::<i64>(6).unwrap_or(0);
-        avg_revisions = r.get::<f64>(7).unwrap_or(1.0);
-    }
+    let summary = rows.next().await?.ok_or_else(|| AppError::Internal("Quotation analytics returned no summary".into()))?;
+    let total_families = summary.get::<i64>(0)?;
+    let draft_count = summary.get::<i64>(1)?;
+    let awaiting_count = summary.get::<i64>(2)?;
+    let changes_requested_count = summary.get::<i64>(3)?;
+    let approved_count = summary.get::<i64>(4)?;
+    let declined_count = summary.get::<i64>(5)?;
+    let expired_count = summary.get::<i64>(6)?;
+    let avg_revisions = summary.get::<f64>(7)?;
+    drop(rows);
 
     let mut conv_rows = db
         .query(
-            "SELECT COUNT(DISTINCT CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.source_quote_id') ELSE NULL END) \
-             FROM documents \
-             WHERE org_id = ? AND kind = 'invoice' AND archived_at IS NULL",
+            "SELECT COUNT(DISTINCT COALESCE(q.quote_family_id, q.id)) \
+             FROM documents i JOIN documents q ON q.org_id = i.org_id AND q.kind = 'quote' \
+               AND q.id = CASE WHEN json_valid(i.meta_json) THEN COALESCE(json_extract(i.meta_json, '$.source_quote_id'), json_extract(i.meta_json, '$.source_rates_quote_id')) END \
+             WHERE i.org_id = ? AND i.kind = 'invoice' AND i.archived_at IS NULL AND i.status != 'void'",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
-    let converted_count = if let Some(r) = conv_rows.next().await? {
-        r.get::<i64>(0).unwrap_or(0)
-    } else {
-        0
-    };
+    let converted_count = conv_rows.next().await?.ok_or_else(|| AppError::Internal("Quotation conversion analytics returned no row".into()))?.get::<i64>(0)?;
+    drop(conv_rows);
 
     let mut round_rows = db
         .query(
@@ -6038,11 +6034,9 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
-    let (total_responses, responded_docs) = if let Some(r) = round_rows.next().await? {
-        (r.get::<i64>(0).unwrap_or(0), r.get::<i64>(1).unwrap_or(0))
-    } else {
-        (0, 0)
-    };
+    let round_row = round_rows.next().await?.ok_or_else(|| AppError::Internal("Quotation response analytics returned no row".into()))?;
+    let (total_responses, responded_docs) = (round_row.get::<i64>(0)?, round_row.get::<i64>(1)?);
+    drop(round_rows);
     let avg_approval_rounds = if responded_docs > 0 {
         total_responses as f64 / responded_docs as f64
     } else {
@@ -6072,49 +6066,33 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
         by_currency.push(row_to_json(&cr)?);
     }
 
-    let mut withdrawn_count = 0_i64;
-    let mut under_negotiation_count = 0_i64;
-    let mut on_hold_count = 0_i64;
-    let mut closed_lost_count = 0_i64;
-    let mut overdue_follow_ups_count = 0_i64;
-    let mut expiring_soon_count = 0_i64;
-    if let Ok(mut pipe_rows) = db
-        .query(
-            "SELECT \
-                SUM(CASE WHEN status = 'withdrawn' THEN 1 ELSE 0 END), \
-                SUM(CASE WHEN COALESCE(commercial_stage, '') = 'under_negotiation' THEN 1 ELSE 0 END), \
-                SUM(CASE WHEN COALESCE(commercial_stage, '') = 'on_hold' THEN 1 ELSE 0 END), \
-                SUM(CASE WHEN COALESCE(commercial_stage, '') = 'closed_lost' OR status IN ('rejected', 'withdrawn') THEN 1 ELSE 0 END), \
-                SUM(CASE WHEN status IN ('open', 'pending_approval', 'changes_requested') AND next_follow_up_at IS NOT NULL AND next_follow_up_at != '' AND next_follow_up_at < datetime('now') THEN 1 ELSE 0 END), \
-                SUM(CASE WHEN status IN ('open', 'pending_approval', 'changes_requested') AND quote_expires_at IS NOT NULL AND quote_expires_at != '' AND quote_expires_at BETWEEN datetime('now') AND datetime('now', '+3 days') THEN 1 ELSE 0 END) \
-             FROM documents \
-             WHERE org_id = ? AND kind = 'quote' AND is_latest_revision = 1 AND archived_at IS NULL",
-            [LibsqlValue::Integer(org_id)],
-        )
-        .await
-        && let Some(pr) = pipe_rows.next().await?
-    {
-        withdrawn_count = pr.get::<i64>(0).unwrap_or(0);
-        under_negotiation_count = pr.get::<i64>(1).unwrap_or(0);
-        on_hold_count = pr.get::<i64>(2).unwrap_or(0);
-        closed_lost_count = pr.get::<i64>(3).unwrap_or(0);
-        overdue_follow_ups_count = pr.get::<i64>(4).unwrap_or(0);
-        expiring_soon_count = pr.get::<i64>(5).unwrap_or(0);
-    }
+    let mut pipe_rows = db.query(
+        "SELECT \
+            COALESCE(SUM(CASE WHEN status = 'withdrawn' THEN 1 ELSE 0 END), 0), \
+            COALESCE(SUM(CASE WHEN COALESCE(commercial_stage, '') = 'under_negotiation' THEN 1 ELSE 0 END), 0), \
+            COALESCE(SUM(CASE WHEN COALESCE(commercial_stage, '') = 'on_hold' THEN 1 ELSE 0 END), 0), \
+            COALESCE(SUM(CASE WHEN COALESCE(commercial_stage, '') = 'closed_lost' OR status IN ('rejected', 'withdrawn') THEN 1 ELSE 0 END), 0), \
+            COALESCE(SUM(CASE WHEN status IN ('open', 'pending_approval', 'changes_requested') AND next_follow_up_at IS NOT NULL AND next_follow_up_at != '' AND next_follow_up_at < datetime('now') THEN 1 ELSE 0 END), 0), \
+            COALESCE(SUM(CASE WHEN status IN ('open', 'changes_requested') AND issued_at IS NOT NULL AND trim(issued_at) != '' AND quote_expires_at IS NOT NULL AND quote_expires_at != '' AND date(substr(quote_expires_at, 1, 10)) BETWEEN date('now') AND date('now', '+3 days') THEN 1 ELSE 0 END), 0) \
+         FROM documents WHERE org_id = ? AND kind = 'quote' AND is_latest_revision = 1 AND archived_at IS NULL",
+        [LibsqlValue::Integer(org_id)],
+    ).await?;
+    let pipeline = pipe_rows.next().await?.ok_or_else(|| AppError::Internal("Quotation pipeline analytics returned no row".into()))?;
+    let withdrawn_count = pipeline.get::<i64>(0)?;
+    let under_negotiation_count = pipeline.get::<i64>(1)?;
+    let on_hold_count = pipeline.get::<i64>(2)?;
+    let closed_lost_count = pipeline.get::<i64>(3)?;
+    let overdue_follow_ups_count = pipeline.get::<i64>(4)?;
+    let expiring_soon_count = pipeline.get::<i64>(5)?;
+    drop(pipe_rows);
 
+    let mut src_rows = db.query(
+        "SELECT COALESCE(decision_source, 'portal') AS source, COUNT(*) AS count FROM quote_responses WHERE org_id = ? GROUP BY COALESCE(decision_source, 'portal')",
+        [LibsqlValue::Integer(org_id)],
+    ).await?;
     let mut by_decision_source = Vec::new();
-    if let Ok(mut src_rows) = db
-        .query(
-            "SELECT COALESCE(decision_source, 'portal') AS source, COUNT(*) AS count \
-             FROM quote_responses WHERE org_id = ? \
-             GROUP BY COALESCE(decision_source, 'portal')",
-            [LibsqlValue::Integer(org_id)],
-        )
-        .await
-    {
-        while let Some(sr) = src_rows.next().await? {
-            by_decision_source.push(row_to_json(&sr)?);
-        }
+    while let Some(row) = src_rows.next().await? {
+        by_decision_source.push(row_to_json(&row)?);
     }
 
     Ok(json!({

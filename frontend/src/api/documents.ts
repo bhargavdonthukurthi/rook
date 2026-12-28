@@ -443,10 +443,10 @@ export const documentsApi = {
         from_document: anyDocumentRowSchema,
         to_document: anyDocumentRowSchema,
         currency: z.string().nullable(),
-        financial_delta_reason: z.enum(["rates_only", "currency"]).nullable(),
-        subtotal_delta_minor: z.number().int().nullable(),
-        tax_delta_minor: z.number().int().nullable(),
-        total_delta_minor: z.number().int().nullable(),
+        financial_delta_reason: z.enum(["rates_only", "currency", "missing_financials"]).nullable(),
+        subtotal_delta_minor: z.number().int().safe().nullable(),
+        tax_delta_minor: z.number().int().safe().nullable(),
+        total_delta_minor: z.number().int().safe().nullable(),
         items: z
           .array(
             z.object({

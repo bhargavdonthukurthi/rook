@@ -45,7 +45,7 @@ function QuoteNegotiation() {
   return (
     <section aria-label="Quotation negotiation analytics" className="metric-grid">
       <StatCard label="Win rate" scope="Accepted vs declined" value={`${a.win_rate_percent}%`} />
-      <StatCard label="Converted to invoice" scope="Distinct quotes linked by active invoices" value={a.converted_count} />
+      <StatCard label="Converted to invoice" scope="Distinct quotation families linked by active, non-void invoices" value={a.converted_count} />
       <StatCard label="Avg revisions" scope="Latest active quote revisions" value={a.avg_revisions} />
       <StatCard label="Avg approval rounds" scope="Per quotation with a customer response" value={a.avg_approval_rounds} />
       <StatCard label="Under negotiation" scope="Latest active quotes under negotiation" value={a.under_negotiation_count} />
