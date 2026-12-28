@@ -717,6 +717,7 @@ pub async fn create_credit_note(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, invoice_id)): Path<(i64, i64)>,
+    headers: HeaderMap,
     body: Option<Json<Value>>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
@@ -730,9 +731,14 @@ pub async fn create_credit_note(
         return Err(AppError::Forbidden);
     }
 
+    let key = crate::routes::idempotency::write_key(&headers, ctx.user_id, format!("/organizations/{}/invoices/{invoice_id}/credit-notes", ctx.org_id), &payload)?;
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
+    if let Some(previous) = crate::routes::idempotency::replay(&tx, ctx.org_id, key.as_ref()).await? {
+        tx.commit().await?;
+        return Ok(Json(previous));
+    }
     let doc = crate::db::documents::create_credit_note_for_invoice(
         &tx,
         ctx.org_id,
@@ -743,6 +749,7 @@ pub async fn create_credit_note(
         payload,
     )
     .await?;
+    crate::routes::idempotency::remember(&tx, ctx.org_id, key.as_ref(), &doc).await?;
     tx.commit().await?;
 
     Ok(Json(doc))

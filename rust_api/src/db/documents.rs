@@ -2721,6 +2721,12 @@ pub async fn save_document_with_modules(
             .get("status")
             .and_then(|v| v.as_str())
             .unwrap_or("draft");
+        if orig.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict("Restore the invoice before creating or changing a credit note.".to_string()));
+        }
+        if orig.get("client_id").and_then(Value::as_i64) != payload.client_id {
+            return Err(AppError::UnprocessableEntity("The credit note must use the invoice's customer.".to_string()));
+        }
         if orig_kind != "invoice"
             || PRE_ISSUE_STATUSES.contains(&orig_status)
             || orig_status == "void"
@@ -3086,6 +3092,13 @@ pub async fn save_document_with_modules(
         })
         .unwrap_or_else(|| "INR".to_string());
     let exponent = currency_exponent(Some(&currency));
+    if payload.kind == "credit_note" {
+        let original = find_by_id(db, org_id, payload.credited_document_id.ok_or(AppError::ResourceNotFound)?).await?.ok_or(AppError::ResourceNotFound)?;
+        let original_currency = original.get("currency").and_then(Value::as_str).and_then(|value| normalize_currency(Some(value)));
+        if original_currency.as_deref() != Some(currency.as_str()) {
+            return Err(AppError::UnprocessableEntity("A credit note must use the original invoice currency.".to_string()));
+        }
+    }
 
     let discount_value = if payload.discount_value != 0.0 {
         payload.discount_value
@@ -3458,16 +3471,15 @@ pub async fn save_document_with_modules(
                 });
             let active_credits =
                 get_total_active_credit_minor(db, org_id, orig_id, document_id).await?;
+            let paid_minor = get_paid_minor(db, org_id, orig_id).await?;
+            let max_credit = orig_total_minor.saturating_sub(paid_minor).max(0);
             if status != "void"
                 && active_credits.checked_add(b.total).ok_or_else(|| {
-                    AppError::UnprocessableEntity(
-                        "Credit total exceeds the maximum allowed limit".into(),
-                    )
-                })? > orig_total_minor
+                    AppError::UnprocessableEntity("Credit total exceeds the maximum allowed limit".into())
+                })? > max_credit
             {
                 return Err(AppError::UnprocessableEntity(
-                    "Credit note total exceeds remaining creditable balance on the invoice"
-                        .to_string(),
+                    "This credit exceeds the unpaid invoice amount. Refunds and reusable customer credits are not yet available.".to_string(),
                 ));
             }
         }
@@ -4381,6 +4393,7 @@ pub async fn create_credit_note_for_invoice(
             .map(String::from)
     };
 
+    let partial = obj.as_ref().is_some_and(|m| ["items_json", "items", "lines"].iter().any(|key| m.get(*key).is_some_and(|value| !value.is_null())));
     let items_json = obj
         .as_ref()
         .and_then(|m| {
@@ -4452,6 +4465,7 @@ pub async fn create_credit_note_for_invoice(
             .and_then(|m| m.get("prices_include_tax"))
             .and_then(|v| v.as_bool())
             .unwrap_or_else(|| {
+                if partial { return false; }
                 orig.get("prices_include_tax")
                     .and_then(|v| v.as_i64())
                     .unwrap_or(0)
@@ -4462,6 +4476,7 @@ pub async fn create_credit_note_for_invoice(
             .and_then(|m| m.get("discount_value"))
             .and_then(|v| v.as_f64())
             .unwrap_or_else(|| {
+                if partial { return 0.0; }
                 orig.get("discount_value")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0)
@@ -4476,8 +4491,14 @@ pub async fn create_credit_note_for_invoice(
                     .unwrap_or(1)
                     != 0
             }),
+        shipping_charges: if partial { 0.0 } else { orig.get("shipping_charges").and_then(Value::as_f64).unwrap_or(0.0) },
+        adjustment: if partial { 0.0 } else { orig.get("adjustment").and_then(Value::as_f64).unwrap_or(0.0) },
+        round_off: if partial { 0.0 } else { orig.get("round_off").and_then(Value::as_f64).unwrap_or(0.0) },
         meta_json: json!({
             "credited_invoice_reference": orig.get("reference"),
+            "client_tax_id": orig.get("meta_json").and_then(|meta| meta.get("client_tax_id")).and_then(Value::as_str).unwrap_or(""),
+            "client_display_name": orig.get("meta_json").and_then(|meta| meta.get("client_display_name")).and_then(Value::as_str).unwrap_or(""),
+            "salutation": orig.get("meta_json").and_then(|meta| meta.get("salutation")).and_then(Value::as_str).unwrap_or(""),
         }),
         ..Default::default()
     };
@@ -4580,6 +4601,28 @@ pub async fn set_document_status(
     let paid_total = paid_minor as f64;
 
     check_transition(kind, current, &target, paid_total, may_manage)?;
+
+    if kind == "credit_note" && target == "approved" {
+        let original_id = document.get("credited_document_id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
+        let original = find_by_id(db, org_id, original_id).await?.ok_or(AppError::ResourceNotFound)?;
+        if original.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict("Restore the invoice before applying a credit note.".to_string()));
+        }
+        let original_status = original.get("status").and_then(Value::as_str).unwrap_or("draft");
+        if original.get("kind").and_then(Value::as_str) != Some("invoice") || PRE_ISSUE_STATUSES.contains(&original_status) || original_status == "void" {
+            return Err(AppError::Conflict("A credit note requires an active issued invoice.".to_string()));
+        }
+        let original_total = original.get("total_minor").and_then(Value::as_i64).unwrap_or_else(|| {
+            let exponent = currency_exponent(original.get("currency").and_then(Value::as_str));
+            to_minor(original.get("total").and_then(Value::as_f64).unwrap_or(0.0), exponent)
+        });
+        let paid = get_paid_minor(db, org_id, original_id).await?;
+        let others = get_total_active_credit_minor(db, org_id, original_id, Some(document_id)).await?;
+        let amount = document.get("total_minor").and_then(Value::as_i64).unwrap_or(0);
+        if amount <= 0 || others.checked_add(amount).is_none_or(|total| total > original_total.saturating_sub(paid).max(0)) {
+            return Err(AppError::Conflict("The unpaid invoice amount changed. Refunds and reusable customer credits are not yet available.".to_string()));
+        }
+    }
 
     let issuing_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
     if issuing_invoice {

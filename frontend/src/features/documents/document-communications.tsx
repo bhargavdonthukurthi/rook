@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -25,6 +25,8 @@ import { canManage } from "../../auth/permissions";
 import { communicationsApi } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
+import { useWriteKey } from "../../api/idempotency";
+import { exponentForCurrency, toMinor } from "../../domain/money";
 import { formatQuoteRevision } from "../../domain/quote-revision";
 import { savedMinor, type AnyDocumentRow } from "./model";
 import { useInvalidateDocuments } from "./hooks";
@@ -863,6 +865,8 @@ export function IssueCreditNoteDialog({
   const { context, role } = useWorkspace();
   const invalidate = useInvalidateDocuments();
   const manage = canManage(role);
+  const write = useWriteKey(`credit-note:${context.userId}:${context.orgId}:${invoice.id}`);
+  const inFlight = useRef(false);
 
   const [mode, setMode] = useState<"full" | "partial">("full");
   const [partialAmount, setPartialAmount] = useState("");
@@ -874,14 +878,24 @@ export function IssueCreditNoteDialog({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (inFlight.current) return;
     setError(null);
     let items:
       | Array<{ description: string; quantity: number; unitPrice: number }>
       | undefined;
     if (mode === "partial") {
-      const amt = Number(partialAmount);
-      if (!Number.isFinite(amt) || amt <= 0) {
-        setError("Enter a positive credit amount.");
+      const text = partialAmount.trim();
+      const amt = Number(text);
+      const exponent = exponentForCurrency(currency);
+      const fraction = text.split(".")[1] ?? "";
+      if (!/^\d+(\.\d+)?$/.test(text) || !Number.isFinite(amt) || amt <= 0 || fraction.length > exponent) {
+        setError(`Enter a positive amount with at most ${exponent} decimal places for ${currency}.`);
+        return;
+      }
+      try {
+        if (toMinor(amt, exponent) <= 0) throw new Error("Amount is too small.");
+      } catch {
+        setError("Enter a credit amount within the supported currency limit.");
         return;
       }
       items = [
@@ -893,32 +907,37 @@ export function IssueCreditNoteDialog({
       ];
     }
 
+    inFlight.current = true;
     setBusy(true);
     try {
       const created = await documentsApi.createCreditNote(store.api, context, invoice.id, {
         notes: notes.trim(),
         status: issueImmediately && manage ? "approved" : "draft",
         items,
-      });
-      await invalidate(context);
+      }, write.key());
+      write.renew();
+      void invalidate(context).catch(() => undefined);
+      if (!store.isCurrent(context)) return;
       onOpenChange(false);
       onCreated(created.id);
     } catch (err) {
-      setError(safeMessage(err));
+      if (store.isCurrent(context)) setError(safeMessage(err));
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      if (store.isCurrent(context)) setBusy(false);
     }
   }
 
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => { if (!busy) onOpenChange(next); }}
       title={`Issue Credit Note for ${invoice.reference}`}
-      description="Create a partial or full credit note against this invoice."
+      description="Create a partial or full credit note against the unpaid invoice amount. Refunds and reusable customer credits are not yet available."
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {error && <InlineAlert tone="warning">If the result is uncertain, retry unchanged or check the invoice's credit-note history. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setError(null); }}>I checked; start a new credit note</Button></InlineAlert>}
         <div className="border border-border bg-surface-subtle/50 p-3 space-y-2 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -977,6 +996,7 @@ export function IssueCreditNoteDialog({
         </FormField>
         {mode === "partial" && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <p className="text-xs text-muted-foreground md:col-span-2">The custom amount is before tax and uses the invoice's default tax rate. Original line discounts are not reapplied.</p>
             <FormField label="Description" required>
               <Input
                 value={partialDesc}

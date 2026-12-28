@@ -300,11 +300,12 @@ export const documentsApi = {
         taxRate?: number;
       }>;
     },
+    idempotencyKey?: string,
   ) =>
     api.request(`${orgPath(context)}/invoices/${invoiceId}/credit-notes`, {
       context,
       method: "POST",
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
       body,
       schema: anyDocumentRowSchema,
       refresh: false,
