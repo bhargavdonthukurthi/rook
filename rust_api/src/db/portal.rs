@@ -207,6 +207,7 @@ async fn insert_share_link(
         let kind = doc.get("kind").and_then(JsonValue::as_str).unwrap_or("");
         if (kind == "quote" && doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty()))
             || (kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")))
+            || (kind == "credit_note" && doc.get("status").and_then(JsonValue::as_str) != Some("approved"))
         {
             return Err(AppError::Conflict("Issue the document before sharing it with a customer.".to_string()));
         }
@@ -1701,6 +1702,9 @@ pub async fn get_public_portal(
         if doc_kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")) {
             return Err(AppError::CustomNotFound("This invoice is not available in the portal.".to_string()));
         }
+        if doc_kind == "credit_note" && doc.get("status").and_then(JsonValue::as_str) != Some("approved") {
+            return Err(AppError::CustomNotFound("This credit note is not available in the portal.".to_string()));
+        }
         let has_issued_pdf = doc
             .get("issued_pdf_storage_key")
             .and_then(|v| v.as_str())
@@ -2658,6 +2662,9 @@ pub async fn get_public_portal_pdf(
         return Err(AppError::ResourceNotFound);
     }
     if doc_kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")) {
+        return Err(AppError::ResourceNotFound);
+    }
+    if doc_kind == "credit_note" && doc.get("status").and_then(JsonValue::as_str) != Some("approved") {
         return Err(AppError::ResourceNotFound);
     }
 

@@ -544,7 +544,7 @@ pub async fn update_document_status(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
 
-    if kind == "invoice"
+    if matches!(kind, "invoice" | "credit_note")
         && crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft"))
         && crate::db::documents::normalize_status(&payload.status) == "approved"
         && let Some(key) = document.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
@@ -844,7 +844,7 @@ pub async fn upload_document_pdf(
         AppError::UnprocessableEntity("PDF upload requires its document reference".to_string())
     })?;
     if ((kind == "quote" && document.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()))
-        || (kind == "invoice" && crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft"))))
+        || (matches!(kind, "invoice" | "credit_note") && crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft"))))
         && expected_content_revision.is_none()
     {
         return Err(AppError::UnprocessableEntity(
@@ -861,7 +861,7 @@ pub async fn upload_document_pdf(
             "PDF storage is unavailable; no PDF was saved. Try again when storage is configured".to_string(),
         ));
     }
-    if matches!(kind, "quote" | "invoice")
+    if matches!(kind, "quote" | "invoice" | "credit_note")
         && let Some(snapshot) = document.get("issued_pdf_storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
     {
         let (existing, _) = state.storage.download(snapshot).await?;
@@ -873,7 +873,7 @@ pub async fn upload_document_pdf(
         ));
     }
     let already_issued = (kind == "quote" && document.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()))
-        || (kind == "invoice" && !crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft")));
+        || (matches!(kind, "invoice" | "credit_note") && !crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft")));
     if already_issued
         && let Some(existing_key) = document.get("storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
     {
@@ -946,7 +946,7 @@ pub async fn upload_document_pdf(
         return Err(AppError::Conflict("The document changed while its PDF was being prepared. Reload and try again.".to_string()));
     }
     let issued_document = (kind == "quote" && current.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()))
-        || (kind == "invoice" && !crate::db::documents::PRE_ISSUE_STATUSES.contains(&current.get("status").and_then(Value::as_str).unwrap_or("draft")));
+        || (matches!(kind, "invoice" | "credit_note") && !crate::db::documents::PRE_ISSUE_STATUSES.contains(&current.get("status").and_then(Value::as_str).unwrap_or("draft")));
     if issued_document && current.get("issued_pdf_storage_key").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty()) {
         tx.rollback().await?;
         if let Some(ref uploaded) = key {
@@ -966,6 +966,11 @@ pub async fn upload_document_pdf(
     let previous_key = current
         .get("storage_key")
         .and_then(Value::as_str)
+        .map(str::to_string);
+    let existing_issued_key = current
+        .get("issued_pdf_storage_key")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
         .map(str::to_string);
     let mut uow = UnitOfWork::new(&tx, ctx.org_id);
     uow.add(
@@ -1027,7 +1032,7 @@ pub async fn get_document_pdf(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
 
-    let issued_quote_key = if matches!(kind, "quote" | "invoice") {
+    let issued_quote_key = if matches!(kind, "quote" | "invoice" | "credit_note") {
         document.get("issued_pdf_storage_key").and_then(Value::as_str).filter(|key| !key.trim().is_empty())
     } else {
         None

@@ -271,7 +271,7 @@ export function documentPdfSpec(
       ? d.metaJson.document_title.trim()
       : "";
   const title = metaTitle || tmpl.documentTitle.trim();
-  const reference = `${tmpl.referencePrefix.trim()} ${d.reference}`;
+  const reference = d.metaJson.document_type === "credit_note" ? `Credit note ${d.reference}` : `${tmpl.referencePrefix.trim()} ${d.reference}`;
   const brandColor = orgBrandHex({ brand_color: tmpl.accentColor });
   const brandDetails = [
     tmpl.showArabicName ? org.name_arabic : null,

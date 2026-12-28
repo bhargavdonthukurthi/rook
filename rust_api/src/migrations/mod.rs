@@ -4945,6 +4945,14 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Draft credit note PDFs are invalidated when their document content changes.
+    if !versions.contains(&98) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        tx.execute("CREATE TRIGGER IF NOT EXISTS credit_note_content_invalidates_pdf AFTER UPDATE OF client_id, project_id, contract_id, reference, recipient, client_email, client_address, status, issue_date, due_date, notes, tax_percent, items_json, total, balance_due, meta_json, project, payment_terms, bank_details, pdf_layout, retention_percent, retention_amount, retention_release_date, retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, round_off, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, adjustment_minor, round_off_minor, total_minor, retention_amount_minor, balance_due_minor, prices_include_tax, tax_summary_json ON documents WHEN NEW.kind = 'credit_note' AND NEW.status IN ('draft', 'open', 'pending_approval') BEGIN UPDATE documents SET pdf_reference = NULL WHERE org_id = NEW.org_id AND id = NEW.id; END", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (98)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

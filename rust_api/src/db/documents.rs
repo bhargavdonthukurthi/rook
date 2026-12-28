@@ -2992,6 +2992,9 @@ pub async fn save_document_with_modules(
                     .to_string(),
             ));
         }
+        if prev_kind == "credit_note" && !PRE_ISSUE_STATUSES.contains(&prev_status) {
+            return Err(AppError::Conflict("Issued credit notes cannot be edited. Void the credit note to reverse it.".to_string()));
+        }
         if prev_kind == "invoice"
             && !PRE_ISSUE_STATUSES.contains(&prev_status)
         {
@@ -3004,6 +3007,9 @@ pub async fn save_document_with_modules(
             return Err(AppError::Conflict(
                 "Use the Issue quotation endpoint to issue a draft quotation.".to_string(),
             ));
+        }
+        if prev_kind == "credit_note" && PRE_ISSUE_STATUSES.contains(&prev_status) && !PRE_ISSUE_STATUSES.contains(&target_status.as_str()) {
+            return Err(AppError::Conflict("Use the credit note issue action after saving its PDF.".to_string()));
         }
         if prev_kind == "invoice" && PRE_ISSUE_STATUSES.contains(&prev_status) && !PRE_ISSUE_STATUSES.contains(&target_status.as_str()) {
             return Err(AppError::Conflict("Use the invoice issue action after saving its PDF.".to_string()));
@@ -3030,6 +3036,9 @@ pub async fn save_document_with_modules(
         return Err(AppError::UnprocessableEntity(
             "Create a quotation as a draft or submit it for approval before issuing it".to_string(),
         ));
+    }
+    if previous.is_none() && payload.kind == "credit_note" && !PRE_ISSUE_STATUSES.contains(&status.as_str()) {
+        return Err(AppError::UnprocessableEntity("Create the credit note as a draft and generate its PDF before issuing it.".to_string()));
     }
     if previous.is_none() && payload.kind == "invoice" && !PRE_ISSUE_STATUSES.contains(&status.as_str()) {
         return Err(AppError::UnprocessableEntity("Create the invoice as a draft before issuing it.".to_string()));
@@ -4406,13 +4415,7 @@ pub async fn create_credit_note_for_invoice(
         .unwrap_or(orig_items);
 
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let status = get_str("status").unwrap_or_else(|| {
-        if may_manage {
-            "approved".to_string()
-        } else {
-            "draft".to_string()
-        }
-    });
+    let status = get_str("status").unwrap_or_else(|| "draft".to_string());
 
     let payload = DocumentPayload {
         kind: "credit_note".to_string(),
@@ -4496,6 +4499,8 @@ pub async fn create_credit_note_for_invoice(
         round_off: if partial { 0.0 } else { orig.get("round_off").and_then(Value::as_f64).unwrap_or(0.0) },
         meta_json: json!({
             "credited_invoice_reference": orig.get("reference"),
+            "document_title": "CREDIT NOTE",
+            "document_type": "credit_note",
             "client_tax_id": orig.get("meta_json").and_then(|meta| meta.get("client_tax_id")).and_then(Value::as_str).unwrap_or(""),
             "client_display_name": orig.get("meta_json").and_then(|meta| meta.get("client_display_name")).and_then(Value::as_str).unwrap_or(""),
             "salutation": orig.get("meta_json").and_then(|meta| meta.get("salutation")).and_then(Value::as_str).unwrap_or(""),
@@ -4618,10 +4623,23 @@ pub async fn set_document_status(
         });
         let paid = get_paid_minor(db, org_id, original_id).await?;
         let others = get_total_active_credit_minor(db, org_id, original_id, Some(document_id)).await?;
-        let amount = document.get("total_minor").and_then(Value::as_i64).unwrap_or(0);
+        let amount = document.get("total_minor").and_then(Value::as_i64).unwrap_or_else(|| {
+            let exponent = currency_exponent(original.get("currency").and_then(Value::as_str));
+            to_minor(document.get("total").and_then(Value::as_f64).unwrap_or(0.0), exponent)
+        });
         if amount <= 0 || others.checked_add(amount).is_none_or(|total| total > original_total.saturating_sub(paid).max(0)) {
             return Err(AppError::Conflict("The unpaid invoice amount changed. Refunds and reusable customer credits are not yet available.".to_string()));
         }
+    }
+
+    let issuing_credit = kind == "credit_note" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
+    if issuing_credit {
+        let reference = document.get("reference").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+        let key = document.get("storage_key").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
+        if reference.is_none() || key.is_none() || document.get("pdf_reference").and_then(Value::as_str) != reference {
+            return Err(AppError::Conflict("Generate and save the credit note PDF before issuing it.".to_string()));
+        }
+        db.execute("UPDATE documents SET issued_pdf_storage_key = ? WHERE org_id = ? AND id = ?", [LibsqlValue::Text(key.unwrap_or_default().to_string()), LibsqlValue::Integer(org_id), LibsqlValue::Integer(document_id)]).await?;
     }
 
     let issuing_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";

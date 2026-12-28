@@ -228,6 +228,11 @@ export const documentsApi = {
       schema: documentRowSchema,
       refresh: false,
     }),
+  statusAny: (api: ApiClient, context: RequestContext, id: number, status: string) =>
+    api.request(`${orgPath(context)}/documents/${id}/status`, {
+      context, method: "PATCH", body: { status }, schema: anyDocumentRowSchema, refresh: false,
+    }),
+
   prepareReference: (
     api: ApiClient,
     context: RequestContext,

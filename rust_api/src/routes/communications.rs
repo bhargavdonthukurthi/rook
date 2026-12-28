@@ -619,6 +619,9 @@ pub async fn send_document_email(
     if kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")) {
         return Err(AppError::Conflict("Issue the invoice before sending it to a customer.".to_string()));
     }
+    if kind == "credit_note" && doc.get("status").and_then(JsonValue::as_str) != Some("approved") {
+        return Err(AppError::Conflict("Issue the credit note before sending it to a customer.".to_string()));
+    }
 
     let recipient = email::validate_email_address(&payload.recipient_email)?;
     let copies = email::validate_email_copies(&recipient, &payload.cc, &payload.bcc)?;
@@ -647,12 +650,19 @@ pub async fn send_document_email(
     if doc.get("archived_at").is_some_and(|value| !value.is_null()) {
         return Err(AppError::Conflict("Restore the document before sending it to a customer.".to_string()));
     }
-    let issued_quote_key = if matches!(kind, "quote" | "invoice") {
+    let current_status = doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft");
+    if (kind == "quote" && (doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty()) || matches!(current_status, "withdrawn" | "superseded") || doc.get("is_latest_revision").and_then(JsonValue::as_i64) == Some(0)))
+        || (kind == "invoice" && (PRE_ISSUE_STATUSES.contains(&current_status) || current_status == "void"))
+        || (kind == "credit_note" && current_status != "approved")
+    {
+        return Err(AppError::Conflict("This document is not available to send. Refresh its status and try again.".to_string()));
+    }
+    let issued_quote_key = if matches!(kind, "quote" | "invoice" | "credit_note") {
         doc.get("issued_pdf_storage_key").and_then(JsonValue::as_str).filter(|key| !key.trim().is_empty())
     } else {
         None
     };
-    if matches!(kind, "quote" | "invoice")
+    if matches!(kind, "quote" | "invoice" | "credit_note")
         && issued_quote_key.is_none()
         && doc.get("storage_key").and_then(JsonValue::as_str).is_none_or(|key| key.trim().is_empty())
     {
@@ -680,7 +690,7 @@ pub async fn send_document_email(
         .unwrap_or("Document");
     let storage_key = if payload.attach_pdf.unwrap_or(true) {
         doc.get("issued_pdf_storage_key")
-            .and_then(|v| if matches!(kind, "quote" | "invoice") { v.as_str() } else { None })
+            .and_then(|v| if matches!(kind, "quote" | "invoice" | "credit_note") { v.as_str() } else { None })
             .filter(|key| !key.trim().is_empty())
             .or_else(|| doc.get("storage_key").and_then(JsonValue::as_str))
             .map(str::to_string)

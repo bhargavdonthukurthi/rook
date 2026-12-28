@@ -26,6 +26,7 @@ import { communicationsApi } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { useWriteKey } from "../../api/idempotency";
+import { issueCreditNoteWithPdf } from "./issue-credit-note";
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import { formatQuoteRevision } from "../../domain/quote-revision";
 import { savedMinor, type AnyDocumentRow } from "./model";
@@ -862,7 +863,7 @@ export function IssueCreditNoteDialog({
   onCreated: (creditNoteId: number) => void;
 }) {
   const { store } = useAuth();
-  const { context, role } = useWorkspace();
+  const { context, role, organization } = useWorkspace();
   const invalidate = useInvalidateDocuments();
   const manage = canManage(role);
   const write = useWriteKey(`credit-note:${context.userId}:${context.orgId}:${invoice.id}`);
@@ -874,6 +875,7 @@ export function IssueCreditNoteDialog({
   const [notes, setNotes] = useState(`Credit note against ${invoice.reference}`);
   const [issueImmediately, setIssueImmediately] = useState(manage);
   const [busy, setBusy] = useState(false);
+  const [savedDraft, setSavedDraft] = useState<AnyDocumentRow | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function onSubmit(e: FormEvent) {
@@ -910,12 +912,20 @@ export function IssueCreditNoteDialog({
     inFlight.current = true;
     setBusy(true);
     try {
-      const created = await documentsApi.createCreditNote(store.api, context, invoice.id, {
-        notes: notes.trim(),
-        status: issueImmediately && manage ? "approved" : "draft",
-        items,
-      }, write.key());
-      write.renew();
+      let created = savedDraft;
+      if (!created) {
+        created = await documentsApi.createCreditNote(store.api, context, invoice.id, {
+          notes: notes.trim(),
+          status: "draft",
+          items,
+        }, write.key());
+        write.renew();
+        if (!store.isCurrent(context)) return;
+        setSavedDraft(created);
+      }
+      if (issueImmediately && manage) {
+        created = await issueCreditNoteWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), created.id);
+      }
       void invalidate(context).catch(() => undefined);
       if (!store.isCurrent(context)) return;
       onOpenChange(false);
@@ -937,7 +947,8 @@ export function IssueCreditNoteDialog({
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        {error && <InlineAlert tone="warning">If the result is uncertain, retry unchanged or check the invoice's credit-note history. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setError(null); }}>I checked; start a new credit note</Button></InlineAlert>}
+        {error && !savedDraft && <InlineAlert tone="warning">If the result is uncertain, retry unchanged or check the invoice's credit-note history. <Button type="button" variant="secondary" size="sm" disabled={busy || Boolean(savedDraft)} onClick={() => { write.renew(); setError(null); }}>I checked; start a new credit note</Button></InlineAlert>}
+        {savedDraft && <InlineAlert tone="info">Draft credit note {savedDraft.reference || `#${savedDraft.id}`} is saved. Retry issuing it or open the saved draft. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { onOpenChange(false); onCreated(savedDraft.id); }}>Open saved draft</Button></InlineAlert>}
         <div className="border border-border bg-surface-subtle/50 p-3 space-y-2 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -988,7 +999,7 @@ export function IssueCreditNoteDialog({
           <Select
             value={mode}
             onChange={(e) => setMode(e.target.value as "full" | "partial")}
-            disabled={busy}
+            disabled={busy || Boolean(savedDraft)}
           >
             <option value="full">Full credit (copy all invoice line items)</option>
             <option value="partial">Custom / partial credit line</option>
@@ -1001,7 +1012,7 @@ export function IssueCreditNoteDialog({
               <Input
                 value={partialDesc}
                 onChange={(e) => setPartialDesc(e.target.value)}
-                disabled={busy}
+                disabled={busy || Boolean(savedDraft)}
               />
             </FormField>
             <FormField label={`Amount before tax (${currency})`} required>
@@ -1010,7 +1021,7 @@ export function IssueCreditNoteDialog({
                 value={partialAmount}
                 onChange={(e) => setPartialAmount(e.target.value)}
                 placeholder="0.00"
-                disabled={busy}
+                disabled={busy || Boolean(savedDraft)}
               />
             </FormField>
           </div>
@@ -1020,7 +1031,7 @@ export function IssueCreditNoteDialog({
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            disabled={busy}
+            disabled={busy || Boolean(savedDraft)}
           />
         </FormField>
         {manage && (
@@ -1028,7 +1039,7 @@ export function IssueCreditNoteDialog({
             checked={issueImmediately}
             onCheckedChange={(v) => setIssueImmediately(v === true)}
             label="Approve and apply credit note immediately to invoice balance"
-            disabled={busy}
+            disabled={busy || Boolean(savedDraft)}
           />
         )}
         <div className="flex justify-end gap-2 pt-2">
@@ -1042,7 +1053,7 @@ export function IssueCreditNoteDialog({
           </Button>
           <Button type="submit" pending={busy}>
             {issueImmediately && manage
-              ? "Issue and apply credit"
+              ? savedDraft ? "Retry issuing credit" : "Issue and apply credit"
               : "Create draft credit note"}
           </Button>
         </div>

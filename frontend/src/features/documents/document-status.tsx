@@ -11,6 +11,7 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { safeMessage } from "../../api/errors";
 import { useInvalidateDocuments } from "./hooks";
 import { issueInvoiceWithPdf } from "./issue-invoice";
+import { issueCreditNoteWithPdf } from "./issue-credit-note";
 import type { AnyDocumentRow } from "./model";
 
 type Kind = "invoice" | "quote" | "credit_note";
@@ -177,6 +178,10 @@ export function StatusTransitionDialog({
           async () => {
             if (row.kind === "invoice" && target === "approved" && ["draft", "open", "pending_approval"].includes(row.status)) {
               await issueInvoiceWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), row.id);
+            } else if (row.kind === "credit_note" && target === "approved") {
+              await issueCreditNoteWithPdf(store.api, context, organization, (captured) => store.isCurrent(captured), row.id);
+            } else if (row.kind === "credit_note") {
+              await documentsApi.statusAny(store.api, context, row.id, target);
             } else {
               await documentsApi.status(store.api, context, row.id, target);
             }

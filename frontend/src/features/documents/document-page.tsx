@@ -301,13 +301,14 @@ function DocumentDetail({
   const canEdit = canEditNonRetail(role) && !row.archived_at;
   // Separate action eligibility instead of conflating dispatch, sharing, and PDF viewing.
   const canViewPdf = true;
-  const canManagePortalLink = kind === "credit_note" ? canEditNonRetail(role) : canEdit && (kind === "quote"
+  const canManagePortalLink = kind === "credit_note" ? canEdit && row.status === "approved" : canEdit && (kind === "quote"
     ? Boolean(row.issued_at) || Boolean(history.data?.responses.some((entry) => entry.document_id === id))
     : !["draft", "open", "pending_approval", "void"].includes(row.status));
   const canEmailRevision =
     canEdit &&
     (kind !== "quote" ||
-      (row.is_latest_revision && !["withdrawn", "superseded"].includes(row.status)));
+      (row.is_latest_revision && !["withdrawn", "superseded"].includes(row.status))) &&
+    (kind !== "credit_note" || row.status === "approved");
   const canEmailInvoice = kind === "invoice" && canEmailRevision &&
     !["draft", "open", "pending_approval", "void"].includes(row.status);
   const isEarlierQuoteRevision = kind === "quote" && !row.is_latest_revision;
@@ -378,7 +379,7 @@ function DocumentDetail({
   async function viewPdf() {
     const owner = abort.current;
     setBrandingWarning("");
-    const issued = kind === "quote" ? Boolean(row.issued_at) : kind === "invoice" && !preIssue(row.status);
+    const issued = kind === "quote" ? Boolean(row.issued_at) : (kind === "invoice" || kind === "credit_note") && !preIssue(row.status);
     const blob =
       issued || (row.storage_key &&
       (row.pdf_reference === undefined || row.pdf_reference === row.reference))
