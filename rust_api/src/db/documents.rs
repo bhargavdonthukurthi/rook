@@ -4603,9 +4603,17 @@ pub async fn set_document_status(
     } else {
         0
     };
-    let paid_total = paid_minor as f64;
-
-    check_transition(kind, current, &target, paid_total, may_manage)?;
+    let credited_minor = if kind == "invoice" {
+        get_credited_minor(db, org_id, document_id).await?
+    } else {
+        0
+    };
+    // Credits, like payments, determine the invoice's financial status.
+    let settled_total = paid_minor.saturating_add(credited_minor) as f64;
+    check_transition(kind, current, &target, settled_total, may_manage)?;
+    if kind == "invoice" && target == "void" && get_total_active_credit_minor(db, org_id, document_id, None).await? > 0 {
+        return Err(AppError::Conflict("Void the invoice's active credit notes before voiding the invoice.".to_string()));
+    }
 
     if kind == "credit_note" && target == "approved" {
         let original_id = document.get("credited_document_id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
@@ -4815,9 +4823,16 @@ pub async fn document_transitions(
     } else {
         0
     };
-    let paid_total = paid_minor as f64;
-
-    let allowed = allowed_transitions(kind, current, paid_total, may_manage);
+    let credited_minor = if kind == "invoice" {
+        get_credited_minor(db, org_id, document_id).await?
+    } else {
+        0
+    };
+    let settled_total = paid_minor.saturating_add(credited_minor) as f64;
+    let mut allowed = allowed_transitions(kind, current, settled_total, may_manage);
+    if kind == "invoice" && get_total_active_credit_minor(db, org_id, document_id, None).await? > 0 {
+        allowed.retain(|target| target != "void");
+    }
 
     Ok(json!({
         "kind": kind,
