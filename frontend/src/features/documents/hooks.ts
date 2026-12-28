@@ -5,17 +5,23 @@ import { useWorkspace } from "../../app/workspace-context";
 import { queryKey } from "../../auth/session";
 import { documentsApi, paymentsApi } from "../../api/documents";
 import type { RequestContext } from "../../api/client";
-export function useAllocationInvoices(clientId: number | null, enabled: boolean) {
+export function useAllocationInvoices(clientId: number | null, search: string, enabled: boolean) {
   const { store } = useAuth();
   const { context } = useWorkspace();
-  return useInfiniteQuery({
-    queryKey: queryKey(context, "documents", "allocation-invoices", clientId),
-    queryFn: ({ pageParam, signal }) => documentsApi.allocationInvoices(store.api, context, clientId!, pageParam, signal),
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const query = useInfiniteQuery({
+    queryKey: queryKey(context, "documents", "allocation-invoices", clientId, term),
+    queryFn: ({ pageParam, signal }) => documentsApi.allocationInvoices(store.api, context, clientId!, term, pageParam, signal),
     initialPageParam: 0,
     getNextPageParam: (last, pages) => last.has_more ? pages.reduce((sum, page) => sum + page.data.length, 0) : undefined,
     enabled: enabled && clientId !== null,
     retry: false,
   });
+  return { ...query, termPending: search.trim() !== term, searching: search.trim() !== term || query.isFetching };
 }
 
 export function useDocuments(

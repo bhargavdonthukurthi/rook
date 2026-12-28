@@ -91,7 +91,7 @@ These are code observations, not end-to-end validation:
 - [x] Allow CSV export with advanced list filters and require list view for export because the pipeline has additional local filtering. Accounting-specific formats remain available on the unfiltered active view.
 - [x] Preserve an unchanged quotation's internal approval during send/share, use the latest valid decision in the editor, reject bypassing issuance through an update, and preview issued PDFs from the stored snapshot. Unissued changes-requested drafts remain editable and invalidate prior approvals when saved. A successful email is no longer reported as a failure when only cache refresh fails.
 - [x] Prevent concurrent recurring workers from generating the same run twice; guard manual generation with its expected run date. Recurring drafts snapshot customer billing details, currency and date anchor; validation rejects incomplete lines rather than discarding them. Migration 97 adds schedule currency and monthly anchor day.
-- [x] Load payment-allocation invoices in customer-scoped pages, with retry and an explicit load-more action; automatic allocation only covers the invoices already loaded.
+- [x] Search payment-allocation invoices by number in customer-scoped pages while preserving chosen invoices, with retry and an explicit load-more action; automatic allocation only covers the invoices already loaded.
 - [ ] Review and improve editor hierarchy, defaults, mobile layout and draft recovery further.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.

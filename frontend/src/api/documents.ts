@@ -65,10 +65,10 @@ export const documentsApi = {
       schema: z.array(anyDocumentRowSchema),
     }),
 
-  allocationInvoices: (api: ApiClient, context: RequestContext, clientId: number, offset: number, signal?: AbortSignal) =>
+  allocationInvoices: (api: ApiClient, context: RequestContext, clientId: number, search: string, offset: number, signal?: AbortSignal) =>
     api.request(`${orgPath(context)}/documents`, {
       context,
-      query: { kind: "invoice", allocation_client_id: clientId, offset },
+      query: { kind: "invoice", allocation_client_id: clientId, q: search, offset },
       signal,
       schema: z.object({ data: z.array(documentRowSchema), has_more: z.boolean() }),
     }),

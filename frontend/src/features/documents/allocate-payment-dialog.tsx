@@ -91,7 +91,9 @@ export function AllocatePaymentDialog({
   const inFlight = useRef(false);
   const clientId = defaultClientId ? String(defaultClientId) : selectedClientId;
   const clientsQuery = useClientSearch(open, Number(clientId) || undefined);
-  const invoicesQuery = useAllocationInvoices(Number(clientId) > 0 ? Number(clientId) : null, open);
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [chosenInvoices, setChosenInvoices] = useState<Record<number, DocumentRow>>({});
+  const invoicesQuery = useAllocationInvoices(Number(clientId) > 0 ? Number(clientId) : null, invoiceSearch, open);
   const [draftsByCurrency, setDraftsByCurrency] = useState<
     Record<string, CurrencyDraft>
   >({});
@@ -106,7 +108,8 @@ export function AllocatePaymentDialog({
   >(() => {
     const cid = Number(clientId);
     if (!Number.isFinite(cid) || cid <= 0) return [];
-    const unique = new Map((invoicesQuery.data?.pages.flatMap((page) => page.data) ?? []).map((invoice) => [invoice.id, invoice]));
+    const loaded = invoicesQuery.termPending ? [] : invoicesQuery.data?.pages.flatMap((page) => page.data) ?? [];
+    const unique = new Map([...Object.values(chosenInvoices), ...loaded].map((invoice) => [invoice.id, invoice]));
     return Array.from(unique.values())
       .filter(
         (d) =>
@@ -128,11 +131,11 @@ export function AllocatePaymentDialog({
           b.invoice.due_date || b.invoice.issue_date,
         ),
       );
-  }, [clientId, invoicesQuery.data, organization.currency]);
+  }, [clientId, invoicesQuery.data, invoicesQuery.termPending, chosenInvoices, organization.currency]);
 
   const availableCurrencies = useMemo(() => {
     const unique = Array.from(
-      new Set(allClientOpenInvoices.map((item) => item.currency)),
+      new Set([...allClientOpenInvoices.map((item) => item.currency), ...(selectedCurrency ? [selectedCurrency] : [])]),
     );
     unique.sort((a, b) => {
       if (a === organization.currency) return -1;
@@ -140,7 +143,7 @@ export function AllocatePaymentDialog({
       return a.localeCompare(b);
     });
     return unique;
-  }, [allClientOpenInvoices, organization.currency]);
+  }, [allClientOpenInvoices, organization.currency, selectedCurrency]);
 
   const currency = useMemo(() => {
     if (selectedCurrency && availableCurrencies.includes(selectedCurrency)) {
@@ -219,6 +222,13 @@ export function AllocatePaymentDialog({
   }
 
   function updateAllocation(invoiceId: number, value: string) {
+    const invoice = allClientOpenInvoices.find((entry) => entry.invoice.id === invoiceId)?.invoice;
+    setChosenInvoices((prev) => {
+      const next = { ...prev };
+      if (value.trim() && invoice) next[invoiceId] = invoice;
+      else delete next[invoiceId];
+      return next;
+    });
     setDraftsByCurrency((prev) => {
       const current = prev[currency] ?? EMPTY_DRAFT;
       return {
@@ -236,6 +246,8 @@ export function AllocatePaymentDialog({
 
   function resetState() {
     setDraftsByCurrency({});
+    setChosenInvoices({});
+    setInvoiceSearch("");
     setSelectedCurrency("");
     if (!defaultClientId) setSelectedClientId("");
     setPaymentDate(calendarToday());
@@ -264,6 +276,14 @@ export function AllocatePaymentDialog({
         remaining -= take;
       }
     }
+    setChosenInvoices((prev) => {
+      const result = { ...prev };
+      for (const { invoice } of openInvoices) {
+        if (next[invoice.id]) result[invoice.id] = invoice;
+        else delete result[invoice.id];
+      }
+      return result;
+    });
     setDraftsByCurrency((prev) => ({
       ...prev,
       [currency]: {
@@ -377,6 +397,8 @@ export function AllocatePaymentDialog({
                 setSelectedClientId(value ?? "");
                 setSelectedCurrency("");
                 setDraftsByCurrency({});
+                setChosenInvoices({});
+                setInvoiceSearch("");
               }}
               options={clientsQuery.data.map((client) => ({
                 value: String(client.id),
@@ -489,9 +511,10 @@ export function AllocatePaymentDialog({
               </Button>
             )}
           </div>
+          {clientId && <FormField label="Find invoice"><Input value={invoiceSearch} onChange={(event) => setInvoiceSearch(event.target.value)} placeholder="Search invoice number" disabled={busy} /></FormField>}
           {invoicesQuery.isError && <InlineAlert tone="error">Could not load invoices. <Button type="button" variant="secondary" size="sm" onClick={() => void invoicesQuery.refetch()}>Retry</Button></InlineAlert>}
-          {invoicesQuery.isFetching && !invoicesQuery.data && <p className="text-sm text-muted-foreground">Loading invoices…</p>}
-          {!invoicesQuery.isFetching && !invoicesQuery.isError && openInvoices.length === 0 ? (
+          {invoicesQuery.searching && <p className="text-sm text-muted-foreground">Loading invoices…</p>}
+          {!invoicesQuery.searching && !invoicesQuery.isError && openInvoices.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               {clientId
                 ? "No open invoices found for this client."

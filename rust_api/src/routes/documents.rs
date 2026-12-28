@@ -231,7 +231,7 @@ pub async fn list_documents(
             return Err(AppError::UnprocessableEntity("Select a customer for invoice allocation.".to_string()));
         }
         crate::db::verify_child(&conn, ctx.org_id, "clients", client_id).await?;
-        let result = crate::db::documents::list_allocation_invoices(&conn, ctx.org_id, client_id, query.offset.unwrap_or(0)).await?;
+        let result = crate::db::documents::list_allocation_invoices(&conn, ctx.org_id, client_id, query.q.as_deref().unwrap_or(""), query.offset.unwrap_or(0)).await?;
         return Ok(Json(result).into_response());
     }
 
