@@ -791,45 +791,37 @@ pub async fn release_retention(
 }
 
 pub async fn get_invoice_summary(db: &Connection, org_id: i64) -> Result<Value, AppError> {
+    // Currency is part of the grouping: minor units from different currencies
+    // must never be added together or presented as an organization-wide total.
     let sql = r#"
-        SELECT
-            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') THEN COALESCE(balance_due, 0) ELSE 0 END) as total_outstanding,
-            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') AND due_date IS NOT NULL AND date(substr(due_date, 1, 19)) < date('now') THEN COALESCE(balance_due, 0) ELSE 0 END) as overdue,
-            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') AND due_date IS NOT NULL AND date(substr(due_date, 1, 19)) = date('now') THEN COALESCE(balance_due, 0) ELSE 0 END) as due_today,
-            SUM(CASE WHEN status NOT IN ('paid', 'draft', 'void') AND due_date IS NOT NULL AND date(substr(due_date, 1, 19)) > date('now') AND date(substr(due_date, 1, 19)) <= date('now', '+30 days') THEN COALESCE(balance_due, 0) ELSE 0 END) as due_within_30_days,
-            SUM(CASE WHEN status = 'paid' AND issue_date IS NOT NULL AND updated_at IS NOT NULL AND CAST((julianday(substr(updated_at, 1, 19)) - julianday(substr(issue_date, 1, 19))) AS INTEGER) >= 0 THEN CAST((julianday(substr(updated_at, 1, 19)) - julianday(substr(issue_date, 1, 19))) AS INTEGER) ELSE 0 END) as total_days,
-            SUM(CASE WHEN status = 'paid' AND issue_date IS NOT NULL AND updated_at IS NOT NULL AND CAST((julianday(substr(updated_at, 1, 19)) - julianday(substr(issue_date, 1, 19))) AS INTEGER) >= 0 THEN 1 ELSE 0 END) as paid_count
-        FROM documents
-        WHERE org_id = ? AND kind = 'invoice'
+        SELECT COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(o.currency), ''), 'UNKNOWN') AS currency,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 THEN d.balance_due_minor ELSE 0 END), 0) AS total_outstanding_minor,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND d.due_date IS NOT NULL AND date(substr(d.due_date, 1, 10)) < date('now') THEN d.balance_due_minor ELSE 0 END), 0) AS overdue_minor,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND date(substr(d.due_date, 1, 10)) = date('now') THEN d.balance_due_minor ELSE 0 END), 0) AS due_today_minor,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND date(substr(d.due_date, 1, 10)) > date('now') AND date(substr(d.due_date, 1, 10)) <= date('now', '+30 days') THEN d.balance_due_minor ELSE 0 END), 0) AS due_within_30_days_minor,
+            COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN CAST(julianday(substr(d.updated_at, 1, 19)) - julianday(substr(d.issue_date, 1, 19)) AS INTEGER) ELSE 0 END), 0) AS total_days,
+            COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN 1 ELSE 0 END), 0) AS paid_count
+        FROM documents d JOIN orgs o ON o.id = d.org_id
+        WHERE d.org_id = ? AND d.kind = 'invoice' AND d.archived_at IS NULL
+        GROUP BY COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(o.currency), ''), 'UNKNOWN')
+        ORDER BY currency
     "#;
-    let stmt = db.prepare(sql).await?;
-    let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    if let Some(row) = rows.next().await? {
-        let r = row_to_json(&row)?;
-        let paid_count = r.get("paid_count").and_then(|v| v.as_i64()).unwrap_or(0);
-        let total_days = r.get("total_days").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let avg_days = if paid_count > 0 {
-            total_days / paid_count as f64
-        } else {
-            0.0
-        };
-
-        Ok(json!({
-            "total_outstanding": r.get("total_outstanding").and_then(|v| v.as_f64()).unwrap_or(0.0),
-            "due_today": r.get("due_today").and_then(|v| v.as_f64()).unwrap_or(0.0),
-            "due_within_30_days": r.get("due_within_30_days").and_then(|v| v.as_f64()).unwrap_or(0.0),
-            "overdue": r.get("overdue").and_then(|v| v.as_f64()).unwrap_or(0.0),
-            "avg_days_to_pay": avg_days,
-        }))
-    } else {
-        Ok(json!({
-            "total_outstanding": 0.0,
-            "due_today": 0.0,
-            "due_within_30_days": 0.0,
-            "overdue": 0.0,
-            "avg_days_to_pay": 0.0,
-        }))
+    let mut rows = db.query(sql, [LibsqlValue::Integer(org_id)]).await?;
+    let mut groups = Vec::new();
+    while let Some(row) = rows.next().await? {
+        let currency = row.get::<String>(0)?;
+        let paid_count = row.get::<i64>(6)?;
+        let total_days = row.get::<i64>(5)?;
+        groups.push(json!({
+            "currency": currency,
+            "total_outstanding_minor": row.get::<i64>(1)?,
+            "overdue_minor": row.get::<i64>(2)?,
+            "due_today_minor": row.get::<i64>(3)?,
+            "due_within_30_days_minor": row.get::<i64>(4)?,
+            "avg_days_to_pay": if paid_count > 0 { total_days as f64 / paid_count as f64 } else { 0.0 },
+        }));
     }
+    Ok(json!({ "groups": groups }))
 }
 
 pub async fn allocate_multi_invoice_payment(
