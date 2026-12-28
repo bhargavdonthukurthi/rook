@@ -222,17 +222,17 @@ export const workforcePolicyApi = {
     context: RequestContext,
     params: { employeeId?: number; date?: string; endDate?: string },
     signal?: AbortSignal,
-  ) => {
-    const search = new URLSearchParams();
-    if (params.employeeId) search.set("employee_id", String(params.employeeId));
-    if (params.date) search.set("date", params.date);
-    if (params.endDate) search.set("end_date", params.endDate);
-    const qs = search.toString();
-    return api.request(
-      `${orgPath(context)}/workforce-policies/effective${qs ? `?${qs}` : ""}`,
-      { context, signal, schema: resolvedWorkforcePolicySchema },
-    );
-  },
+  ) =>
+    api.request(`${orgPath(context)}/workforce-policies/effective`, {
+      context,
+      signal,
+      query: {
+        employee_id: params.employeeId || undefined,
+        date: params.date || undefined,
+        end_date: params.endDate || undefined,
+      },
+      schema: resolvedWorkforcePolicySchema,
+    }),
   backfillDryRun: (
     api: ApiClient,
     context: RequestContext,
@@ -255,14 +255,14 @@ export const workforcePolicyApi = {
     context: RequestContext,
     params: { date?: string; endDate?: string },
     signal?: AbortSignal,
-  ) => {
-    const search = new URLSearchParams();
-    if (params.date) search.set("date", params.date);
-    if (params.endDate) search.set("end_date", params.endDate);
-    const qs = search.toString();
-    return api.request(
-      `${orgPath(context)}/me/workforce-policy${qs ? `?${qs}` : ""}`,
-      { context, signal, schema: resolvedWorkforcePolicySchema },
-    );
-  },
+  ) =>
+    api.request(`${orgPath(context)}/me/workforce-policy`, {
+      context,
+      signal,
+      query: {
+        date: params.date || undefined,
+        end_date: params.endDate || undefined,
+      },
+      schema: resolvedWorkforcePolicySchema,
+    }),
 };
