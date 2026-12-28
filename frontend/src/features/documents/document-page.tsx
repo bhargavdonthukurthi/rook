@@ -623,6 +623,7 @@ function DocumentDetail({
   const sourceQuote = row.meta_json.source_quote_id ?? row.meta_json.source_rates_quote_id;
   const sourceQuoteReference = typeof row.meta_json.source_quote_reference === "string"
     ? row.meta_json.source_quote_reference.trim() : "";
+  const retentionSource = row.meta_json.retention_release_for_invoice_id;
   const payAppId =
     typeof row.meta_json?.payment_application_id === "number" ||
     typeof row.meta_json?.payment_application_id === "string"
@@ -670,6 +671,12 @@ function DocumentDetail({
             to: `/org/${context.orgId}/payment-applications/${payAppId}`,
           },
         ]
+      : []),
+    ...(kind === "invoice" && typeof retentionSource === "number" && Number.isSafeInteger(retentionSource) && retentionSource > 0
+      ? [{ label: `Retention source invoice #${retentionSource}`, to: `/org/${context.orgId}/invoices/${retentionSource}` }]
+      : []),
+    ...(kind === "invoice" && row.retention_release_invoice_id
+      ? [{ label: `Retention invoice #${row.retention_release_invoice_id}`, to: `/org/${context.orgId}/invoices/${row.retention_release_invoice_id}` }]
       : []),
     ...(kind === "credit_note" && row.credited_document_id
       ? [
