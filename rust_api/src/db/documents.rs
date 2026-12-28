@@ -5497,6 +5497,12 @@ pub async fn reopen_quote_for_round(
             "Only quotations can be reopened".to_string(),
         ));
     }
+    if doc.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict("Restore this quotation before reopening it.".to_string()));
+    }
+    if doc.get("is_latest_revision").and_then(Value::as_i64) == Some(0) {
+        return Err(AppError::Conflict("Only the latest quotation revision can be reopened.".to_string()));
+    }
     if doc.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) {
         return Err(AppError::Conflict("Only an issued quotation can be reopened.".to_string()));
     }
@@ -5504,11 +5510,21 @@ pub async fn reopen_quote_for_round(
         .get("status")
         .and_then(|v| v.as_str())
         .unwrap_or("draft");
-    if !matches!(current, "rejected" | "changes_requested" | "expired") {
+    if !matches!(current, "rejected" | "changes_requested") {
         return Err(AppError::Conflict(format!(
-            "Only declined, changes-requested, or expired quotations can be reopened (current: '{}')",
+            "Only declined or changes-requested quotations can be reopened (current: '{}')",
             current
         )));
+    }
+    if let Some(date) = doc.get("quote_expires_at").and_then(Value::as_str).filter(|value| !value.trim().is_empty()).or_else(|| doc.get("due_date").and_then(Value::as_str).filter(|value| !value.trim().is_empty())) {
+        let expired = chrono::DateTime::parse_from_rfc3339(date)
+            .map(|value| value < chrono::Utc::now())
+            .or_else(|_| chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M:%S").map(|value| value < chrono::Utc::now().naive_utc()))
+            .or_else(|_| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").map(|value| value < chrono::Utc::now().date_naive()))
+            .unwrap_or(true);
+        if expired {
+            return Err(AppError::Conflict("This quotation has expired. Create a revision to change its validity date.".to_string()));
+        }
     }
     let rev_num = doc
         .get("revision_number")
@@ -5521,7 +5537,7 @@ pub async fn reopen_quote_for_round(
         [LibsqlValue::Integer(org_id), LibsqlValue::Integer(quote_id)],
     )
     .await?;
-    let _ = record_quote_transition(
+    record_quote_transition(
         &tx,
         org_id,
         quote_id,
@@ -5532,7 +5548,7 @@ pub async fn reopen_quote_for_round(
         "",
         reason.unwrap_or("").trim(),
     )
-    .await;
+    .await?;
 
     let note = match reason.map(str::trim).filter(|s| !s.is_empty()) {
         Some(r) => format!(
@@ -5646,10 +5662,9 @@ pub async fn list_quote_revisions(
              WHERE org_id = ? AND document_id IN ({placeholders}) \
              ORDER BY id DESC LIMIT 150"
         );
-        if let Ok(mut tr_rows) = db.query(&trans_sql, args.clone()).await {
-            while let Some(tr) = tr_rows.next().await? {
-                transitions.push(row_to_json(&tr)?);
-            }
+        let mut tr_rows = db.query(&trans_sql, args.clone()).await?;
+        while let Some(tr) = tr_rows.next().await? {
+            transitions.push(row_to_json(&tr)?);
         }
 
         let app_sql = format!(
@@ -5660,10 +5675,9 @@ pub async fn list_quote_revisions(
              WHERE ia.org_id = ? AND ia.document_id IN ({placeholders}) \
              ORDER BY ia.id DESC LIMIT 50"
         );
-        if let Ok(mut ap_rows) = db.query(&app_sql, args).await {
-            while let Some(ar) = ap_rows.next().await? {
-                internal_approvals.push(row_to_json(&ar)?);
-            }
+        let mut ap_rows = db.query(&app_sql, args).await?;
+        while let Some(ar) = ap_rows.next().await? {
+            internal_approvals.push(row_to_json(&ar)?);
         }
     }
 

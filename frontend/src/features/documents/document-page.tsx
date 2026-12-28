@@ -329,7 +329,7 @@ function DocumentDetail({
     canManage(role) &&
     !row.archived_at &&
     kind === "quote" && Boolean(row.issued_at) &&
-    ["rejected", "changes_requested", "expired"].includes(row.status);
+    ["rejected", "changes_requested"].includes(row.status);
   const policy = approvalPolicy.data;
   const approvalRequired = policy?.enabled && (currency !== organization.currency || (row.total_minor ?? 0) >= policy.threshold_minor);
   const latestApproval = history.data?.internal_approvals.find((entry) => entry.document_id === id && entry.revision_number === row.revision_number && !entry.invalidated_at);
