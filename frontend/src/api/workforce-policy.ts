@@ -187,6 +187,7 @@ export type SaveOrgPolicyVersionPayload = {
   team_lead_approval: boolean;
   require_timesheet_approval_for_payroll: boolean;
   notes?: string;
+  proration_strategy?: string;
 };
 
 export const workforcePolicyApi = {
@@ -265,4 +266,78 @@ export const workforcePolicyApi = {
       },
       schema: resolvedWorkforcePolicySchema,
     }),
+  listSchedules: (api: ApiClient, context: RequestContext, signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/org-schedules`, {
+      context,
+      signal,
+      schema: z.array(orgScheduleSchema),
+    }),
+  createSchedule: (
+    api: ApiClient,
+    context: RequestContext,
+    body: SaveOrgSchedulePayload,
+  ) =>
+    api.request(`${orgPath(context)}/org-schedules`, {
+      context,
+      method: "POST",
+      body,
+      schema: orgScheduleSchema,
+    }),
+  updateSchedule: (
+    api: ApiClient,
+    context: RequestContext,
+    scheduleId: number,
+    body: SaveOrgSchedulePayload,
+  ) =>
+    api.request(`${orgPath(context)}/org-schedules/${scheduleId}`, {
+      context,
+      method: "PUT",
+      body,
+      schema: orgScheduleSchema,
+    }),
+  deleteSchedule: (
+    api: ApiClient,
+    context: RequestContext,
+    scheduleId: number,
+  ) =>
+    api.request(`${orgPath(context)}/org-schedules/${scheduleId}`, {
+      context,
+      method: "DELETE",
+      response: "void",
+    }),
+};
+
+export const orgScheduleSchema = z.object({
+  id: z.number(),
+  org_id: z.number().optional(),
+  name: z.string(),
+  work_week_schedule: z.string().default("mon_fri"),
+  week_start_day: z.number().default(0),
+  work_days_of_week: z.array(z.number()).default([0, 1, 2, 3, 4]),
+  standard_hours_per_day: z.number().default(8),
+  standard_hours_per_week: z.number().default(40),
+  overtime_calculation_mode: z.string().default("daily"),
+  half_day_hours_threshold: z.number().default(4),
+  overtime_multiplier: z.number().default(1.5),
+  weekend_overtime_multiplier: z.number().default(1.5),
+  allow_rest_day_logging: z.boolean().default(true),
+  is_default: z.boolean().default(false),
+  archived_at: z.string().nullish(),
+});
+export type OrgSchedule = z.infer<typeof orgScheduleSchema>;
+
+export type SaveOrgSchedulePayload = {
+  name: string;
+  effective_from?: string;
+  work_week_schedule: string;
+  week_start_day: number;
+  work_days_of_week: number[];
+  standard_hours_per_day: number;
+  standard_hours_per_week: number;
+  overtime_calculation_mode: string;
+  half_day_hours_threshold: number;
+  overtime_multiplier: number;
+  weekend_overtime_multiplier: number;
+  allow_rest_day_logging: boolean;
+  is_default?: boolean;
 };

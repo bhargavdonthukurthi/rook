@@ -807,15 +807,77 @@ pub async fn resolve_workforce_policy(
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite() && *v > 0.0);
 
+        let mut sched_row: Option<Value> = None;
+        if resolved_wh_basis == BASIS_INHERIT_ORG
+            && let Some(sid) = c.get("schedule_id").and_then(Value::as_i64)
+            && table_exists(db, "org_schedules").await?
+        {
+            if table_exists(db, "org_schedule_versions").await? {
+                let mut sv_rows = db
+                    .query(
+                        "SELECT * FROM org_schedule_versions \
+                         WHERE org_id = ? AND schedule_id = ? AND status != 'CANCELLED' \
+                           AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) \
+                         ORDER BY effective_from DESC, version_number DESC, id DESC LIMIT 1",
+                        [
+                            LibsqlValue::Integer(org_id),
+                            LibsqlValue::Integer(sid),
+                            LibsqlValue::Text(as_of_date.to_string()),
+                            LibsqlValue::Text(as_of_date.to_string()),
+                        ],
+                    )
+                    .await?;
+                if let Some(sr) = sv_rows.next().await? {
+                    sched_row = Some(row_to_json(&sr)?);
+                }
+                while sv_rows.next().await?.is_some() {}
+            }
+            if sched_row.is_none() {
+                let mut s_rows = db
+                    .query(
+                        "SELECT * FROM org_schedules WHERE id = ? AND org_id = ?",
+                        [LibsqlValue::Integer(sid), LibsqlValue::Integer(org_id)],
+                    )
+                    .await?;
+                if let Some(sr) = s_rows.next().await? {
+                    sched_row = Some(row_to_json(&sr)?);
+                }
+                while s_rows.next().await?.is_some() {}
+            }
+        }
+
         let (daily, weekly, ot_mode, half_day, eff_from, eff_to) = match resolved_wh_basis {
-            BASIS_INHERIT_ORG => (
-                org_policy.std_daily,
-                org_policy.std_weekly,
-                org_policy.overtime_mode.clone(),
-                org_policy.half_day_threshold,
-                org_eff_from.clone(),
-                org_eff_to.clone(),
-            ),
+            BASIS_INHERIT_ORG => {
+                if let Some(ref sr) = sched_row {
+                    let sd = sr
+                        .get("standard_hours_per_day")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(org_policy.std_daily);
+                    let sw = sr
+                        .get("standard_hours_per_week")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(org_policy.std_weekly);
+                    let sm = sr
+                        .get("overtime_calculation_mode")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&org_policy.overtime_mode)
+                        .to_string();
+                    let sh = sr
+                        .get("half_day_hours_threshold")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(org_policy.half_day_threshold);
+                    (sd, sw, sm, sh, c_from.clone(), c_to.clone())
+                } else {
+                    (
+                        org_policy.std_daily,
+                        org_policy.std_weekly,
+                        org_policy.overtime_mode.clone(),
+                        org_policy.half_day_threshold,
+                        org_eff_from.clone(),
+                        org_eff_to.clone(),
+                    )
+                }
+            }
             BASIS_OVERRIDE => {
                 let d = c_daily.unwrap_or(org_policy.std_daily);
                 let w = c_weekly.unwrap_or(org_policy.std_weekly);
@@ -1443,6 +1505,8 @@ pub struct SaveOrgPolicyVersionPayload {
     pub require_timesheet_approval_for_payroll: Option<bool>,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub proration_strategy: Option<String>,
 }
 
 pub async fn save_org_workforce_policy_version(
@@ -1708,6 +1772,26 @@ pub async fn save_org_workforce_policy_version(
     )
     .await?;
     let new_id = db.last_insert_rowid();
+    if let Some(ref ps) = payload.proration_strategy
+        && table_has_column(db, "org_workforce_policies", "proration_strategy").await?
+    {
+        let norm_ps = match ps.trim().to_uppercase().as_str() {
+            "CALENDAR_DAYS" => "CALENDAR_DAYS",
+            "SCHEDULED_WORKING_DAYS" => "SCHEDULED_WORKING_DAYS",
+            "FIXED_DIVISOR" => "FIXED_DIVISOR",
+            "SCHEDULED_WORKING_HOURS" => "SCHEDULED_WORKING_HOURS",
+            _ => "NONE",
+        };
+        db.execute(
+            "UPDATE org_workforce_policies SET proration_strategy = ? WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Text(norm_ps.to_string()),
+                LibsqlValue::Integer(new_id),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
+        .await?;
+    }
 
     // Compatibility mirror ONLY (not authoritative for scheduled activation):
     // updated only on save when `effective_from <= org_today` so legacy readers reading
@@ -1897,4 +1981,303 @@ pub async fn cancel_org_workforce_policy_version(
     )?);
     while rows.next().await?.is_some() {}
     Ok(shape_org_policy_version(&updated, &org_today))
+}
+
+pub async fn list_org_schedules(db: &Connection, org_id: i64) -> Result<Vec<Value>, AppError> {
+    if !table_exists(db, "org_schedules").await? {
+        return Ok(Vec::new());
+    }
+    let has_arch = table_has_column(db, "org_schedules", "archived_at").await?;
+    let sql = if has_arch {
+        "SELECT * FROM org_schedules WHERE org_id = ? AND archived_at IS NULL ORDER BY is_default DESC, name COLLATE NOCASE, id ASC"
+    } else {
+        "SELECT * FROM org_schedules WHERE org_id = ? ORDER BY is_default DESC, name COLLATE NOCASE, id ASC"
+    };
+    let mut rows = db.query(sql, [LibsqlValue::Integer(org_id)]).await?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().await? {
+        let mut val = row_to_json(&r)?;
+        if let Value::Object(ref mut m) = val {
+            let days = m
+                .get("work_days_of_week_json")
+                .and_then(Value::as_str)
+                .and_then(|s| serde_json::from_str::<Vec<u32>>(s).ok())
+                .unwrap_or_else(|| vec![0, 1, 2, 3, 4]);
+            m.insert("work_days_of_week".to_string(), json!(days));
+            let allow_rest = m
+                .get("allow_rest_day_logging")
+                .and_then(Value::as_i64)
+                .map(|v| v != 0)
+                .unwrap_or(true);
+            m.insert("allow_rest_day_logging".to_string(), json!(allow_rest));
+            let is_def = m
+                .get("is_default")
+                .and_then(Value::as_i64)
+                .map(|v| v != 0)
+                .unwrap_or(false);
+            m.insert("is_default".to_string(), json!(is_def));
+        }
+        out.push(val);
+    }
+    Ok(out)
+}
+
+pub async fn save_org_schedule(
+    db: &Connection,
+    org_id: i64,
+    payload: &Value,
+    schedule_id: Option<i64>,
+) -> Result<Value, AppError> {
+    if !table_exists(db, "org_schedules").await? {
+        return Err(AppError::ServiceUnavailable(
+            "Schedule templates require database migration 96.".into(),
+        ));
+    }
+    let name = payload
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::BadRequest("Schedule name is required.".into()))?;
+    let schedule = payload
+        .get("work_week_schedule")
+        .and_then(Value::as_str)
+        .unwrap_or("mon_fri");
+    let week_start_day = payload
+        .get("week_start_day")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let work_days_json = payload
+        .get("work_days_of_week")
+        .and_then(Value::as_array)
+        .map(|arr| serde_json::to_string(arr).unwrap_or_else(|_| "[0,1,2,3,4]".to_string()))
+        .unwrap_or_else(|| "[0,1,2,3,4]".to_string());
+    let std_day = payload
+        .get("standard_hours_per_day")
+        .and_then(Value::as_f64)
+        .filter(|v| *v > 0.0)
+        .unwrap_or(8.0);
+    let std_week = payload
+        .get("standard_hours_per_week")
+        .and_then(Value::as_f64)
+        .filter(|v| *v > 0.0)
+        .unwrap_or(40.0);
+    let ot_mode = payload
+        .get("overtime_calculation_mode")
+        .and_then(Value::as_str)
+        .unwrap_or("daily");
+    let half_day = payload
+        .get("half_day_hours_threshold")
+        .and_then(Value::as_f64)
+        .unwrap_or(std_day / 2.0);
+    let ot_mult = payload
+        .get("overtime_multiplier")
+        .and_then(Value::as_f64)
+        .filter(|v| *v >= 1.0)
+        .unwrap_or(1.5);
+    let weekend_mult = payload
+        .get("weekend_overtime_multiplier")
+        .and_then(Value::as_f64)
+        .filter(|v| *v >= 1.0)
+        .unwrap_or(ot_mult);
+    let allow_rest = if payload
+        .get("allow_rest_day_logging")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+    {
+        1
+    } else {
+        0
+    };
+    let is_default = if payload
+        .get("is_default")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        1
+    } else {
+        0
+    };
+
+    let org_today = crate::db::customer_accounts::org_today(db, org_id).await?;
+    let eff_from_raw = payload
+        .get("effective_from")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&org_today);
+    let eff_from_date = parse_ymd(eff_from_raw, "effective_from")?;
+    let eff_from = eff_from_date.format("%Y-%m-%d").to_string();
+
+    let final_id = if let Some(sid) = schedule_id {
+        let existing = crate::db::verify_child(db, org_id, "org_schedules", sid).await?;
+        if existing.get("archived_at").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::Conflict(
+                "Restore this schedule before editing it.".into(),
+            ));
+        }
+        ensure_no_locked_payroll_overlap(db, org_id, None, &eff_from, None).await?;
+        db.execute(
+            "UPDATE org_schedules SET name = ?, work_week_schedule = ?, week_start_day = ?, \
+             work_days_of_week_json = ?, standard_hours_per_day = ?, standard_hours_per_week = ?, \
+             overtime_calculation_mode = ?, half_day_hours_threshold = ?, overtime_multiplier = ?, \
+             weekend_overtime_multiplier = ?, allow_rest_day_logging = ?, is_default = ?, \
+             updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Text(name.to_string()),
+                LibsqlValue::Text(schedule.to_string()),
+                LibsqlValue::Integer(week_start_day),
+                LibsqlValue::Text(work_days_json.clone()),
+                LibsqlValue::Real(std_day),
+                LibsqlValue::Real(std_week),
+                LibsqlValue::Text(ot_mode.to_string()),
+                LibsqlValue::Real(half_day),
+                LibsqlValue::Real(ot_mult),
+                LibsqlValue::Real(weekend_mult),
+                LibsqlValue::Integer(allow_rest),
+                LibsqlValue::Integer(is_default),
+                LibsqlValue::Integer(sid),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
+        .await?;
+        sid
+    } else {
+        let mut rows = db
+            .query(
+                "INSERT INTO org_schedules (org_id, name, work_week_schedule, week_start_day, \
+                 work_days_of_week_json, standard_hours_per_day, standard_hours_per_week, \
+                 overtime_calculation_mode, half_day_hours_threshold, overtime_multiplier, \
+                 weekend_overtime_multiplier, allow_rest_day_logging, is_default) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(name.to_string()),
+                    LibsqlValue::Text(schedule.to_string()),
+                    LibsqlValue::Integer(week_start_day),
+                    LibsqlValue::Text(work_days_json.clone()),
+                    LibsqlValue::Real(std_day),
+                    LibsqlValue::Real(std_week),
+                    LibsqlValue::Text(ot_mode.to_string()),
+                    LibsqlValue::Real(half_day),
+                    LibsqlValue::Real(ot_mult),
+                    LibsqlValue::Real(weekend_mult),
+                    LibsqlValue::Integer(allow_rest),
+                    LibsqlValue::Integer(is_default),
+                ],
+            )
+            .await?;
+        let id = rows
+            .next()
+            .await?
+            .and_then(|r| r.get::<i64>(0).ok())
+            .ok_or_else(|| AppError::Internal("Failed to create org schedule".into()))?;
+        while rows.next().await?.is_some() {}
+        id
+    };
+
+    if table_exists(db, "org_schedule_versions").await? {
+        let mut max_rows = db
+            .query(
+                "SELECT COALESCE(MAX(version_number), 0) FROM org_schedule_versions WHERE org_id = ? AND schedule_id = ?",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Integer(final_id)],
+            )
+            .await?;
+        let next_ver = max_rows
+            .next()
+            .await?
+            .and_then(|r| r.get::<i64>(0).ok())
+            .unwrap_or(0)
+            + 1;
+        drop(max_rows);
+        db.execute(
+            "UPDATE org_schedule_versions SET status = 'SUPERSEDED', updated_at = datetime('now') \
+             WHERE org_id = ? AND schedule_id = ? AND status = 'ACTIVE' AND effective_from = ?",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(final_id),
+                LibsqlValue::Text(eff_from.clone()),
+            ],
+        )
+        .await?;
+        let prev_end = (eff_from_date - Duration::days(1))
+            .format("%Y-%m-%d")
+            .to_string();
+        db.execute(
+            "UPDATE org_schedule_versions SET effective_to = ?, updated_at = datetime('now') \
+             WHERE org_id = ? AND schedule_id = ? AND status = 'ACTIVE' AND effective_from < ? AND (effective_to IS NULL OR effective_to >= ?)",
+            [
+                LibsqlValue::Text(prev_end),
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(final_id),
+                LibsqlValue::Text(eff_from.clone()),
+                LibsqlValue::Text(eff_from.clone()),
+            ],
+        )
+        .await?;
+        db.execute(
+            "INSERT INTO org_schedule_versions ( \
+                org_id, schedule_id, version_number, status, effective_from, effective_to, \
+                work_week_schedule, week_start_day, work_days_of_week_json, \
+                standard_hours_per_day, standard_hours_per_week, overtime_calculation_mode, \
+                half_day_hours_threshold, overtime_multiplier, weekend_overtime_multiplier, \
+                allow_rest_day_logging \
+             ) VALUES (?, ?, ?, 'ACTIVE', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(final_id),
+                LibsqlValue::Integer(next_ver),
+                LibsqlValue::Text(eff_from),
+                LibsqlValue::Text(schedule.to_string()),
+                LibsqlValue::Integer(week_start_day),
+                LibsqlValue::Text(work_days_json),
+                LibsqlValue::Real(std_day),
+                LibsqlValue::Real(std_week),
+                LibsqlValue::Text(ot_mode.to_string()),
+                LibsqlValue::Real(half_day),
+                LibsqlValue::Real(ot_mult),
+                LibsqlValue::Real(weekend_mult),
+                LibsqlValue::Integer(allow_rest),
+            ],
+        )
+        .await?;
+    }
+
+    let all = list_org_schedules(db, org_id).await?;
+    all.into_iter()
+        .find(|s| s.get("id").and_then(Value::as_i64) == Some(final_id))
+        .ok_or(AppError::ResourceNotFound)
+}
+
+pub async fn delete_org_schedule(
+    db: &Connection,
+    org_id: i64,
+    schedule_id: i64,
+) -> Result<(), AppError> {
+    if !table_exists(db, "org_schedules").await? {
+        return Err(AppError::ResourceNotFound);
+    }
+    crate::db::verify_child(db, org_id, "org_schedules", schedule_id).await?;
+    let mut ref_rows = db
+        .query(
+            "SELECT 1 FROM employee_compensation WHERE org_id = ? AND schedule_id = ? LIMIT 1",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(schedule_id)],
+        )
+        .await?;
+    let is_referenced = ref_rows.next().await?.is_some();
+    drop(ref_rows);
+    if is_referenced && table_has_column(db, "org_schedules", "archived_at").await? {
+        db.execute(
+            "UPDATE org_schedules SET archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+            [LibsqlValue::Integer(schedule_id), LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+        return Ok(());
+    }
+    db.execute(
+        "DELETE FROM org_schedules WHERE id = ? AND org_id = ?",
+        [LibsqlValue::Integer(schedule_id), LibsqlValue::Integer(org_id)],
+    )
+    .await?;
+    Ok(())
 }

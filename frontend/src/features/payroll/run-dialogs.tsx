@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -15,8 +17,10 @@ import {
   Select,
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { useEmployees } from "../employees/public";
+import { employeesApi } from "../../api/employees";
 import { ApiError } from "../../api/errors";
 import { payrollApi } from "../../api/payroll";
 import { localCalendarDate, dateOnlySchema } from "../../domain/dates";
@@ -55,6 +59,14 @@ export function RunDialog({
   const { store } = useAuth(),
     { context, organization } = useWorkspace(),
     cmd = usePayrollCommand(current ? `run:${current.id}` : "create");
+  const [payGroupId, setPayGroupId] = useState<string>(
+    current?.pay_group_id ? String(current.pay_group_id) : "",
+  );
+  const payGroupsQuery = useQuery({
+    queryKey: queryKey(context, "pay-groups"),
+    queryFn: ({ signal }) => employeesApi.payGroups(store.api, context, signal),
+    retry: false,
+  });
   const form = useForm<RunForm>({
     resolver: zodResolver(runFormSchema),
     defaultValues: current
@@ -93,7 +105,12 @@ export function RunDialog({
       submitLabel="Save payroll"
       pending={cmd.pending}
       submitDisabled={cmd.state.required || (selected && !supported)}
-      dirty={form.formState.isDirty && !cmd.pending && !cmd.state.required}
+      dirty={
+        (form.formState.isDirty ||
+          payGroupId !== (current?.pay_group_id ? String(current.pay_group_id) : "")) &&
+        !cmd.pending &&
+        !cmd.state.required
+      }
       error={cmd.error || undefined}
       onOpenChange={(v) => {
         if (!v && !cmd.pending) close();
@@ -106,7 +123,14 @@ export function RunDialog({
               payrollApi.save(
                 store.api,
                 context,
-                { ...v, meta_json: current?.meta_json ?? {} },
+                {
+                  ...v,
+                  pay_group_id: payGroupId ? Number(payGroupId) : null,
+                  ...(current?.updated_at
+                    ? { expected_updated_at: current.updated_at }
+                    : {}),
+                  meta_json: current?.meta_json ?? {},
+                },
                 current?.id,
               ),
             )
@@ -144,6 +168,24 @@ export function RunDialog({
         />
       </div>
       <RHFTextarea control={form.control} name="notes" label="Notes" />
+      {(payGroupsQuery.data?.length ?? 0) > 0 && (
+        <FormField
+          label="Pay cycle"
+          hint="Optionally filter this payroll run to workers in a specific pay cycle and scale salaried pay by its frequency."
+        >
+          <Select
+            value={payGroupId}
+            onChange={(e) => setPayGroupId(e.target.value)}
+          >
+            <option value="">All cycles (Monthly default)</option>
+            {(payGroupsQuery.data ?? []).map((g) => (
+              <option key={g.id} value={String(g.id)}>
+                {g.name} ({g.frequency})
+              </option>
+            ))}
+          </Select>
+        </FormField>
+      )}
       <FormField
         label="Employee scope"
         hint={selected ? selectionNames.join(", ") : undefined}

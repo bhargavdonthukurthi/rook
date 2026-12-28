@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -21,11 +22,14 @@ import {
   FormDialog,
   HighlightsPanel,
   InlineAlert,
+  Input,
   LoadingState,
+  MoneyInput,
   MoneyText,
   Path,
   RHFTextarea,
   RowActions,
+  Select,
   StatusBadge,
   Textarea,
   selectionColumn,
@@ -36,9 +40,11 @@ import {
 import { DetailPage, RecordPage } from "../../layouts";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { payrollApi } from "../../api/payroll";
 import { ApiError, safeMessage } from "../../api/errors";
+import { localCalendarDate } from "../../domain/dates";
 import { formatHours } from "../../domain/number-format";
 import { useMonthlyTimesheets } from "../timesheets/public";
 import { usePayrollRun, usePayslips, usePayrollCommand } from "./hooks";
@@ -155,7 +161,18 @@ function RunOwner({ id }: { id: number }) {
     cmd = usePayrollCommand(`run:${id}`);
   const [dialog, setDialog] = useState(""),
     [review, setReview] = useState("");
+  const [adjEmployeeId, setAdjEmployeeId] = useState<string>("");
+  const [adjReason, setAdjReason] = useState("");
+  const [adjType, setAdjType] = useState("RETRO_PAY");
+  const [adjName, setAdjName] = useState("");
+  const [adjAmountMinor, setAdjAmountMinor] = useState<number | null>(null);
   const run = q.data;
+  const readiness = useQuery({
+    queryKey: queryKey(context, "payroll-run-readiness", id),
+    queryFn: ({ signal }) => payrollApi.readiness(store.api, context, id, signal),
+    enabled: !!run && ["DRAFT", "CALCULATED"].includes(run.status) && !run.archived_at,
+    retry: false,
+  });
   const hasEntries = !!run?.exceptions.some((e) => e.entry_ids.length > 0);
   const timesheets = useMonthlyTimesheets(
     { start_date: run?.period_start, end_date: run?.period_end },
@@ -327,6 +344,27 @@ function RunOwner({ id }: { id: number }) {
           Record payment
         </Button>
       )}
+      {!blocked &&
+        canManage(role) &&
+        run.status === "PAID" &&
+        !run.archived_at &&
+        run.run_type !== "ADJUSTMENT" && (
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={cmd.pending}
+            onClick={() => {
+              const firstSlip = slips.data?.[0];
+              setAdjEmployeeId(firstSlip ? String(firstSlip.employee_id) : "");
+              setAdjReason("");
+              setAdjName("");
+              setAdjAmountMinor(null);
+              setDialog("adjust");
+            }}
+          >
+            Create adjustment run
+          </Button>
+        )}
     </>
   );
 
@@ -410,6 +448,17 @@ function RunOwner({ id }: { id: number }) {
       }
     >
       {run.archived_at && <InlineAlert tone="warning">This pay run is archived. Its history remains available.</InlineAlert>}
+      {run.run_type === "ADJUSTMENT" && run.parent_run_id && (
+        <InlineAlert tone="info" title="Adjustment payroll run">
+          <p className="text-xs">
+            Delta correction for{" "}
+            <Link to={`/org/${context.orgId}/payroll/${run.parent_run_id}`} className="underline">
+              parent pay run #{run.parent_run_id}
+            </Link>
+            {run.adjustment_reason ? ` · Reason: ${run.adjustment_reason}` : ""}
+          </p>
+        </InlineAlert>
+      )}
       {isCancelled && (
         <InlineAlert tone="warning">
           {run.status === "REVERSED"
@@ -433,6 +482,73 @@ function RunOwner({ id }: { id: number }) {
       )}
       {review && <InlineAlert>{review}</InlineAlert>}
       {cmd.error && <InlineAlert tone="error">{cmd.error}</InlineAlert>}
+      {readiness.data && (readiness.data.blockers.length > 0 || readiness.data.warnings.length > 0) && (
+        <InlineAlert
+          tone={readiness.data.blockers.length > 0 ? "error" : "warning"}
+          title={
+            readiness.data.blockers.length > 0
+              ? `Payroll readiness: ${readiness.data.blockers.length} blocker(s) for ${readiness.data.eligible_workers_count} worker(s)`
+              : `Payroll readiness: ${readiness.data.warnings.length} warning(s) for ${readiness.data.eligible_workers_count} worker(s)`
+          }
+        >
+          <div className="space-y-1 text-xs">
+            {readiness.data.blockers.map((msg, idx) => (
+              <p key={`b-${idx}`}>{msg}</p>
+            ))}
+            {readiness.data.warnings.map((msg, idx) => (
+              <p key={`w-${idx}`}>{msg}</p>
+            ))}
+            {readiness.data.missing_agreements.length > 0 && (
+              <p>
+                Missing agreements:{" "}
+                {readiness.data.missing_agreements.map((m, idx) => (
+                  <span key={m.employee_id}>
+                    {idx > 0 ? ", " : ""}
+                    <Link
+                      to={`/org/${context.orgId}/employees/${m.employee_id}`}
+                      className="underline"
+                    >
+                      {m.employee_name}
+                    </Link>
+                  </span>
+                ))}
+              </p>
+            )}
+            {readiness.data.conflicting_agreements.length > 0 && (
+              <p>
+                Overlapping agreements:{" "}
+                {readiness.data.conflicting_agreements.map((m, idx) => (
+                  <span key={m.employee_id}>
+                    {idx > 0 ? ", " : ""}
+                    <Link
+                      to={`/org/${context.orgId}/employees/${m.employee_id}`}
+                      className="underline"
+                    >
+                      {m.employee_name}
+                    </Link>
+                  </span>
+                ))}
+              </p>
+            )}
+            {readiness.data.unsupported_pay_types.length > 0 && (
+              <p>
+                Unsupported pay types:{" "}
+                {readiness.data.unsupported_pay_types.map((m, idx) => (
+                  <span key={m.employee_id}>
+                    {idx > 0 ? ", " : ""}
+                    <Link
+                      to={`/org/${context.orgId}/employees/${m.employee_id}`}
+                      className="underline"
+                    >
+                      {m.employee_name} ({m.pay_type})
+                    </Link>
+                  </span>
+                ))}
+              </p>
+            )}
+          </div>
+        </InlineAlert>
+      )}
       {run.employee_ids_invalid && (
         <InlineAlert tone="warning">
           This pay run has an invalid saved employee selection and cannot be
@@ -728,6 +844,111 @@ function RunOwner({ id }: { id: number }) {
       )}
       {dialog === "edit" && (
         <RunDialog current={run} close={() => setDialog("")} />
+      )}
+      {dialog === "adjust" && !blocked && (
+        <FormDialog
+          open
+          title={`Create adjustment for ${run.run_number}`}
+          description="Create a delta-only adjustment run without mutating the paid payroll record."
+          submitLabel="Create adjustment run"
+          pending={cmd.pending}
+          submitDisabled={
+            cmd.pending ||
+            !adjEmployeeId ||
+            !adjReason.trim() ||
+            !adjAmountMinor ||
+            adjAmountMinor <= 0
+          }
+          error={cmd.error || undefined}
+          onOpenChange={(open) => {
+            if (!open && !cmd.pending) setDialog("");
+          }}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!adjEmployeeId || !adjReason.trim() || !adjAmountMinor || adjAmountMinor <= 0) {
+              return;
+            }
+            const empId = Number(adjEmployeeId);
+            const created = await payrollApi.save(store.api, context, {
+              title: `Adjustment: ${run.title}`,
+              period_start: run.period_start,
+              period_end: run.period_end,
+              pay_date: localCalendarDate(new Date()),
+              currency: run.currency,
+              employee_ids: [empId],
+              notes: adjReason.trim(),
+              run_type: "ADJUSTMENT",
+              parent_run_id: run.id,
+              adjustment_reason: adjReason.trim(),
+              meta_json: {
+                adjustment_items: [
+                  {
+                    employee_id: empId,
+                    adjustment_key: `${run.id}:${empId}:${adjType}:${crypto.randomUUID()}`,
+                    item_type: adjType,
+                    name: adjName.trim() || adjType.replaceAll("_", " "),
+                    amount_minor: adjAmountMinor,
+                  },
+                ],
+              },
+            });
+            setDialog("");
+            nav(`/org/${context.orgId}/payroll/${created.id}`);
+          }}
+        >
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Employee</label>
+              <Select
+                value={adjEmployeeId}
+                onChange={(e) => setAdjEmployeeId(e.target.value)}
+              >
+                <option value="">Select employee</option>
+                {(slips.data ?? []).map((s) => (
+                  <option key={s.employee_id} value={String(s.employee_id)}>
+                    {s.employee_name} (Paid net:{" "}
+                    {s.net_pay_minor / 100} {run.currency})
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Adjustment type</label>
+                <Select value={adjType} onChange={(e) => setAdjType(e.target.value)}>
+                  <option value="RETRO_PAY">Retroactive pay</option>
+                  <option value="MISSED_OVERTIME">Missed overtime</option>
+                  <option value="BONUS">One-time bonus</option>
+                  <option value="RECOVERY_CLAWBACK">Recovery / deduction</option>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Amount</label>
+                <MoneyInput
+                  currency={run.currency}
+                  value={adjAmountMinor}
+                  onChange={setAdjAmountMinor}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Line item description</label>
+              <Input
+                value={adjName}
+                onChange={(e) => setAdjName(e.target.value)}
+                placeholder="e.g. Missed Saturday overtime (4h)"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium">Audit reason (required)</label>
+              <Input
+                value={adjReason}
+                onChange={(e) => setAdjReason(e.target.value)}
+                placeholder="Why is this adjustment needed?"
+              />
+            </div>
+          </div>
+        </FormDialog>
       )}
       {dialog === "approve" && !blocked && (
         <ApproveDialog

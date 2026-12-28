@@ -1012,24 +1012,59 @@ pub async fn resolve_worker_rate(
     project_id: Option<i64>,
     location: Option<&str>,
     role: Option<&str>,
+    pay_basis: Option<&str>,
+) -> Result<Value, AppError> {
+    resolve_worker_rate_with_scope(
+        db,
+        org_id,
+        employee_id,
+        work_date,
+        project_id,
+        location,
+        role,
+        pay_basis,
+        "BOTH",
+    )
+    .await
+}
+
+pub async fn resolve_worker_rate_with_scope(
+    db: &Connection,
+    org_id: i64,
+    employee_id: i64,
+    work_date: &str,
+    project_id: Option<i64>,
+    location: Option<&str>,
+    role: Option<&str>,
     _pay_basis: Option<&str>,
+    rate_scope: &str,
 ) -> Result<Value, AppError> {
     let date_str = if work_date.trim().is_empty() {
         crate::db::customer_accounts::org_today(db, org_id).await?
     } else {
         work_date.to_string()
     };
+    let norm_scope = match rate_scope.trim().to_uppercase().as_str() {
+        "COST" => "COST",
+        "PAY" => "PAY",
+        _ => "BOTH",
+    };
+    let has_rate_scope =
+        crate::db::workforce_policy::table_has_column(db, "pay_rate_rules", "rate_scope").await?;
+    let scope_clause = if has_rate_scope && norm_scope != "BOTH" {
+        format!(" AND UPPER(COALESCE(rate_scope, 'BOTH')) IN ('BOTH', '{norm_scope}')")
+    } else {
+        String::new()
+    };
 
     // 1. Worker + Project rate
     if let Some(pid) = project_id {
-        let stmt = db
-            .prepare(
-                "SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND project_id = ? \
-                 AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) \
-                 ORDER BY effective_from DESC, id DESC LIMIT 1",
-            )
-            .await
-            ?;
+        let sql = format!(
+            "SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND project_id = ? \
+             AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?){scope_clause} \
+             ORDER BY effective_from DESC, id DESC LIMIT 1"
+        );
+        let stmt = db.prepare(&sql).await?;
         let mut rows = stmt
             .query([
                 libsql::Value::Integer(org_id),
@@ -1062,6 +1097,7 @@ pub async fn resolve_worker_rate(
                 "cost_currency": raw_curr.and_then(|c| crate::db::documents::normalize_currency(Some(c))),
                 "rate_source": "WORKER_PROJECT_OVERRIDE",
                 "source": "WORKER_PROJECT_OVERRIDE",
+                "rate_scope": row_val.get("rate_scope").and_then(|v| v.as_str()).unwrap_or("BOTH"),
                 "rule_used": format!("Project override (project_id={})", pid),
                 "rule": format!("Project override (project_id={})", pid),
             }));
@@ -1070,14 +1106,12 @@ pub async fn resolve_worker_rate(
 
     // 2. Worker + Site rate
     if let Some(loc) = location.filter(|s| !s.trim().is_empty()) {
-        let stmt = db
-            .prepare(
-                "SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND location = ? \
-                 AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?) \
-                 ORDER BY effective_from DESC, id DESC LIMIT 1",
-            )
-            .await
-            ?;
+        let sql = format!(
+            "SELECT * FROM pay_rate_rules WHERE org_id = ? AND employee_id = ? AND location = ? \
+             AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?){scope_clause} \
+             ORDER BY effective_from DESC, id DESC LIMIT 1"
+        );
+        let stmt = db.prepare(&sql).await?;
         let mut rows = stmt
             .query([
                 libsql::Value::Integer(org_id),
@@ -1110,6 +1144,7 @@ pub async fn resolve_worker_rate(
                 "cost_currency": raw_curr.and_then(|c| crate::db::documents::normalize_currency(Some(c))),
                 "rate_source": "WORKER_SITE_OVERRIDE",
                 "source": "WORKER_SITE_OVERRIDE",
+                "rate_scope": row_val.get("rate_scope").and_then(|v| v.as_str()).unwrap_or("BOTH"),
                 "rule_used": format!("Site override (location={})", loc),
                 "rule": format!("Site override (location={})", loc),
             }));
@@ -1326,7 +1361,7 @@ async fn resolve_timesheet_rates_inner(
     let emp = crate::db::verify_child(db, org_id, "employees", employee_id).await?;
     let role = emp.get("role").and_then(|v| v.as_str());
 
-    let rate_res = resolve_worker_rate(
+    let rate_res = resolve_worker_rate_with_scope(
         db,
         org_id,
         employee_id,
@@ -1335,6 +1370,7 @@ async fn resolve_timesheet_rates_inner(
         location,
         role,
         Some("hourly"),
+        "COST",
     )
     .await?;
 

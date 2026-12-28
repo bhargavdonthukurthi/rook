@@ -5,6 +5,7 @@ import { Plus, Trash2 } from "lucide-react";
 import {
   Badge,
   Button,
+  Checkbox,
   CurrencyAmount,
   Combobox,
   DataTable,
@@ -57,6 +58,8 @@ export function PayRateRulesDialog({
   const action = useResourceAction();
 
   const [ruleType, setRuleType] = useState<string>("WORKER_PROJECT");
+  const [rateScope, setRateScope] = useState<"COST" | "PAY" | "BOTH">("COST");
+  const [confirmAffectsPay, setConfirmAffectsPay] = useState(false);
   const [employeeId, setEmployeeId] = useState("");
   const [projectId, setProjectId] = useState("");
   const [location, setLocation] = useState("");
@@ -94,6 +97,23 @@ export function PayRateRulesDialog({
       header: "Rule",
       accessorKey: "rule_type",
       cell: ({ row }) => <Badge tone="info">{row.original.rule_type}</Badge>,
+    }),
+    tableTokenColumn({
+      id: "rate_scope",
+      header: "Purpose",
+      accessorKey: "rate_scope",
+      cell: ({ row }) => {
+        const s = row.original.rate_scope ?? "BOTH";
+        return (
+          <Badge tone={s === "COST" ? "neutral" : "warning"}>
+            {s === "COST"
+              ? "Project cost"
+              : s === "PAY"
+                ? "Employee pay"
+                : "Cost & pay"}
+          </Badge>
+        );
+      },
     }),
     tableTextColumn({
       id: "target",
@@ -179,11 +199,18 @@ export function PayRateRulesDialog({
       setFormError("Enter a standard hourly rate greater than 0.");
       return;
     }
+    if (rateScope !== "COST" && !confirmAffectsPay) {
+      setFormError(
+        "Confirm that this rule should override employee payable compensation before saving.",
+      );
+      return;
+    }
     setFormError(null);
     const ok = await action.run(
       () =>
         payrollApi.savePayRateRule(store.api, context, {
           rule_type: ruleType,
+          rate_scope: rateScope,
           employee_id: employeeId ? Number(employeeId) : null,
           project_id: projectId ? Number(projectId) : null,
           location: location.trim(),
@@ -204,6 +231,7 @@ export function PayRateRulesDialog({
     setRateMinor(null);
     setOvertimeRateMinor(null);
     setNotes("");
+    setConfirmAffectsPay(false);
     toast?.notify({ tone: "success", title: "Pay rate rule added" });
   }
 
@@ -241,6 +269,28 @@ export function PayRateRulesDialog({
                       {t.label}
                     </option>
                   ))}
+                </Select>
+              </FormField>
+              <FormField
+                label="Rate purpose"
+                hint={
+                  rateScope === "COST"
+                    ? "Affects internal project costing only; employee pay stays on their agreement."
+                    : rateScope === "PAY"
+                      ? "Overrides employee payable payroll rate only; project costing stays separate."
+                      : "Overrides both internal project costing and employee payable payroll."
+                }
+              >
+                <Select
+                  value={rateScope}
+                  onChange={(e) => {
+                    setRateScope(e.target.value as "COST" | "PAY" | "BOTH");
+                    setConfirmAffectsPay(false);
+                  }}
+                >
+                  <option value="COST">Internal project cost only</option>
+                  <option value="PAY">Employee payable rate only</option>
+                  <option value="BOTH">Both project cost and employee pay</option>
                 </Select>
               </FormField>
               {modules.includes("employees") && (
@@ -317,12 +367,20 @@ export function PayRateRulesDialog({
                 />
               </FormField>
             </div>
+            {rateScope !== "COST" && (
+              <Checkbox
+                checked={confirmAffectsPay}
+                onCheckedChange={setConfirmAffectsPay}
+                label="I confirm this rule should override employee payable compensation"
+              />
+            )}
             <div className="flex justify-end">
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
                 pending={action.pending}
+                disabled={rateScope !== "COST" && !confirmAffectsPay}
                 onClick={() => void handleAddRule()}
               >
                 <Plus size={14} aria-hidden="true" />

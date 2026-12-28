@@ -11,12 +11,15 @@ import {
   DataTable,
   DateField,
   DateText,
+  FormDialog,
   FormErrorSummary,
   InlineAlert,
   Input,
+  MoneyText,
   RHFField,
   RHFSelect,
   RHFCheckbox,
+  Select,
   tableTextColumn,
   tableTokenColumn,
 } from "../../design-system";
@@ -28,6 +31,7 @@ import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { mapFormError } from "../../auth/form-errors";
+import { employeesApi } from "../../api/employees";
 import { useResourceAction } from "../../api/resource-hooks";
 import {
   workforcePolicyApi,
@@ -107,10 +111,35 @@ export function WorkforceSettingsSection() {
   const [dryRunError, setDryRunError] = useState("");
   const [confirmBackfill, setConfirmBackfill] = useState(false);
   const [backfillNotice, setBackfillNotice] = useState("");
+  const [conflictsOpen, setConflictsOpen] = useState(false);
+  const [conflictStrategy, setConflictStrategy] = useState<
+    "CLOSE_OLDER" | "ADJUST_NEWER" | "ARCHIVE_OLDER" | "ARCHIVE_NEWER"
+  >("CLOSE_OLDER");
+  const [conflictReason, setConflictReason] = useState("");
+  const [conflictError, setConflictError] = useState("");
+  const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<number | null>(null);
+  const [schedName, setSchedName] = useState("");
+  const [schedPreset, setSchedPreset] = useState<WorkforceForm["work_week_schedule"]>("mon_fri");
+  const [schedStdDay, setSchedStdDay] = useState("8");
+  const [schedOtMult, setSchedOtMult] = useState("1.5");
+  const [schedEffFrom, setSchedEffFrom] = useState("");
+  const schedulesQuery = useQuery({
+    queryKey: queryKey(context, "org-schedules"),
+    queryFn: ({ signal }) => workforcePolicyApi.listSchedules(store.api, context, signal),
+    retry: false,
+  });
   const policyList = useQuery({
     queryKey: queryKey(context, "workforce-policies"),
     queryFn: ({ signal }) =>
       workforcePolicyApi.list(store.api, context, signal),
+    retry: false,
+  });
+  const conflictsQuery = useQuery({
+    queryKey: queryKey(context, "compensation-conflicts"),
+    queryFn: ({ signal }) =>
+      employeesApi.compensationConflicts(store.api, context, signal),
+    enabled: conflictsOpen && canManage(role),
     retry: false,
   });
   const validEffDate = /^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom);
@@ -156,10 +185,52 @@ export function WorkforceSettingsSection() {
       setDryRunLoading(false);
     }
   };
+  const [scheduleFuture, setScheduleFuture] = useState(false);
+  const effectiveDefaults = useMemo<WorkforceForm>(() => {
+    const eff = policyList.data?.effective;
+    if (!eff) return defaults;
+    return {
+      work_week_schedule:
+        (eff.workweek.schedule as WorkforceForm["work_week_schedule"]) ||
+        defaults.work_week_schedule,
+      week_start_day: String(eff.workweek.week_start_day) as "0" | "6",
+      work_days_of_week: eff.workweek.work_days_of_week.length
+        ? [...eff.workweek.work_days_of_week]
+        : defaults.work_days_of_week,
+      standard_hours_per_day: String(eff.working_hours.standard_hours_per_day),
+      standard_hours_per_week: String(eff.working_hours.standard_hours_per_week),
+      overtime_calculation_mode:
+        (eff.working_hours
+          .overtime_calculation_mode as WorkforceForm["overtime_calculation_mode"]) ||
+        defaults.overtime_calculation_mode,
+      half_day_hours_threshold: String(
+        eff.working_hours.half_day_hours_threshold,
+      ),
+      overtime_multiplier: String(eff.overtime_rates?.overtime_multiplier ?? 1.5),
+      weekend_overtime_multiplier: String(
+        eff.overtime_rates?.weekend_overtime_multiplier ?? 1.5,
+      ),
+      max_hours_per_day: String(eff.safety_limits.max_daily),
+      max_hours_per_week: String(eff.safety_limits.max_weekly),
+      max_hours_enforcement:
+        (eff.safety_limits
+          .max_enforcement as WorkforceForm["max_hours_enforcement"]) ||
+        defaults.max_hours_enforcement,
+      allow_rest_day_logging: eff.safety_limits.allow_rest_day_logging,
+      team_lead_approval: eff.approvals.team_lead_approval,
+      require_timesheet_approval_for_payroll:
+        eff.approvals.require_timesheet_approval_for_payroll,
+    };
+  }, [defaults, policyList.data?.effective]);
   const form = useForm<WorkforceForm>({
     resolver: zodResolver(workforceSchema),
-    defaultValues: defaults,
+    defaultValues: effectiveDefaults,
   });
+  useEffect(() => {
+    if (!form.formState.isDirty) {
+      form.reset(effectiveDefaults);
+    }
+  }, [effectiveDefaults, form]);
   const values = form.watch();
   const dirty = form.formState.isDirty;
 
@@ -289,6 +360,7 @@ export function WorkforceSettingsSection() {
               team_lead_approval: v.team_lead_approval,
               require_timesheet_approval_for_payroll:
                 v.require_timesheet_approval_for_payroll,
+              proration_strategy: v.proration_strategy,
               notes: policyNotes.trim(),
             },
           );
@@ -417,11 +489,26 @@ export function WorkforceSettingsSection() {
             tone="warning"
             title="Policy history initialized — unresolved agreement conflicts"
           >
-            <p className="text-xs">
-              Baseline policy history exists, but {unresolvedConflictCount}{" "}
-              unresolved overlapping or invalid-date agreement conflict(s) still
-              require owner review in Employees → Compensation &amp; Pay.
-            </p>
+            <div className="space-y-2 text-xs">
+              <p>
+                Baseline policy history exists, but {unresolvedConflictCount}{" "}
+                unresolved overlapping or invalid-date agreement conflict(s) still
+                require owner review.
+              </p>
+              {canManage(role) && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setConflictError("");
+                    setConflictsOpen(true);
+                  }}
+                >
+                  Review conflicts ({unresolvedConflictCount})
+                </Button>
+              )}
+            </div>
           </InlineAlert>
         )}
       {backfillNotice && <InlineAlert tone="success">{backfillNotice}</InlineAlert>}
@@ -613,6 +700,34 @@ export function WorkforceSettingsSection() {
                   },
                 ]}
               />
+              <RHFSelect
+                control={form.control}
+                name="proration_strategy"
+                label="Mid-period salary proration"
+                hint="Controls how salaried wages prorate across mid-period hires, exits, or schedule transitions."
+                options={[
+                  {
+                    value: "NONE",
+                    label: "No automatic proration (full period unless split)",
+                  },
+                  {
+                    value: "SCHEDULED_WORKING_DAYS",
+                    label: "Scheduled working days",
+                  },
+                  {
+                    value: "CALENDAR_DAYS",
+                    label: "Calendar days",
+                  },
+                  {
+                    value: "FIXED_DIVISOR",
+                    label: "Fixed 30-day divisor",
+                  },
+                  {
+                    value: "SCHEDULED_WORKING_HOURS",
+                    label: "Scheduled working hours",
+                  },
+                ]}
+              />
               <RHFField
                 control={form.control}
                 name="overtime_multiplier"
@@ -649,41 +764,50 @@ export function WorkforceSettingsSection() {
 
         <SettingsCard
           settingId="workforce-effective-date"
-          title="Effective Date for Policy Change"
-          description="Changes must land on a workweek boundary (organization local date). Week start day transitions are blocked until transition-week rules are defined."
+          title="Policy Effective Timing"
+          description="Routine changes apply immediately from the current workweek boundary. Schedule a future date only when planning ahead."
         >
-          <div className="settings-field-grid">
-            <div className="space-y-1">
-              <label
-                htmlFor="workforce-policy-effective-from"
-                className="text-sm font-medium text-foreground"
-              >
-                Effective from
-              </label>
-              <DateField
-                id="workforce-policy-effective-from"
-                value={effectiveFrom}
-                onValueChange={(next) => {
-                  setEffectiveFrom(next);
-                  setAcknowledgeSplitRisk(false);
-                }}
-              />
-            </div>
-            <div className="space-y-1">
-              <label
-                htmlFor="workforce-policy-notes"
-                className="text-sm font-medium text-foreground"
-              >
-                Change note
-              </label>
-              <Input
-                id="workforce-policy-notes"
-                type="text"
-                value={policyNotes}
-                onChange={(e) => setPolicyNotes(e.target.value)}
-                placeholder="Optional note explaining this change"
-              />
-            </div>
+          <div className="space-y-4">
+            <Checkbox
+              checked={scheduleFuture}
+              onCheckedChange={setScheduleFuture}
+              label="Schedule this change for a future date"
+            />
+            {scheduleFuture && (
+              <div className="settings-field-grid">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="workforce-policy-effective-from"
+                    className="text-sm font-medium text-foreground"
+                  >
+                    Effective from
+                  </label>
+                  <DateField
+                    id="workforce-policy-effective-from"
+                    value={effectiveFrom}
+                    onValueChange={(next) => {
+                      setEffectiveFrom(next);
+                      setAcknowledgeSplitRisk(false);
+                    }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="workforce-policy-notes"
+                    className="text-sm font-medium text-foreground"
+                  >
+                    Change note
+                  </label>
+                  <Input
+                    id="workforce-policy-notes"
+                    type="text"
+                    value={policyNotes}
+                    onChange={(e) => setPolicyNotes(e.target.value)}
+                    placeholder="Optional note explaining this change"
+                  />
+                </div>
+              </div>
+            )}
           </div>
           {(hasSplitRisk || splitAssessmentLimited) && (
             <div className="pt-3 space-y-2">
@@ -768,7 +892,7 @@ export function WorkforceSettingsSection() {
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => form.reset(defaults)}
+                onClick={() => form.reset(effectiveDefaults)}
               >
                 Discard
               </Button>
@@ -904,6 +1028,196 @@ export function WorkforceSettingsSection() {
       }}
     />
 
+    <div className="pt-4">
+      <SettingsCard
+        settingId="workforce-schedules"
+        title="Work Schedule Templates"
+        description="Define reusable 5-day, 6-day, or custom schedules for different worker teams while keeping organization defaults as the baseline."
+      >
+        <div className="space-y-3">
+          {(schedulesQuery.data?.length ?? 0) === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No custom schedule templates yet. All workers inherit your Business defaults above.
+            </p>
+          ) : (
+            <div className="divide-y rounded-md border">
+              {(schedulesQuery.data ?? []).map((s) => (
+                <div
+                  key={s.id}
+                  className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm"
+                >
+                  <div>
+                    <div className="font-medium">{s.name}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {s.work_days_of_week.length} days/wk · {s.standard_hours_per_day}h/day ·{" "}
+                      {s.standard_hours_per_week}h/wk · {s.overtime_multiplier}x OT
+                    </div>
+                  </div>
+                  {canManage(role) && (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setEditingScheduleId(s.id);
+                          setSchedName(s.name);
+                          setSchedPreset(
+                            (s.work_week_schedule as WorkforceForm["work_week_schedule"]) ||
+                              "mon_fri",
+                          );
+                          setSchedStdDay(String(s.standard_hours_per_day));
+                          setSchedOtMult(String(s.overtime_multiplier));
+                          setSchedEffFrom("");
+                          setScheduleDialogOpen(true);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          void action.run(async () => {
+                            await workforcePolicyApi.deleteSchedule(store.api, context, s.id);
+                            await queryClient.invalidateQueries({
+                              queryKey: queryKey(context, "org-schedules"),
+                            });
+                          }, ["organization"]);
+                        }}
+                      >
+                        Archive
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {canManage(role) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setEditingScheduleId(null);
+                setSchedName("");
+                setSchedPreset("mon_sat");
+                setSchedStdDay("8");
+                setSchedOtMult("1.5");
+                setSchedEffFrom("");
+                setScheduleDialogOpen(true);
+              }}
+            >
+              Add schedule template
+            </Button>
+          )}
+        </div>
+      </SettingsCard>
+    </div>
+
+    <FormDialog
+      open={scheduleDialogOpen}
+      onOpenChange={setScheduleDialogOpen}
+      title={editingScheduleId ? "Edit schedule template" : "New schedule template"}
+      description="Changes create a new effective-dated revision so historical payroll runs stay unchanged."
+      submitLabel={editingScheduleId ? "Save revision" : "Create schedule"}
+      pending={action.pending}
+      submitDisabled={action.pending || !schedName.trim()}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const preset =
+          schedPreset === "custom"
+            ? WORK_WEEK_PRESETS.mon_fri
+            : WORK_WEEK_PRESETS[schedPreset];
+        const stdDay = Math.max(1, Number(schedStdDay) || 8);
+        const otMult = Math.max(1, Number(schedOtMult) || 1.5);
+        const body = {
+          name: schedName.trim(),
+          ...(schedEffFrom ? { effective_from: schedEffFrom } : {}),
+          work_week_schedule: schedPreset,
+          week_start_day: Number(preset.weekStartDay),
+          work_days_of_week: [...preset.days],
+          standard_hours_per_day: stdDay,
+          standard_hours_per_week: Math.round(stdDay * preset.days.length * 100) / 100,
+          overtime_calculation_mode: "daily",
+          half_day_hours_threshold: Math.round((stdDay / 2) * 100) / 100,
+          overtime_multiplier: otMult,
+          weekend_overtime_multiplier: otMult,
+          allow_rest_day_logging: true,
+        };
+        const ok = await action.run(async () => {
+          if (editingScheduleId) {
+            await workforcePolicyApi.updateSchedule(
+              store.api,
+              context,
+              editingScheduleId,
+              body,
+            );
+          } else {
+            await workforcePolicyApi.createSchedule(store.api, context, body);
+          }
+          await queryClient.invalidateQueries({
+            queryKey: queryKey(context, "org-schedules"),
+          });
+        }, ["organization"]);
+        if (ok) {
+          setScheduleDialogOpen(false);
+        }
+      }}
+    >
+      <div className="space-y-3">
+        <div className="space-y-1">
+          <label className="text-xs font-medium">Schedule name</label>
+          <Input
+            value={schedName}
+            onChange={(e) => setSchedName(e.target.value)}
+            placeholder="e.g. Site 6-Day Crew"
+          />
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Workweek preset</label>
+            <Select
+              value={schedPreset}
+              onValueChange={(v) =>
+                setSchedPreset(v as WorkforceForm["work_week_schedule"])
+              }
+              options={[
+                { value: "mon_fri", label: WORK_WEEK_PRESETS.mon_fri.label },
+                { value: "sun_thu", label: WORK_WEEK_PRESETS.sun_thu.label },
+                { value: "mon_sat", label: WORK_WEEK_PRESETS.mon_sat.label },
+                { value: "sun_fri", label: WORK_WEEK_PRESETS.sun_fri.label },
+              ]}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Standard hours / day</label>
+            <Input
+              type="number"
+              step="0.5"
+              value={schedStdDay}
+              onChange={(e) => setSchedStdDay(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Overtime multiplier</label>
+            <Input
+              type="number"
+              step="0.1"
+              value={schedOtMult}
+              onChange={(e) => setSchedOtMult(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium">Effective from (optional)</label>
+            <DateField value={schedEffFrom} onValueChange={setSchedEffFrom} />
+          </div>
+        </div>
+      </div>
+    </FormDialog>
+
     {modules.includes("payroll") && (
       <div className="pt-4">
         <SettingsCard
@@ -928,6 +1242,176 @@ export function WorkforceSettingsSection() {
         <PayRateRulesDialog open={rulesOpen} onOpenChange={setRulesOpen} />
       </div>
     )}
+    <FormDialog
+      open={conflictsOpen}
+      onOpenChange={setConflictsOpen}
+      title="Resolve overlapping compensation agreements"
+      description="Compare overlapping agreements side-by-side, review affected payroll runs, and choose an explicit boundary correction."
+      submitLabel="Apply resolution"
+      pending={action.pending}
+      submitDisabled={
+        action.pending ||
+        !conflictsQuery.data?.length ||
+        !conflictReason.trim()
+      }
+      error={conflictError || undefined}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const first = conflictsQuery.data?.[0];
+        if (!first) return;
+        if (!conflictReason.trim()) {
+          setConflictError("Please enter an audit reason.");
+          return;
+        }
+        setConflictError("");
+        const ok = await action.run(async () => {
+          await employeesApi.resolveCompensationConflict(store.api, context, {
+            older_id: first.older.id,
+            newer_id: first.newer.id,
+            strategy: conflictStrategy,
+            reason: conflictReason.trim(),
+          });
+          await queryClient.invalidateQueries({
+            queryKey: queryKey(context, "compensation-conflicts"),
+          });
+          await queryClient.invalidateQueries({
+            queryKey: queryKey(context, "workforce-policies"),
+          });
+        }, ["employees"]);
+        if (ok) {
+          setConflictReason("");
+          if ((conflictsQuery.data?.length ?? 0) <= 1) {
+            setConflictsOpen(false);
+          }
+        }
+      }}
+    >
+      {conflictsQuery.isLoading ? (
+        <p className="text-sm text-muted-foreground">Loading conflicts…</p>
+      ) : !conflictsQuery.data?.length ? (
+        <p className="text-sm text-muted-foreground">
+          All overlapping compensation agreement conflicts have been resolved.
+        </p>
+      ) : (
+        (() => {
+          const item = conflictsQuery.data[0]!;
+          return (
+            <div className="space-y-4 text-sm">
+              <div className="font-medium">
+                {item.employee_name} — Overlap from{" "}
+                <DateText value={item.overlap_start} />
+                {item.overlap_end ? (
+                  <>
+                    {" "}
+                    to <DateText value={item.overlap_end} />
+                  </>
+                ) : (
+                  " (ongoing)"
+                )}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="rounded-md border p-3 space-y-1">
+                  <div className="text-xs font-semibold text-muted-foreground">
+                    Older agreement #{item.older.id}
+                  </div>
+                  <div>{item.older.pay_type.replaceAll("_", " ")}</div>
+                  <div>
+                    <MoneyText
+                      minor={item.older.rate_minor}
+                      currency={item.older.currency}
+                    />
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {item.older.effective_from} →{" "}
+                    {item.older.effective_to || "ongoing"}
+                  </div>
+                </div>
+                <div className="rounded-md border p-3 space-y-1">
+                  <div className="text-xs font-semibold text-muted-foreground">
+                    Newer agreement #{item.newer.id}
+                  </div>
+                  <div>{item.newer.pay_type.replaceAll("_", " ")}</div>
+                  <div>
+                    <MoneyText
+                      minor={item.newer.rate_minor}
+                      currency={item.newer.currency}
+                    />
+                  </div>
+                  <div className="text-xs text-muted-foreground">
+                    {item.newer.effective_from} →{" "}
+                    {item.newer.effective_to || "ongoing"}
+                  </div>
+                </div>
+              </div>
+              {item.affected_locked_runs.length > 0 && (
+                <InlineAlert tone="warning" title="Locked payroll runs in overlap">
+                  <p className="text-xs">
+                    {item.affected_locked_runs
+                      .map((r) => `${r.run_number} (${r.status})`)
+                      .join(", ")}
+                    . Boundary changes affecting locked runs are blocked.
+                  </p>
+                </InlineAlert>
+              )}
+              {item.affected_draft_runs.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Draft/calculated runs in overlap:{" "}
+                  {item.affected_draft_runs
+                    .map((r) => `${r.run_number} (${r.status})`)
+                    .join(", ")}
+                  .
+                </p>
+              )}
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Resolution option</label>
+                <Select
+                  value={conflictStrategy}
+                  onValueChange={(v) =>
+                    setConflictStrategy(
+                      v as
+                        | "CLOSE_OLDER"
+                        | "ADJUST_NEWER"
+                        | "ARCHIVE_OLDER"
+                        | "ARCHIVE_NEWER",
+                    )
+                  }
+                  options={[
+                    {
+                      value: "CLOSE_OLDER",
+                      label: item.proposed_close_older_effective_to
+                        ? `Close older agreement on ${item.proposed_close_older_effective_to}`
+                        : "Close older agreement before newer starts",
+                    },
+                    {
+                      value: "ADJUST_NEWER",
+                      label: item.proposed_adjust_newer_effective_from
+                        ? `Start newer agreement on ${item.proposed_adjust_newer_effective_from}`
+                        : "Adjust newer agreement start date",
+                    },
+                    {
+                      value: "ARCHIVE_OLDER",
+                      label: `Archive older agreement #${item.older.id} as duplicate`,
+                    },
+                    {
+                      value: "ARCHIVE_NEWER",
+                      label: `Archive newer agreement #${item.newer.id} as duplicate`,
+                    },
+                  ]}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Audit reason</label>
+                <Input
+                  value={conflictReason}
+                  onChange={(e) => setConflictReason(e.target.value)}
+                  placeholder="Why is this boundary correction accurate?"
+                />
+              </div>
+            </div>
+          );
+        })()
+      )}
+    </FormDialog>
     </>
   );
 }

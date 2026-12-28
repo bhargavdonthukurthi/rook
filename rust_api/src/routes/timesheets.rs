@@ -380,3 +380,63 @@ pub async fn waive_timesheet_signatures_handler(
     .await?;
     Ok(Json(res))
 }
+
+pub async fn safe_bulk_approve_timesheets_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<TimesheetStatusPayload>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_timesheets(&conn).await?;
+
+    if payload.timesheet_ids.len() > 200 {
+        return Err(AppError::BadRequest(
+            "Bulk approve is limited to 200 timesheets per request.".to_string(),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut unique_ids = Vec::with_capacity(payload.timesheet_ids.len());
+    for id in payload.timesheet_ids {
+        if seen.insert(id) {
+            unique_ids.push(id);
+        }
+    }
+
+    let mut approved_ids: Vec<i64> = Vec::new();
+    let mut skipped: Vec<Value> = Vec::new();
+    for id in unique_ids {
+        let mut rows = conn
+            .query(
+                "SELECT status FROM timesheets WHERE id = ? AND org_id = ? AND archived_at IS NULL",
+                [id, ctx.org_id],
+            )
+            .await?;
+        let status = match rows.next().await? {
+            Some(r) => r.get::<String>(0).unwrap_or_default(),
+            None => {
+                skipped.push(json!({ "id": id, "reason": "Timesheet not found or archived." }));
+                continue;
+            }
+        };
+        drop(rows);
+        if status.trim().to_uppercase() != "SUBMITTED" {
+            skipped.push(json!({
+                "id": id,
+                "reason": format!("Only SUBMITTED timesheets can be bulk-approved (current status: {status})."),
+            }));
+            continue;
+        }
+        match approve_timesheets(&conn, ctx.org_id, ctx.user_id, &[id]).await {
+            Ok(updated) if updated > 0 => approved_ids.push(id),
+            Ok(_) => skipped.push(json!({ "id": id, "reason": "Timesheet could not be approved." })),
+            Err(err) => skipped.push(json!({ "id": id, "reason": format!("{err:?}") })),
+        }
+    }
+
+    Ok(Json(json!({
+        "approved_count": approved_ids.len(),
+        "approved_ids": approved_ids,
+        "skipped": skipped,
+    })))
+}

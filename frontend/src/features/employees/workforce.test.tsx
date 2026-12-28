@@ -1376,7 +1376,7 @@ test("legacy daily proportional option can be explicitly switched to Threshold m
   await user.click(screen.getByRole("button", { name: "Save revision" }));
   await waitFor(() => expect(saved?.meta_json).toEqual({ daily_method: "THRESHOLD" }));
 });
-test("commission shows payroll supported separately from automatic timesheet costing", async () => {
+test("commission shows payroll requires review and preserves legacy agreement", async () => {
   handlers();
   const commission = {
     id: 43,
@@ -1393,8 +1393,8 @@ test("commission shows payroll supported separately from automatic timesheet cos
     notes: "",
     meta_json: {},
     components: [],
-    calculation_supported: true,
-    payroll_calculation_supported: true,
+    calculation_supported: false,
+    payroll_calculation_supported: false,
     automatic_timesheet_costing_supported: false,
   };
   server.use(
@@ -1407,15 +1407,11 @@ test("commission shows payroll supported separately from automatic timesheet cos
   ]);
   await user.click(await screen.findByRole("tab", { name: "Compensation & Pay" }));
   expect(
-    (await screen.findAllByText("Payroll: supported")).length,
+    (await screen.findAllByText("Payroll: requires review")).length,
   ).toBeGreaterThan(0);
   expect(
     screen.getAllByText("Timesheet costing: needs an explicit rate").length,
   ).toBeGreaterThan(0);
-  expect(screen.getByText(/not linked to sales/i)).toBeVisible();
-  expect(
-    screen.getByText(/does not check individual project, site, or date overrides/i),
-  ).toBeVisible();
   expect(screen.queryByText(/\brole rate\b|\brole override\b/i)).not.toBeInTheDocument();
   await user.click(
     await screen.findByRole("button", { name: /^Edit commission revision/ }),

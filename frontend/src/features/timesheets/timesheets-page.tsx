@@ -1481,6 +1481,17 @@ function WeekConfirm({
         await action.run(
           async () => {
             try {
+              if (selected.kind === "APPROVED") {
+                const ids = selected.entries.map((e) => e.id).slice(0, 200);
+                const res = await timesheetsApi.bulkApprove(store.api, context, ids);
+                return {
+                  updated: res.approved_count,
+                  status:
+                    res.skipped.length > 0
+                      ? `APPROVED (${res.skipped.length} skipped: ${res.skipped.map((s) => `#${s.id}: ${s.reason}`).join("; ")})`
+                      : "APPROVED",
+                };
+              }
               return await timesheetsApi.status(store.api, context, {
                 timesheet_ids: selected.entries.map((e) => e.id),
                 status: selected.kind as "SUBMITTED" | "APPROVED" | "REJECTED" | "LOCKED",

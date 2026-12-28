@@ -569,6 +569,14 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/v1/organizations/{org_id}/employees/lookup", get(employees::lookup_employees))
         .route("/api/v1/organizations/{org_id}/employees/archived", get(employees::archived_employees))
         .route(
+            "/api/v1/organizations/{org_id}/employees/compensation-conflicts",
+            get(employees::list_compensation_conflicts_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/employees/compensation-conflicts/resolve",
+            post(employees::resolve_compensation_conflict_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/employees/{employee_id}",
             get(employees::get_employee_handler)
                 .put(employees::update_employee)
@@ -762,6 +770,10 @@ pub fn create_router(state: AppState) -> Router {
             post(timesheets::update_timesheet_status_handler),
         )
         .route(
+            "/api/v1/organizations/{org_id}/timesheets/bulk-approve",
+            post(timesheets::safe_bulk_approve_timesheets_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/timesheets/week",
             post(timesheets::save_timesheet_week_handler),
         )
@@ -789,6 +801,16 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/workforce-policies/{version_id}/cancel",
             post(workforce_policy::cancel_workforce_policy_version_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/org-schedules",
+            get(workforce_policy::list_org_schedules_handler)
+                .post(workforce_policy::create_org_schedule_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/org-schedules/{schedule_id}",
+            put(workforce_policy::update_org_schedule_handler)
+                .delete(workforce_policy::delete_org_schedule_handler),
         )
         .route(
             "/api/v1/organizations/{org_id}/timesheets/client-sign",
@@ -859,6 +881,10 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/calculate",
             post(payroll::calculate_payroll_run_handler),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/readiness",
+            get(payroll::get_payroll_run_readiness_handler),
         )
         .route(
             "/api/v1/organizations/{org_id}/payroll-runs/{run_id}/approve",

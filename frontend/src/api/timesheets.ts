@@ -161,4 +161,23 @@ export const timesheetsApi = {
       }),
       refresh: false,
     }),
+  bulkApprove: (
+    a: ApiClient,
+    c: RequestContext,
+    timesheetIds: number[],
+  ) =>
+    a.request(`${path(c)}/bulk-approve`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body: { timesheet_ids: timesheetIds, status: "APPROVED" },
+      schema: z.object({
+        approved_count: z.number().int().nonnegative(),
+        approved_ids: z.array(z.number().int()).default([]),
+        skipped: z
+          .array(z.object({ id: z.number().int(), reason: z.string() }))
+          .default([]),
+      }),
+      refresh: false,
+    }),
 };

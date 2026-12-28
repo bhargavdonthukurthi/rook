@@ -266,6 +266,16 @@ export const workforceSchema = z
     ),
     team_lead_approval: z.boolean(),
     require_timesheet_approval_for_payroll: z.boolean(),
+    proration_strategy: z
+      .enum([
+        "NONE",
+        "CALENDAR_DAYS",
+        "SCHEDULED_WORKING_DAYS",
+        "FIXED_DIVISOR",
+        "SCHEDULED_WORKING_HOURS",
+      ])
+      .optional()
+      .default("NONE"),
   })
   .superRefine((v, ctx) => {
     const stdDay = Number(v.standard_hours_per_day);
