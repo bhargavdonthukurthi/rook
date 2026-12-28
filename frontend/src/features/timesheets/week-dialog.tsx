@@ -670,7 +670,10 @@ function WeekEditor({
       {policyQuery.isError && (
         <InlineAlert tone="error">
           Effective working-hours policy could not load. Your entered hours are
-          preserved; retry before saving.{" "}
+          preserved; retry before saving.
+          {policyQuery.error instanceof Error && policyQuery.error.message
+            ? ` (${policyQuery.error.message})`
+            : null}{" "}
           <Button
             type="button"
             size="sm"

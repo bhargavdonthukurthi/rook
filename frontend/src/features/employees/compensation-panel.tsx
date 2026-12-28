@@ -468,6 +468,9 @@ export function CompensationDialog({
             orgPolicy.isError ? (
               <InlineAlert tone="error">
                 Business default hours could not load. Retry before saving.
+                {orgPolicy.error instanceof Error && orgPolicy.error.message
+                  ? ` (${orgPolicy.error.message})`
+                  : null}
               </InlineAlert>
             ) : (
               <div className="space-y-2">
