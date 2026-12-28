@@ -4949,13 +4949,33 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
             CREATE INDEX IF NOT EXISTS idx_org_schedules_org ON org_schedules(org_id);",
         )
         .await?;
-        for col_sql in [
-            "ALTER TABLE org_workforce_policies ADD COLUMN proration_strategy TEXT NOT NULL DEFAULT 'NONE'",
-            "ALTER TABLE employee_compensation ADD COLUMN schedule_id INTEGER REFERENCES org_schedules(id)",
-            "ALTER TABLE payroll_runs ADD COLUMN pay_group_id INTEGER REFERENCES pay_groups(id)",
-            "ALTER TABLE pay_rate_rules ADD COLUMN rate_scope TEXT NOT NULL DEFAULT 'BOTH'",
-        ] {
-            execute_ignore_dup(&tx, col_sql).await?;
+        if table_exists(&tx, "org_workforce_policies").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE org_workforce_policies ADD COLUMN proration_strategy TEXT NOT NULL DEFAULT 'NONE'",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "employee_compensation").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE employee_compensation ADD COLUMN schedule_id INTEGER REFERENCES org_schedules(id)",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "payroll_runs").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE payroll_runs ADD COLUMN pay_group_id INTEGER REFERENCES pay_groups(id)",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "pay_rate_rules").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE pay_rate_rules ADD COLUMN rate_scope TEXT NOT NULL DEFAULT 'BOTH'",
+            )
+            .await?;
         }
         tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (96)",
@@ -4986,12 +5006,14 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
                 ON payroll_adjustment_items(org_id, adjustment_run_id);",
         )
         .await?;
-        for col_sql in [
-            "ALTER TABLE payroll_runs ADD COLUMN run_type TEXT NOT NULL DEFAULT 'REGULAR'",
-            "ALTER TABLE payroll_runs ADD COLUMN parent_run_id INTEGER REFERENCES payroll_runs(id)",
-            "ALTER TABLE payroll_runs ADD COLUMN adjustment_reason TEXT NOT NULL DEFAULT ''",
-        ] {
-            execute_ignore_dup(&tx, col_sql).await?;
+        if table_exists(&tx, "payroll_runs").await? {
+            for col_sql in [
+                "ALTER TABLE payroll_runs ADD COLUMN run_type TEXT NOT NULL DEFAULT 'REGULAR'",
+                "ALTER TABLE payroll_runs ADD COLUMN parent_run_id INTEGER REFERENCES payroll_runs(id)",
+                "ALTER TABLE payroll_runs ADD COLUMN adjustment_reason TEXT NOT NULL DEFAULT ''",
+            ] {
+                execute_ignore_dup(&tx, col_sql).await?;
+            }
         }
         tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version) VALUES (97)",
