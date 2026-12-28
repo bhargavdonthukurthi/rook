@@ -412,7 +412,7 @@ export function documentPayload(
     ...(d.pricesIncludeTax ? { prices_include_tax: true } : {}),
     ...(d.creditedDocumentId ? { credited_document_id: d.creditedDocumentId } : {}),
     items: d.items
-      .filter((i) => i.description.trim() || i.unitPrice > 0)
+      .filter((i) => i.description.trim() || i.unitPrice !== 0)
       .map((i) => ({
         description: i.description,
         quantity: i.quantity,

@@ -85,6 +85,9 @@ export const documentFormSchema = z.object({
   const factor = 10 ** exponentForCurrency(value.currencyCode);
   let subtotalMinor = 0;
   value.items.forEach((item, index) => {
+    if (!value.isCustomTable && item.type !== "descriptionOnly" && (Number(item.unitPrice) !== 0 || (item.type === "standard" && Number(item.quantity) !== 1)) && !item.description.trim()) {
+      context.addIssue({ code: "custom", path: ["items", index, "description"], message: "Add a description for this item" });
+    }
     if (item.type === "descriptionOnly") return;
     const qty = item.type === "flatFee" ? 1 : Number(item.quantity);
     const price = Number(item.unitPrice);

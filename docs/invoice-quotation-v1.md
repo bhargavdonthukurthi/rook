@@ -98,7 +98,8 @@ These are code observations, not end-to-end validation:
 - [x] Show revision loading and error states, compare custom-table sections, label rates-only quotes, and suppress financial deltas across currencies or rates-only revisions.
 - [x] Load the quotation pipeline in filtered server pages with an explicit load-more action; search includes reference, customer, project, status and purchase-order number.
 - [x] Search payment-allocation invoices by number in customer-scoped pages while preserving chosen invoices, with retry and an explicit load-more action; automatic allocation only covers the invoices already loaded.
-- [ ] Review and improve editor hierarchy, defaults, mobile layout and draft recovery further.
+- [x] Warn when unfinished numeric entries cannot update local draft recovery, preserving the previous recovery copy instead of coercing empty values to zero. Priced or modified-quantity lines without descriptions now surface an error rather than being dropped.
+- [ ] Review and improve editor hierarchy, defaults, mobile layout and full recovery of incomplete raw input further.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.

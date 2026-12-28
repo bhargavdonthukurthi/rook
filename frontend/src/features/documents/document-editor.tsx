@@ -324,12 +324,27 @@ export function DocumentEditor({
     if (!dirty || pending || !active()) return;
     const timer = setTimeout(() => {
       try {
-        if (!draftStore.save(composed(form.getValues()), version))
-          setDraftWarning(
-            "Local draft could not be stored. Server saving is still available.",
-          );
+        const current = form.getValues();
+        const numeric = [current.taxPercent, current.retentionPercent, current.discountValue, current.shippingCharges, current.adjustment, current.roundOff];
+        if (!current.isCustomTable) {
+          for (const item of current.items) {
+            if (item.type !== "descriptionOnly") numeric.push(item.unitPrice);
+            if (item.type === "standard") numeric.push(item.quantity);
+            if (item.taxRate !== undefined && item.taxRate !== "") numeric.push(item.taxRate);
+            if (item.discountPercent !== undefined && item.discountPercent !== "") numeric.push(item.discountPercent);
+          }
+        }
+        if (numeric.some((value) => value.trim() === "" || !Number.isFinite(Number(value)))) {
+          setDraftWarning("Complete the unfinished amounts to update local recovery. Your current entries remain in the editor.");
+          return;
+        }
+        if (!draftStore.save(composed(current), version)) {
+          setDraftWarning("Local recovery could not store this draft. Keep this page open and save when ready.");
+        } else {
+          setDraftWarning("");
+        }
       } catch {
-        /* Invalid incomplete input remains in the live form. */
+        setDraftWarning("Local recovery could not save these entries. Your current entries remain in the editor.");
       }
     }, 600);
     return () => clearTimeout(timer);
