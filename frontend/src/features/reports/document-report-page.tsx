@@ -9,7 +9,6 @@ import {
   EmptyState, ErrorState, InlineAlert, LoadingState, MoneyText, StatCard,
 } from "../../design-system";
 import { DashboardPage } from "../../layouts";
-import { currencyConflict, financialSummary, useAnyDocuments } from "../documents/public";
 import type { documentReportRoutes } from "./public";
 
 type Kind = keyof typeof documentReportRoutes;
@@ -19,6 +18,11 @@ const quoteValues = [
   ["total", "Total quoted", "Latest active priced revisions, including drafts"],
   ["approved", "Accepted quotes", "Accepted or paid"],
   ["pending", "Other quotes", "All other statuses"],
+] as const;
+const creditValues = [
+  ["total", "Total credit notes", "Active, excluding voids"],
+  ["approved", "Issued credits", "Approved credit notes"],
+  ["pending", "Draft credits", "Not yet approved"],
 ] as const;
 const receivables = [
   ["outstanding", "Outstanding", "Open balance"],
@@ -51,10 +55,16 @@ function QuoteNegotiation() {
 }
 
 function DocumentReport({ kind }: { kind: Kind }) {
-  const { context, organization } = useWorkspace();
-  const query = useAnyDocuments(kind);
-  const groups = query.isSuccess ? financialSummary(query.data, organization.currency) : [];
-  const values = kind === "quote" ? quoteValues : receivables;
+  const { context } = useWorkspace();
+  const { store } = useAuth();
+  const query = useQuery({
+    queryKey: queryKey(context, "documents", kind, "financial-summary"),
+    queryFn: ({ signal }) => documentsApi.financialSummary(store.api, context, kind, signal),
+    enabled: context.orgId !== null,
+    retry: false,
+  });
+  const groups = query.data?.groups ?? [];
+  const values = kind === "quote" ? quoteValues : kind === "credit_note" ? creditValues : receivables;
   return (
     <DashboardPage
       title={kind === "quote" ? "Commercial reports" : `Financial reports: ${labels[kind]}`}
@@ -62,14 +72,13 @@ function DocumentReport({ kind }: { kind: Kind }) {
       description="All dates for this organization. Values use active records and the latest quotation revision, grouped by currency. Listing filters do not apply."
       actions={<Link to={`/org/${context.orgId}/${lists[kind]}`}>View {labels[kind].toLowerCase()}</Link>}
     >
-      {kind === "credit_note" && <InlineAlert tone="info">The original credit-note summary uses invoice receivable buckets. Credit notes do not contribute to these balances.</InlineAlert>}
       {query.isError ? (
         <ErrorState title="Could not load document values" description={safeMessage(query.error)} onRetry={() => void query.refetch()} />
       ) : query.isPending ? (
         <LoadingState label="Loading document values" />
       ) : (
         <>
-          {query.data.some(currencyConflict) && <InlineAlert tone="warning">Stored document currency is used. Metadata contains a different currency; no conversion has been made.</InlineAlert>}
+          {query.data.has_currency_conflict && <InlineAlert tone="warning">Stored document currency is used. Metadata contains a different currency; no conversion has been made.</InlineAlert>}
           {groups.length === 0 && <EmptyState title="No document values to report" description={kind === "quote" ? "Priced quotes will appear here. Rates-only quotes do not contribute monetary values." : `${labels[kind]} will appear here when available.`} />}
           {groups.map((group) => (
             <section key={group.currency} aria-label={`${group.currency} summary`}>

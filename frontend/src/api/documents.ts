@@ -65,6 +65,22 @@ export const documentsApi = {
       schema: z.array(anyDocumentRowSchema),
     }),
 
+  financialSummary: (api: ApiClient, context: RequestContext, kind: "quote" | "invoice" | "credit_note", signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/documents`, {
+      context,
+      query: { kind, financial_summary: true },
+      signal,
+      schema: z.object({
+        has_currency_conflict: z.boolean(),
+        groups: z.array(z.object({
+          currency: z.string(), total: z.number().int().safe(), approved: z.number().int().safe(),
+          pending: z.number().int().safe(), outstanding: z.number().int().safe(),
+          overdue: z.number().int().safe(), dueToday: z.number().int().safe(), due30: z.number().int().safe(),
+          paidDays: z.number().int().safe(), paidCount: z.number().int().nonnegative(),
+        })),
+      }),
+    }),
+
   allocationInvoices: (api: ApiClient, context: RequestContext, clientId: number, search: string, offset: number, signal?: AbortSignal) =>
     api.request(`${orgPath(context)}/documents`, {
       context,

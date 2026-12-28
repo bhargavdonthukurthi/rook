@@ -69,6 +69,7 @@ pub struct DocumentQueryWithKind {
     pub page_v1: Option<bool>,
     pub customer_options: Option<bool>,
     pub allocation_client_id: Option<i64>,
+    pub financial_summary: Option<bool>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
     pub descending: Option<bool>,
@@ -224,6 +225,11 @@ pub async fn list_documents(
 
     ctx.require_module(&conn, document_module(kind)).await?;
 
+
+    if query.financial_summary.unwrap_or(false) {
+        let summary = crate::db::documents::financial_summary(&conn, ctx.org_id, kind).await?;
+        return Ok(Json(summary).into_response());
+    }
 
     if let Some(client_id) = query.allocation_client_id {
         ctx.require_invoice_payments(&conn).await?;

@@ -1864,6 +1864,49 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     archived_at, revision_number, \
     is_latest_revision, issued_at, content_revision, quote_family_id, supersedes_document_id, commercial_stage, next_follow_up_at, quote_expires_at, created_at, updated_at";
 
+/// Active document report grouped by transaction currency, without downloading document bodies.
+pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Result<Value, AppError> {
+    let meta = "CASE WHEN json_valid(d.meta_json) THEN d.meta_json ELSE '{}' END";
+    let raw_currency = format!("UPPER(COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(json_extract({meta}, '$.currency')), ''), NULLIF(TRIM(o.currency), ''), ''))");
+    let currency = format!("CASE {raw_currency} WHEN '₹' THEN 'INR' WHEN 'RS' THEN 'INR' WHEN 'RS.' THEN 'INR' WHEN '$' THEN 'USD' WHEN '€' THEN 'EUR' WHEN '£' THEN 'GBP' WHEN '¥' THEN 'JPY' WHEN 'د.إ' THEN 'AED' WHEN 'ر.س' THEN 'SAR' ELSE {raw_currency} END");
+    let factor = format!("CASE WHEN {currency} IN ('JPY', 'KRW', 'VND') THEN 1 WHEN {currency} IN ('KWD', 'BHD', 'OMR') THEN 1000 ELSE 100 END");
+    let total = format!("COALESCE(d.total_minor, CAST(ROUND(COALESCE(d.total, 0) * ({factor})) AS INTEGER))");
+    let balance = format!("COALESCE(d.balance_due_minor, CAST(ROUND(COALESCE(d.balance_due, 0) * ({factor})) AS INTEGER))");
+    let payable = format!("d.kind = 'invoice' AND d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND ({balance}) > 0");
+    let sql = format!(r#"
+        SELECT {currency} AS currency,
+            COALESCE(SUM({total}), 0) AS total,
+            COALESCE(SUM(CASE WHEN d.status IN ('approved', 'paid') THEN {total} ELSE 0 END), 0) AS approved,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('approved', 'paid') THEN {total} ELSE 0 END), 0) AS pending,
+            COALESCE(SUM(CASE WHEN {payable} THEN {balance} ELSE 0 END), 0) AS outstanding,
+            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) < date('now') THEN {balance} ELSE 0 END), 0) AS overdue,
+            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) = date('now') THEN {balance} ELSE 0 END), 0) AS dueToday,
+            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) > date('now') AND date(substr(d.due_date, 1, 10)) <= date('now', '+30 days') THEN {balance} ELSE 0 END), 0) AS due30,
+            COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN CAST(julianday(substr(d.updated_at, 1, 19)) - julianday(substr(d.issue_date, 1, 19)) AS INTEGER) ELSE 0 END), 0) AS paidDays,
+            COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN 1 ELSE 0 END), 0) AS paidCount,
+            MAX(CASE WHEN NULLIF(TRIM(d.currency), '') IS NOT NULL AND NULLIF(TRIM(json_extract({meta}, '$.currency')), '') IS NOT NULL AND UPPER(TRIM(d.currency)) != UPPER(TRIM(json_extract({meta}, '$.currency'))) THEN 1 ELSE 0 END) AS currencyConflict
+        FROM documents d JOIN orgs o ON o.id = d.org_id
+        WHERE d.org_id = ? AND d.kind = ? AND d.archived_at IS NULL
+          AND (d.kind != 'credit_note' OR d.status != 'void')
+          AND (d.kind != 'quote' OR (d.is_latest_revision = 1 AND COALESCE(json_extract({meta}, '$.quote_pricing_mode'), '') != 'rates_only'))
+        GROUP BY {currency} ORDER BY currency
+    "#);
+    let mut rows = db.query(&sql, [LibsqlValue::Integer(org_id), LibsqlValue::Text(kind.to_string())]).await?;
+    let mut groups = Vec::new();
+    let mut has_currency_conflict = false;
+    while let Some(row) = rows.next().await? {
+        let mut group = row_to_json(&row)?;
+        let raw = group.get("currency").and_then(Value::as_str).unwrap_or("");
+        if normalize_currency(Some(raw)).is_none() {
+            return Err(AppError::UnprocessableEntity("Review the saved document currency before opening this report.".to_string()));
+        }
+        has_currency_conflict |= group.get("currencyConflict").and_then(Value::as_i64) == Some(1);
+        if let Some(object) = group.as_object_mut() { object.remove("currencyConflict"); }
+        groups.push(group);
+    }
+    Ok(json!({ "groups": groups, "has_currency_conflict": has_currency_conflict }))
+}
+
 /// Bounded, customer-scoped payable invoices for the payment allocation picker.
 pub async fn list_allocation_invoices(db: &Connection, org_id: i64, client_id: i64, search: &str, offset: i64) -> Result<Value, AppError> {
     let sql = format!("SELECT {DOCUMENT_LIST_SUMMARY_COLUMNS} FROM documents WHERE org_id = ? AND kind = 'invoice' AND client_id = ? AND archived_at IS NULL AND status IN ('approved', 'overdue', 'partially_paid', 'paid_retention') AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND instr(lower(COALESCE(reference, '')), ?) > 0 ORDER BY COALESCE(NULLIF(due_date, ''), issue_date, created_at) ASC, id ASC LIMIT 51 OFFSET ?");

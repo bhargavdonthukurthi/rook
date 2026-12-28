@@ -480,7 +480,7 @@ export function financialSummary(
   >();
   for (const r of rows) {
     // A superseded quotation revision is history, not another business opportunity.
-    if (r.archived_at || (r.kind === "quote" && !r.is_latest_revision) || isRatesOnly(r.kind, r.meta_json)) continue;
+    if (r.archived_at || (r.kind === "quote" && !r.is_latest_revision) || (r.kind === "credit_note" && r.status === "void") || isRatesOnly(r.kind, r.meta_json)) continue;
     const c = effectiveCurrency(r, fallback);
     let g = groups.get(c);
     if (!g) {
