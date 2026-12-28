@@ -51,7 +51,7 @@ These are code observations, not end-to-end validation:
 ## Progress and next steps
 
 - [x] Implement inactive format preservation; distinguish the active format used for billing.
-- [x] Add contextual customer creation and compact one-time customer editing without modifying customer masters implicitly.
+- [x] Add contextual customer creation and compact one-time customer editing without modifying customer masters implicitly. New documents now lead with customer selection and offer one-time entry on demand; unlinking keeps the document snapshot as a one-time customer. Recovery and validation behavior remain unverified.
 - [x] Add contextual price-book item creation, prefilling the current description and price when the currencies match. Quick customer and item creation now record idempotency keys atomically, allowing unchanged retries after an uncertain result; item creation enforces cost visibility.
 - [x] Hide the payment application heading for non-contractor documents unless already present; expose existing financial adjustments on entry and after draft recovery.
 - [x] Use selected customer pricing in the item picker, and preserve custom payment terms when changing date or retention presets.
@@ -86,6 +86,7 @@ These are code observations, not end-to-end validation:
 - [x] Prevent new multi-invoice payments from creating unusable unapplied balances; the dialog explains that the entire payment must be allocated until reusable customer advances exist. Existing balances were not changed.
 - [x] Use the quotation's saved “valid until” date for its portal expiry and reject an issue request that attempts to change that date after PDF generation. Date-only expiry currently uses the UTC calendar date.
 - [x] Recheck the previously accessed PDF storage key inside the issuance transaction for invoices, quotations and credit notes; a concurrent replacement now requires a retry. This is unverified.
+- [x] Make status confirmations describe invoice issuance and credit-note application or voiding, including the correct document type.
 - [x] Generate and freeze a credit-note PDF before approval, preserve the saved draft if issuance fails, prevent draft/void sharing, and parse credit-note status responses correctly. Credit notes use their own PDF heading and reference label.
 - [x] Keep credit notes in the original invoice currency and customer, reject credits above the unpaid gross amount while refunds/reusable credits are unavailable, and recheck this when applying a draft. Full credits copy shipping and adjustments; custom credits use a before-tax amount without the original global discount. Credit-note creation now supports unchanged idempotent retries and document-specific customer snapshots.
 - [x] Record a request key and response atomically with direct quote-to-invoice conversion; unchanged retries use the same browser-session key, and a different request cannot reuse it. A refresh failure after conversion does not report the committed write as failed.

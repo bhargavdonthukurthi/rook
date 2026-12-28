@@ -162,13 +162,23 @@ export function StatusTransitionDialog({
   const invalidate = useInvalidateDocuments();
   const kind: Kind = row.kind;
   const label = statusLabel(kind === "credit_note" ? "invoice" : kind, target);
+  const actionName = actionLabel(kind, row.status, target);
+  const description = target === "void"
+    ? kind === "credit_note"
+      ? `Void ${row.reference || "this credit note"}? Its credit will be removed from the original invoice.`
+      : `Void ${row.reference || "this invoice"}? This cannot be undone.`
+    : target === "approved" && kind === "credit_note"
+      ? `Issue ${row.reference || "this credit note"}? A PDF will be saved and the credit applied to the invoice.`
+      : target === "approved" && kind === "invoice" && ["draft", "open", "pending_approval"].includes(row.status)
+        ? `Issue ${row.reference || "this invoice"}? A PDF will be saved and the invoice will be locked for editing.`
+        : `Move ${row.reference || "this draft"} to ${label}?`;
   return (
     <ConfirmDialog
       open={!!target}
-      title={target === "void" ? "Void invoice" : "Change document status"}
-      description={`Move ${row.reference || "this draft"} to ${label}? The server verifies this transition.`}
+      title={actionName}
+      description={description}
       destructive={target === "void"}
-      confirmLabel="Confirm status change"
+      confirmLabel={actionName}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}

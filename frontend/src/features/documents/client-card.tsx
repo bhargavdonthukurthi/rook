@@ -54,6 +54,7 @@ export function ClientCard({
   const { role } = useWorkspace();
   const [creatingClient, setCreatingClient] = useState(false);
   const [oneTimeComplete, setOneTimeComplete] = useState(() => !form.getValues("clientId") && !!form.getValues("clientName").trim());
+  const [oneTimeEditing, setOneTimeEditing] = useState(() => !hasClientsModule);
   const initialClientApplied = useRef(false);
   const customFields = useFieldArray({
     control: form.control,
@@ -88,10 +89,20 @@ export function ClientCard({
     form.formState.errors.clientDisplayName || form.formState.errors.salutation,
   );
 
+  const clientName = form.watch("clientName");
+  useEffect(() => {
+    if (!currentClientId && recipientHasErrors) setOneTimeEditing(true);
+  }, [currentClientId, recipientHasErrors]);
+  useEffect(() => {
+    // Draft recovery can populate a snapshot after this component has mounted.
+    if (!currentClientId && !oneTimeEditing && clientName.trim()) setOneTimeComplete(true);
+  }, [clientName, currentClientId, oneTimeEditing]);
+
   function applyClient(c: Client) {
     form.setValue("clientId", String(c.id), { shouldDirty: true });
     initialClientApplied.current = true;
     setOneTimeComplete(false);
+    setOneTimeEditing(false);
     setEditDetails(false);
     form.setValue("clientName", c.name, { shouldDirty: true });
     form.setValue("clientDisplayName", clientDisplayName(c), { shouldDirty: true });
@@ -106,6 +117,11 @@ export function ClientCard({
     if (c) applyClient(c);
     else {
       form.setValue("clientId", id, { shouldDirty: true });
+      if (!id) {
+        // Keep the document snapshot as a one-time customer when unlinking.
+        setOneTimeComplete(Boolean(form.getValues("clientName").trim()));
+        setOneTimeEditing(!form.getValues("clientName").trim());
+      }
       setEditDetails(false);
     }
   }
@@ -246,15 +262,22 @@ export function ClientCard({
         {!currentClientId && oneTimeComplete && <div className="document-editor-client-overview">
           <div className="document-editor-client-summary flex items-start justify-between gap-4">
             <div className="min-w-0"><div className="flex items-center gap-2 flex-wrap"><span className="font-semibold">{form.watch("clientName")}</span><Badge tone="neutral">One-time customer</Badge></div>{form.watch("clientEmail") && <p>{form.watch("clientEmail")}</p>}{form.watch("clientAddress") && <p className="whitespace-pre-line">{form.watch("clientAddress")}</p>}</div>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setOneTimeComplete(false)}>Edit details</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setOneTimeComplete(false); setOneTimeEditing(true); }}>Edit details</Button>
           </div>
         </div>}
+
+        {!currentClientId && !oneTimeComplete && !oneTimeEditing && hasClientsModule && !recipientHasErrors && (
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">Select a saved customer above, or enter details for this document only.</p>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setOneTimeEditing(true)}>Enter one-time customer</Button>
+          </div>
+        )}
 
         {/* Recipient Details */}
         <div
           className={cn(
             "document-editor-recipient-fields space-y-3",
-            !recipientHasErrors && ((currentClientId && !editDetails) || (!currentClientId && oneTimeComplete)) && "hidden",
+            !recipientHasErrors && ((currentClientId && !editDetails) || (!currentClientId && (oneTimeComplete || (!oneTimeEditing && hasClientsModule)))) && "hidden",
           )}
         >
           {currentClientId && (
@@ -321,7 +344,7 @@ export function ClientCard({
               placeholder: "Building, street\nCity, State / Emirate, Postal code\nCountry",
             }}
           />
-          {!currentClientId && <Button type="button" variant="secondary" size="sm" disabled={!form.watch("clientName").trim()} onClick={() => setOneTimeComplete(true)}>Use one-time customer</Button>}
+          {!currentClientId && <Button type="button" variant="secondary" size="sm" disabled={!form.watch("clientName").trim()} onClick={() => { setOneTimeComplete(true); setOneTimeEditing(false); }}>Use one-time customer</Button>}
         </div>
 
         {/* Project Linker (only when Projects is enabled, or read/remove historical link) */}
