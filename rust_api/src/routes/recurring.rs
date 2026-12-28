@@ -16,6 +16,7 @@ use serde_json::Value;
 #[derive(Debug, Deserialize)]
 pub struct GeneratePayload {
     pub expected_run_date: String,
+    pub expected_revision: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,7 +103,7 @@ pub async fn generate(
     org_ctx.require_role(&["owner", "admin", "member"])?;
     let conn = state.db.connect()?;
     org_ctx.require_module(&conn, "invoices").await?;
-    let data = generate_invoice_now(&conn, org_ctx.org_id, org_ctx.user_id, id, payload.expected_run_date.trim()).await?;
+    let data = generate_invoice_now(&conn, org_ctx.org_id, org_ctx.user_id, id, payload.expected_run_date.trim(), payload.expected_revision).await?;
     Ok((StatusCode::CREATED, Json(data)))
 }
 

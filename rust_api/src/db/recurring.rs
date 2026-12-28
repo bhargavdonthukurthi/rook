@@ -28,6 +28,8 @@ pub struct CreateRecurringPayload {
     pub next_run_date: String,
     #[serde(default)]
     pub expected_run_date: Option<String>,
+    #[serde(default)]
+    pub expected_revision: Option<i64>,
     #[serde(default = "default_due_days")]
     pub due_days: i64,
     #[serde(default)]
@@ -309,8 +311,10 @@ pub async fn generate_invoice_now(
     user_id: i64,
     id: i64,
     expected_run_date: &str,
+    expected_revision: i64,
 ) -> Result<Value, AppError> {
-    generate_invoice(db, org_id, user_id, id, Some(expected_run_date), None).await?.ok_or(AppError::NotFound)
+    if expected_revision < 1 { return Err(AppError::UnprocessableEntity("Reload the schedule before generating an invoice.".into())); }
+    generate_invoice(db, org_id, user_id, id, Some(expected_run_date), Some(expected_revision), None).await?.ok_or(AppError::NotFound)
 }
 
 async fn generate_invoice(
@@ -319,6 +323,7 @@ async fn generate_invoice(
     user_id: i64,
     id: i64,
     expected_run_date: Option<&str>,
+    expected_revision: Option<i64>,
     due_run: Option<(&str, &str)>,
 ) -> Result<Option<Value>, AppError> {
     let tx = db
@@ -334,6 +339,9 @@ async fn generate_invoice(
     let sched = row_to_json(&row)?;
     while rows.next().await?.is_some() {}
 
+    if expected_revision.is_some_and(|expected| sched["revision"].as_i64() != Some(expected)) {
+        return Err(AppError::Conflict("The schedule changed. Reload it before generating an invoice.".into()));
+    }
     if let Some(expected) = expected_run_date
         && sched["next_run_date"].as_str() != Some(expected)
     {
@@ -469,6 +477,8 @@ pub async fn update_recurring(
     validate_schedule(&payload)?;
     let expected_run_date = payload.expected_run_date.as_deref().map(str::trim).filter(|value| !value.is_empty())
         .ok_or_else(|| AppError::UnprocessableEntity("Reload the schedule before editing it.".into()))?;
+    let expected_revision = payload.expected_revision.filter(|revision| *revision > 0)
+        .ok_or_else(|| AppError::UnprocessableEntity("Reload the schedule before editing it.".into()))?;
     let title = payload.title.trim();
     if title.is_empty() {
         return Err(AppError::UnprocessableEntity(
@@ -522,7 +532,7 @@ pub async fn update_recurring(
                 client_id = ?, project_id = ?, title = ?, frequency = ?,
                 next_run_date = ?, due_days = ?, tax_rate = ?, lines_json = ?, note = ?,
                 schedule_day = CASE WHEN next_run_date = ? AND frequency = ? THEN schedule_day ELSE ? END
-               WHERE org_id = ? AND id = ? AND archived_at IS NULL AND next_run_date = ?"#,
+               WHERE org_id = ? AND id = ? AND archived_at IS NULL AND next_run_date = ? AND revision = ?"#,
             [
                 LibsqlValue::Integer(payload.client_id),
                 payload
@@ -542,6 +552,7 @@ pub async fn update_recurring(
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(id),
                 LibsqlValue::Text(expected_run_date.to_string()),
+                LibsqlValue::Integer(expected_revision),
             ],
         )
         .await?;
@@ -587,7 +598,7 @@ pub async fn process_due_recurring_schedules(
     let mut generated = 0_usize;
     drop(rows);
     for (id, org_id, uid, run_date) in due {
-        match generate_invoice(db, org_id, uid, id, None, Some((&run_date, today_str))).await {
+        match generate_invoice(db, org_id, uid, id, None, None, Some((&run_date, today_str))).await {
             Ok(Some(_)) => generated += 1,
             Ok(None) => (),
             Err(err) => {

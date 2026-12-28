@@ -27,7 +27,7 @@ import {
 import { useAuth } from "../../auth/provider";
 import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
-import { today } from "../../domain/dates";
+import { orgCalendarDate } from "../../domain/dates";
 import { safeMessage } from "../../api/errors";
 import { useWriteKey } from "../../api/idempotency";
 import { useResourceAction } from "../../api/resource-hooks";
@@ -71,7 +71,7 @@ export default function RecurringInvoicesPage() {
   const [frequency, setFrequency] = useState<"weekly" | "monthly" | "quarterly">(
     "monthly",
   );
-  const [nextRunDate, setNextRunDate] = useState(String(today(organization)));
+  const [nextRunDate, setNextRunDate] = useState(orgCalendarDate(organization.timezone).date);
   const [dueDays, setDueDays] = useState("30");
   const [taxRate, setTaxRate] = useState("0");
   const [note, setNote] = useState("");
@@ -91,7 +91,7 @@ export default function RecurringInvoicesPage() {
     setProjectId("");
     setTitle("");
     setFrequency("monthly");
-    setNextRunDate(String(today(organization)));
+    setNextRunDate(orgCalendarDate(organization.timezone).date);
     setDueDays("30");
     setTaxRate("0");
     setNote("");
@@ -195,6 +195,7 @@ export default function RecurringInvoicesPage() {
                                 context,
                                 item.id,
                                 item.next_run_date,
+                                item.revision,
                               );
                               generatedId = res.document_id;
                               refNo = res.reference_no;
@@ -318,7 +319,7 @@ export default function RecurringInvoicesPage() {
     const ok = await action.run(
       async () => {
         if (editing) {
-          await recurringApi.update(store.api, context, editing.id, { ...payload, expected_run_date: editing.next_run_date });
+          await recurringApi.update(store.api, context, editing.id, { ...payload, expected_run_date: editing.next_run_date, expected_revision: editing.revision });
         } else {
           await recurringApi.create(store.api, context, payload, scheduleWrite.key());
           scheduleWrite.renew();

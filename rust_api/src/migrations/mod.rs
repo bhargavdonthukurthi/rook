@@ -4973,6 +4973,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Monotonic schedule revisions protect edits and manual generation from stale views.
+    if !versions.contains(&101) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE recurring_schedules ADD COLUMN revision INTEGER NOT NULL DEFAULT 1").await?;
+        tx.execute("CREATE TRIGGER IF NOT EXISTS recurring_schedule_revision AFTER UPDATE OF client_id, project_id, title, frequency, next_run_date, due_days, tax_rate, lines_json, note, active, last_run_at, archived_at, currency, schedule_day ON recurring_schedules BEGIN UPDATE recurring_schedules SET revision = revision + 1 WHERE org_id = NEW.org_id AND id = NEW.id; END", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (101)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

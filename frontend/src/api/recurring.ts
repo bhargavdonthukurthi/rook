@@ -27,6 +27,7 @@ export const recurringScheduleSchema = z.object({
   currency: text,
   frequency: z.enum(["weekly", "monthly", "quarterly"]),
   next_run_date: text,
+  revision: z.number().int().positive().safe().default(1),
   due_days: z.number().int(),
   tax_rate: z.number().default(0),
   lines_json: z.array(recurringLineSchema).default([]),
@@ -55,6 +56,7 @@ export type CreateRecurringPayload = {
   frequency: "weekly" | "monthly" | "quarterly";
   next_run_date: string;
   expected_run_date?: string;
+  expected_revision?: number;
   due_days?: number;
   tax_rate?: number;
   lines: { description: string; quantity: number; unit_price_minor: number }[];
@@ -129,12 +131,12 @@ export const recurringApi = {
       response: "void",
     });
   },
-  generateNow(api: ApiClient, context: RequestContext, id: number, expectedRunDate: string) {
+  generateNow(api: ApiClient, context: RequestContext, id: number, expectedRunDate: string, expectedRevision: number) {
     return api.request(
       `${orgPath(context)}/recurring-invoices/${id}/generate`,
       {
         method: "POST",
-        body: { expected_run_date: expectedRunDate },
+        body: { expected_run_date: expectedRunDate, expected_revision: expectedRevision },
         context,
         schema: generatedInvoiceSchema,
       },
