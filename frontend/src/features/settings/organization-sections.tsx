@@ -108,6 +108,7 @@ const preferencesFieldLabels: Record<string, string> = {
   round_off_policy: "Currency round-off policy",
   default_payment_terms: "Default payment terms",
   default_due_days: "Default due days",
+  auto_reminders: "Prepare overdue reminder drafts",
   fiscal_year_start_month: "Fiscal year start",
   terms_conditions: "Standard terms & conditions",
   bank_details: "Settlement account",
@@ -841,6 +842,17 @@ export function PreferencesSection() {
                   }))}
                 />
               </div>
+              {capabilities.invoices && (
+                <div className="space-y-2">
+                  <RHFCheckbox
+                    control={form.control}
+                    name="auto_reminders"
+                    label="Prepare overdue reminder drafts"
+                    hint="Drafts are not sent automatically. Review them in Notifications; turning this off keeps existing drafts."
+                  />
+                  <Link className={buttonVariants({ variant: "secondary", size: "sm" })} to={`/org/${context.orgId}/notifications`}>Review notifications</Link>
+                </div>
+              )}
               {contractOrQuoteEnabled && (
                 <RHFTextarea
                   control={form.control}
