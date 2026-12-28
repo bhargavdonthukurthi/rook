@@ -2789,13 +2789,23 @@ async fn has_module_cached(
 pub async fn save_document_with_modules(
     db: &Connection,
     org_id: i64,
-    payload: DocumentPayload,
+    mut payload: DocumentPayload,
     document_id: Option<i64>,
     user_id: i64,
     may_manage: bool,
     enabled_modules: Option<&std::collections::HashSet<String>>,
 ) -> Result<Value, AppError> {
     let mut loaded_modules: Option<std::collections::HashSet<String>> = None;
+    for (field, name) in [
+        (&mut payload.issue_date, "issue_date"),
+        (&mut payload.due_date, "due_date"),
+        (&mut payload.retention_release_date, "retention_release_date"),
+    ] {
+        *field = match field.take() {
+            Some(raw) if !raw.trim().is_empty() => Some(parse_doc_date(&raw, name)?),
+            _ => None,
+        };
+    }
     if payload.kind != "quote" && payload.kind != "invoice" && payload.kind != "credit_note" {
         return Err(AppError::UnprocessableEntity(
             "kind must be quote or invoice".to_string(),
@@ -4776,6 +4786,15 @@ pub async fn set_document_status(
     }
 
     let issuing_credit = kind == "credit_note" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
+    let issuing_document_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
+    if issuing_credit || issuing_document_invoice {
+        let issue_date = document.get("issue_date").and_then(Value::as_str).filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| AppError::UnprocessableEntity("Enter an issue date before issuing this document.".into()))?;
+        parse_doc_date(issue_date, "issue_date")?;
+        if let Some(due_date) = document.get("due_date").and_then(Value::as_str).filter(|value| !value.trim().is_empty()) {
+            parse_doc_date(due_date, "due_date")?;
+        }
+    }
     if issuing_credit {
         let reference = document.get("reference").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
         let key = document.get("storage_key").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
@@ -4785,8 +4804,7 @@ pub async fn set_document_status(
         db.execute("UPDATE documents SET issued_pdf_storage_key = ? WHERE org_id = ? AND id = ?", [LibsqlValue::Text(key.unwrap_or_default().to_string()), LibsqlValue::Integer(org_id), LibsqlValue::Integer(document_id)]).await?;
     }
 
-    let issuing_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
-    if issuing_invoice {
+    if issuing_document_invoice {
         let meta = document.get("meta_json").and_then(Value::as_object);
         let metadata_source = meta.and_then(|m| m.get("retention_release_for_invoice_id")).and_then(Value::as_i64);
         if metadata_source.is_some() || retention_claim.is_some() || meta.and_then(|m| m.get("is_retention_release")).and_then(Value::as_bool) == Some(true) {
@@ -5578,6 +5596,13 @@ async fn issue_quote_revision_in_transaction(
             "Cannot issue quotation from status '{}'",
             current_status
         )));
+    }
+
+    let issue_date = doc.get("issue_date").and_then(Value::as_str).filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| AppError::UnprocessableEntity("Enter an issue date before issuing this quotation.".into()))?;
+    parse_doc_date(issue_date, "issue_date")?;
+    if let Some(due_date) = doc.get("due_date").and_then(Value::as_str).filter(|value| !value.trim().is_empty()) {
+        parse_doc_date(due_date, "due_date")?;
     }
 
     let family_id = doc
