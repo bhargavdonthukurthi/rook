@@ -51,7 +51,7 @@ These are code observations, not end-to-end validation:
 ## Progress and next steps
 
 - [x] Implement inactive format preservation; distinguish the active format used for billing.
-- [x] Add contextual customer creation and compact one-time customer editing without modifying customer masters implicitly. New documents now lead with customer selection and offer one-time entry on demand; unlinking keeps the document snapshot as a one-time customer. Recovery and validation behavior remain unverified.
+- [x] Add contextual customer creation and compact one-time customer editing without modifying customer masters implicitly. New documents now lead with customer selection and offer one-time entry on demand; unlinking keeps the document snapshot as a one-time customer. Customer and project search failures offer retry. Recovery and validation behavior remain unverified.
 - [x] Add contextual price-book item creation, prefilling the current description and price when the currencies match. Quick customer and item creation now record idempotency keys atomically, allowing unchanged retries after an uncertain result; item creation enforces cost visibility.
 - [x] Hide the payment application heading for non-contractor documents unless already present; expose existing financial adjustments on entry and after draft recovery.
 - [x] Use selected customer pricing in the item picker, and preserve custom payment terms when changing date or retention presets.
