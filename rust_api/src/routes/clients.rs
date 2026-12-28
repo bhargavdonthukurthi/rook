@@ -1,6 +1,7 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
+    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -86,12 +87,21 @@ pub async fn list_clients(
 pub async fn create_client(
     State(state): State<AppState>,
     ctx: OrgContext,
+    headers: HeaderMap,
     Json(payload): Json<ClientPayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "clients").await?;
     ctx.require_edit()?;
-    let client = save_client(&conn, ctx.org_id, payload, None, ctx.user_id).await?;
+    let key = crate::routes::idempotency::write_key(&headers, ctx.user_id, format!("/organizations/{}/clients", ctx.org_id), &payload)?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    if let Some(previous) = crate::routes::idempotency::replay(&tx, ctx.org_id, key.as_ref()).await? {
+        tx.commit().await?;
+        return Ok(Json(previous));
+    }
+    let client = save_client(&tx, ctx.org_id, payload, None, ctx.user_id).await?;
+    crate::routes::idempotency::remember(&tx, ctx.org_id, key.as_ref(), &client).await?;
+    tx.commit().await?;
     Ok(Json(client))
 }
 

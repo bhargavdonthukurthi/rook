@@ -265,6 +265,7 @@ export const itemsApi = {
     context: RequestContext,
     body: ItemPayload,
     id?: number,
+    idempotencyKey?: string,
   ) =>
     api.request(
       `${orgPath(context)}/items${id === undefined ? "" : `/${id}`}`,
@@ -272,6 +273,7 @@ export const itemsApi = {
         context,
         method: id === undefined ? "POST" : "PUT",
         body,
+        idempotencyKey: id === undefined ? idempotencyKey : undefined,
         schema: itemSchema,
       },
     ),

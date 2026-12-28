@@ -3,7 +3,9 @@ import { useForm, type Path } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { mapFormError } from "../../auth/form-errors";
 import {
+  Button,
   FormDialog,
+  InlineAlert,
   FormErrorSummary,
   RHFAddressFields,
   RHFField,
@@ -12,6 +14,7 @@ import {
 } from "../../design-system";
 import { clientsApi } from "../../api/clients";
 import { useResourceAction } from "../../api/resource-hooks";
+import { useWriteKey } from "../../api/idempotency";
 import type { Client } from "../../api/resource-schemas";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -74,6 +77,7 @@ export function ClientDialog({
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
+  const write = useWriteKey(quick && !current ? `quick-customer:${context.userId}:${context.orgId}` : undefined);
   const orgCountry =
     typeof organization.meta_json?.country === "string"
       ? organization.meta_json.country
@@ -116,12 +120,14 @@ export function ClientDialog({
                   context,
                   clientPayload(v, current),
                   current?.id,
+                  quick && !current ? write.key() : undefined,
                 );
               },
               ["clients"],
               current ? "Client updated." : "Client added.",
             )
           ) {
+            if (quick && !current) write.renew();
             if (result.client && store.isCurrent(context)) onSaved?.(result.client);
             form.reset(v);
             close();
@@ -129,6 +135,7 @@ export function ClientDialog({
         })(event);
       }}
     >
+      {quick && action.error && <InlineAlert tone="warning">If the save result is uncertain, retry unchanged or check the customer list before starting a new entry. <Button type="button" variant="secondary" size="sm" disabled={action.pending} onClick={() => write.renew()}>I checked; start a new customer</Button></InlineAlert>}
       {form.formState.submitCount > 0 && (
         <FormErrorSummary
           errors={form.formState.errors}

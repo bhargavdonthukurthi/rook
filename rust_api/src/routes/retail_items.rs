@@ -1,7 +1,7 @@
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -11,7 +11,7 @@ use crate::{
     auth::OrgContext,
     db::retail_items::{
         ItemImportPayload, ItemPayload, ItemPricePayload, PAGE_DEFAULT,
-        archive_item as db_archive_item, create_item as db_create_item,
+        archive_item as db_archive_item,
         delete_item as db_delete_item, get_item_with_pricing as db_get_item_with_pricing,
         import_items as db_import_items, list_item_categories as db_list_categories,
         list_items_with_pricing as db_list_items_with_pricing, restore_item as db_restore_item,
@@ -150,13 +150,31 @@ pub async fn get_item(
 pub async fn create_item(
     State(state): State<AppState>,
     ctx: OrgContext,
+    headers: HeaderMap,
     Json(payload): Json<ItemPayload>,
 ) -> Result<Json<Value>, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "price_book").await?;
     ctx.require_edit()?;
     let inventory_enabled = ctx.is_module_enabled(&conn, "inventory").await?;
-    let item = db_create_item(&conn, ctx.org_id, ctx.user_id, payload, inventory_enabled).await?;
+    if payload.cost_price_minor.is_some() && !ctx.can_see_cost() {
+        return Err(AppError::Forbidden);
+    }
+    let key = crate::routes::idempotency::write_key(&headers, ctx.user_id, format!("/organizations/{}/items", ctx.org_id), &payload)?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    if let Some(mut previous) = crate::routes::idempotency::replay(&tx, ctx.org_id, key.as_ref()).await? {
+        if !ctx.can_see_cost() && let Value::Object(map) = &mut previous {
+            map.insert("cost_price_minor".to_string(), Value::Null);
+        }
+        tx.commit().await?;
+        return Ok(Json(previous));
+    }
+    let mut item = crate::db::retail_items::create_item_in_transaction(&tx, ctx.org_id, ctx.user_id, payload, inventory_enabled).await?;
+    if !ctx.can_see_cost() && let Value::Object(map) = &mut item {
+        map.insert("cost_price_minor".to_string(), Value::Null);
+    }
+    crate::routes::idempotency::remember(&tx, ctx.org_id, key.as_ref(), &item).await?;
+    tx.commit().await?;
     Ok(Json(item))
 }
 

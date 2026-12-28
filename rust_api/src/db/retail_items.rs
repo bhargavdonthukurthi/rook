@@ -1021,7 +1021,7 @@ pub async fn create_item(
     Ok(result)
 }
 
-async fn create_item_in_transaction(
+pub(crate) async fn create_item_in_transaction(
     db: &Connection,
     org_id: i64,
     user_id: i64,
