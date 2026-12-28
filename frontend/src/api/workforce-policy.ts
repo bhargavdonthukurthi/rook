@@ -65,6 +65,7 @@ export const resolvedWorkforcePolicySchema = z.object({
   warnings: z.array(policyWarningSchema).default([]),
   mixed_versions: z.boolean().optional().default(false),
   range_policy_varies: z.boolean().optional().default(false),
+  proration_strategy: z.string().optional().default("NONE"),
 });
 export type ResolvedWorkforcePolicy = z.infer<
   typeof resolvedWorkforcePolicySchema
@@ -92,6 +93,7 @@ export const orgPolicyVersionSchema = z.object({
   allow_rest_day_logging: z.boolean(),
   team_lead_approval: z.boolean(),
   require_timesheet_approval_for_payroll: z.boolean(),
+  proration_strategy: z.string().optional().default("NONE"),
   source: z.string(),
   notes: z.string(),
   updated_at: z.string().optional().default(""),

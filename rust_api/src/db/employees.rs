@@ -2755,7 +2755,7 @@ pub async fn save_compensation(
             "UPDATE employee_compensation SET schedule_id = ? WHERE id = ? AND org_id = ?",
             [
                 LibsqlValue::Integer(sid),
-                LibsqlValue::Integer(final_id),
+                LibsqlValue::Integer(target_comp_id),
                 LibsqlValue::Integer(org_id),
             ],
         )
@@ -3656,7 +3656,7 @@ pub async fn resolve_compensation_conflict(
         ));
     }
 
-    let uow = crate::db::uow::UnitOfWork::new(db, org_id);
+    let mut uow = crate::db::uow::UnitOfWork::new(db, org_id).with_user(user_id);
     match strategy {
         "CLOSE_OLDER" => {
             let n_from_d = crate::db::workforce_policy::parse_ymd(n_from, "effective_from")?;
@@ -3676,15 +3676,14 @@ pub async fn resolve_compensation_conflict(
                 o_to,
             )
             .await?;
-            uow.execute(
+            uow.add(
                 "UPDATE employee_compensation SET effective_to = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-                [
+                vec![
                     LibsqlValue::Text(new_end),
                     LibsqlValue::Integer(older_id),
                     LibsqlValue::Integer(org_id),
                 ],
-            )
-            .await?;
+            );
         }
         "ADJUST_NEWER" => {
             let o_to_s = o_to.ok_or_else(|| {
@@ -3712,15 +3711,14 @@ pub async fn resolve_compensation_conflict(
                 Some(o_to_s),
             )
             .await?;
-            uow.execute(
+            uow.add(
                 "UPDATE employee_compensation SET effective_from = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-                [
+                vec![
                     LibsqlValue::Text(new_start),
                     LibsqlValue::Integer(newer_id),
                     LibsqlValue::Integer(org_id),
                 ],
-            )
-            .await?;
+            );
         }
         "ARCHIVE_OLDER" => {
             crate::db::workforce_policy::ensure_no_locked_payroll_overlap(
@@ -3731,11 +3729,10 @@ pub async fn resolve_compensation_conflict(
                 o_to,
             )
             .await?;
-            uow.execute(
+            uow.add(
                 "UPDATE employee_compensation SET status = 'CANCELLED', archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-                [LibsqlValue::Integer(older_id), LibsqlValue::Integer(org_id)],
-            )
-            .await?;
+                vec![LibsqlValue::Integer(older_id), LibsqlValue::Integer(org_id)],
+            );
         }
         "ARCHIVE_NEWER" => {
             crate::db::workforce_policy::ensure_no_locked_payroll_overlap(
@@ -3746,11 +3743,10 @@ pub async fn resolve_compensation_conflict(
                 n_to,
             )
             .await?;
-            uow.execute(
+            uow.add(
                 "UPDATE employee_compensation SET status = 'CANCELLED', archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND org_id = ?",
-                [LibsqlValue::Integer(newer_id), LibsqlValue::Integer(org_id)],
-            )
-            .await?;
+                vec![LibsqlValue::Integer(newer_id), LibsqlValue::Integer(org_id)],
+            );
         }
         _ => {
             return Err(AppError::BadRequest(
@@ -3759,21 +3755,19 @@ pub async fn resolve_compensation_conflict(
         }
     }
 
-    uow.emit_event(
+    uow.event(
         "compensation.conflict_resolved",
         "employee_compensation",
         older_id,
-        Some(&json!({
+        json!({
             "employee_id": o_emp,
             "older_id": older_id,
             "newer_id": newer_id,
             "strategy": strategy,
             "reason": reason,
             "user_id": user_id,
-        })),
-        user_id,
-    )
-    .await?;
+        }),
+    );
     uow.commit().await?;
 
     Ok(json!({
