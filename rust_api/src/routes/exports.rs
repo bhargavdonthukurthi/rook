@@ -400,6 +400,16 @@ pub struct DateRangeExportQuery {
     pub client_name: Option<String>,
     pub q: Option<String>,
     pub today: Option<String>,
+    pub po_number: Option<String>,
+    pub currency: Option<String>,
+    pub total_min_minor: Option<i64>,
+    pub total_max_minor: Option<i64>,
+    pub balance_min_minor: Option<i64>,
+    pub balance_max_minor: Option<i64>,
+    pub due_from: Option<String>,
+    pub due_to: Option<String>,
+    pub overdue_min_days: Option<i64>,
+    pub retention_status: Option<String>,
 }
 
 pub async fn export_invoices(
@@ -422,6 +432,16 @@ pub async fn export_invoices(
             client_name: params.client_name.as_deref(),
             search: params.q.as_deref(),
             today: params.today.as_deref(),
+            po_number: params.po_number.as_deref(),
+            currency: params.currency.as_deref(),
+            total_min_minor: params.total_min_minor,
+            total_max_minor: params.total_max_minor,
+            balance_min_minor: params.balance_min_minor,
+            balance_max_minor: params.balance_max_minor,
+            due_from: params.due_from.as_deref(),
+            due_to: params.due_to.as_deref(),
+            overdue_min_days: params.overdue_min_days,
+            retention_status: params.retention_status.as_deref(),
         },
     )
     .await?;
@@ -448,6 +468,16 @@ pub async fn export_quotes(
             client_name: params.client_name.as_deref(),
             search: params.q.as_deref(),
             today: params.today.as_deref(),
+            po_number: params.po_number.as_deref(),
+            currency: params.currency.as_deref(),
+            total_min_minor: params.total_min_minor,
+            total_max_minor: params.total_max_minor,
+            balance_min_minor: params.balance_min_minor,
+            balance_max_minor: params.balance_max_minor,
+            due_from: params.due_from.as_deref(),
+            due_to: params.due_to.as_deref(),
+            overdue_min_days: params.overdue_min_days,
+            retention_status: params.retention_status.as_deref(),
         },
     )
     .await?;
@@ -474,6 +504,16 @@ pub async fn export_credit_notes(
             client_name: params.client_name.as_deref(),
             search: params.q.as_deref(),
             today: params.today.as_deref(),
+            po_number: params.po_number.as_deref(),
+            currency: params.currency.as_deref(),
+            total_min_minor: params.total_min_minor,
+            total_max_minor: params.total_max_minor,
+            balance_min_minor: params.balance_min_minor,
+            balance_max_minor: params.balance_max_minor,
+            due_from: params.due_from.as_deref(),
+            due_to: params.due_to.as_deref(),
+            overdue_min_days: params.overdue_min_days,
+            retention_status: params.retention_status.as_deref(),
         },
     )
     .await?;

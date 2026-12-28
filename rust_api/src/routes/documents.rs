@@ -67,6 +67,7 @@ pub struct DocumentQueryWithKind {
     pub offset: Option<i64>,
     pub summary: Option<bool>,
     pub page_v1: Option<bool>,
+    pub customer_options: Option<bool>,
     pub date_from: Option<String>,
     pub date_to: Option<String>,
     pub descending: Option<bool>,
@@ -222,6 +223,22 @@ pub async fn list_documents(
 
     ctx.require_module(&conn, document_module(kind)).await?;
 
+
+    if query.customer_options.unwrap_or(false) {
+        let name = "CASE WHEN json_valid(meta_json) THEN CASE WHEN json_type(meta_json, '$.client_display_name') = 'text' THEN COALESCE(NULLIF(trim(json_extract(meta_json, '$.client_display_name')), ''), trim(COALESCE(recipient, ''))) ELSE trim(COALESCE(recipient, '')) END ELSE trim(COALESCE(recipient, '')) END";
+        let archived = query.archived.unwrap_or(false);
+        let archive_clause = if archived { "archived_at IS NOT NULL" } else { "archived_at IS NULL" };
+        let search = query.q.as_deref().unwrap_or("").trim().to_lowercase();
+        let sql = format!("SELECT DISTINCT {name} AS customer FROM documents WHERE org_id = ? AND kind = ? AND {archive_clause} AND {name} != '' AND instr(lower({name}), ?) > 0 ORDER BY customer COLLATE NOCASE LIMIT 50");
+        let mut rows = conn.query(&sql, [LibsqlValue::Integer(ctx.org_id), LibsqlValue::Text(kind.to_string()), LibsqlValue::Text(search)]).await?;
+        let mut customers = Vec::new();
+        while let Some(row) = rows.next().await? { customers.push(row.get::<String>(0)?); }
+        drop(rows);
+        let mut retention_rows = conn.query("SELECT 1 FROM documents WHERE org_id = ? AND kind = ? AND (COALESCE(retention_amount, 0) > 0 OR COALESCE(retention_amount_minor, 0) > 0 OR status = 'paid_retention') LIMIT 1", [LibsqlValue::Integer(ctx.org_id), LibsqlValue::Text(kind.to_string())]).await?;
+        let has_retention_history = retention_rows.next().await?.is_some();
+        while retention_rows.next().await?.is_some() {}
+        return Ok(Json(json!({ "customers": customers, "has_retention_history": has_retention_history })).into_response());
+    }
 
     if query.page_v1.unwrap_or(false) {
         let filters = DocumentPageFilters {

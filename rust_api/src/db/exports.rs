@@ -1469,6 +1469,16 @@ pub struct DocumentExportFilters<'a> {
     pub client_name: Option<&'a str>,
     pub search: Option<&'a str>,
     pub today: Option<&'a str>,
+    pub po_number: Option<&'a str>,
+    pub currency: Option<&'a str>,
+    pub total_min_minor: Option<i64>,
+    pub total_max_minor: Option<i64>,
+    pub balance_min_minor: Option<i64>,
+    pub balance_max_minor: Option<i64>,
+    pub due_from: Option<&'a str>,
+    pub due_to: Option<&'a str>,
+    pub overdue_min_days: Option<i64>,
+    pub retention_status: Option<&'a str>,
 }
 
 pub async fn export_documents_filtered(
@@ -1477,9 +1487,30 @@ pub async fn export_documents_filtered(
     kind: &str,
     filters: &DocumentExportFilters<'_>,
 ) -> Result<ExportResult, AppError> {
-    let DocumentExportFilters { status, date_from, date_to, archived, client_name, search, today } = *filters;
+    let DocumentExportFilters { status, date_from, date_to, archived, client_name, search, .. } = *filters;
     let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
+
+    // Reuse list validation so an export cannot silently ignore an invalid filter.
+    if archived.is_some() {
+        let advanced = crate::db::documents::DocumentAdvancedFilters {
+            currency: filters.currency,
+            total_min_minor: filters.total_min_minor,
+            total_max_minor: filters.total_max_minor,
+            balance_min_minor: filters.balance_min_minor,
+            balance_max_minor: filters.balance_max_minor,
+            due_from: filters.due_from,
+            due_to: filters.due_to,
+            overdue_min_days: filters.overdue_min_days,
+            retention_status: filters.retention_status,
+            archived, status, client_name,
+            issue_from: date_from, issue_to: date_to,
+            ..Default::default()
+        };
+        crate::db::documents::list_by_org_and_kind_paged(
+            conn, org_id, kind, None, search, filters.po_number, advanced, 1, 0, true,
+        ).await?;
+    }
 
     let mut sql = "SELECT id, client_id, kind, reference, recipient, client_email, status, issue_date, due_date, \
         currency, subtotal_minor, discount_amount_minor, tax_percent, tax_amount_minor, retention_amount_minor, \
@@ -1502,8 +1533,8 @@ pub async fn export_documents_filtered(
             ("invoice", "paid", true) => sql.push_str(" AND (status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0))"),
             ("invoice", "overdue", true) => {
                 sql.push_str(" AND status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND due_date IS NOT NULL AND due_date != '' AND substr(due_date, 1, 10) < ?");
-                let fallback = chrono::Utc::now().format("%Y-%m-%d").to_string();
-                args.push(LibsqlValue::Text(today.unwrap_or(&fallback).to_string()));
+                let org_today = crate::db::customer_accounts::org_today(conn, org_id).await?;
+                args.push(LibsqlValue::Text(org_today));
             }
             _ => {
                 sql.push_str(" AND status = ?");
@@ -1511,14 +1542,54 @@ pub async fn export_documents_filtered(
             }
         }
     }
-    let client_expr = "CASE WHEN json_valid(meta_json) THEN CASE WHEN json_type(meta_json, '$.client_display_name') = 'text' THEN COALESCE(NULLIF(trim(json_extract(meta_json, '$.client_display_name')), ''), COALESCE(recipient, '')) ELSE COALESCE(recipient, '') END ELSE COALESCE(recipient, '') END";
-    if let Some(client) = client_name.filter(|value| !value.is_empty()) {
-        sql.push_str(&format!(" AND ({client_expr}) = ?"));
+    let safe_meta = "CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{}' END";
+    if let Some(client) = client_name.map(str::trim).filter(|value| !value.is_empty()) {
+        sql.push_str(&format!(" AND (TRIM(COALESCE(recipient, '')) = ? OR (CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.client_display_name') = 'text' THEN TRIM(json_extract({safe_meta}, '$.client_display_name')) ELSE NULL END) = ?)"));
+        args.push(LibsqlValue::Text(client.to_string()));
         args.push(LibsqlValue::Text(client.to_string()));
     }
     if let Some(q) = search.map(str::trim).filter(|value| !value.is_empty()) {
-        sql.push_str(&format!(" AND (instr(lower(COALESCE(reference, '')), ?) > 0 OR instr(lower({client_expr}), ?) > 0 OR instr(lower(COALESCE(recipient, '')), ?) > 0 OR instr(lower(COALESCE(project, '')), ?) > 0 OR instr(lower(COALESCE(status, '')), ?) > 0 OR instr(COALESCE(issue_date, ''), ?) > 0 OR instr(COALESCE(due_date, ''), ?) > 0 OR instr(CAST(COALESCE(total_minor, total, 0) AS TEXT), ?) > 0 OR instr(CAST(COALESCE(balance_due_minor, balance_due, 0) AS TEXT), ?) > 0)"));
-        for _ in 0..9 { args.push(LibsqlValue::Text(q.to_lowercase())); }
+        let escaped = q.to_lowercase().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+        let like = format!("%{escaped}%");
+        sql.push_str(&format!(" AND (LOWER(COALESCE(reference, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(recipient, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(project, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END, '')) LIKE ? ESCAPE '\\')"));
+        for _ in 0..4 { args.push(LibsqlValue::Text(like.clone())); }
+    }
+    if let Some(po) = filters.po_number.map(str::trim).filter(|value| !value.is_empty()) {
+        sql.push_str(&format!(" AND (CASE WHEN json_type({safe_meta}) = 'object' AND json_type({safe_meta}, '$.po_number') = 'text' THEN json_extract({safe_meta}, '$.po_number') ELSE NULL END) = ?"));
+        args.push(LibsqlValue::Text(po.to_string()));
+    }
+    if let Some(cur) = filters.currency.map(str::trim).filter(|value| !value.is_empty()) {
+        sql.push_str(" AND UPPER(currency) = ?");
+        args.push(LibsqlValue::Text(cur.to_uppercase()));
+    }
+    for (column, operator, value) in [
+        ("total_minor", ">=", filters.total_min_minor),
+        ("total_minor", "<=", filters.total_max_minor),
+        ("balance_due_minor", ">=", filters.balance_min_minor),
+        ("balance_due_minor", "<=", filters.balance_max_minor),
+    ] {
+        if let Some(value) = value {
+            sql.push_str(&format!(" AND {column} {operator} ?"));
+            args.push(LibsqlValue::Integer(value));
+        }
+    }
+    if let Some(from) = filters.due_from.map(str::trim).filter(|value| !value.is_empty()) {
+        sql.push_str(" AND SUBSTR(COALESCE(due_date, ''), 1, 10) >= ?");
+        args.push(LibsqlValue::Text(from.to_string()));
+    }
+    if let Some(to) = filters.due_to.map(str::trim).filter(|value| !value.is_empty()) {
+        sql.push_str(" AND due_date IS NOT NULL AND SUBSTR(due_date, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(to.to_string()));
+    }
+    if let Some(retention) = filters.retention_status.map(str::trim).filter(|value| !value.is_empty()) {
+        sql.push_str(" AND retention_percent > 0 AND retention_status = ?");
+        args.push(LibsqlValue::Text(retention.to_string()));
+    }
+    if let Some(days) = filters.overdue_min_days {
+        let org_today = crate::db::customer_accounts::org_today(conn, org_id).await?;
+        let cutoff = crate::db::customer_accounts::add_days(&org_today, -days);
+        sql.push_str(" AND archived_at IS NULL AND status IN ('approved', 'overdue', 'partially_paid') AND balance_due_minor > 0 AND due_date IS NOT NULL AND length(SUBSTR(due_date, 1, 10)) = 10 AND SUBSTR(due_date, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND SUBSTR(due_date, 1, 10) <= ?");
+        args.push(LibsqlValue::Text(cutoff));
     }
     if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
         sql.push_str(if archived.is_some() { " AND substr(COALESCE(issue_date, ''), 1, 10) >= ?" } else { " AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ?" });
@@ -1664,6 +1735,7 @@ pub async fn export_documents_filtered(
     }
 
     let count = rows.len();
+    let filters_applied = *filters;
     let mut filters = Vec::new();
     if status.is_some() { filters.push("status".to_string()); }
     if date_from.is_some() { filters.push("date_from".to_string()); }
@@ -1671,6 +1743,13 @@ pub async fn export_documents_filtered(
     if archived.is_some() { filters.push("archived".to_string()); }
     if client_name.is_some() { filters.push("client".to_string()); }
     if search.is_some() { filters.push("search".to_string()); }
+    if filters_applied.po_number.is_some() { filters.push("po_number".to_string()); }
+    if filters_applied.currency.is_some() { filters.push("currency".to_string()); }
+    if filters_applied.total_min_minor.is_some() || filters_applied.total_max_minor.is_some() { filters.push("total_range".to_string()); }
+    if filters_applied.balance_min_minor.is_some() || filters_applied.balance_max_minor.is_some() { filters.push("balance_range".to_string()); }
+    if filters_applied.due_from.is_some() || filters_applied.due_to.is_some() { filters.push("due_date_range".to_string()); }
+    if filters_applied.overdue_min_days.is_some() { filters.push("overdue_age".to_string()); }
+    if filters_applied.retention_status.is_some() { filters.push("retention_status".to_string()); }
     Ok(ExportResult {
         kind: format!("documents_{}", kind),
         filename: safe_filename(&format!("{}-{}.csv", kind, stamp)),

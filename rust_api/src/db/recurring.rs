@@ -5,7 +5,7 @@ use crate::db::{
     emit_event, row_to_json,
 };
 use crate::error::AppError;
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use libsql::{Connection, Value as LibsqlValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -43,29 +43,58 @@ fn default_due_days() -> i64 {
     30
 }
 
-fn advance_date(date_str: &str, frequency: &str) -> String {
-    let Ok(d) = NaiveDate::parse_from_str(date_str, "%Y-%m-%d") else {
-        return date_str.to_string();
-    };
-    let next = match frequency {
-        "weekly" => d + chrono::Duration::days(7),
-        "quarterly" => d
-            .checked_add_months(chrono::Months::new(3))
-            .unwrap_or(d + chrono::Duration::days(90)),
-        _ => d
-            .checked_add_months(chrono::Months::new(1))
-            .unwrap_or(d + chrono::Duration::days(30)),
-    };
-    next.format("%Y-%m-%d").to_string()
+fn validate_schedule(payload: &CreateRecurringPayload) -> Result<(), AppError> {
+    if payload.title.trim().is_empty() {
+        return Err(AppError::UnprocessableEntity("Title is required".to_string()));
+    }
+    if !matches!(payload.frequency.as_str(), "weekly" | "monthly" | "quarterly") {
+        return Err(AppError::UnprocessableEntity("Frequency must be weekly, monthly, or quarterly".to_string()));
+    }
+    if NaiveDate::parse_from_str(payload.next_run_date.trim(), "%Y-%m-%d").is_err() {
+        return Err(AppError::UnprocessableEntity("Enter a valid next run date.".to_string()));
+    }
+    if !(0..=3650).contains(&payload.due_days) {
+        return Err(AppError::UnprocessableEntity("Payment due days must be between 0 and 3650.".to_string()));
+    }
+    if !payload.tax_rate.is_finite() || !(0.0..=100.0).contains(&payload.tax_rate) {
+        return Err(AppError::UnprocessableEntity("Tax rate must be between 0 and 100 percent.".to_string()));
+    }
+    if payload.lines.is_empty() || payload.lines.iter().any(|line| {
+        line.description.trim().is_empty() || !line.quantity.is_finite() || line.quantity <= 0.0 || line.unit_price_minor < 0
+    }) {
+        return Err(AppError::UnprocessableEntity("Add at least one line with a description, positive quantity and non-negative rate.".to_string()));
+    }
+    Ok(())
 }
 
-fn add_days(date_str: &str, days: i64) -> String {
-    let Ok(d) = NaiveDate::parse_from_str(date_str, "%Y-%m-%d") else {
-        return date_str.to_string();
-    };
-    (d + chrono::Duration::days(days.max(0)))
-        .format("%Y-%m-%d")
-        .to_string()
+fn advance_date(date_str: &str, frequency: &str, schedule_day: u32) -> Result<String, AppError> {
+    let date = NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
+        .map_err(|_| AppError::UnprocessableEntity("The schedule has an invalid next run date.".to_string()))?;
+    let next = match frequency {
+        "weekly" => date.checked_add_signed(chrono::Duration::days(7)),
+        "monthly" | "quarterly" => {
+            let months = if frequency == "quarterly" { 3 } else { 1 };
+            let first = date.with_day(1).and_then(|value| value.checked_add_months(chrono::Months::new(months)));
+            first.and_then(|value| {
+                let following = value.checked_add_months(chrono::Months::new(1))?;
+                let last_day = following.pred_opt()?.day();
+                value.with_day(schedule_day.clamp(1, last_day))
+            })
+        }
+        _ => return Err(AppError::UnprocessableEntity("The schedule has an invalid frequency.".to_string())),
+    }.ok_or_else(|| AppError::UnprocessableEntity("The schedule's next date is outside the supported range.".to_string()))?;
+    Ok(next.format("%Y-%m-%d").to_string())
+}
+
+fn add_days(date_str: &str, days: i64) -> Result<String, AppError> {
+    let date = NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
+        .map_err(|_| AppError::UnprocessableEntity("The schedule has an invalid next run date.".to_string()))?;
+    if !(0..=3650).contains(&days) {
+        return Err(AppError::UnprocessableEntity("The schedule has invalid payment due days.".to_string()));
+    }
+    let due = date.checked_add_signed(chrono::Duration::days(days))
+        .ok_or_else(|| AppError::UnprocessableEntity("The invoice due date is outside the supported range.".to_string()))?;
+    Ok(due.format("%Y-%m-%d").to_string())
 }
 
 pub async fn list_recurring(db: &Connection, org_id: i64) -> Result<Value, AppError> {
@@ -92,6 +121,7 @@ pub async fn create_recurring(
     user_id: i64,
     payload: CreateRecurringPayload,
 ) -> Result<Value, AppError> {
+    validate_schedule(&payload)?;
     let title = payload.title.trim();
     if title.is_empty() {
         return Err(AppError::UnprocessableEntity(
@@ -152,8 +182,8 @@ pub async fn create_recurring(
     db.execute(
         r#"INSERT INTO recurring_schedules (
             org_id, client_id, project_id, title, frequency, next_run_date,
-            due_days, tax_rate, lines_json, note, active, created_by_user_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)"#,
+            due_days, tax_rate, lines_json, note, active, created_by_user_id, currency, schedule_day
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, (SELECT currency FROM orgs WHERE id = ?), ?)"#,
         [
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(payload.client_id),
@@ -169,6 +199,8 @@ pub async fn create_recurring(
             LibsqlValue::Text(Value::Array(lines_json).to_string()),
             LibsqlValue::Text(payload.note.trim().to_string()),
             LibsqlValue::Integer(user_id),
+            LibsqlValue::Integer(org_id),
+            LibsqlValue::Integer(i64::from(NaiveDate::parse_from_str(payload.next_run_date.trim(), "%Y-%m-%d").map_err(|_| AppError::UnprocessableEntity("Enter a valid next run date.".to_string()))?.day())),
         ],
     )
     .await?;
@@ -271,7 +303,19 @@ pub async fn generate_invoice_now(
     org_id: i64,
     user_id: i64,
     id: i64,
+    expected_run_date: &str,
 ) -> Result<Value, AppError> {
+    generate_invoice(db, org_id, user_id, id, Some(expected_run_date), None).await?.ok_or(AppError::NotFound)
+}
+
+async fn generate_invoice(
+    db: &Connection,
+    org_id: i64,
+    user_id: i64,
+    id: i64,
+    expected_run_date: Option<&str>,
+    due_run: Option<(&str, &str)>,
+) -> Result<Option<Value>, AppError> {
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -285,24 +329,47 @@ pub async fn generate_invoice_now(
     let sched = row_to_json(&row)?;
     while rows.next().await?.is_some() {}
 
+    if let Some(expected) = expected_run_date
+        && sched["next_run_date"].as_str() != Some(expected)
+    {
+        return Err(AppError::Conflict("This schedule has changed or an invoice was already generated. Review the invoice list before trying again.".to_string()));
+    }
+    if let Some((expected_date, today)) = due_run {
+        // The schedule may have been generated, paused, archived or edited after the worker scan.
+        if !sched["archived_at"].is_null()
+            || sched["active"].as_i64() != Some(1)
+            || sched["next_run_date"].as_str() != Some(expected_date)
+            || expected_date > today
+        {
+            return Ok(None);
+        }
+    }
     if !sched["archived_at"].is_null() {
         return Err(AppError::Conflict(
             "Restore this schedule before generating an invoice.".into(),
         ));
     }
     let client_id = sched["client_id"].as_i64().unwrap_or(0);
+    let client = crate::db::clients::find_by_id(&tx, org_id, client_id).await?.ok_or(AppError::ResourceNotFound)?;
+    if client.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict("Restore the customer before generating an invoice.".into()));
+    }
     let project_id = sched["project_id"].as_i64();
     if let Some(project_id) = project_id {
-        crate::db::verify_child(&tx, org_id, "projects", project_id).await?;
+        let project = crate::db::verify_child(&tx, org_id, "projects", project_id).await?;
+        if project.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::Conflict("Restore the project before generating an invoice.".into()));
+        }
     }
     let title = sched["title"].as_str().unwrap_or("Retainer Invoice");
     let freq = sched["frequency"].as_str().unwrap_or("monthly");
     let run_date = sched["next_run_date"]
         .as_str()
-        .unwrap_or("2026-11-30")
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| AppError::UnprocessableEntity("The schedule has no next run date.".to_string()))?
         .to_string();
     let due_days = sched["due_days"].as_i64().unwrap_or(30);
-    let due_date = add_days(&run_date, due_days);
+    let due_date = add_days(&run_date, due_days)?;
     let tax_rate = sched["tax_rate"].as_f64().unwrap_or(0.0);
     let note = sched["note"].as_str().unwrap_or("");
     let lines: Vec<RecurringLine> = serde_json::from_value(sched["lines_json"].clone())
@@ -313,16 +380,10 @@ pub async fn generate_invoice_now(
         ));
     }
 
-    let org_stmt = tx.prepare("SELECT currency FROM orgs WHERE id = ?").await?;
-    let mut org_rows = org_stmt.query([LibsqlValue::Integer(org_id)]).await?;
-    let currency = if let Some(r) = org_rows.next().await? {
-        let value = r.get::<String>(0)?;
-        normalize_currency(Some(&value))
-            .ok_or_else(|| AppError::Internal("Invalid organization currency".to_string()))?
-    } else {
-        return Err(AppError::NotFound);
-    };
-    while org_rows.next().await?.is_some() {}
+    let currency = sched.get("currency")
+        .and_then(Value::as_str)
+        .and_then(|value| normalize_currency(Some(value)))
+        .ok_or_else(|| AppError::Conflict("The recurring schedule has no valid currency. Review the organization currency before generating an invoice.".to_string()))?;
 
     let exponent = currency_exponent(Some(&currency));
     let doc_lines: Vec<Value> = lines
@@ -338,13 +399,17 @@ pub async fn generate_invoice_now(
     let payload = DocumentPayload {
         client_id: Some(client_id),
         project_id,
+        recipient: Some(client.get("name").and_then(Value::as_str).unwrap_or("").to_string()),
+        client_email: client.get("email").and_then(Value::as_str).unwrap_or("").to_string(),
+        client_address: client.get("address").and_then(Value::as_str).unwrap_or("").to_string(),
         issue_date: Some(run_date.clone()),
         due_date: Some(due_date),
         notes: note.to_string(),
         tax_percent: tax_rate,
         items_json: Value::Array(doc_lines),
         currency: Some(currency),
-        meta_json: json!({ "recurring_schedule_id": id, "recurring_schedule_title": title }),
+        meta_json: json!({ "recurring_schedule_id": id, "recurring_schedule_title": title,
+            "client_tax_id": client.get("tax_id").and_then(Value::as_str).unwrap_or("") }),
         ..DocumentPayload::default()
     };
     let invoice = save_document_with_opts(&tx, org_id, payload, None, user_id, true).await?;
@@ -356,7 +421,8 @@ pub async fn generate_invoice_now(
         .ok_or_else(|| AppError::Internal("Generated invoice missing reference".to_string()))?
         .to_string();
 
-    let next_run = advance_date(&run_date, freq);
+    let schedule_day = sched.get("schedule_day").and_then(Value::as_u64).and_then(|value| u32::try_from(value).ok()).filter(|day| (1..=31).contains(day)).unwrap_or_else(|| NaiveDate::parse_from_str(&run_date, "%Y-%m-%d").map(|date| date.day()).unwrap_or(1));
+    let next_run = advance_date(&run_date, freq, schedule_day)?;
     tx.execute(
         "UPDATE recurring_schedules SET next_run_date = ?, last_run_at = datetime('now') WHERE org_id = ? AND id = ?",
         [
@@ -380,10 +446,10 @@ pub async fn generate_invoice_now(
 
     tx.commit().await?;
 
-    Ok(json!({
+    Ok(Some(json!({
         "document_id": doc_id,
         "reference_no": ref_no,
-    }))
+    })))
 }
 
 pub async fn update_recurring(
@@ -392,6 +458,7 @@ pub async fn update_recurring(
     id: i64,
     payload: CreateRecurringPayload,
 ) -> Result<Value, AppError> {
+    validate_schedule(&payload)?;
     let title = payload.title.trim();
     if title.is_empty() {
         return Err(AppError::UnprocessableEntity(
@@ -411,9 +478,15 @@ pub async fn update_recurring(
             "Frequency must be weekly, monthly, or quarterly".to_string(),
         ));
     }
-    crate::db::verify_child(db, org_id, "clients", payload.client_id).await?;
+    let client = crate::db::verify_child(db, org_id, "clients", payload.client_id).await?;
+    if client.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::UnprocessableEntity("Customer is archived".into()));
+    }
     if let Some(pid) = payload.project_id {
-        crate::db::verify_child(db, org_id, "projects", pid).await?;
+        let project = crate::db::verify_child(db, org_id, "projects", pid).await?;
+        if project.get("archived_at").is_some_and(|value| !value.is_null()) {
+            return Err(AppError::UnprocessableEntity("Project is archived".into()));
+        }
     }
     let lines_json = serde_json::to_string(
         &payload
@@ -434,8 +507,9 @@ pub async fn update_recurring(
         .execute(
             r#"UPDATE recurring_schedules SET
                 client_id = ?, project_id = ?, title = ?, frequency = ?,
-                next_run_date = ?, due_days = ?, tax_rate = ?, lines_json = ?, note = ?
-               WHERE org_id = ? AND id = ?"#,
+                next_run_date = ?, due_days = ?, tax_rate = ?, lines_json = ?, note = ?,
+                schedule_day = CASE WHEN next_run_date = ? AND frequency = ? THEN schedule_day ELSE ? END
+               WHERE org_id = ? AND id = ? AND archived_at IS NULL"#,
             [
                 LibsqlValue::Integer(payload.client_id),
                 payload
@@ -443,12 +517,15 @@ pub async fn update_recurring(
                     .map(LibsqlValue::Integer)
                     .unwrap_or(LibsqlValue::Null),
                 LibsqlValue::Text(title.to_string()),
-                LibsqlValue::Text(payload.frequency),
+                LibsqlValue::Text(payload.frequency.clone()),
                 LibsqlValue::Text(payload.next_run_date.trim().to_string()),
                 LibsqlValue::Integer(payload.due_days.max(0)),
                 LibsqlValue::Real(payload.tax_rate.max(0.0)),
                 LibsqlValue::Text(lines_json),
                 LibsqlValue::Text(payload.note.trim().to_string()),
+                LibsqlValue::Text(payload.next_run_date.trim().to_string()),
+                LibsqlValue::Text(payload.frequency.clone()),
+                LibsqlValue::Integer(i64::from(NaiveDate::parse_from_str(payload.next_run_date.trim(), "%Y-%m-%d").map_err(|_| AppError::UnprocessableEntity("Enter a valid next run date.".to_string()))?.day())),
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(id),
             ],
@@ -471,11 +548,11 @@ pub async fn process_due_recurring_schedules(
                           r.created_by_user_id,
                           (SELECT user_id FROM org_members WHERE org_id = r.org_id ORDER BY id ASC LIMIT 1),
                           1
-                      ) AS uid
+                      ) AS uid, r.next_run_date
                FROM recurring_schedules r
                JOIN orgs o ON o.id = r.org_id AND o.status = 'active'
                JOIN org_modules m ON m.org_id = r.org_id AND m.module_id = 'invoices' AND m.enabled = 1
-               WHERE r.active = 1 AND substr(r.next_run_date, 1, 10) <= ?
+               WHERE r.active = 1 AND r.archived_at IS NULL AND substr(r.next_run_date, 1, 10) <= ?
                ORDER BY r.next_run_date ASC, r.id ASC
                LIMIT 200"#,
             [LibsqlValue::Text(today_str.to_string())],
@@ -487,15 +564,18 @@ pub async fn process_due_recurring_schedules(
         let id = r.get_value(0)?.as_integer().copied().unwrap_or(0);
         let org_id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
         let uid = r.get_value(2)?.as_integer().copied().unwrap_or(1);
-        if id > 0 && org_id > 0 {
-            due.push((id, org_id, uid));
+        let run_date = r.get::<String>(3).unwrap_or_default();
+        if id > 0 && org_id > 0 && !run_date.is_empty() {
+            due.push((id, org_id, uid, run_date));
         }
     }
 
     let mut generated = 0_usize;
-    for (id, org_id, uid) in due {
-        match generate_invoice_now(db, org_id, uid, id).await {
-            Ok(_) => generated += 1,
+    drop(rows);
+    for (id, org_id, uid, run_date) in due {
+        match generate_invoice(db, org_id, uid, id, None, Some((&run_date, today_str))).await {
+            Ok(Some(_)) => generated += 1,
+            Ok(None) => (),
             Err(err) => {
                 tracing::warn!(
                     org_id,

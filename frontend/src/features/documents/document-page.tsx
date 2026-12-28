@@ -351,7 +351,7 @@ function DocumentDetail({
     row.is_latest_revision && !row.issued_at &&
     ["draft", "changes_requested"].includes(row.status) && Boolean(approvalRequired) && !alreadyApproved;
   const canRecordCustomerDecision = kind === "quote" && canManage(role) && canEdit &&
-    (row.status === "open" || (row.status === "changes_requested" && Boolean(row.issued_at)));
+    Boolean(row.issued_at) && ["open", "changes_requested"].includes(row.status);
   // Allowed moves come from the server; managers only, as before.
   const moves =
     canManage(role) && !row.archived_at && transitions.data

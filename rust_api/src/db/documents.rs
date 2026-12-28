@@ -2079,7 +2079,7 @@ fn parse_doc_date(raw: &str, name: &str) -> Result<String, AppError> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn list_by_org_and_kind_filtered(
+async fn list_by_org_and_kind_filtered_impl(
     db: &Connection,
     org_id: i64,
     kind: &str,
@@ -2090,7 +2090,8 @@ pub async fn list_by_org_and_kind_filtered(
     limit: Option<i64>,
     offset: Option<i64>,
     summary: bool,
-) -> Result<Vec<Value>, AppError> {
+    include_total: bool,
+) -> Result<(Vec<Value>, i64), AppError> {
     let currency = filters
         .currency
         .map(str::trim)
@@ -2246,17 +2247,17 @@ pub async fn list_by_org_and_kind_filtered(
                 where_sql.push_str(" AND status IN ('approved', 'paid')");
             }
             ("invoice", "unpaid") => {
-                where_sql.push_str(" AND balance_due_minor > 0 AND status != 'draft'");
+                where_sql.push_str(" AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid')");
             }
             ("invoice", "paid") => {
-                where_sql.push_str(" AND status = 'paid'");
+                where_sql.push_str(" AND (status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0))");
             }
             ("invoice", "overdue") => {
                 let today = crate::db::customer_accounts::org_today(db, org_id).await?;
                 where_sql.push_str(
-                    " AND status IN ('approved', 'overdue', 'partially_paid') \
-                      AND balance_due_minor > 0 \
-                      AND due_date IS NOT NULL \
+                    " AND status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') \
+                      AND COALESCE(balance_due_minor, balance_due, 0) > 0 \
+                      AND due_date IS NOT NULL AND due_date != '' \
                       AND SUBSTR(due_date, 1, 10) < ?",
                 );
                 args.push(LibsqlValue::Text(today));
@@ -2362,6 +2363,18 @@ pub async fn list_by_org_and_kind_filtered(
         }
     }
 
+    let total = if include_total {
+        let mut count_rows = db.query(&format!("SELECT COUNT(*) FROM documents WHERE {where_sql}"), args.clone()).await?;
+        let total = match count_rows.next().await? {
+            Some(row) => row.get::<i64>(0)?,
+            None => 0,
+        };
+        while count_rows.next().await?.is_some() {}
+        total
+    } else {
+        0
+    };
+
     let mut sql = format!(
         "SELECT {cols} FROM documents WHERE {where_sql} ORDER BY {order_col} {dir}, id {dir}"
     );
@@ -2382,7 +2395,26 @@ pub async fn list_by_org_and_kind_filtered(
         documents.push(doc);
     }
 
-    Ok(documents)
+    Ok((documents, total))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn list_by_org_and_kind_filtered(
+    db: &Connection,
+    org_id: i64,
+    kind: &str,
+    client_id: Option<i64>,
+    q: Option<&str>,
+    po_number: Option<&str>,
+    filters: DocumentAdvancedFilters<'_>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+    summary: bool,
+) -> Result<Vec<Value>, AppError> {
+    let (data, _) = list_by_org_and_kind_filtered_impl(
+        db, org_id, kind, client_id, q, po_number, filters, limit, offset, summary, false,
+    ).await?;
+    Ok(data)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2400,15 +2432,12 @@ pub async fn list_by_org_and_kind_paged(
 ) -> Result<Value, AppError> {
     let safe_limit = limit.clamp(1, 200);
     let safe_offset = offset.max(0);
-    let all = list_by_org_and_kind_filtered(
-        db, org_id, kind, client_id, q, po_number, filters, None, None, summary,
-    )
-    .await?;
-    let total = all.len() as i64;
-    let start = (safe_offset as usize).min(all.len());
-    let end = start.saturating_add(safe_limit as usize).min(all.len());
+    let (data, total) = list_by_org_and_kind_filtered_impl(
+        db, org_id, kind, client_id, q, po_number, filters,
+        Some(safe_limit), Some(safe_offset), summary, true,
+    ).await?;
     Ok(json!({
-        "data": all[start..end].to_vec(),
+        "data": data,
         "total": total,
         "limit": safe_limit,
         "offset": safe_offset,

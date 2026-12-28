@@ -22,9 +22,10 @@ export async function prepareQuoteForDispatch(
   );
   if (required) {
     const history = await documentsApi.listRevisions(api, context, row.id);
-    const approved = history.internal_approvals.some((entry) =>
-      entry.document_id === row.id && entry.revision_number === row.revision_number && entry.decision === "approved",
+    const latestDecision = history.internal_approvals.find((entry) =>
+      entry.document_id === row.id && entry.revision_number === row.revision_number && !entry.invalidated_at,
     );
+    const approved = latestDecision?.decision === "approved";
     if (!approved) throw new ApiError(422, "Submit this quotation for internal approval before sending or sharing.");
   }
   return documentsApi.issueQuote(api, context, row.id, row.due_date?.trim() || undefined);

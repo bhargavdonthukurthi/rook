@@ -55,7 +55,7 @@ export default function RecurringInvoicesPage() {
 
   const query = useRecurringSchedules();
 
-  const action = useResourceAction();
+  const action = useResourceAction(undefined, { waitForRefresh: false });
   const [removing, setRemoving] = useState<RecurringSchedule | null>(null);
 
   const [open, setOpen] = useState(false);
@@ -162,7 +162,7 @@ export default function RecurringInvoicesPage() {
             (sum, l) => sum + Math.round(l.quantity * l.unit_price_minor),
             0,
           );
-          return <CurrencyAmount minor={total} currency={currency} />;
+          return <CurrencyAmount minor={total} currency={row.original.currency || currency} />;
         },
       }),
       tableTokenColumn(
@@ -190,6 +190,7 @@ export default function RecurringInvoicesPage() {
                                 store.api,
                                 context,
                                 item.id,
+                                item.next_run_date,
                               );
                               generatedId = res.document_id;
                               refNo = res.reference_no;
@@ -269,28 +270,32 @@ export default function RecurringInvoicesPage() {
   );
 
   async function handleSave() {
-    const validLines = lines
-      .map((l) => ({
-        description: l.description.trim(),
-        quantity: Number.parseFloat(l.quantity),
-        unit_price_minor: l.unit_price_minor ?? 0,
-      }))
-      .filter(
-        (l) =>
-          l.description.length > 0 &&
-          Number.isFinite(l.quantity) &&
-          l.quantity > 0 &&
-          l.unit_price_minor > 0,
-      );
-
-    if (!clientId || !title.trim() || validLines.length === 0) {
-      setFormError(
-        "Client, title, and at least one line with quantity and price > 0 are required.",
-      );
+    const validLines = lines.map((line) => ({
+      description: line.description.trim(),
+      quantity: line.quantity.trim() ? Number(line.quantity) : Number.NaN,
+      unit_price_minor: line.unit_price_minor,
+    }));
+    if (!clientId || !title.trim() || !nextRunDate) {
+      setFormError("Choose a client, enter a title and select the next invoice date.");
       return;
     }
-    const parsedDue = Number.parseInt(dueDays, 10);
-    const parsedTax = Number.parseFloat(taxRate);
+    if (validLines.length === 0 || validLines.some((line) =>
+      !line.description || !Number.isFinite(line.quantity) || line.quantity <= 0 ||
+      line.unit_price_minor === null || !Number.isSafeInteger(line.unit_price_minor) || line.unit_price_minor < 0
+    )) {
+      setFormError("Complete every line with a description, positive quantity and a rate of zero or more.");
+      return;
+    }
+    const parsedDue = Number(dueDays);
+    const parsedTax = Number(taxRate);
+    if (!dueDays.trim() || !Number.isInteger(parsedDue) || parsedDue < 0 || parsedDue > 3650) {
+      setFormError("Payment due days must be a whole number between 0 and 3650.");
+      return;
+    }
+    if (!taxRate.trim() || !Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
+      setFormError("Tax must be between 0 and 100 percent.");
+      return;
+    }
     setFormError(null);
 
     const payload = {
@@ -299,9 +304,9 @@ export default function RecurringInvoicesPage() {
       title: title.trim(),
       frequency,
       next_run_date: nextRunDate,
-      due_days: Number.isFinite(parsedDue) && parsedDue >= 0 ? parsedDue : 30,
-      tax_rate: Number.isFinite(parsedTax) && parsedTax >= 0 ? parsedTax : 0,
-      lines: validLines,
+      due_days: parsedDue,
+      tax_rate: parsedTax,
+      lines: validLines.map((line) => ({ ...line, unit_price_minor: line.unit_price_minor! })),
       note: note.trim(),
     };
 
@@ -545,7 +550,7 @@ export default function RecurringInvoicesPage() {
                 <div className="md:col-span-3">
                   <FormField label={idx === 0 ? "Unit price" : ""}>
                     <MoneyInput
-                      currency={currency}
+                      currency={editing?.currency || currency}
                       value={line.unit_price_minor}
                       onChange={(val) =>
                         setLines((prev) =>

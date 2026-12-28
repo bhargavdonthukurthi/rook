@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
@@ -81,6 +82,23 @@ export function useAnyDocumentsPaged(
     retry: false,
   });
 }
+export function useDocumentCustomerOptions(kind: "invoice" | "quote" | "credit_note", archived: boolean) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const [input, setInput] = useState("");
+  const [term, setTerm] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(input.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [input]);
+  const query = useQuery({
+    queryKey: queryKey(context, "documents", kind, "customer-options", archived, term),
+    queryFn: ({ signal }) => documentsApi.customerOptions(store.api, context, kind, archived, term, signal),
+    retry: false,
+  });
+  return { ...query, customers: input.trim() === term ? query.data?.customers ?? [] : [], setInput, isSearching: query.isFetching || input.trim() !== term };
+}
+
 export function useDocumentPage(
   kind: "invoice" | "quote" | "credit_note",
   filters: Parameters<typeof documentsApi.page>[3],

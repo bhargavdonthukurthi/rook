@@ -65,6 +65,20 @@ export const documentsApi = {
       schema: z.array(anyDocumentRowSchema),
     }),
 
+  customerOptions: (
+    api: ApiClient,
+    context: RequestContext,
+    kind: "quote" | "invoice" | "credit_note",
+    archived: boolean,
+    q: string,
+    signal?: AbortSignal,
+  ) => api.request(`${orgPath(context)}/documents`, {
+    context,
+    query: { kind, customer_options: true, archived, q },
+    signal,
+    schema: z.object({ customers: z.array(z.string()), has_retention_history: z.boolean() }),
+  }),
+
   page: (
     api: ApiClient,
     context: RequestContext,

@@ -284,16 +284,13 @@ function Composer({
       );
     },
     retry: false,
-    onSuccess: async () => {
+    onSuccess: () => {
       if (store.isCurrent(context)) {
-        await invalidateDocuments(context);
-        await Promise.all([
-          queryClient.invalidateQueries({
-            queryKey: queryKey(context, "share-links", "document"),
-          }),
-          queryClient.invalidateQueries({
-            queryKey: queryKey(context, "doc-timeline", String(id)),
-          }),
+        // A refresh failure must not turn a successfully queued email into a failed send.
+        void Promise.allSettled([
+          invalidateDocuments(context),
+          queryClient.invalidateQueries({ queryKey: queryKey(context, "share-links", "document") }),
+          queryClient.invalidateQueries({ queryKey: queryKey(context, "doc-timeline", String(id)) }),
         ]);
       }
     },

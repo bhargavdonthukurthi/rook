@@ -4934,6 +4934,17 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
     }
 
 
+    // Recurring line prices retain the currency in effect when the schedule was created.
+    if !versions.contains(&97) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE recurring_schedules ADD COLUMN currency TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE recurring_schedules ADD COLUMN schedule_day INTEGER").await?;
+        tx.execute("UPDATE recurring_schedules SET currency = (SELECT currency FROM orgs WHERE orgs.id = recurring_schedules.org_id) WHERE currency IS NULL OR trim(currency) = ''", ()).await?;
+        tx.execute("UPDATE recurring_schedules SET schedule_day = CAST(substr(next_run_date, 9, 2) AS INTEGER) WHERE schedule_day IS NULL", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (97)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

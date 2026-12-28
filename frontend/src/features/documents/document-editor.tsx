@@ -419,6 +419,11 @@ export function DocumentEditor({
         setFailure({ step: "save", error: new Error(invalidTable) });
         return;
       }
+      // Do not rewrite an unchanged approved draft: saving invalidates its approval.
+      if ((mode === "send" || mode === "share") && saved && !dirty) {
+        void navigate(`/org/${context.orgId}/quotes/${saved.id}${mode === "send" ? "/compose-email" : ""}`, mode === "share" ? { state: { openShare: true } } : undefined);
+        return;
+      }
       setPending(true);
       setNotice("");
       setFailure(null);
@@ -449,7 +454,7 @@ export function DocumentEditor({
         if (active()) setPending(false);
       }
     },
-    [pending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables, navigate, context.orgId],
+    [pending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables, navigate, context.orgId, saved, dirty],
   );
   async function previewPdf() {
     if (pending) return;
@@ -457,21 +462,28 @@ export function DocumentEditor({
     const owner = abort.current;
     setBrandingWarning("");
     try {
-      const invalidTable = form.getValues("isCustomTable") ? invalidTableMessage(tables) : null;
-      if (invalidTable) throw new Error(invalidTable);
-      const d = composed(form.getValues());
-      const pdf = await createDocumentPdf(
-        organization,
-        d,
-        context,
-        (c) => store.isCurrent(c),
-        owner.signal,
-        undefined,
-        undefined,
-        (message) => {
-          if (active()) setBrandingWarning(message);
-        },
-      );
+      const issued = saved && (saved.kind === "quote" ? Boolean(saved.issued_at) : !preIssue(saved.status));
+      let pdf: Blob;
+      if (saved && issued) {
+        // Issued documents must be previewed from the retained snapshot, never today's organization details.
+        pdf = await documentsApi.downloadPdf(store.api, context, saved.id, owner.signal);
+      } else {
+        const invalidTable = form.getValues("isCustomTable") ? invalidTableMessage(tables) : null;
+        if (invalidTable) throw new Error(invalidTable);
+        const d = composed(form.getValues());
+        pdf = await createDocumentPdf(
+          organization,
+          d,
+          context,
+          (c) => store.isCurrent(c),
+          owner.signal,
+          undefined,
+          undefined,
+          (message) => {
+            if (active()) setBrandingWarning(message);
+          },
+        );
+      }
       if (!active() || owner.signal.aborted) return;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       const url = URL.createObjectURL(pdf);
@@ -503,7 +515,8 @@ export function DocumentEditor({
     /* Honest incomplete input state. */
   }
   const pre = !recordLocked && (preIssue(saved?.status ?? base.status) || (initial.kind === "quote" && !(saved?.issued_at ?? current?.issued_at) && (saved?.status ?? base.status) === "changes_requested"));
-  const internallyApproved = approvalHistory.data?.internal_approvals.some((entry) => entry.document_id === saved?.id && entry.revision_number === saved?.revision_number && entry.decision === "approved" && !entry.invalidated_at);
+  const latestApproval = approvalHistory.data?.internal_approvals.find((entry) => entry.document_id === saved?.id && entry.revision_number === saved?.revision_number && !entry.invalidated_at);
+  const internallyApproved = !dirty && latestApproval?.decision === "approved";
   const quoteApprovalRequired = initial.kind === "quote" && (!canManage(role) || (!internallyApproved && (
     approvalPolicy.data?.enabled && (
       (values.currencyCode || base.currencyCode || organization.currency).toUpperCase() !== organization.currency.toUpperCase() ||

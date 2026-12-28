@@ -24,6 +24,7 @@ export const recurringScheduleSchema = z.object({
   client_name: text,
   project_id: z.number().int().nullish(),
   title: text,
+  currency: text,
   frequency: z.enum(["weekly", "monthly", "quarterly"]),
   next_run_date: text,
   due_days: z.number().int(),
@@ -125,11 +126,12 @@ export const recurringApi = {
       response: "void",
     });
   },
-  generateNow(api: ApiClient, context: RequestContext, id: number) {
+  generateNow(api: ApiClient, context: RequestContext, id: number, expectedRunDate: string) {
     return api.request(
       `${orgPath(context)}/recurring-invoices/${id}/generate`,
       {
         method: "POST",
+        body: { expected_run_date: expectedRunDate },
         context,
         schema: generatedInvoiceSchema,
       },
