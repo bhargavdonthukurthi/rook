@@ -145,6 +145,7 @@ export const documentsApi = {
       schema: z.object({
         data: z.array(anyDocumentRowSchema),
         total: z.number().int(),
+        counts: z.record(z.string(), z.number().int().nonnegative()),
         limit: z.number().int(),
         offset: z.number().int(),
       }),

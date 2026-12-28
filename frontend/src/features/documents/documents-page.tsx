@@ -1186,7 +1186,7 @@ export default function DocumentsPage() {
           value={activeTabValue}
           items={quickTabValues.map((value) => ({
             value,
-            label: tabLabel(kind, value),
+            label: !isKanban && pagedQuery.data ? `${tabLabel(kind, value)} (${pagedQuery.data.counts[value] ?? 0})` : tabLabel(kind, value),
           }))}
           onValueChange={(next) => changeFilters({ status: next })}
         />

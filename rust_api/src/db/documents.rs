@@ -2091,7 +2091,7 @@ async fn list_by_org_and_kind_filtered_impl(
     offset: Option<i64>,
     summary: bool,
     include_total: bool,
-) -> Result<(Vec<Value>, i64), AppError> {
+) -> Result<(Vec<Value>, i64, serde_json::Map<String, Value>), AppError> {
     let currency = filters
         .currency
         .map(str::trim)
@@ -2234,40 +2234,6 @@ async fn list_by_org_and_kind_filtered_impl(
         where_sql.push_str(" AND issue_date IS NOT NULL AND SUBSTR(issue_date, 1, 10) <= ?");
         args.push(LibsqlValue::Text(t));
     }
-    if let Some(st) = filters
-        .status
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && *s != "all")
-    {
-        match (kind, st) {
-            ("quote", "pending") => {
-                where_sql.push_str(" AND status IN ('open', 'pending_approval')");
-            }
-            ("quote", "approved") => {
-                where_sql.push_str(" AND status IN ('approved', 'paid')");
-            }
-            ("invoice", "unpaid") => {
-                where_sql.push_str(" AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid')");
-            }
-            ("invoice", "paid") => {
-                where_sql.push_str(" AND (status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0))");
-            }
-            ("invoice", "overdue") => {
-                let today = crate::db::customer_accounts::org_today(db, org_id).await?;
-                where_sql.push_str(
-                    " AND status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') \
-                      AND COALESCE(balance_due_minor, balance_due, 0) > 0 \
-                      AND due_date IS NOT NULL AND due_date != '' \
-                      AND SUBSTR(due_date, 1, 10) < ?",
-                );
-                args.push(LibsqlValue::Text(today));
-            }
-            _ => {
-                where_sql.push_str(" AND status = ?");
-                args.push(LibsqlValue::Text(st.to_string()));
-            }
-        }
-    }
 
     if let Some(cid) = client_id {
         where_sql.push_str(
@@ -2363,6 +2329,73 @@ async fn list_by_org_and_kind_filtered_impl(
         }
     }
 
+    let mut counts = serde_json::Map::new();
+    if include_total {
+        let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+        let sql = format!("SELECT status, COUNT(*), SUM(CASE WHEN COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid') THEN 1 ELSE 0 END), SUM(CASE WHEN status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0) THEN 1 ELSE 0 END), SUM(CASE WHEN status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND due_date IS NOT NULL AND due_date != '' AND SUBSTR(due_date, 1, 10) < ? THEN 1 ELSE 0 END) FROM documents WHERE {where_sql} GROUP BY status");
+        let mut count_args = vec![LibsqlValue::Text(today)];
+        count_args.extend(args.clone());
+        let mut rows = db.query(&sql, count_args).await?;
+        let (mut all, mut unpaid, mut paid, mut overdue) = (0_i64, 0_i64, 0_i64, 0_i64);
+        while let Some(row) = rows.next().await? {
+            let status = row.get::<String>(0).unwrap_or_default();
+            let n = row.get::<i64>(1)?;
+            all += n;
+            unpaid += row.get::<i64>(2).unwrap_or(0);
+            paid += row.get::<i64>(3).unwrap_or(0);
+            overdue += row.get::<i64>(4).unwrap_or(0);
+            counts.insert(status, json!(n));
+        }
+        counts.insert("all".to_string(), json!(all));
+        if kind == "invoice" {
+            counts.insert("unpaid".to_string(), json!(unpaid));
+            counts.insert("paid".to_string(), json!(paid));
+            counts.insert("overdue".to_string(), json!(overdue));
+        } else if kind == "quote" {
+            let count = |key: &str| counts.get(key).and_then(Value::as_i64).unwrap_or(0);
+            let pending = count("open") + count("pending_approval");
+            let approved = count("approved") + count("paid");
+            counts.insert("pending".to_string(), json!(pending));
+            counts.insert("approved".to_string(), json!(approved));
+        }
+    }
+
+    if let Some(st) = filters
+        .status
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+    {
+        match (kind, st) {
+            ("quote", "pending") => {
+                where_sql.push_str(" AND status IN ('open', 'pending_approval')");
+            }
+            ("quote", "approved") => {
+                where_sql.push_str(" AND status IN ('approved', 'paid')");
+            }
+            ("invoice", "unpaid") => {
+                where_sql.push_str(" AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid')");
+            }
+            ("invoice", "paid") => {
+                where_sql.push_str(" AND (status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0))");
+            }
+            ("invoice", "overdue") => {
+                let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+                where_sql.push_str(
+                    " AND status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') \
+                      AND COALESCE(balance_due_minor, balance_due, 0) > 0 \
+                      AND due_date IS NOT NULL AND due_date != '' \
+                      AND SUBSTR(due_date, 1, 10) < ?",
+                );
+                args.push(LibsqlValue::Text(today));
+            }
+            _ => {
+                where_sql.push_str(" AND status = ?");
+                args.push(LibsqlValue::Text(st.to_string()));
+            }
+        }
+    }
+
+
     let total = if include_total {
         let mut count_rows = db.query(&format!("SELECT COUNT(*) FROM documents WHERE {where_sql}"), args.clone()).await?;
         let total = match count_rows.next().await? {
@@ -2395,7 +2428,7 @@ async fn list_by_org_and_kind_filtered_impl(
         documents.push(doc);
     }
 
-    Ok((documents, total))
+    Ok((documents, total, counts))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2411,7 +2444,7 @@ pub async fn list_by_org_and_kind_filtered(
     offset: Option<i64>,
     summary: bool,
 ) -> Result<Vec<Value>, AppError> {
-    let (data, _) = list_by_org_and_kind_filtered_impl(
+    let (data, _, _) = list_by_org_and_kind_filtered_impl(
         db, org_id, kind, client_id, q, po_number, filters, limit, offset, summary, false,
     ).await?;
     Ok(data)
@@ -2432,13 +2465,14 @@ pub async fn list_by_org_and_kind_paged(
 ) -> Result<Value, AppError> {
     let safe_limit = limit.clamp(1, 200);
     let safe_offset = offset.max(0);
-    let (data, total) = list_by_org_and_kind_filtered_impl(
+    let (data, total, counts) = list_by_org_and_kind_filtered_impl(
         db, org_id, kind, client_id, q, po_number, filters,
         Some(safe_limit), Some(safe_offset), summary, true,
     ).await?;
     Ok(json!({
         "data": data,
         "total": total,
+        "counts": counts,
         "limit": safe_limit,
         "offset": safe_offset,
     }))
