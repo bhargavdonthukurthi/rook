@@ -71,9 +71,11 @@ export const recurringApi = {
     api: ApiClient,
     context: RequestContext,
     body: CreateRecurringPayload,
+    idempotencyKey?: string,
   ) {
     return api.request(`${orgPath(context)}/recurring-invoices`, {
       method: "POST",
+      idempotencyKey,
       body,
       context,
       schema: recurringListSchema,

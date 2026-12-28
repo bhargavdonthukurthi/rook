@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Pause, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
@@ -29,6 +29,7 @@ import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { useWorkspace } from "../../app/workspace-context";
 import { today } from "../../domain/dates";
 import { safeMessage } from "../../api/errors";
+import { useWriteKey } from "../../api/idempotency";
 import { useResourceAction } from "../../api/resource-hooks";
 import { useClientSearch, useProjectSearch } from "../../api/record-search";
 import {
@@ -55,7 +56,9 @@ export default function RecurringInvoicesPage() {
 
   const query = useRecurringSchedules();
 
-  const action = useResourceAction(undefined, { waitForRefresh: false });
+  const failure = useRef("");
+  const scheduleWrite = useWriteKey(`recurring-schedule:${context.userId}:${context.orgId}`);
+  const action = useResourceAction((error) => { failure.current = safeMessage(error); }, { waitForRefresh: false });
   const [removing, setRemoving] = useState<RecurringSchedule | null>(null);
 
   const [open, setOpen] = useState(false);
@@ -76,6 +79,7 @@ export default function RecurringInvoicesPage() {
     { description: "Monthly Retainer", quantity: "1", unit_price_minor: null },
   ]);
   const [formError, setFormError] = useState<string | null>(null);
+  const [uncertainCreate, setUncertainCreate] = useState(false);
 
   const clients = clientsQuery.data ?? [];
   const projects = projectsQuery.data ?? [];
@@ -156,7 +160,7 @@ export default function RecurringInvoicesPage() {
       }),
       tableAmountColumn({
         id: "amount",
-        header: "Amount",
+        header: "Before tax",
         cell: ({ row }) => {
           const total = row.original.lines_json.reduce(
             (sum, l) => sum + Math.round(l.quantity * l.unit_price_minor),
@@ -310,21 +314,25 @@ export default function RecurringInvoicesPage() {
       note: note.trim(),
     };
 
+    failure.current = "";
     const ok = await action.run(
       async () => {
         if (editing) {
           await recurringApi.update(store.api, context, editing.id, payload);
         } else {
-          await recurringApi.create(store.api, context, payload);
+          await recurringApi.create(store.api, context, payload, scheduleWrite.key());
+          scheduleWrite.renew();
         }
       },
       ["recurring-invoices"],
       "",
     );
     if (!ok) {
-      setFormError("Could not save recurring schedule.");
+      setFormError(failure.current || "Could not save recurring schedule.");
+      if (!editing) setUncertainCreate(true);
       return;
     }
+    setUncertainCreate(false);
     toast?.notify({
       tone: "success",
       title: editing ? "Recurring schedule updated" : "Recurring schedule saved",
@@ -417,6 +425,7 @@ export default function RecurringInvoicesPage() {
       >
         <div className="space-y-4">
           {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
+          {uncertainCreate && !editing && <InlineAlert tone="warning">If the save result is uncertain, retry with the same details or check the schedule list before starting another. <Button type="button" variant="secondary" size="sm" disabled={action.pending} onClick={() => { scheduleWrite.renew(); setUncertainCreate(false); setFormError(null); }}>I checked; start a new schedule</Button></InlineAlert>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <FormField label="Client" required>
               <Combobox

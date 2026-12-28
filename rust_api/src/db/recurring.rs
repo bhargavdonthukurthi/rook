@@ -7,17 +7,17 @@ use crate::db::{
 use crate::error::AppError;
 use chrono::{Datelike, NaiveDate};
 use libsql::{Connection, Value as LibsqlValue};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct RecurringLine {
     pub description: String,
     pub quantity: f64,
     pub unit_price_minor: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct CreateRecurringPayload {
     pub client_id: i64,
     #[serde(default)]

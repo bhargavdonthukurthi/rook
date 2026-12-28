@@ -8,7 +8,7 @@ use crate::state::AppState;
 use axum::{
     Json,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,12 +37,21 @@ pub async fn list(
 pub async fn create(
     State(state): State<AppState>,
     org_ctx: OrgContext,
+    headers: HeaderMap,
     Json(payload): Json<CreateRecurringPayload>,
 ) -> Result<(StatusCode, Json<Value>), AppError> {
     org_ctx.require_role(&["owner", "admin", "member"])?;
     let conn = state.db.connect()?;
     org_ctx.require_module(&conn, "invoices").await?;
-    let data = create_recurring(&conn, org_ctx.org_id, org_ctx.user_id, payload).await?;
+    let key = super::idempotency::write_key(&headers, org_ctx.user_id, format!("/organizations/{}/recurring-invoices", org_ctx.org_id), &payload)?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    if let Some(data) = super::idempotency::replay(&tx, org_ctx.org_id, key.as_ref()).await? {
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(data)));
+    }
+    let data = create_recurring(&tx, org_ctx.org_id, org_ctx.user_id, payload).await?;
+    super::idempotency::remember(&tx, org_ctx.org_id, key.as_ref(), &data).await?;
+    tx.commit().await?;
     Ok((StatusCode::CREATED, Json(data)))
 }
 
