@@ -83,16 +83,21 @@ export function SendDocumentEmailDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [doneUrl, setDoneUrl] = useState<string | null>(null);
+  const [uncertainEmail, setUncertainEmail] = useState(false);
+  const sending = useRef(false);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (sending.current || uncertainEmail) return;
     if (!email.trim()) {
       setError("Enter a recipient email address.");
       return;
     }
+    sending.current = true;
     setBusy(true);
     setError(null);
     setDoneUrl(null);
+    let sendAttempted = false;
     try {
       const current = await documentsApi.prepareReference(store.api, context, documentId);
       await invalidateDocuments(context);
@@ -103,6 +108,7 @@ export function SendDocumentEmailDialog({
       const finalMessage = message === defaultMessage
         ? `Dear ${recipientName || "Customer"},\n\nPlease review ${label.toLowerCase()} ${current.reference} from ${organization.name}.`
         : message;
+      sendAttempted = true;
       const res = await communicationsApi.sendDocumentEmail(store.api, context, documentId, {
         recipient_email: email.trim(),
         subject: finalSubject.trim() || `${label} ${current.reference}`,
@@ -110,12 +116,12 @@ export function SendDocumentEmailDialog({
         include_portal_link: includePortal,
         allow_payment: false,
       });
-      await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "doc-timeline", String(documentId)),
-      });
-      await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "share-links", "document", String(documentId)),
-      });
+      // Delivery completed; a failed refresh must not invite a duplicate email.
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKey(context, "doc-timeline", String(documentId)) }),
+        queryClient.invalidateQueries({ queryKey: queryKey(context, "share-links", "document", String(documentId)) }),
+      ]).catch(() => undefined);
+      if (!store.isCurrent(context)) return;
       const portalUrl = typeof res.portal_url === "string" ? res.portal_url : "";
       if (portalUrl) {
         setDoneUrl(portalUrl);
@@ -123,8 +129,12 @@ export function SendDocumentEmailDialog({
         onOpenChange(false);
       }
     } catch (err) {
-      setError(safeMessage(err));
+      if (store.isCurrent(context)) {
+        if (sendAttempted) setUncertainEmail(true);
+        setError(safeMessage(err));
+      }
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
@@ -132,12 +142,13 @@ export function SendDocumentEmailDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => { if (!busy || next) onOpenChange(next); }}
       title={`Send ${label} by Email`}
       description={`Email ${label.toLowerCase()} ${reference || "draft"} to the customer.`}
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {uncertainEmail && <InlineAlert tone="warning">The delivery result may be uncertain. Check document activity before trying again. <Button type="button" variant="secondary" size="sm" onClick={() => { setUncertainEmail(false); setError(null); }}>I checked activity; try again</Button></InlineAlert>}
         {doneUrl && (
           <InlineAlert tone="success">
             Email queued &amp; sent cleanly. Customer portal link:{" "}
@@ -186,7 +197,7 @@ export function SendDocumentEmailDialog({
             {doneUrl ? "Close" : "Cancel"}
           </Button>
           {!doneUrl && (
-            <Button type="submit" pending={busy}>
+            <Button type="submit" pending={busy} disabled={uncertainEmail}>
               <Send aria-hidden="true" />
               Send Email
             </Button>
@@ -229,6 +240,8 @@ export function SharePortalDialog({
   const [allowedEmail, setAllowedEmail] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("30");
   const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [uncertainLink, setUncertainLink] = useState(false);
+  const creatingLink = useRef(false);
   const [replaceConfirmOpen, setReplaceConfirmOpen] = useState(false);
   const [revokeId, setRevokeId] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
@@ -343,11 +356,11 @@ export function SharePortalDialog({
           : {}),
       });
       if (!store.isCurrent(context)) return;
-      await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "share-links", entityType, String(entityId)),
-      });
       setExpiresInDays("keep");
       setSaveMessage("Changes saved. The existing portal link URL stays the same.");
+      void queryClient.invalidateQueries({
+        queryKey: queryKey(context, "share-links", entityType, String(entityId)),
+      }).catch(() => undefined);
     } catch (err) {
       if (store.isCurrent(context)) setError(safeMessage(err));
     } finally {
@@ -356,7 +369,7 @@ export function SharePortalDialog({
   }
 
   async function createLink() {
-    if (busy) return;
+    if (busy || creatingLink.current || (createdUrl && !activeLink) || uncertainLink) return;
     if (entityType === "document" && requireOtp) {
       const emailInput = document.createElement("input");
       emailInput.type = "email";
@@ -367,16 +380,19 @@ export function SharePortalDialog({
         return;
       }
     }
+    creatingLink.current = true;
     setBusy(true);
     setError(null);
     setSaveMessage(null);
     setCopied(false);
     let prepared = false;
+    let creating = false;
     try {
       await beforeCreate?.();
       prepared = Boolean(beforeCreate);
       if (!store.isCurrent(context)) return;
       const days = expiresInDays === "keep" ? 30 : Number(expiresInDays) || 30;
+      creating = true;
       const created = await communicationsApi.createShareLink(store.api, context, {
         entity_type: entityType,
         entity_id: entityId,
@@ -400,13 +416,18 @@ export function SharePortalDialog({
       if (!store.isCurrent(context)) return;
       const localUrl = `${window.location.origin}${created.portal_path}`;
       setCreatedUrl(localUrl);
-      if (entityType === "document") await invalidateDocuments(context);
-      await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "share-links", entityType, String(entityId)),
-      });
+      setUncertainLink(false);
+      void Promise.all([
+        ...(entityType === "document" ? [invalidateDocuments(context)] : []),
+        queryClient.invalidateQueries({ queryKey: queryKey(context, "share-links", entityType, String(entityId)) }),
+      ]).catch(() => undefined);
     } catch (err) {
-      if (store.isCurrent(context)) setError(`${prepared ? "Document preparation completed, but link creation did not finish. Retry creating the link. " : ""}${safeMessage(err)}`);
+      if (store.isCurrent(context)) {
+        if (creating) setUncertainLink(true);
+        setError(`${prepared ? "Document preparation completed. " : ""}${creating ? "Check existing links before creating another. " : ""}${safeMessage(err)}`);
+      }
     } finally {
+      creatingLink.current = false;
       setBusy(false);
     }
   }
@@ -420,14 +441,10 @@ export function SharePortalDialog({
       setCreatedUrl(null);
       setLastHydratedKey("closed");
       setExpiresInDays("30");
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: queryKey(context, "share-links", entityType, String(entityId)),
-        }),
-        queryClient.removeQueries({
-          queryKey: queryKey(context, "share-link-url", String(linkId)),
-        }),
-      ]);
+      queryClient.removeQueries({ queryKey: queryKey(context, "share-link-url", String(linkId)) });
+      void queryClient.invalidateQueries({
+        queryKey: queryKey(context, "share-links", entityType, String(entityId)),
+      }).catch(() => undefined);
     } catch (err) {
       setError(safeMessage(err));
     } finally {
@@ -445,7 +462,7 @@ export function SharePortalDialog({
   }
 
   const displayUrl = createdUrl ?? retrievedUrl;
-  const isCheckingLinks = linksQuery.isPending;
+  const isCheckingLinks = linksQuery.isPending || linksQuery.isFetching;
   const linksFailed = linksQuery.isError;
   const isManageMode = Boolean(activeLink);
 
@@ -457,6 +474,7 @@ export function SharePortalDialog({
         if (busy && !next) return;
         if (!next) {
           setCreatedUrl(null);
+          setUncertainLink(false);
           setReplaceConfirmOpen(false);
           setCopied(false);
           setError(null);
@@ -472,7 +490,7 @@ export function SharePortalDialog({
       }
     >
       <div className="space-y-4">
-        {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {error && <InlineAlert tone="error" action={uncertainLink ? <Button type="button" size="sm" variant="secondary" onClick={() => void linksQuery.refetch().then((result) => { if (!result.isError) { setUncertainLink(false); setError(null); } })}>Check existing links</Button> : undefined}>{error}</InlineAlert>}
         {saveMessage && <InlineAlert tone="success">{saveMessage}</InlineAlert>}
         {!isManageMode && prepareMessage && <InlineAlert tone="info">{prepareMessage}</InlineAlert>}
 
@@ -482,7 +500,7 @@ export function SharePortalDialog({
           </div>
         )}
 
-        {linksFailed && (
+        {linksFailed && !createdUrl && (
           <InlineAlert
             tone="error"
             action={
@@ -499,7 +517,7 @@ export function SharePortalDialog({
           </InlineAlert>
         )}
 
-        {!isCheckingLinks && !linksFailed && (
+        {!isCheckingLinks && (!linksFailed || createdUrl) && (
           <>
             {publishedContext && (
               <InlineAlert tone={publishedContext.available ? "info" : "warning"}>
@@ -546,6 +564,14 @@ export function SharePortalDialog({
             )}
 
             {/* Active link card when a link already exists */}
+            {createdUrl && !activeLink && (
+              <div className="border border-border p-3 bg-surface-subtle space-y-2">
+                <p className="text-sm">Link created. Copy it below; refresh to manage its settings.</p>
+                <Input readOnly value={createdUrl} aria-label="Portal URL" />
+                <Button type="button" variant="secondary" size="sm" onClick={() => void copyUrl(createdUrl)}><Copy aria-hidden="true" />{copied ? "Copied" : "Copy link"}</Button>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void linksQuery.refetch()}>Refresh link</Button>
+              </div>
+            )}
             {activeLink && (
               <div className="border border-border p-3 bg-surface-subtle space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -566,7 +592,7 @@ export function SharePortalDialog({
                       variant="ghost"
                       size="sm"
                       onClick={() => setRevokeId(activeLink.id)}
-                      disabled={busy}
+                      disabled={busy || uncertainLink}
                     >
                       <Trash2 aria-hidden="true" />
                       Revoke
@@ -638,7 +664,7 @@ export function SharePortalDialog({
             )}
 
             {/* Settings section (editable in place for admins, or for creating a new link) */}
-            {(manage || !activeLink) && (
+            {(manage || !activeLink) && !(createdUrl && !activeLink) && (
               <>
                 {entityType === "document" && (
                   <div className="space-y-3 border border-border p-3">
@@ -748,7 +774,7 @@ export function SharePortalDialog({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      disabled={busy}
+                      disabled={busy || uncertainLink}
                       onClick={() => setReplaceConfirmOpen(true)}
                     >
                       Replace link
@@ -757,6 +783,7 @@ export function SharePortalDialog({
                       <Button
                         type="button"
                         pending={busy}
+                        disabled={uncertainLink}
                         onClick={() => void saveLinkSettings()}
                       >
                         Save changes
@@ -768,14 +795,14 @@ export function SharePortalDialog({
                     Only admins or owners can update, replace, or revoke this portal link.
                   </span>
                 )
-              ) : (
+              ) : createdUrl ? null : (
                 <>
                   <span className="text-xs text-muted-foreground">
                     {entityType === "document"
                       ? "Creates a single active portal link that stays updated across revisions."
                       : "Anyone with the statement link can view it for 30 days, unless revoked earlier."}
                   </span>
-                  <Button type="button" pending={busy} onClick={() => void createLink()}>
+                  <Button type="button" pending={busy} disabled={uncertainLink} onClick={() => void createLink()}>
                     <Link2 aria-hidden="true" />
                     Create link
                   </Button>
