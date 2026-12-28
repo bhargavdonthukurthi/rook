@@ -17,7 +17,8 @@ These are code observations, not end-to-end validation:
 | Shared editor and drafts | Implemented; usability and recovery unverified | `documents/document-editor.tsx`, `domain/draft-store.ts` |
 | Existing and one-time customers | Implemented in code; unverified | Search, a compact one-time summary, and contextual customer creation now exist. Billing edits affect only document fields. |
 | Standard and multi-table items | Implemented in code; unverified | Inactive items/tables are stored as typed editor-only metadata; only the active `items_json` affects calculations and PDF. Review conversion, revisions, size limits and API behavior. |
-| Financials, retention, custom tables | Implemented in frontend and Rust; parity unverified | Trace totals, validation, persistence and PDF before changing calculations. |
+| Financials and custom tables | Implemented in frontend and Rust; parity unverified | Trace totals, validation, persistence and PDF before changing calculations. |
+| Retention release | Incorrect / incomplete | The linked editor cannot complete against locked issued invoices and generic draft creation does not atomically claim the source. The separate API was hardened but is not connected to the editor. |
 | Invoice payment and credit notes | Implemented in code; workflow unverified | Document detail and communications actions exist; backend derives balances and validates credits. |
 | Quote revisions, acceptance and conversion | Implemented in code; workflow unverified | Issuing now uses the dedicated endpoint, customer decisions use the portal/manual decision workflow, and invoice detail links ordinary and rates-only source quotes. |
 | Recurring invoices and reminders | Implemented in code; workflow unverified | Recurring page, API and worker exist; verify configuration and delivery. |
@@ -37,7 +38,7 @@ These are code observations, not end-to-end validation:
 | Item-level tax overrides | Implemented in code for ordinary items; custom-table parity unverified. |
 | Item-level discounts | Implemented in code; unverified. Standard invoice and quotation lines support an optional percentage discount, applied to the rounded line amount before document-wide discount and tax. The editor, stored items, PDF, portal and accounting export paths carry it. Custom BOQ tables retain their own existing calculations. |
 | Multiple tables, custom columns and section subtotals | Implemented in code; calculation and PDF parity unverified. The BOQ option is gated by existing project/milestone capabilities. |
-| Retention, project/contract references, rates-only quotes | Implemented in code; end-to-end behavior unverified. Preserve existing capability and entitlement checks. |
+| Retention, project/contract references, rates-only quotes | Partial. Retention release has a known broken link step and needs atomic source claiming; project/contract references and rates-only quotes remain unverified. Preserve existing capability and entitlement checks. |
 | Draft save, local recovery, duplicate, issue and PDF | Implemented in code; recovery, concurrency and failure handling unverified. Issue/PDF immutability remains an open risk below. |
 | Customer portal, email, WhatsApp and communication timeline | Code exists; full delivery, permissions and failure behavior unverified. |
 | Invoice payments, outstanding balances and credits | Code exists; allocation, reversal, currency and lifecycle behavior unverified. |
