@@ -1970,19 +1970,20 @@ pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Resu
             COALESCE(SUM(CASE WHEN d.status IN ('approved', 'paid') THEN {total} ELSE 0 END), 0) AS approved,
             COALESCE(SUM(CASE WHEN d.status NOT IN ('approved', 'paid') THEN {total} ELSE 0 END), 0) AS pending,
             COALESCE(SUM(CASE WHEN {payable} THEN {balance} ELSE 0 END), 0) AS outstanding,
-            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) < date('now') THEN {balance} ELSE 0 END), 0) AS overdue,
-            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) = date('now') THEN {balance} ELSE 0 END), 0) AS dueToday,
-            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) > date('now') AND date(substr(d.due_date, 1, 10)) <= date('now', '+30 days') THEN {balance} ELSE 0 END), 0) AS due30,
+            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) < date(?1) THEN {balance} ELSE 0 END), 0) AS overdue,
+            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) = date(?1) THEN {balance} ELSE 0 END), 0) AS dueToday,
+            COALESCE(SUM(CASE WHEN {payable} AND date(substr(d.due_date, 1, 10)) > date(?1) AND date(substr(d.due_date, 1, 10)) <= date(?1, '+30 days') THEN {balance} ELSE 0 END), 0) AS due30,
             COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN CAST(julianday(substr(d.updated_at, 1, 19)) - julianday(substr(d.issue_date, 1, 19)) AS INTEGER) ELSE 0 END), 0) AS paidDays,
             COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN 1 ELSE 0 END), 0) AS paidCount,
             MAX(CASE WHEN NULLIF(TRIM(d.currency), '') IS NOT NULL AND NULLIF(TRIM(json_extract({meta}, '$.currency')), '') IS NOT NULL AND UPPER(TRIM(d.currency)) != UPPER(TRIM(json_extract({meta}, '$.currency'))) THEN 1 ELSE 0 END) AS currencyConflict
         FROM documents d JOIN orgs o ON o.id = d.org_id
-        WHERE d.org_id = ? AND d.kind = ? AND d.archived_at IS NULL
+        WHERE d.org_id = ?2 AND d.kind = ?3 AND d.archived_at IS NULL
           AND (d.kind != 'credit_note' OR d.status != 'void')
           AND (d.kind != 'quote' OR (d.is_latest_revision = 1 AND COALESCE(json_extract({meta}, '$.quote_pricing_mode'), '') != 'rates_only'))
         GROUP BY {currency} ORDER BY currency
     "#);
-    let mut rows = db.query(&sql, [LibsqlValue::Integer(org_id), LibsqlValue::Text(kind.to_string())]).await?;
+    let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+    let mut rows = db.query(&sql, [LibsqlValue::Text(today), LibsqlValue::Integer(org_id), LibsqlValue::Text(kind.to_string())]).await?;
     let mut groups = Vec::new();
     let mut has_currency_conflict = false;
     while let Some(row) = rows.next().await? {

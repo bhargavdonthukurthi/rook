@@ -817,17 +817,18 @@ pub async fn get_invoice_summary(db: &Connection, org_id: i64) -> Result<Value, 
     let sql = r#"
         SELECT COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(o.currency), ''), 'UNKNOWN') AS currency,
             COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 THEN d.balance_due_minor ELSE 0 END), 0) AS total_outstanding_minor,
-            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND d.due_date IS NOT NULL AND date(substr(d.due_date, 1, 10)) < date('now') THEN d.balance_due_minor ELSE 0 END), 0) AS overdue_minor,
-            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND date(substr(d.due_date, 1, 10)) = date('now') THEN d.balance_due_minor ELSE 0 END), 0) AS due_today_minor,
-            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND date(substr(d.due_date, 1, 10)) > date('now') AND date(substr(d.due_date, 1, 10)) <= date('now', '+30 days') THEN d.balance_due_minor ELSE 0 END), 0) AS due_within_30_days_minor,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND d.due_date IS NOT NULL AND date(substr(d.due_date, 1, 10)) < date(?1) THEN d.balance_due_minor ELSE 0 END), 0) AS overdue_minor,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND date(substr(d.due_date, 1, 10)) = date(?1) THEN d.balance_due_minor ELSE 0 END), 0) AS due_today_minor,
+            COALESCE(SUM(CASE WHEN d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND COALESCE(d.balance_due_minor, 0) > 0 AND date(substr(d.due_date, 1, 10)) > date(?1) AND date(substr(d.due_date, 1, 10)) <= date(?1, '+30 days') THEN d.balance_due_minor ELSE 0 END), 0) AS due_within_30_days_minor,
             COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN CAST(julianday(substr(d.updated_at, 1, 19)) - julianday(substr(d.issue_date, 1, 19)) AS INTEGER) ELSE 0 END), 0) AS total_days,
             COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN 1 ELSE 0 END), 0) AS paid_count
         FROM documents d JOIN orgs o ON o.id = d.org_id
-        WHERE d.org_id = ? AND d.kind = 'invoice' AND d.archived_at IS NULL
+        WHERE d.org_id = ?2 AND d.kind = 'invoice' AND d.archived_at IS NULL
         GROUP BY COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(o.currency), ''), 'UNKNOWN')
         ORDER BY currency
     "#;
-    let mut rows = db.query(sql, [LibsqlValue::Integer(org_id)]).await?;
+    let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+    let mut rows = db.query(sql, [LibsqlValue::Text(today), LibsqlValue::Integer(org_id)]).await?;
     let mut groups = Vec::new();
     while let Some(row) = rows.next().await? {
         let currency = row.get::<String>(0)?;
