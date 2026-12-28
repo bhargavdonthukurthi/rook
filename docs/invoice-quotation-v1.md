@@ -59,6 +59,7 @@ These are code observations, not end-to-end validation:
 - [x] Reject changes to issued invoices' stored client tax number, display name and salutation; other issued-document and PDF snapshot guarantees remain incomplete.
 - [x] Avoid presenting a fabricated zero total when required numeric input is incomplete.
 - [x] Validate document tax, retention, discount and adjustment bounds before financial arithmetic; the editor also rejects tax or percentage discounts over 100% and negative discounts.
+- [x] Validate newly linked price-book item IDs against the organization in bounded batches. Archived items already on the document or inherited from its source quotation or credited invoice remain available as snapshots; newly selecting an archived item is rejected. Unverified.
 - [x] Reject malformed or overflowing financial cells in custom tables, reject invalid standard-line numeric values and tax overrides, and derive stored totals from document items rather than client-provided total fallbacks. A nonzero supplied total that disagrees with the calculated total is rejected; total-only payloads must supply actual line items.
 - [x] Include revision information in list summaries, hide direct edit for issued quotations, and use the normal back-office edit role guard for list actions.
 - [x] Prevent duplicating from the editor while unsaved changes or an unfinished save step could be abandoned, and reset the workflow before starting the duplicate.

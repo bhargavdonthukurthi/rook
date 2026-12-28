@@ -3393,11 +3393,11 @@ pub async fn save_document_with_modules(
                 if let Some(percent) = item_discount {
                     obj["discountPercent"] = json!(percent);
                 }
-                if let Some(iid) = item
-                    .get("itemId")
-                    .or_else(|| item.get("item_id"))
-                    .and_then(|v| v.as_i64())
+                if let Some(value) = item.get("itemId").or_else(|| item.get("item_id"))
+                    && !value.is_null()
                 {
+                    let iid = value.as_i64().filter(|id| *id > 0 && *id <= 9_007_199_254_740_991)
+                        .ok_or_else(|| AppError::UnprocessableEntity("A linked item must have a valid positive ID.".into()))?;
                     obj["itemId"] = json!(iid);
                 }
                 list.push(obj);
@@ -3614,6 +3614,42 @@ pub async fn save_document_with_modules(
         .await?
     {
         return Err(AppError::ModuleNotEnabled("price_book".to_string()));
+    }
+    // Existing links and links copied from an approved source document remain
+    // usable when an item is later archived. Every newly linked ID is still
+    // checked against this organization, including inherited IDs.
+    let mut inherited_item_ids = std::collections::HashSet::new();
+    let source_id = if payload.kind == "credit_note" {
+        payload.credited_document_id
+    } else if payload.kind == "invoice" {
+        source_quote_id.or(source_rates_id)
+    } else {
+        None
+    };
+    if let Some(source_id) = source_id
+        && let Some(source) = find_by_id(db, org_id, source_id).await?
+        && let Some(items) = source.get("items_json")
+    {
+        inherited_item_ids = extract_item_ids(&parse_items_value(items));
+    }
+    let new_item_ids: Vec<i64> = next_item_ids.difference(&prev_item_ids).copied().collect();
+    for chunk in new_item_ids.chunks(100) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!("SELECT id, archived_at FROM items WHERE org_id = ? AND id IN ({placeholders})");
+        let mut args = vec![LibsqlValue::Integer(org_id)];
+        args.extend(chunk.iter().copied().map(LibsqlValue::Integer));
+        let mut rows = db.query(&sql, args).await?;
+        let mut found = 0;
+        while let Some(row) = rows.next().await? {
+            let id = row.get::<i64>(0)?;
+            if row.get::<Option<String>>(1)?.is_some() && !inherited_item_ids.contains(&id) {
+                return Err(AppError::Conflict("Restore the archived item or remove its link before adding it to this document.".into()));
+            }
+            found += 1;
+        }
+        if found != chunk.len() {
+            return Err(AppError::UnprocessableEntity("One or more linked items are unavailable in this organization.".into()));
+        }
     }
 
     let prev_retention = previous
