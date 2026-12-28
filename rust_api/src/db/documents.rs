@@ -1344,6 +1344,97 @@ pub async fn get_total_active_credit_minor(
     invoice_aggregate(db, sql, args).await
 }
 
+/// Validate a retained balance while holding the caller's write transaction.
+/// Existing metadata-only drafts are detected so migration does not permit a
+/// second claim against the same source.
+async fn validate_retention_release(
+    db: &Connection,
+    org_id: i64,
+    source_id: i64,
+    release_id: Option<i64>,
+    client_id: Option<i64>,
+    currency: &str,
+    total_minor: i64,
+    tax_minor: i64,
+) -> Result<(), AppError> {
+    if Some(source_id) == release_id {
+        return Err(AppError::UnprocessableEntity("An invoice cannot release its own retention.".into()));
+    }
+    let original = find_by_id(db, org_id, source_id).await?.ok_or(AppError::ResourceNotFound)?;
+    if original.get("kind").and_then(Value::as_str) != Some("invoice")
+        || original.get("archived_at").is_some_and(|value| !value.is_null())
+        || !matches!(original.get("status").and_then(Value::as_str), Some("paid" | "paid_retention"))
+        || original.get("retention_status").and_then(Value::as_str).unwrap_or("held") != "held"
+    {
+        return Err(AppError::Conflict("The source invoice must be active, settled and still holding retention.".into()));
+    }
+    if original.get("client_id").and_then(Value::as_i64) != client_id {
+        return Err(AppError::UnprocessableEntity("The retention invoice must use the source customer.".into()));
+    }
+    let source_currency = original.get("currency").and_then(Value::as_str).and_then(|value| normalize_currency(Some(value)));
+    if source_currency.as_deref() != normalize_currency(Some(currency)).as_deref() {
+        return Err(AppError::UnprocessableEntity("The retention invoice must use the source currency.".into()));
+    }
+    let exp = currency_exponent(source_currency.as_deref());
+    let original_total = original.get("total_minor").and_then(Value::as_i64).unwrap_or_else(|| to_minor(original.get("total").and_then(Value::as_f64).unwrap_or(0.0), exp));
+    let retained = original.get("retention_amount_minor").and_then(Value::as_i64).unwrap_or_else(|| to_minor(original.get("retention_amount").and_then(Value::as_f64).unwrap_or(0.0), exp));
+    let paid = get_paid_minor(db, org_id, source_id).await?;
+    let credited = get_credited_minor(db, org_id, source_id).await?;
+    let remaining = original_total.saturating_sub(paid).saturating_sub(credited).max(0);
+    if remaining <= 0 || remaining > retained || total_minor != remaining {
+        return Err(AppError::Conflict("The retention invoice total must equal the source's remaining retained balance.".into()));
+    }
+    if (original.get("tax_amount_minor").and_then(Value::as_i64).unwrap_or(0) > 0
+        || original.get("tax_percent").and_then(Value::as_f64).unwrap_or(0.0) > 0.0) && tax_minor > 0 {
+        return Err(AppError::UnprocessableEntity("Tax was already charged on the original invoice; the retention release must have zero tax.".into()));
+    }
+    let mut claims = db.query(
+        "SELECT release_invoice_id FROM retention_release_claims WHERE org_id = ? AND source_invoice_id = ? AND state = 'active' LIMIT 1",
+        [org_id, source_id],
+    ).await?;
+    if let Some(row) = claims.next().await? {
+        let claimed = row.get::<i64>(0)?;
+        if Some(claimed) != release_id {
+            return Err(AppError::Conflict(format!("A retention release draft already exists (invoice #{claimed}). Open or void it before creating another.")));
+        }
+    }
+    drop(claims);
+    let mut duplicates = db.query(
+        "SELECT id FROM documents WHERE org_id = ? AND kind = 'invoice' AND status != 'void' AND id != ? AND CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.retention_release_for_invoice_id') END = ? LIMIT 1",
+        [org_id, release_id.unwrap_or(0), source_id],
+    ).await?;
+    if let Some(row) = duplicates.next().await? {
+        let existing = row.get::<i64>(0)?;
+        return Err(AppError::Conflict(format!("A retention release invoice already exists (invoice #{existing}). Review it before creating another.")));
+    }
+    Ok(())
+}
+
+async fn active_retention_source(db: &Connection, org_id: i64, release_id: i64) -> Result<Option<i64>, AppError> {
+    let mut rows = db.query(
+        "SELECT source_invoice_id FROM retention_release_claims WHERE org_id = ? AND release_invoice_id = ? AND state = 'active' LIMIT 1",
+        [org_id, release_id],
+    ).await?;
+    match rows.next().await? {
+        Some(row) => Ok(Some(row.get::<i64>(0)?)),
+        None => Ok(None),
+    }
+}
+
+async fn has_active_retention_claim(db: &Connection, org_id: i64, source_id: i64) -> Result<bool, AppError> {
+    let mut rows = db.query("SELECT 1 FROM retention_release_claims WHERE org_id = ? AND source_invoice_id = ? AND state = 'active' LIMIT 1", [org_id, source_id]).await?;
+    Ok(rows.next().await?.is_some())
+}
+
+async fn cancel_retention_claim(db: &Connection, org_id: i64, release_id: i64, user_id: i64) -> Result<(), AppError> {
+    if let Some(source_id) = active_retention_source(db, org_id, release_id).await? {
+        db.execute("UPDATE retention_release_claims SET state = 'cancelled', closed_at = datetime('now') WHERE org_id = ? AND release_invoice_id = ? AND state = 'active'", [org_id, release_id]).await?;
+        db.execute("UPDATE documents SET retention_status = 'held', updated_at = datetime('now') WHERE org_id = ? AND id = ? AND retention_status = 'released'", [org_id, source_id]).await?;
+        emit_event(db, org_id, "retention.release_cancelled", "documents", source_id, Some(&json!({"release_invoice_id": release_id})), Some(user_id)).await?;
+    }
+    Ok(())
+}
+
 pub fn derive_invoice_state_with_credit(
     total_minor: i64,
     retention_minor: i64,
@@ -2603,6 +2694,18 @@ pub async fn find_by_id_with_client(
         .unwrap_or("invoice")
         .to_string();
     if doc_kind == "invoice" {
+        let retained = doc_obj.get("retention_amount_minor").and_then(Value::as_i64).unwrap_or(0);
+        if retained > 0 {
+            let total = doc_obj.get("total_minor").and_then(Value::as_i64).unwrap_or(0);
+            let paid = get_paid_minor(db, org_id, document_id).await?;
+            let credited = get_credited_minor(db, org_id, document_id).await?;
+            let remaining = total.saturating_sub(paid).saturating_sub(credited).max(0).min(retained);
+            doc_obj.insert("retention_remaining_minor".to_string(), json!(remaining));
+            let mut claims = db.query("SELECT release_invoice_id FROM retention_release_claims WHERE org_id = ? AND source_invoice_id = ? AND state = 'active' LIMIT 1", [org_id, document_id]).await?;
+            if let Some(row) = claims.next().await? {
+                doc_obj.insert("retention_release_invoice_id".to_string(), json!(row.get::<i64>(0)?));
+            }
+        }
         if let Ok(mut cn_rows) = db
             .query(
                 "SELECT id, reference, status, issue_date, total, total_minor, currency, tax_amount_minor \
@@ -2723,6 +2826,9 @@ pub async fn save_document_with_modules(
             .unwrap_or("draft");
         if orig.get("archived_at").is_some_and(|value| !value.is_null()) {
             return Err(AppError::Conflict("Restore the invoice before creating or changing a credit note.".to_string()));
+        }
+        if orig.get("retention_status").and_then(Value::as_str) == Some("released") && has_active_retention_claim(db, org_id, orig_id).await? {
+            return Err(AppError::Conflict("Credit the retention release invoice rather than the original invoice after retention is released.".into()));
         }
         if orig.get("client_id").and_then(Value::as_i64) != payload.client_id {
             return Err(AppError::UnprocessableEntity("The credit note must use the invoice's customer.".to_string()));
@@ -2925,6 +3031,16 @@ pub async fn save_document_with_modules(
                         .and_then(|v| v.as_i64())
                         .is_some()
             }));
+
+    let retention_source_id = if is_retention_release {
+        let source = meta_obj.and_then(|m| m.get("retention_release_for_invoice_id")).and_then(Value::as_i64)
+            .filter(|id| *id > 0)
+            .ok_or_else(|| AppError::UnprocessableEntity("A retention release must retain its source invoice.".into()))?;
+        if prev_meta_obj.as_ref().and_then(|m| m.get("retention_release_for_invoice_id")).and_then(Value::as_i64).is_some_and(|previous| previous != source) {
+            return Err(AppError::Conflict("A retention release cannot change its source invoice.".into()));
+        }
+        Some(source)
+    } else { None };
 
     let prev_contract_id = previous
         .as_ref()
@@ -3362,41 +3478,11 @@ pub async fn save_document_with_modules(
             Vec::new()
         };
 
-    if is_retention_release && status != "void" {
+    if let Some(source_id) = retention_source_id {
         if retention_percent != 0.0 || b.retention != 0 {
-            return Err(AppError::UnprocessableEntity(
-                "Retention release invoice must have 0% retention.".to_string(),
-            ));
+            return Err(AppError::UnprocessableEntity("Retention release invoice must have 0% retention.".into()));
         }
-        let source_invoice_id = meta_obj
-            .and_then(|m| m.get("retention_release_for_invoice_id"))
-            .and_then(|v| v.as_i64())
-            .or_else(|| {
-                prev_meta_obj
-                    .as_ref()
-                    .and_then(|m| m.get("retention_release_for_invoice_id"))
-                    .and_then(|v| v.as_i64())
-            });
-        if let Some(orig_id) = source_invoice_id
-            && let Some(orig_doc) = find_by_id(db, org_id, orig_id).await?
-        {
-            let orig_tax_minor = orig_doc
-                .get("tax_amount_minor")
-                .and_then(|v| v.as_i64())
-                .unwrap_or(0);
-            let orig_tax_pct = orig_doc
-                .get("tax_percent")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            if (orig_tax_minor > 0 || orig_tax_pct > 0.0)
-                && (b.tax > 0 || payload.tax_percent > 0.0)
-            {
-                return Err(AppError::UnprocessableEntity(
-                    "Original invoice already charged VAT on the full certified value; retention release must have 0% VAT to avoid charging VAT twice."
-                        .to_string(),
-                ));
-            }
-        }
+        validate_retention_release(db, org_id, source_id, document_id, payload.client_id, &currency, b.total, b.tax).await?;
     }
 
     if payload.kind == "invoice"
@@ -4212,6 +4298,17 @@ pub async fn save_document_with_modules(
     )
     .await?;
 
+    if let Some(source_id) = retention_source_id {
+        // A write transaction in the caller makes the draft and its claim atomic.
+        let claimed = db.execute(
+            "INSERT INTO retention_release_claims (org_id, source_invoice_id, release_invoice_id) SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM retention_release_claims WHERE org_id = ? AND release_invoice_id = ? AND state = 'active')",
+            [org_id, source_id, final_id, org_id, final_id],
+        ).await?;
+        if claimed == 1 {
+            emit_event(db, org_id, "retention.claimed", "documents", source_id, Some(&json!({"release_invoice_id": final_id})), Some(user_id)).await?;
+        }
+    }
+
     if document_id.is_none() && let Some(quote_id) = source_quote_id.or(source_rates_id) {
         emit_event(
             db,
@@ -4610,7 +4707,13 @@ pub async fn set_document_status(
     };
     // Credits, like payments, determine the invoice's financial status.
     let settled_total = paid_minor.saturating_add(credited_minor) as f64;
-    check_transition(kind, current, &target, settled_total, may_manage)?;
+    let retention_claim = if kind == "invoice" { active_retention_source(db, org_id, document_id).await? } else { None };
+    if !(retention_claim.is_some() && PRE_ISSUE_STATUSES.contains(&current) && target == "void" && may_manage) {
+        check_transition(kind, current, &target, settled_total, may_manage)?;
+    }
+    if kind == "invoice" && target == "void" && has_active_retention_claim(db, org_id, document_id).await? {
+        return Err(AppError::Conflict("Void the retention release invoice before voiding its source invoice.".into()));
+    }
     if kind == "invoice" && target == "void" && get_total_active_credit_minor(db, org_id, document_id, None).await? > 0 {
         return Err(AppError::Conflict("Void the invoice's active credit notes before voiding the invoice.".to_string()));
     }
@@ -4620,6 +4723,9 @@ pub async fn set_document_status(
         let original = find_by_id(db, org_id, original_id).await?.ok_or(AppError::ResourceNotFound)?;
         if original.get("archived_at").is_some_and(|value| !value.is_null()) {
             return Err(AppError::Conflict("Restore the invoice before applying a credit note.".to_string()));
+        }
+        if original.get("retention_status").and_then(Value::as_str) == Some("released") && has_active_retention_claim(db, org_id, original_id).await? {
+            return Err(AppError::Conflict("Credit the retention release invoice rather than the original invoice after retention is released.".into()));
         }
         let original_status = original.get("status").and_then(Value::as_str).unwrap_or("draft");
         if original.get("kind").and_then(Value::as_str) != Some("invoice") || PRE_ISSUE_STATUSES.contains(&original_status) || original_status == "void" {
@@ -4652,6 +4758,17 @@ pub async fn set_document_status(
 
     let issuing_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
     if issuing_invoice {
+        let meta = document.get("meta_json").and_then(Value::as_object);
+        let metadata_source = meta.and_then(|m| m.get("retention_release_for_invoice_id")).and_then(Value::as_i64);
+        if metadata_source.is_some() || retention_claim.is_some() || meta.and_then(|m| m.get("is_retention_release")).and_then(Value::as_bool) == Some(true) {
+            let source_id = metadata_source.filter(|id| Some(*id) == retention_claim)
+                .ok_or_else(|| AppError::Conflict("This retention release has no valid active claim. Review the source before issuing.".into()))?;
+            let currency = document.get("currency").and_then(Value::as_str).unwrap_or("");
+            validate_retention_release(db, org_id, source_id, Some(document_id), document.get("client_id").and_then(Value::as_i64), currency, document.get("total_minor").and_then(Value::as_i64).unwrap_or(0), document.get("tax_amount_minor").and_then(Value::as_i64).unwrap_or(0)).await?;
+            let updated = db.execute("UPDATE documents SET retention_status = 'released', updated_at = datetime('now') WHERE org_id = ? AND id = ? AND COALESCE(retention_status, 'held') = 'held'", [org_id, source_id]).await?;
+            if updated != 1 { return Err(AppError::Conflict("The retained balance has already been released.".into())); }
+            emit_event(db, org_id, "retention.released", "documents", source_id, Some(&json!({"release_invoice_id": document_id})), Some(user_id)).await?;
+        }
         let reference = document.get("reference").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
         let key = document.get("storage_key").and_then(Value::as_str).filter(|value| !value.trim().is_empty());
         if reference.is_none() || key.is_none() || document.get("pdf_reference").and_then(Value::as_str) != reference {
@@ -4685,6 +4802,7 @@ pub async fn set_document_status(
         .await?;
 
         release_invoice_billing_sources(db, org_id, document_id).await?;
+        if kind == "invoice" { cancel_retention_claim(db, org_id, document_id, user_id).await?; }
     } else {
         let current_bank = document
             .get("bank_details")
@@ -4830,7 +4948,10 @@ pub async fn document_transitions(
     };
     let settled_total = paid_minor.saturating_add(credited_minor) as f64;
     let mut allowed = allowed_transitions(kind, current, settled_total, may_manage);
-    if kind == "invoice" && get_total_active_credit_minor(db, org_id, document_id, None).await? > 0 {
+    if kind == "invoice" && may_manage && PRE_ISSUE_STATUSES.contains(&current) && active_retention_source(db, org_id, document_id).await?.is_some() {
+        allowed.push("void".to_string());
+    }
+    if kind == "invoice" && (get_total_active_credit_minor(db, org_id, document_id, None).await? > 0 || has_active_retention_claim(db, org_id, document_id).await?) {
         allowed.retain(|target| target != "void");
     }
 
@@ -5042,6 +5163,7 @@ pub async fn delete_document(
             "This document is under an active legal hold and cannot be deleted.".into(),
         ));
     }
+    cancel_retention_claim(&tx, org_id, document_id, user_id).await?;
     tx.execute(
         "DELETE FROM documents WHERE org_id = ? AND id = ?",
         [

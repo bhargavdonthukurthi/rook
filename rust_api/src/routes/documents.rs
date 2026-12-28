@@ -441,6 +441,12 @@ pub async fn create_document(
 
     ctx.require_module(&conn, document_module(&payload.kind))
         .await?;
+    if payload.kind == "invoice" && payload.meta_json.as_object().is_some_and(|meta| {
+        meta.get("retention_release_for_invoice_id").and_then(Value::as_i64).is_some()
+            || meta.get("is_retention_release").and_then(Value::as_bool) == Some(true)
+    }) {
+        ctx.require_progressive_billing(&conn).await?;
+    }
 
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
@@ -544,6 +550,15 @@ pub async fn update_document_status(
         .unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
 
+    if kind == "invoice"
+        && crate::db::documents::normalize_status(&payload.status) == "approved"
+        && document.get("meta_json").and_then(Value::as_object).is_some_and(|meta| {
+            meta.get("retention_release_for_invoice_id").and_then(Value::as_i64).is_some()
+                || meta.get("is_retention_release").and_then(Value::as_bool) == Some(true)
+        })
+    {
+        ctx.require_progressive_billing(&conn).await?;
+    }
     let issuing = matches!(kind, "invoice" | "credit_note")
         && crate::db::documents::PRE_ISSUE_STATUSES.contains(&document.get("status").and_then(Value::as_str).unwrap_or("draft"))
         && crate::db::documents::normalize_status(&payload.status) == "approved";

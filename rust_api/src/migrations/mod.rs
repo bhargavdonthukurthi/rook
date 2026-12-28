@@ -4953,6 +4953,17 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Retention release claims are reserved while a draft exists, and closed
+    // on void or deletion. History is retained for financial auditability.
+    if !versions.contains(&99) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS retention_release_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, source_invoice_id INTEGER NOT NULL, release_invoice_id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active', 'cancelled')), created_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT)", ()).await?;
+        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_claim_source_active ON retention_release_claims(org_id, source_invoice_id) WHERE state = 'active'", ()).await?;
+        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_claim_release_active ON retention_release_claims(org_id, release_invoice_id) WHERE state = 'active'", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (99)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

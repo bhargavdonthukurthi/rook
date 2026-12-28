@@ -73,6 +73,8 @@ export const documentRowSchema = z.object({
   retention_percent: rowNumber,
   retention_amount: rowNumber,
   retention_amount_minor: minorSchema,
+  retention_remaining_minor: minorSchema,
+  retention_release_invoice_id: idSchema.nullish(),
   retention_release_date: z.string().nullish(),
   retention_status: z.string().default("held"),
   discount_value: rowNumber,
@@ -335,6 +337,9 @@ export function duplicateDocument(
     delete copy.metaJson.source_quote_revision;
     delete copy.metaJson.source_quote_reference;
     delete copy.metaJson.source_rates_quote_id;
+    // The original keeps its reservation; a copy must never claim it again.
+    delete copy.metaJson.is_retention_release;
+    delete copy.metaJson.retention_release_for_invoice_id;
   }
   return documentDraft({
     ...copy,

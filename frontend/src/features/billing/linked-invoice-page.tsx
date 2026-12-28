@@ -22,12 +22,11 @@ import { queryKey } from "../../auth/session";
 import { useTaxes } from "../../api/resource-hooks";
 import { clientsApi } from "../../api/clients";
 import { projectsApi } from "../../api/projects";
-import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import type { DocumentDraft } from "../../domain/document";
 import { useDocument, useInvalidateDocuments } from "../documents/public";
 import { DocumentEditor } from "../documents/public";
-import { documentPayload, toDraft, type DocumentRow } from "../documents/public";
+import { type DocumentRow } from "../documents/public";
 import {
   quoteInvoiceDraft,
   invoiceEditorDraft,
@@ -204,7 +203,13 @@ function LinkedSource({
         // The invoice carries its source quotation in its saved metadata.
         link = async () => undefined;
       } else {
-        if (!retentionEligible(row, enteredAt))
+        if (row.retention_release_invoice_id) return (
+          <DetailPage title="Retention invoice already exists">
+            <InlineAlert tone="info">The retained balance is already reserved by an invoice.</InlineAlert>
+            <Link to={`/org/${context.orgId}/invoices/${row.retention_release_invoice_id}`}>Open retention invoice</Link>
+          </DetailPage>
+        );
+        if (row.retention_remaining_minor === 0 || !retentionEligible(row, enteredAt))
           return (
             <DetailPage title="Retention billing unavailable">
               <InlineAlert tone="info">
@@ -219,21 +224,8 @@ function LinkedSource({
             </DetailPage>
           );
         initial = retentionDraft(row, organization.currency);
-        link = async () => {
-          const original = await documentsApi.get(store.api, context, row.id);
-          return documentsApi.save(
-            store.api,
-            context,
-            documentPayload(
-              {
-                ...toDraft(original, organization.currency),
-                retentionStatus: "released",
-              },
-              original.updated_at || original.created_at,
-            ),
-            original.id,
-          );
-        };
+        // Saving reserves the source atomically; issuance marks retention released.
+        link = async () => undefined;
       }
     }
 
@@ -315,7 +307,7 @@ function LinkedEditor({
     await task;
     if (!alive.current || !store.isCurrent(context)) return;
     setState(controller.state);
-    await invalidate(context);
+    void invalidate(context).catch(() => undefined);
     if (
       controller.state === "complete" &&
       controller.saved &&
@@ -363,7 +355,7 @@ function LinkedEditor({
   return (
     <>
       <InlineAlert tone="info">
-        {workflow === "quote" ? "Save and edit this invoice as needed. Its source quotation is saved with it." : "Save and edit this invoice as needed. Finish links the latest saved invoice to the source. A saved invoice remains committed if linkage fails."}
+        {workflow === "quote" ? "Save and edit this invoice as needed. Its source quotation is saved with it." : workflow === "retention" ? "Saving reserves the retained balance. Retention is marked released when the invoice is issued; void the draft to cancel the reservation." : "Save and edit this invoice as needed. Finish links the latest saved invoice to the source. A saved invoice remains committed if linkage fails."}
       </InlineAlert>
       {controller.saved && (
         <InlineAlert tone="info">
@@ -378,7 +370,7 @@ function LinkedEditor({
         taxes={taxes}
         onSaved={adopt}
         finishAction={{
-          label: workflow === "quote" ? "Finish invoice" : "Finish & link invoice",
+          label: workflow === "milestone" ? "Finish & link invoice" : "Finish invoice",
           pending: false,
           onFinish: () => void finish(),
         }}

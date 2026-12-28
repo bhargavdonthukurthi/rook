@@ -39,7 +39,13 @@ export function DocumentBillingActions({
   const [now] = useState(() => Date.now());
   const writable = !row.archived_at && canEditNonRetail(role);
   if (row.kind === "invoice") {
-    return writable && capabilities.progressiveInvoices &&
+    if (row.retention_release_invoice_id) return (
+      <Link className={presentation === "detail" ? buttonVariants({ variant: "secondary", size: "sm" }) : undefined} to={`/org/${context.orgId}/invoices/${row.retention_release_invoice_id}`}>
+        {presentation === "detail" && <ArrowRight aria-hidden="true" />}
+        Open retention invoice
+      </Link>
+    );
+    return writable && capabilities.progressiveInvoices && row.retention_remaining_minor !== 0 &&
       retentionEligible(row, now) ? (
       <Link
         className={

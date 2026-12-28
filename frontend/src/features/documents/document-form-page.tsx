@@ -128,9 +128,11 @@ export default function DocumentFormPage() {
       key={`${context.generation}:${context.orgId}:${id ?? "new"}:${duplicate}`}
       initial={initial}
       current={duplicate ? undefined : query.data}
-      initialNotice={duplicate && query.data?.kind === "invoice" && (query.data.meta_json.source_quote_id || query.data.meta_json.source_rates_quote_id)
-        ? "This copy is a new draft and is not linked to the original quotation. The original invoice keeps its quotation link."
-        : undefined}
+      initialNotice={duplicate && query.data?.kind === "invoice" && query.data.meta_json.retention_release_for_invoice_id
+        ? "This is an independent invoice, not a retention claim. The original invoice keeps its reservation; review the items to avoid billing twice."
+        : duplicate && query.data?.kind === "invoice" && (query.data.meta_json.source_quote_id || query.data.meta_json.source_rates_quote_id)
+          ? "This copy is a new draft and is not linked to the original quotation. The original invoice keeps its quotation link."
+          : undefined}
       taxes={taxes.data ?? []}
       initialClientId={Number(search.get("clientId")) || undefined}
       clientDefaultDesign={

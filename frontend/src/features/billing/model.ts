@@ -420,17 +420,15 @@ export function retentionDraft(
 ): DocumentDraft {
   const currency = effectiveCurrency(row, orgCurrency),
     amount = fromMinor(
-      savedMinor(row.retention_amount_minor, row.retention_amount, currency),
+      row.retention_remaining_minor ?? savedMinor(row.retention_amount_minor, row.retention_amount, currency),
       exponentForCurrency(currency),
     );
-  const clonedMeta = structuredClone(row.meta_json);
-  const metaJson: Record<string, unknown> =
-    clonedMeta && typeof clonedMeta === "object" && !Array.isArray(clonedMeta)
-      ? { ...(clonedMeta as Record<string, unknown>) }
-      : {};
-  delete metaJson.retention_percent;
-  delete metaJson.retention_status;
-  delete metaJson.retention_release_date;
+  // A retention invoice is a new transaction. Carry the customer snapshot,
+  // but do not copy source billing links, adjustments or editor-only tables.
+  const metaJson: Record<string, unknown> = {};
+  for (const key of ["client_tax_id", "client_display_name", "salutation"]) {
+    if (row.meta_json[key] !== undefined) metaJson[key] = row.meta_json[key];
+  }
   metaJson.is_retention_release = true;
   metaJson.retention_release_for_invoice_id = row.id;
   return documentDraft({

@@ -823,9 +823,11 @@ export function DocumentEditor({
                       paymentTerms: currentTerms,
                     });
                     setRecovery({ status: "missing" });
-                    setNotice(saved.kind === "invoice" && (saved.meta_json.source_quote_id || saved.meta_json.source_rates_quote_id)
-                      ? "This copy is a new draft and is not linked to the original quotation. The original invoice keeps its quotation link."
-                      : "A new draft has been created from this document.");
+                    setNotice(saved.kind === "invoice" && saved.meta_json.retention_release_for_invoice_id
+                      ? "This is an independent invoice, not a retention claim. The original invoice keeps its reservation; review the items to avoid billing twice."
+                      : saved.kind === "invoice" && (saved.meta_json.source_quote_id || saved.meta_json.source_rates_quote_id)
+                        ? "This copy is a new draft and is not linked to the original quotation. The original invoice keeps its quotation link."
+                        : "A new draft has been created from this document.");
                   } catch (error) {
                     setFailure({ step: "save", error });
                   }
@@ -1180,7 +1182,8 @@ export function DocumentEditor({
               status: toDraft(updated, organization.currency).status,
             }));
             setStatusTarget("");
-            await invalidate(context);
+            // Refresh is independent of the committed status change.
+            void invalidate(context).catch(() => undefined);
           } catch (error) {
             if (active()) {
               setFailure({ step: "status", error });

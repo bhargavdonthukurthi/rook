@@ -417,6 +417,12 @@ pub async fn commit_import_job(
     let payload = value_to_payload(Value::Object(merged))?;
     ctx.require_module(&tx, document_module(&payload.kind))
         .await?;
+    if payload.kind == "invoice" && payload.meta_json.as_object().is_some_and(|meta| {
+        meta.get("retention_release_for_invoice_id").and_then(Value::as_i64).is_some()
+            || meta.get("is_retention_release").and_then(Value::as_bool) == Some(true)
+    }) {
+        ctx.require_progressive_billing(&tx).await?;
+    }
 
     let created_doc = save_document_with_modules(
         &tx,

@@ -794,31 +794,10 @@ pub async fn release_retention(
         return Err(AppError::UnprocessableEntity("The retention invoice total must equal the remaining retained balance.".into()));
     }
 
-    let updated_rows = tx
-        .execute(
-            "UPDATE documents SET retention_status='released', updated_at=datetime('now') WHERE id=? AND org_id=? AND COALESCE(retention_status, 'held') != 'released'",
-            [
-                LibsqlValue::Integer(invoice_id),
-                LibsqlValue::Integer(org_id),
-            ],
-        )
-        .await?;
-    if updated_rows != 1 {
-        return Err(AppError::Conflict(
-            "Retention has already been released".to_string(),
-        ));
-    }
-
     emit_event(
-        &tx,
-        org_id,
-        "retention.released",
-        "documents",
-        invoice_id,
-        Some(&json!({ "retention_amount": retention_amt })),
-        Some(user_id),
-    )
-    .await?;
+        &tx, org_id, "retention.release_draft_created", "documents", invoice_id,
+        Some(&json!({ "release_invoice_id": saved_invoice.get("id"), "retention_amount": retention_amt })), Some(user_id),
+    ).await?;
 
     tx.commit().await?;
 
