@@ -428,7 +428,7 @@ export function DocumentTableEditor({
       return null; // Keep invalid/incomplete cells editable; export remains authoritative.
     }
   }, [table, printWidth, measure]);
-  const [fit, setFit] = useState<"width" | "content">("width");
+  const [fitPreference, setFitPreference] = useState<"width" | "content" | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [storedPast, setPast] = useState<CustomTable[]>([]);
   const [storedFuture, setFuture] = useState<CustomTable[]>([]);
@@ -442,6 +442,9 @@ export function DocumentTableEditor({
   const [error, setError] = useState("");
   const grid = useRef<HTMLDivElement>(null);
   const [gridWidth, setGridWidth] = useState(1000);
+  // Narrow screens need readable cells and horizontal scrolling. An explicit
+  // choice remains in effect when the viewport changes.
+  const fit = fitPreference ?? (gridWidth < 640 ? "content" : "width");
   useEffect(() => {
     const element = grid.current;
     if (!element) return;
@@ -1124,7 +1127,7 @@ export function DocumentTableEditor({
               aria-label="Fit width"
               title="Fit width"
               aria-pressed={fit === "width"}
-              onClick={() => setFit("width")}
+              onClick={() => setFitPreference("width")}
             >
               <MoveHorizontal />
               <span>Width</span>
@@ -1136,7 +1139,7 @@ export function DocumentTableEditor({
               aria-label="Fit content"
               title="Fit content"
               aria-pressed={fit === "content"}
-              onClick={() => setFit("content")}
+              onClick={() => setFitPreference("content")}
             >
               <AlignLeft />
               <span>Content</span>
@@ -1270,6 +1273,7 @@ export function DocumentTableEditor({
         </InlineAlert>
       )}
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {gridWidth < 640 && fit === "content" && <p className="text-xs text-muted-foreground">Swipe across the table to edit more columns. Use Fit width above to see the whole table.</p>}
       {amountIssue && <InlineAlert tone="error">{amountIssue.row === 0 ? "Check the table's numeric column settings before saving or previewing." : `Enter a valid number in row ${amountIssue.row}, column ${amountIssue.column} before saving or previewing.`}</InlineAlert>}
       {/* The focusable grid region owns table history shortcuts, while inputs retain native undo. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
