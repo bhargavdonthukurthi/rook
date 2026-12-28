@@ -31,12 +31,24 @@ const scopeSchema = z.object({
     .regex(/^(quote|milestone|retention):[1-9][0-9]*$/)
     .optional(),
 });
+// Raw date and numeric text supplements the typed draft while someone is still typing.
+const rawInputSchema = z.object({
+  issueDate: z.string(), dueDate: z.string(), retentionReleaseDate: z.string(), currencyCode: z.string(),
+  taxPercent: z.string(), retentionPercent: z.string(), discountValue: z.string(),
+  shippingCharges: z.string(), adjustment: z.string(), roundOff: z.string(),
+  items: z.array(z.object({
+    quantity: z.string(), unitPrice: z.string(), taxRate: z.string().optional(), discountPercent: z.string().optional(),
+  })),
+});
+export type DraftRawInput = z.infer<typeof rawInputSchema>;
+
 const envelopeSchema = z.object({
   version: z.literal(1),
   scope: scopeSchema,
   saved_at: z.iso.datetime(),
   base_updated_at: z.string().nullable(),
   doc: z.unknown(),
+  raw_input: rawInputSchema.optional(),
 });
 export function draftKey(scope: DraftScope): string {
   const s = scopeSchema.parse(scope);
@@ -46,6 +58,7 @@ export type DraftEntry = Readonly<{
   savedAt: string;
   baseUpdatedAt: string | null;
   draft: DocumentDraft;
+  rawInput?: DraftRawInput;
 }>;
 export type DraftRecovery =
   | { status: "ready" | "stale"; entry: DraftEntry }
@@ -73,6 +86,7 @@ export class DraftStore {
     value: DocumentDraft,
     baseUpdatedAt: string | null,
     now = new Date(),
+    rawInput?: DraftRawInput,
   ): boolean {
     if (!this.isCurrent() || !this.storage) return false;
     try {
@@ -86,6 +100,7 @@ export class DraftStore {
           saved_at: now.toISOString(),
           base_updated_at: baseUpdatedAt,
           doc: draftToJson(draft),
+          ...(rawInput ? { raw_input: rawInputSchema.parse(rawInput) } : {}),
         }),
       );
       return true;
@@ -115,6 +130,7 @@ export class DraftStore {
           savedAt: envelope.saved_at,
           baseUpdatedAt: envelope.base_updated_at,
           draft,
+          rawInput: envelope.raw_input,
         },
       };
     } catch {

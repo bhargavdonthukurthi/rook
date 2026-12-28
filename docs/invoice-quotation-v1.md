@@ -98,8 +98,8 @@ These are code observations, not end-to-end validation:
 - [x] Show revision loading and error states, compare custom-table sections, label rates-only quotes, and suppress financial deltas across currencies or rates-only revisions.
 - [x] Load the quotation pipeline in filtered server pages with an explicit load-more action; search includes reference, customer, project, status and purchase-order number.
 - [x] Search payment-allocation invoices by number in customer-scoped pages while preserving chosen invoices, with retry and an explicit load-more action; automatic allocation only covers the invoices already loaded.
-- [x] Warn when unfinished numeric entries cannot update local draft recovery, preserving the previous recovery copy instead of coercing empty values to zero. Priced or modified-quantity lines without descriptions now surface an error rather than being dropped.
-- [ ] Review and improve editor hierarchy, defaults, mobile layout and full recovery of incomplete raw input further.
+- [x] Preserve unfinished date, currency and numeric text alongside the typed local recovery draft, restoring the raw text without treating it as a committed financial value. Storage failures are shown; priced or modified-quantity lines without descriptions surface an error instead of being dropped.
+- [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
@@ -117,6 +117,7 @@ These are code observations, not end-to-end validation:
 - Migration 97 backfills each existing recurring schedule's currency from its organization's current currency and its anchor day from the next run date; historical original values cannot be recovered automatically if those defaults had already changed. Review old schedules before use. The manual generate API now requires `expected_run_date`. Validate concurrent worker/manual generation, monthly end-of-month schedules, retries, and customer/currency snapshots.
 - Quote status, email and portal rules have changed. Validate draft → internal approval → issue → customer decision, approval policy, revision and legacy links before use. Generic status updates can no longer issue a quote or record customer approval/rejection; use the dedicated APIs. Portal responses no longer fall back to a customer's current master tax number.
 - Validate that each reviewed or direct quote conversion creates one linked draft and one conversion event, including failure and retry cases.
+- Local draft recovery now stores an optional raw-input overlay in the existing scoped envelope. Validate incomplete dates, currencies, quantities, rates, tax and discounts, old drafts, invalid stored data and organization switching before relying on it.
 - Pre-existing automated tests have not been updated for these changes, per the owner's instruction. All new behavior and financial invariants require owner/developer validation.
 
 Verification: PENDING (to be executed by developer). No `.verification/runs/latest` artifacts were available when this work started.

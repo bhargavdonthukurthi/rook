@@ -39,6 +39,7 @@ import {
   browserDraftStorage,
   DraftStore,
   type DraftRecovery,
+  type DraftRawInput,
 } from "../../domain/draft-store";
 import { readFlutterDraft } from "../../domain/legacy-draft";
 import { documentBreakdown, type DocumentDraft } from "../../domain/document";
@@ -71,7 +72,8 @@ import {
   DocumentFinancials,
   DocumentTermsAndNotes,
 } from "./invoice-summary-panel";
-import { formatMoney } from "../../domain/money";
+import { formatMoney, normalizeCurrency } from "../../domain/money";
+import { dateOnlySchema } from "../../domain/dates";
 import {
   Lock,
   ArrowLeft,
@@ -325,20 +327,30 @@ export function DocumentEditor({
     const timer = setTimeout(() => {
       try {
         const current = form.getValues();
-        const numeric = [current.taxPercent, current.retentionPercent, current.discountValue, current.shippingCharges, current.adjustment, current.roundOff];
-        if (!current.isCustomTable) {
-          for (const item of current.items) {
-            if (item.type !== "descriptionOnly") numeric.push(item.unitPrice);
-            if (item.type === "standard") numeric.push(item.quantity);
-            if (item.taxRate !== undefined && item.taxRate !== "") numeric.push(item.taxRate);
-            if (item.discountPercent !== undefined && item.discountPercent !== "") numeric.push(item.discountPercent);
-          }
-        }
-        if (numeric.some((value) => value.trim() === "" || !Number.isFinite(Number(value)))) {
-          setDraftWarning("Complete the unfinished amounts to update local recovery. Your current entries remain in the editor.");
-          return;
-        }
-        if (!draftStore.save(composed(current), version)) {
+        const raw: DraftRawInput = {
+          issueDate: current.issueDate, dueDate: current.dueDate, retentionReleaseDate: current.retentionReleaseDate,
+          currencyCode: current.currencyCode, taxPercent: current.taxPercent, retentionPercent: current.retentionPercent,
+          discountValue: current.discountValue, shippingCharges: current.shippingCharges, adjustment: current.adjustment,
+          roundOff: current.roundOff, items: current.items.map(({ quantity, unitPrice, taxRate, discountPercent }) => ({ quantity, unitPrice, taxRate, discountPercent })),
+        };
+        const finite = (value: string, fallback: string) => value.trim() && Number.isFinite(Number(value)) ? value : fallback;
+        const bounded = (value: string | undefined, precision = false) => {
+          if (value === undefined || value === "") return "";
+          const n = Number(value);
+          return Number.isFinite(n) && n >= 0 && n <= 100 && (!precision || Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-7) ? value : "";
+        };
+        const safe = {
+          ...current,
+          issueDate: dateOnlySchema.safeParse(current.issueDate).success ? current.issueDate : base.issueDate,
+          dueDate: !current.dueDate || dateOnlySchema.safeParse(current.dueDate).success ? current.dueDate : "",
+          retentionReleaseDate: !current.retentionReleaseDate || dateOnlySchema.safeParse(current.retentionReleaseDate).success ? current.retentionReleaseDate : "",
+          currencyCode: normalizeCurrency(current.currencyCode) || base.currencyCode,
+          taxPercent: finite(current.taxPercent, "0"), retentionPercent: finite(current.retentionPercent, "0"),
+          discountValue: finite(current.discountValue, "0"), shippingCharges: finite(current.shippingCharges, "0"),
+          adjustment: finite(current.adjustment, "0"), roundOff: finite(current.roundOff, "0"),
+          items: current.items.map((item) => ({ ...item, quantity: finite(item.quantity, "1"), unitPrice: finite(item.unitPrice, "0"), taxRate: bounded(item.taxRate), discountPercent: bounded(item.discountPercent, true) })),
+        };
+        if (!draftStore.save(composed(safe), version, new Date(), raw)) {
           setDraftWarning("Local recovery could not store this draft. Keep this page open and save when ready.");
         } else {
           setDraftWarning("");
@@ -358,6 +370,7 @@ export function DocumentEditor({
     active,
     composed,
     form,
+    base,
   ]);
   const adopt = useCallback(
     async (result: SaveResult) => {
@@ -978,6 +991,19 @@ export function DocumentEditor({
                         form.setValue(key as keyof DocumentForm, value, {
                           shouldDirty: true,
                         });
+                      const raw = recovery.entry.rawInput;
+                      if (raw) {
+                        const { items: rawItems, ...rawFields } = raw;
+                        for (const [key, value] of Object.entries(rawFields))
+                          form.setValue(key as keyof DocumentForm, value, { shouldDirty: true });
+                        rawItems.forEach((item, index) => {
+                          if (index >= d.items.length) return;
+                          form.setValue(`items.${index}.quantity`, item.quantity, { shouldDirty: true });
+                          form.setValue(`items.${index}.unitPrice`, item.unitPrice, { shouldDirty: true });
+                          if (item.taxRate !== undefined) form.setValue(`items.${index}.taxRate`, item.taxRate, { shouldDirty: true });
+                          if (item.discountPercent !== undefined) form.setValue(`items.${index}.discountPercent`, item.discountPercent, { shouldDirty: true });
+                        });
+                      }
                       setRecovery({ status: "missing" });
                     }}
                   >
