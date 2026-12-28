@@ -5730,7 +5730,7 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
             "SELECT \
                 COUNT(DISTINCT COALESCE(quote_family_id, id)) AS total_families, \
                 SUM(CASE WHEN is_latest_revision = 1 AND status = 'draft' THEN 1 ELSE 0 END) AS draft_count, \
-                SUM(CASE WHEN is_latest_revision = 1 AND status IN ('open', 'pending_approval') THEN 1 ELSE 0 END) AS awaiting_response_count, \
+                SUM(CASE WHEN is_latest_revision = 1 AND status = 'open' AND issued_at IS NOT NULL AND trim(issued_at) != '' THEN 1 ELSE 0 END) AS awaiting_response_count, \
                 SUM(CASE WHEN is_latest_revision = 1 AND status = 'changes_requested' THEN 1 ELSE 0 END) AS changes_requested_count, \
                 SUM(CASE WHEN is_latest_revision = 1 AND status = 'approved' THEN 1 ELSE 0 END) AS approved_count, \
                 SUM(CASE WHEN is_latest_revision = 1 AND status = 'rejected' THEN 1 ELSE 0 END) AS declined_count, \
@@ -5763,10 +5763,9 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
 
     let mut conv_rows = db
         .query(
-            "SELECT COUNT(DISTINCT json_extract(meta_json, '$.source_quote_id')) \
+            "SELECT COUNT(DISTINCT CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.source_quote_id') ELSE NULL END) \
              FROM documents \
-             WHERE org_id = ? AND kind = 'invoice' AND archived_at IS NULL \
-               AND json_extract(meta_json, '$.source_quote_id') IS NOT NULL",
+             WHERE org_id = ? AND kind = 'invoice' AND archived_at IS NULL",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
@@ -5803,12 +5802,12 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
 
     let mut currency_rows = db
         .query(
-            "SELECT COALESCE(NULLIF(currency, ''), 'AED') AS currency, \
-                    COALESCE(SUM(CASE WHEN status = 'approved' THEN total_minor ELSE 0 END), 0) AS approved_minor, \
-                    COALESCE(SUM(CASE WHEN status IN ('open', 'pending_approval', 'changes_requested') THEN total_minor ELSE 0 END), 0) AS pipeline_minor \
+            "SELECT COALESCE(NULLIF(currency, ''), 'UNKNOWN') AS currency, \
+                    COALESCE(SUM(CASE WHEN status = 'approved' AND CASE WHEN json_valid(meta_json) THEN COALESCE(json_extract(meta_json, '$.quote_pricing_mode'), '') != 'rates_only' ELSE 1 END THEN total_minor ELSE 0 END), 0) AS approved_minor, \
+                    COALESCE(SUM(CASE WHEN status IN ('open', 'pending_approval', 'changes_requested') AND CASE WHEN json_valid(meta_json) THEN COALESCE(json_extract(meta_json, '$.quote_pricing_mode'), '') != 'rates_only' ELSE 1 END THEN total_minor ELSE 0 END), 0) AS pipeline_minor \
              FROM documents \
              WHERE org_id = ? AND kind = 'quote' AND is_latest_revision = 1 AND archived_at IS NULL \
-             GROUP BY COALESCE(NULLIF(currency, ''), 'AED')",
+             GROUP BY COALESCE(NULLIF(currency, ''), 'UNKNOWN')",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;

@@ -85,6 +85,7 @@ export function ClientDialog({
   const values = form.watch();
   const action = useResourceAction((e) =>
     mapFormError(e, form.setError, formFields),
+    { waitForRefresh: !quick },
   );
   // Keep a stored status the form does not offer (for example from an import) selectable.
   const statuses: string[] = [...clientStatuses];

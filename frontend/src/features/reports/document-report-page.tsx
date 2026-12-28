@@ -16,7 +16,7 @@ type Kind = keyof typeof documentReportRoutes;
 const labels = { quote: "Quotes", invoice: "Invoices", credit_note: "Credit notes" } as const;
 const lists = { quote: "quotes", invoice: "invoices", credit_note: "credit-notes" } as const;
 const quoteValues = [
-  ["total", "Total quoted", "All priced quotes"],
+  ["total", "Total quoted", "Latest active priced revisions, including drafts"],
   ["approved", "Accepted quotes", "Accepted or paid"],
   ["pending", "Other quotes", "All other statuses"],
 ] as const;
@@ -59,7 +59,7 @@ function DocumentReport({ kind }: { kind: Kind }) {
     <DashboardPage
       title={kind === "quote" ? "Commercial reports" : `Financial reports: ${labels[kind]}`}
       breadcrumbs={<Link to={`/org/${context.orgId}/reports`}>Reports</Link>}
-      description="All dates for this organization. Document values include archived records, grouped by currency. Listing filters do not apply."
+      description="All dates for this organization. Values use active records and the latest quotation revision, grouped by currency. Listing filters do not apply."
       actions={<Link to={`/org/${context.orgId}/${lists[kind]}`}>View {labels[kind].toLowerCase()}</Link>}
     >
       {kind === "credit_note" && <InlineAlert tone="info">The original credit-note summary uses invoice receivable buckets. Credit notes do not contribute to these balances.</InlineAlert>}

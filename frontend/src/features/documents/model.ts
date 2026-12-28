@@ -479,7 +479,8 @@ export function financialSummary(
     }
   >();
   for (const r of rows) {
-    if (isRatesOnly(r.kind, r.meta_json)) continue;
+    // A superseded quotation revision is history, not another business opportunity.
+    if (r.archived_at || (r.kind === "quote" && !r.is_latest_revision) || isRatesOnly(r.kind, r.meta_json)) continue;
     const c = effectiveCurrency(r, fallback);
     let g = groups.get(c);
     if (!g) {
@@ -503,7 +504,7 @@ export function financialSummary(
     if (["approved", "paid"].includes(r.status))
       g.approved = sumMinor([g.approved, total]);
     else g.pending = sumMinor([g.pending, total]);
-    if (r.kind === "invoice" && !["paid", "draft", "void"].includes(r.status)) {
+    if (r.kind === "invoice" && !["paid", "draft", "open", "pending_approval", "void"].includes(r.status) && balance > 0) {
       g.outstanding = sumMinor([g.outstanding, balance]);
       const due = r.due_date?.slice(0, 10);
       if (due && dateOnlySchema.safeParse(due).success) {

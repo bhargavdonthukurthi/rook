@@ -21,7 +21,7 @@ export function QuickItemDialog({ name, priceMinor, close, onSaved }: {
     resolver: zodResolver(itemFormSchema),
     defaultValues: { ...itemFormDefaults(), name, price_minor: priceMinor },
   });
-  const action = useResourceAction();
+  const action = useResourceAction(undefined, { waitForRefresh: false });
   return <FormDialog open title="Add product or service" description="Save this item in your price book and add it to the document." submitLabel="Save and add" dirty={form.formState.isDirty} pending={action.pending} error={action.error} onOpenChange={(open) => { if (!open && !action.pending) close(); }} onSubmit={(event) => {
     event.stopPropagation();
     return form.handleSubmit(async (values) => {
