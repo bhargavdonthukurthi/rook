@@ -1044,7 +1044,7 @@ pub async fn expire_stale_drafts(conn: &Connection, now: DateTime<Utc>) -> Resul
 
     let sql = "\
         UPDATE notification_drafts SET status = 'expired', decided_at = ? \
-        WHERE status = 'pending' AND kind = 'invoice_reminder' AND entity_id IN \
+        WHERE status = 'pending' AND send_state IS NULL AND kind = 'invoice_reminder' AND entity_id IN \
           (SELECT id FROM documents WHERE status = 'void' OR balance_due_minor <= 0)";
 
     let res = conn.execute(sql, [LibsqlValue::Text(now_str)]).await?;

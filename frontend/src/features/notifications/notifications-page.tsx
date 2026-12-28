@@ -6,6 +6,7 @@ import { Bell, Check, Copy, Mail, RefreshCw, Send, X } from "lucide-react";
 import {
   Badge,
   Button,
+  ConfirmDialog,
   buttonVariants,
   DataTable,
   EmptyState,
@@ -98,8 +99,9 @@ export default function NotificationsPage() {
   const navigate = useNavigate();
   const { store } = useAuth();
   const { context, modules, role } = useWorkspace();
-  const action = useResourceAction();
+  const action = useResourceAction(undefined, { waitForRefresh: false });
   const [status, setStatus] = useState("pending");
+  const [resolution, setResolution] = useState<{ draft: NotificationDraft; outcome: "sent" | "not_sent" } | null>(null);
 
   const returnTo = {
     to: `/org/${context.orgId}`,
@@ -175,6 +177,7 @@ export default function NotificationsPage() {
             ) : (
               <span className="font-medium">{row.original.title}</span>
             )}
+            {row.original.send_state && row.original.status === "pending" && <Badge tone="warning">{row.original.send_recovery_available ? "Check delivery" : "Sending"}</Badge>}
             {status === "pending" && group && group.count > 1 && (
               <Badge tone={row.original.id === group.latestId ? "info" : "neutral"}>
                 {row.original.id === group.latestId ? "Latest" : "Earlier"}
@@ -213,7 +216,7 @@ export default function NotificationsPage() {
                 {updatedFromSnapshot && (
                   <Badge tone="info">Current contact</Badge>
                 )}
-                {composeTo && (
+                {composeTo && !row.original.send_state && (
                   <Link
                     to={composeTo}
                     state={composeState}
@@ -272,12 +275,17 @@ export default function NotificationsPage() {
               ["notifications"],
               message,
             );
-          const reviewable = draft.status === "pending" && canManage(role);
+          const reviewable = draft.status === "pending" && canManage(role) && !draft.send_state;
+          const canResolve = draft.status === "pending" && canManage(role) && draft.send_recovery_available;
           const canSendEmail =
             reviewable &&
             draft.channel === "email" &&
             Boolean(resolvedRecipient(draft).email);
           const items: RowActionItem[] = [
+            ...(canResolve ? [
+              { label: "Provider sent it", icon: <Check />, disabled: action.pending, onSelect: () => setResolution({ draft, outcome: "sent" as const }) },
+              { label: "Provider did not send it", icon: <RefreshCw />, disabled: action.pending, onSelect: () => setResolution({ draft, outcome: "not_sent" as const }) },
+            ] : []),
             ...(canSendEmail
               ? [
                   {
@@ -317,7 +325,7 @@ export default function NotificationsPage() {
             ...(() => {
               const composeTo = notificationComposerRoute(context.orgId, draft);
               const { email } = resolvedRecipient(draft);
-              return email && composeTo
+              return email && composeTo && !draft.send_state
                 ? [
                     {
                       label: "Open email composer",
@@ -416,6 +424,8 @@ export default function NotificationsPage() {
         </InlineAlert>
       )}
 
+      {status === "pending" && (query.data ?? []).some((draft) => draft.send_state) && <InlineAlert tone="warning">A reminder delivery is in progress or needs review. If the result is uncertain, check your email provider before choosing a recovery action. Refresh after five minutes if an interrupted send is still marked sending.</InlineAlert>}
+
       {status === "pending" && (() => {
         const rows = query.data ?? [];
         const groups = new Map<string, number>();
@@ -459,6 +469,20 @@ export default function NotificationsPage() {
       <p className="text-secondary">
         Showing up to 100 recent notifications for status: <strong>{status}</strong>.
       </p>
+      {resolution && <ConfirmDialog
+        open
+        title={resolution.outcome === "sent" ? "Confirm provider sent this email?" : "Confirm provider did not send this email?"}
+        description={resolution.outcome === "sent"
+          ? "Check your email provider's activity first. This records the reminder as approved without sending it again."
+          : "Check your email provider's activity first. This unlocks the draft for a new attempt; choosing incorrectly may send a duplicate."}
+        confirmLabel={resolution.outcome === "sent" ? "Record as sent" : "Allow another attempt"}
+        onOpenChange={(open) => { if (!open) setResolution(null); }}
+        onConfirm={async () => {
+          const ok = await action.run(() => settingsApi.resolveNotificationSend(store.api, context, resolution.draft.id, resolution.outcome), ["notifications"], "Delivery review recorded.");
+          if (!ok) throw new Error("Delivery could not be resolved. Refresh and try again.");
+          setResolution(null);
+        }}
+      />}
     </ListPage>
   );
 }

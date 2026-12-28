@@ -4964,6 +4964,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // A send claim survives crashes so a reminder cannot be retried blindly.
+    if !versions.contains(&100) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE notification_drafts ADD COLUMN send_state TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE notification_drafts ADD COLUMN send_attempted_at TEXT").await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (100)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

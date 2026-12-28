@@ -1475,6 +1475,10 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/dismiss",
             post(tenant::dismiss_notification_draft),
         )
+        .route(
+            "/api/v1/organizations/{org_id}/notification-drafts/{draft_id}/resolve-send",
+            post(tenant::resolve_notification_send),
+        )
         // Outbound Email, Follow-ups, Customer Portal Share Links & Public Webhooks
         .route(
             "/api/v1/organizations/{org_id}/email-settings",

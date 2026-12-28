@@ -374,8 +374,16 @@ pub async fn approve_notification_draft(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        Some(
-            crate::email::send_org_email(
+        // Claim the pending draft before contacting the provider. A crash or
+        // uncertain provider response leaves a durable lock for human review.
+        let claimed = conn.execute(
+            "UPDATE notification_drafts SET send_state = 'sending', send_attempted_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'pending' AND send_state IS NULL AND (kind != 'invoice_reminder' OR EXISTS (SELECT 1 FROM documents d WHERE d.org_id = notification_drafts.org_id AND d.id = notification_drafts.entity_id AND d.kind = 'invoice' AND d.archived_at IS NULL AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid_retention') AND COALESCE(d.balance_due_minor, 0) > 0))",
+            [ctx.org_id, draft_id],
+        ).await?;
+        if claimed != 1 {
+            return Err(AppError::Conflict("This reminder was decided, its invoice is no longer payable, or a delivery attempt needs review.".into()));
+        }
+        let result = crate::email::send_org_email(
                 &conn,
                 &state.config,
                 &state.storage,
@@ -399,21 +407,74 @@ pub async fn approve_notification_draft(
                     rendered_snapshot: None,
                     attachment_refs_json: None,
                 },
-            )
-            .await?,
-        )
+            ).await;
+        match result {
+            Ok(delivery) => Some(delivery),
+            Err(_) => {
+                // A provider error can occur after acceptance. Never retry blindly.
+                let _ = conn.execute("UPDATE notification_drafts SET send_state = 'uncertain' WHERE org_id = ? AND id = ? AND send_state = 'sending'", [ctx.org_id, draft_id]).await;
+                return Err(AppError::Conflict("Email delivery is uncertain. Check the provider and resolve this reminder before retrying.".into()));
+            }
+        }
     } else {
         None
     };
 
-    let mut draft =
-        automation::decide_draft(&conn, ctx.org_id, ctx.user_id, draft_id, "approved").await?;
+    let mut draft = if send_email {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        let changed = tx.execute("UPDATE notification_drafts SET send_state = 'sent' WHERE org_id = ? AND id = ? AND status = 'pending' AND send_state = 'sending'", [ctx.org_id, draft_id]).await?;
+        if changed != 1 { return Err(AppError::Conflict("The reminder delivery state changed. Review it before taking another action.".into())); }
+        let decided = automation::decide_draft_after_send(&tx, ctx.org_id, ctx.user_id, draft_id).await?;
+        tx.commit().await?;
+        decided
+    } else {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        let decided = automation::decide_draft(&tx, ctx.org_id, ctx.user_id, draft_id, "approved").await?;
+        tx.commit().await?;
+        decided
+    };
     if let Some(delivery_json) = delivery
         && let Some(obj) = draft.as_object_mut()
     {
         obj.insert("email_delivery".to_string(), delivery_json);
     }
 
+    Ok(Json(draft))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveNotificationSendPayload {
+    /// Owner assertion after checking provider activity: `sent` or `not_sent`.
+    pub outcome: String,
+}
+
+pub async fn resolve_notification_send(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, draft_id)): Path<(i64, i64)>,
+    Json(payload): Json<ResolveNotificationSendPayload>,
+) -> Result<Json<JsonValue>, AppError> {
+    ctx.require_manage()?;
+    if !matches!(payload.outcome.as_str(), "sent" | "not_sent") {
+        return Err(AppError::UnprocessableEntity("Choose whether the provider sent the email.".into()));
+    }
+    let conn = state.conn()?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let new_state = if payload.outcome == "sent" { Some("sent") } else { None };
+    let changed = tx.execute(
+        "UPDATE notification_drafts SET send_state = ? WHERE org_id = ? AND id = ? AND status = 'pending' AND (send_state = 'uncertain' OR (send_state = 'sending' AND send_attempted_at <= datetime('now', '-5 minutes')))",
+        [new_state.map(|value| libsql::Value::Text(value.to_string())).unwrap_or(libsql::Value::Null), libsql::Value::Integer(ctx.org_id), libsql::Value::Integer(draft_id)],
+    ).await?;
+    if changed != 1 {
+        return Err(AppError::Conflict("The delivery is still in progress or was already resolved. Refresh the draft.".into()));
+    }
+    let draft = if payload.outcome == "sent" {
+        automation::decide_draft_after_send(&tx, ctx.org_id, ctx.user_id, draft_id).await?
+    } else {
+        automation::get_draft(&tx, ctx.org_id, draft_id).await?
+    };
+    crate::db::emit_event(&tx, ctx.org_id, "notification.delivery_resolved", "notification_drafts", draft_id, Some(&serde_json::json!({"outcome": payload.outcome})), Some(ctx.user_id)).await?;
+    tx.commit().await?;
     Ok(Json(draft))
 }
 
@@ -424,7 +485,8 @@ pub async fn dismiss_notification_draft(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
-    let draft =
-        automation::decide_draft(&conn, ctx.org_id, ctx.user_id, draft_id, "dismissed").await?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let draft = automation::decide_draft(&tx, ctx.org_id, ctx.user_id, draft_id, "dismissed").await?;
+    tx.commit().await?;
     Ok(Json(draft))
 }

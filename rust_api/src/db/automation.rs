@@ -23,17 +23,15 @@ pub async fn list_drafts(
     params.push(LibsqlValue::Integer(lim as i64));
 
     let sql = format!(
-        "SELECT nd.*, d.kind AS document_kind, \
+        "SELECT nd.*, CASE WHEN nd.send_state = 'uncertain' OR (nd.send_state = 'sending' AND nd.send_attempted_at <= datetime('now', '-5 minutes')) THEN 1 ELSE 0 END AS send_recovery_available, d.kind AS document_kind, \
                 CASE WHEN nd.channel = 'email' \
-                     THEN COALESCE(NULLIF(TRIM(d.client_email), ''), NULLIF(TRIM(c.email), ''), '') \
+                     THEN COALESCE(NULLIF(TRIM(d.client_email), ''), '') \
                      ELSE '' END AS current_recipient \
          FROM notification_drafts nd \
          LEFT JOIN documents d \
            ON nd.channel = 'email' \
           AND nd.entity_type IN ('document', 'documents', 'invoice', 'quote', 'credit_note', 'credit_notes') \
           AND d.id = nd.entity_id AND d.org_id = nd.org_id \
-         LEFT JOIN clients c \
-           ON c.id = d.client_id AND c.org_id = nd.org_id \
          WHERE {} ORDER BY nd.id DESC LIMIT ?",
         conditions.join(" AND ")
     );
@@ -53,17 +51,15 @@ pub async fn get_draft(
 ) -> Result<JsonValue, AppError> {
     let mut rows = conn
         .query(
-            "SELECT nd.*, d.kind AS document_kind, \
+            "SELECT nd.*, CASE WHEN nd.send_state = 'uncertain' OR (nd.send_state = 'sending' AND nd.send_attempted_at <= datetime('now', '-5 minutes')) THEN 1 ELSE 0 END AS send_recovery_available, d.kind AS document_kind, \
                     CASE WHEN nd.channel = 'email' \
-                         THEN COALESCE(NULLIF(TRIM(d.client_email), ''), NULLIF(TRIM(c.email), ''), '') \
+                         THEN COALESCE(NULLIF(TRIM(d.client_email), ''), '') \
                          ELSE '' END AS current_recipient \
              FROM notification_drafts nd \
              LEFT JOIN documents d \
                ON nd.channel = 'email' \
               AND nd.entity_type IN ('document', 'documents', 'invoice', 'quote', 'credit_note', 'credit_notes') \
               AND d.id = nd.entity_id AND d.org_id = nd.org_id \
-             LEFT JOIN clients c \
-               ON c.id = d.client_id AND c.org_id = nd.org_id \
              WHERE nd.org_id = ? AND nd.id = ?",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(draft_id)],
         )
@@ -83,6 +79,26 @@ pub async fn decide_draft(
     user_id: i64,
     draft_id: i64,
     decision: &str,
+) -> Result<JsonValue, AppError> {
+    decide_draft_with_send_state(conn, org_id, user_id, draft_id, decision, false).await
+}
+
+pub async fn decide_draft_after_send(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    draft_id: i64,
+) -> Result<JsonValue, AppError> {
+    decide_draft_with_send_state(conn, org_id, user_id, draft_id, "approved", true).await
+}
+
+async fn decide_draft_with_send_state(
+    conn: &Connection,
+    org_id: i64,
+    user_id: i64,
+    draft_id: i64,
+    decision: &str,
+    after_send: bool,
 ) -> Result<JsonValue, AppError> {
     let mut rows = conn
         .query(
@@ -111,17 +127,23 @@ pub async fn decide_draft(
         ));
     }
 
-    conn.execute(
+    drop(rows);
+    let changed = conn.execute(
         "UPDATE notification_drafts SET status = ?, decided_by_user_id = ?, decided_at = datetime('now') \
-         WHERE org_id = ? AND id = ?",
+         WHERE org_id = ? AND id = ? AND status = 'pending' AND ((? = 1 AND send_state = 'sent') OR (? = 0 AND send_state IS NULL))",
         [
             LibsqlValue::Text(decision.to_string()),
             LibsqlValue::Integer(user_id),
             LibsqlValue::Integer(org_id),
             LibsqlValue::Integer(draft_id),
+            LibsqlValue::Integer(i64::from(after_send)),
+            LibsqlValue::Integer(i64::from(after_send)),
         ],
     )
     .await?;
+    if changed != 1 {
+        return Err(AppError::Conflict("This draft was decided or its email delivery needs review.".into()));
+    }
 
     let event_payload = json!({
         "draft_id": id,
