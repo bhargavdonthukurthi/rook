@@ -3048,6 +3048,29 @@ pub async fn save_document_with_modules(
             .unwrap_or(0.0)
     };
 
+    // Validate all inputs before any integer conversion or arithmetic. A saturated
+    // conversion would otherwise hide invalid data or overflow a later calculation.
+    for (name, percent) in [("Tax", payload.tax_percent), ("Retention", retention_percent)] {
+        if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
+            return Err(AppError::UnprocessableEntity(format!("{name} must be between 0 and 100 percent.")));
+        }
+    }
+    if !discount_value.is_finite() || discount_value < 0.0 || (discount_is_percent && discount_value > 100.0) {
+        return Err(AppError::UnprocessableEntity("Discount must be non-negative and a percentage cannot exceed 100.".to_string()));
+    }
+    let scale = 10f64.powi(exponent);
+    for (name, amount) in [
+        ("Shipping", shipping_charges), ("Adjustment", adjustment), ("Round-off", round_off),
+        ("Supplied total", payload.total),
+    ] {
+        if !amount.is_finite() || amount.abs() * scale > MAX_MINOR as f64 {
+            return Err(AppError::UnprocessableEntity(format!("{name} exceeds the supported amount.")));
+        }
+    }
+    if !discount_is_percent && discount_value * scale > MAX_MINOR as f64 {
+        return Err(AppError::UnprocessableEntity("Discount exceeds the supported amount.".to_string()));
+    }
+
     let (items_json_val, subtotal_minor, parsed_lines) = {
         let items_array: Option<Vec<Value>> = if let Some(arr) = payload.items_json.as_array() {
             Some(arr.clone())

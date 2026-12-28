@@ -44,11 +44,11 @@ export const documentFormSchema = z.object({
   bankDetails: z.string(),
   pdfLayout: z.string(),
   tableLabel: z.string(),
-  taxPercent: positive,
+  taxPercent: percent,
   pricesIncludeTax: z.boolean(),
   retentionPercent: percent,
   retentionReleaseDate: z.union([calendar, z.literal("")]),
-  discountValue: decimal,
+  discountValue: positive,
   discountIsPercent: z.boolean(),
   shippingCharges: decimal,
   adjustment: decimal,
@@ -79,6 +79,9 @@ export const documentFormSchema = z.object({
   /** Canvas design the document prints from (`LAYOUT_SNAPSHOT_KEY`); `null` means the fixed-section layout. */
   templateLayoutV2: z.record(z.string(), z.unknown()).optional().nullable(),
 }).superRefine((value, context) => {
+  if (value.discountIsPercent && Number(value.discountValue) > 100) {
+    context.addIssue({ code: "custom", path: ["discountValue"], message: "Discount cannot exceed 100%" });
+  }
   const factor = 10 ** exponentForCurrency(value.currencyCode);
   let subtotalMinor = 0;
   value.items.forEach((item, index) => {
