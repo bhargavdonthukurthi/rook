@@ -85,6 +85,7 @@ These are code observations, not end-to-end validation:
 - [x] Use the quotation's saved “valid until” date for its portal expiry and reject an issue request that attempts to change that date after PDF generation. Date-only expiry currently uses the UTC calendar date.
 - [x] Record a request key and response atomically with new document creation. Document and invoice-payment keys are retained in browser session storage for unchanged retries across a reload; a new attempt after an uncertain result requires an explicit “I checked” action.
 - [x] Add contextual percentage discounts to standard items, with 0–100% validation and up to three decimal places. Calculations use the discounted line subtotal before document-wide discount and tax; the printed line and customer portal show the discount. Accounting exports preserve the net line value and describe the original quantity/rate.
+- [x] Make the document-list customer filter searchable and load its options across pages. The current endpoint still returns all distinct names and needs a scalable server-search contract for large datasets.
 - [ ] Review and improve editor hierarchy, defaults, mobile layout and draft recovery further.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
@@ -108,7 +109,7 @@ Verification: PENDING (to be executed by developer). No `.verification/runs/late
 
 ## Next handoff
 
-1. Finish reviewing the merge against `origin/main`: in particular advanced list filters and export parity, full-scope customer options and counts, quote dispatch with immutable PDFs, payment allocation retries, and approval/portal lifecycle. Changes are unverified; do not claim merge completion until reviewed.
+1. Finish reviewing the merge against `origin/main`: in particular advanced list filters and export parity, full-scope counts, quote dispatch with immutable PDFs, payment allocation retries, and approval/portal lifecycle. Changes are unverified; do not claim merge completion until reviewed.
 2. Review the editor and financial changes in the current working tree, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
 3. Review payment replay and currency selection, especially ambiguous failures across dialog close/reload and concurrent requests.
 4. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 95–96 and unavailable storage together.

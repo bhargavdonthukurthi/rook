@@ -13,6 +13,7 @@ import {
   Button,
   ButtonGroup,
   ConfirmDialog,
+  Combobox,
   buttonVariants,
   CurrencyAmount,
   DataTable,
@@ -51,7 +52,7 @@ import { currencyExponent, normalizeCurrency } from "../../domain/money";
 import { dateOnly } from "../../domain/dates";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { useAnyDocuments, useAnyDocumentsPaged } from "./hooks";
+import { useAnyDocuments, useAnyDocumentsPaged, useDocumentPage } from "./hooks";
 import {
   filterDocuments,
   calendarToday,
@@ -444,6 +445,10 @@ export default function DocumentsPage() {
     isKanban && !hasInvalidAdv,
     serverDocFilters,
   );
+  // Fetch customer choices across the tenant rather than from the current page.
+  const optionsQuery = useDocumentPage(kind, {
+    status: "all", archived: showArchived, today: calendarToday(), limit: 1, offset: 0,
+  }, !isKanban);
   const query = isKanban ? kanbanQuery : pagedQuery;
   function changeFilters(patch: Partial<Filters>) {
     const updated = applyFilters(new URLSearchParams(params), { ...filters, ...patch });
@@ -696,6 +701,7 @@ export default function DocumentsPage() {
       tab !== "paid_retention" ||
       capabilities.progressiveInvoices ||
       hasRetentionHistory ||
+      Boolean(optionsQuery.data?.has_retention_history) ||
       status === "paid_retention",
   );
   // Preserve any bookmarked/unknown status so it remains selectable and visible.
@@ -717,10 +723,10 @@ export default function DocumentsPage() {
         : "Invoice"
   } status`;
   const clients = useMemo(() => {
-    const names = new Set(rows.map(clientName).filter(Boolean));
+    const names = new Set([...rows.map(clientName), ...(optionsQuery.data?.clients ?? [])].filter(Boolean));
     if (client) names.add(client);
     return [...names].sort((a, b) => a.localeCompare(b));
-  }, [rows, client]);
+  }, [rows, client, optionsQuery.data?.clients]);
   const isFiltered = status !== ALL || !!client || !!from || !!to || showArchived;
   const chips: FilterChip[] = [
     ...(status !== ALL ? [{ id: STATUS_PARAM, label: `Status: ${tabLabel(kind, status)}`, onRemove: () => changeFilters({ status: ALL }) }] : []),
@@ -866,17 +872,17 @@ export default function DocumentsPage() {
 
   const clientFilterControl = (
     <FilterField label="Client">
-      <Select
-        value={client}
-        onChange={(event) => changeFilters({ client: event.target.value })}
-      >
-        <option value="">All clients</option>
-        {clients.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </Select>
+      <Combobox
+        aria-label="Client"
+        clearable
+        clearLabel="Show all clients"
+        value={client || null}
+        onValueChange={(value) => changeFilters({ client: value ?? "" })}
+        options={clients.map((name) => ({ value: name, label: name }))}
+        placeholder="All clients"
+        emptyText={optionsQuery.isError ? "Customer options could not be loaded" : "No matching clients"}
+        loading={!isKanban && optionsQuery.isFetching}
+      />
     </FilterField>
   );
   const statusFilterControl = (
