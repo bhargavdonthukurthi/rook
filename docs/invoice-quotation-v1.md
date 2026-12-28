@@ -102,6 +102,7 @@ These are code observations, not end-to-end validation:
 - [x] Load the quotation pipeline in filtered server pages with an explicit load-more action; search includes reference, customer, project, status and purchase-order number.
 - [x] Search payment-allocation invoices by number in customer-scoped pages while preserving chosen invoices, with retry and an explicit load-more action; automatic allocation only covers the invoices already loaded.
 - [x] Preserve unfinished date, currency and numeric text alongside the typed local recovery draft, restoring the raw text without treating it as a committed financial value. Storage failures are shown; priced or modified-quantity lines without descriptions surface an error instead of being dropped.
+- [x] Present standard line items as compact, labelled cards on narrow screens using the same form controls; desktop retains the table. This is unverified and contractor tables still need mobile review.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
@@ -132,7 +133,7 @@ Verification: PENDING (to be executed by developer). No `.verification/runs/late
 2. Review the editor and financial changes in the current working tree, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
 3. Review payment replay and currency selection, especially ambiguous failures across dialog close/reload and concurrent requests. Proforma invoices, debit notes and reusable customer advances remain unimplemented; do not present them as available.
 4. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 95–96 and unavailable storage together.
-5. Finish the remaining P0 editor/mobile work, review paged-list parity and the unpaged Kanban/allocation consumers, then address the remaining P1 lifecycle gaps identified by the audit.
+5. Finish the remaining P0 editor/mobile work, review paged-list parity and other unpaged consumers, then address the remaining P1 lifecycle gaps identified by the audit.
 6. Complete the verified Refrens/Zoho comparison when the environment can reach their documentation. Update this document, rather than opening a separate handoff file. Another request on 2026-12-27 returned proxy HTTP 403.
 
 Do not create or run tests per the owner's instruction. Repository verification policy also requires developer-run verification; see `scripts/verify.sh` and `docs/engineering/verification-policy.md`.

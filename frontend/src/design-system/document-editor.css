@@ -522,12 +522,6 @@
 .document-editor-client-actions {
   flex-shrink: 0;
 }
-/* Keep spreadsheet headings and inputs legible inside their existing scroll area. */
-@media (max-width: 40rem) {
-  .document-editor-standard-table {
-    min-inline-size: 46rem;
-  }
-}
 
 /* Restored document form: one compact template row; no inset paper canvas. */
 .document-editor-main-col {
@@ -1071,8 +1065,68 @@
   font-size: var(--font-small);
 }
 @media (max-width: 40rem) {
-  .document-editor-standard-table {
-    min-inline-size: 56rem;
+  /* The same form controls become compact cards; no second copy of the form state. */
+  .document-editor-standard-table,
+  .document-editor-standard-table tbody {
+    display: block;
+    min-inline-size: 0;
+    border: 0;
+  }
+  .document-editor-standard-table thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .document-editor-standard-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-8);
+    padding: var(--space-12);
+    border-block-end: 1px solid var(--border);
+  }
+  .document-editor-standard-table tbody tr:last-child {
+    border-block-end: 0;
+  }
+  .document-editor-standard-table td {
+    display: block;
+    min-inline-size: 0;
+    padding: 0;
+    border: 0;
+    text-align: start;
+  }
+  .document-editor-standard-table td[data-mobile-label]::before {
+    content: attr(data-mobile-label);
+    display: block;
+    margin-block-end: var(--space-4);
+    color: var(--text-secondary);
+    font-family: var(--font-ui);
+    font-size: var(--font-small);
+    font-weight: 600;
+  }
+  .document-editor-standard-table td[data-mobile-cell="number"],
+  .document-editor-standard-table td[data-mobile-cell="description"],
+  .document-editor-standard-table td[data-mobile-cell="type"],
+  .document-editor-standard-table td[data-mobile-cell="actions"] {
+    grid-column: 1 / -1;
+  }
+  .document-editor-standard-table td[data-mobile-cell="number"] {
+    font-weight: 600;
+  }
+  .document-editor-standard-table td[data-mobile-cell="number"]::before {
+    content: "Item ";
+  }
+  .document-editor-standard-table .document-editor-cell-input.input,
+  .document-editor-standard-table .document-editor-cell-input.textarea {
+    border-color: var(--border);
+    background: var(--surface);
+    min-block-size: var(--control-md);
+  }
+  .document-editor-standard-table .document-editor-row-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
 }
 

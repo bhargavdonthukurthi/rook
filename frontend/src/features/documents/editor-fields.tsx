@@ -587,13 +587,13 @@ export function EditorFields({
                       >
                         {/* Index # */}
                         {showColumn("sn") && (
-                          <td className="py-2 px-2 text-center text-muted-foreground font-mono text-xs border border-border/80 select-none">
+                          <td data-mobile-cell="number" className="py-2 px-2 text-center text-muted-foreground font-mono text-xs border border-border/80 select-none">
                             {number}
                           </td>
                         )}
 
                         {/* Description */}
-                        <td className="py-1 px-1 border border-border/80 align-top">
+                        <td data-mobile-cell="description" data-mobile-label="Description" className="py-1 px-1 border border-border/80 align-top">
                           {hasPriceBook ? (
                             <><ItemPicker
                               multiline
@@ -653,7 +653,7 @@ export function EditorFields({
 
                         {/* Pricing type (per-line VAT override lives in Row options) */}
                         {showColumn("type") && (
-                          <td className="py-1 px-1 border border-border/80 align-top space-y-1">
+                          <td data-mobile-cell="type" data-mobile-label="Type" className="py-1 px-1 border border-border/80 align-top space-y-1">
                             <Controller
                               control={form.control}
                               name={`items.${index}.type`}
@@ -696,7 +696,7 @@ export function EditorFields({
 
                         {/* Quantity */}
                         {showColumn("quantity") && (
-                          <td className="py-1 px-1 text-right border border-border/80 align-top">
+                          <td data-mobile-cell="quantity" data-mobile-label="Quantity" className="py-1 px-1 text-right border border-border/80 align-top">
                             {itemType === "standard" ? (
                               <>
                                 <Input
@@ -728,7 +728,7 @@ export function EditorFields({
 
                         {/* Rate */}
                         {showColumn("rate") && (
-                          <td className="py-1 px-1 text-right border border-border/80 align-top">
+                          <td data-mobile-cell="rate" data-mobile-label="Rate" className="py-1 px-1 text-right border border-border/80 align-top">
                             {itemType !== "descriptionOnly" ? (
                               <>
                                 <Input
@@ -760,13 +760,13 @@ export function EditorFields({
 
                         {/* Amount */}
                         {!ratesOnly && showColumn("amount") && (
-                          <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-foreground border border-border/80 align-top">
+                          <td data-mobile-cell="amount" data-mobile-label="Amount" className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-foreground border border-border/80 align-top">
                             {lineAmount}
                           </td>
                         )}
 
                         {/* Row actions: remove visible; tax details, reorder & duplicate in controls */}
-                        <td className="py-1 px-1 border border-border/80 align-top">
+                        <td data-mobile-cell="actions" className="py-1 px-1 border border-border/80 align-top">
                           <div className="document-editor-row-actions">
                             {itemType !== "descriptionOnly" && (!ratesOnly || discountText !== "") && (
                               <Popover
