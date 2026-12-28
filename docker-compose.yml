@@ -1,6 +1,7 @@
 services:
   # Rust API (Axum). Bound strictly to loopback on the host for Cloudflare Tunnel (cloudflared).
   rust_api:
+    image: rook-rust-api:latest
     build:
       context: ./rust_api
       dockerfile: Dockerfile
@@ -18,9 +19,7 @@ services:
         hard: 65535
 
   rust_worker:
-    build:
-      context: ./rust_api
-      dockerfile: Dockerfile
+    image: rook-rust-api:latest
     command: ["/app/worker"]
     env_file: ./backend/.env
     environment:

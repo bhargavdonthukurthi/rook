@@ -1,8 +1,8 @@
 FROM rust:bookworm as builder
 WORKDIR /usr/src/app
 COPY . .
-# We use a release build for production
-RUN cargo build --release
+# We use a release build for production (cap jobs to avoid OOM thrashing on small VMs)
+RUN CARGO_BUILD_JOBS=2 cargo build --release
 
 # Distroless or slim image for runtime
 FROM debian:bookworm-slim
