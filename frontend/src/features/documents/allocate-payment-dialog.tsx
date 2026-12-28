@@ -25,7 +25,7 @@ import {
   type DocumentRow,
 } from "./model";
 import { decimalMoney, exponentForCurrency, sumMinor } from "../../domain/money";
-import { orgCalendarDate } from "../../domain/dates";
+import { dateOnlySchema, orgCalendarDate } from "../../domain/dates";
 
 type CurrencyDraft = {
   totalAmount: string;
@@ -301,6 +301,10 @@ export function AllocatePaymentDialog({
     const cid = Number(clientId);
     if (!Number.isFinite(cid) || cid <= 0) {
       setError("Select a client.");
+      return;
+    }
+    if (!dateOnlySchema.safeParse(paymentDate).success) {
+      setError("Enter a valid payment date.");
       return;
     }
     if (!totalParsed.ok) {

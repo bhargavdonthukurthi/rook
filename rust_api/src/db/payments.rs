@@ -230,6 +230,10 @@ pub async fn add_payment(
         ));
     }
 
+    let payment_date = parse_payment_date(&payload.payment_date, "payment_date")?;
+    if payload.method.trim().is_empty() || payload.method.len() > 120 {
+        return Err(AppError::UnprocessableEntity("Enter a payment method of at most 120 characters.".into()));
+    }
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -314,7 +318,7 @@ pub async fn add_payment(
                 LibsqlValue::Integer(invoice_id),
                 LibsqlValue::Real(actual_amount),
                 LibsqlValue::Integer(amount_minor),
-                LibsqlValue::Text(payload.payment_date.clone()),
+                LibsqlValue::Text(payment_date.clone()),
                 LibsqlValue::Text(payload.method.clone()),
                 LibsqlValue::Text(payload.notes.clone()),
                 LibsqlValue::Text(meta_str),
@@ -328,7 +332,7 @@ pub async fn add_payment(
                 LibsqlValue::Integer(invoice_id),
                 LibsqlValue::Real(actual_amount),
                 LibsqlValue::Integer(amount_minor),
-                LibsqlValue::Text(payload.payment_date.clone()),
+                LibsqlValue::Text(payment_date.clone()),
                 LibsqlValue::Text(payload.method.clone()),
                 LibsqlValue::Text(payload.notes.clone()),
             ],
@@ -340,7 +344,7 @@ pub async fn add_payment(
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(invoice_id),
                 LibsqlValue::Real(actual_amount),
-                LibsqlValue::Text(payload.payment_date.clone()),
+                LibsqlValue::Text(payment_date.clone()),
                 LibsqlValue::Text(payload.method.clone()),
                 LibsqlValue::Text(payload.notes.clone()),
             ],
@@ -881,6 +885,10 @@ pub async fn allocate_multi_invoice_payment(
         }
     }
 
+    let payment_date = parse_payment_date(&payload.payment_date, "payment_date")?;
+    if payload.method.trim().is_empty() || payload.method.len() > 120 {
+        return Err(AppError::UnprocessableEntity("Enter a payment method of at most 120 characters.".into()));
+    }
     let tx = db
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;
@@ -1033,7 +1041,7 @@ pub async fn allocate_multi_invoice_payment(
                     LibsqlValue::Integer(invoice_id),
                     LibsqlValue::Real(actual_amount),
                     LibsqlValue::Integer(alloc_minor),
-                    LibsqlValue::Text(payload.payment_date.clone()),
+                    LibsqlValue::Text(payment_date.clone()),
                     LibsqlValue::Text(payload.method.clone()),
                     LibsqlValue::Text(payload.notes.clone()),
                     LibsqlValue::Text(meta_str.clone()),
@@ -1050,7 +1058,7 @@ pub async fn allocate_multi_invoice_payment(
                     LibsqlValue::Integer(invoice_id),
                     LibsqlValue::Real(actual_amount),
                     LibsqlValue::Integer(alloc_minor),
-                    LibsqlValue::Text(payload.payment_date.clone()),
+                    LibsqlValue::Text(payment_date.clone()),
                     LibsqlValue::Text(payload.method.clone()),
                     LibsqlValue::Text(payload.notes.clone()),
                     LibsqlValue::Text(meta_str.clone()),
