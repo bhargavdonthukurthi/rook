@@ -71,7 +71,7 @@ const NEW_LINE: LineItem = {
 };
 
 const TAX_CATEGORY_LABELS: Record<string, string> = {
-  standard: "Standard VAT",
+  standard: "Standard tax",
   zero_rated: "Zero-rated",
   exempt: "Exempt",
   reverse_charge: "Reverse charge",
@@ -651,7 +651,7 @@ export function EditorFields({
                           />
                         </td>
 
-                        {/* Pricing type (per-line VAT override lives in Row options) */}
+                        {/* Pricing type (per-line tax override lives in Row options) */}
                         {showColumn("type") && (
                           <td data-mobile-cell="type" data-mobile-label="Type" className="py-1 px-1 border border-border/80 align-top space-y-1">
                             <Controller
@@ -796,7 +796,7 @@ export function EditorFields({
                                     variant="ghost"
                                     size="sm"
                                     disabled={locked}
-                                    aria-label={`Item ${number} VAT category`}
+                                    aria-label={`Item ${number} tax category`}
                                     aria-expanded={openTaxRowKey === item.id}
                                     onClick={() =>
                                       setOpenTaxRowKey((cur) =>
@@ -805,12 +805,12 @@ export function EditorFields({
                                     }
                                     className="px-1.5 text-xs"
                                   >
-                                    VAT
+                                    Tax
                                   </Button>
                                 }
                               >
                                 <div className="p-2 space-y-1.5 min-w-44 text-xs">
-                                  <FormField label="VAT category">
+                                  <FormField label="Tax category">
                                     <Controller
                                       control={form.control}
                                       name={`items.${index}.taxCategory`}
@@ -819,12 +819,12 @@ export function EditorFields({
                                           name={field.name}
                                           value={field.value ?? "standard"}
                                           disabled={locked}
-                                          aria-label={`Item ${number} VAT category`}
+                                          aria-label={`Item ${number} tax category`}
                                           onChange={(event) =>
                                             field.onChange(event.target.value)
                                           }
                                         >
-                                          <option value="standard">Standard VAT</option>
+                                          <option value="standard">Standard tax</option>
                                           <option value="zero_rated">Zero-rated</option>
                                           <option value="exempt">Exempt</option>
                                           <option value="reverse_charge">Reverse charge</option>

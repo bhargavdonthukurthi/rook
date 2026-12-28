@@ -236,7 +236,7 @@ export function InvoiceExtras({
               form.setValue("pricesIncludeTax", v === true, { shouldDirty: true })
             }
             disabled={locked}
-            label="Prices include tax (VAT-inclusive rates)"
+            label="Prices include tax"
           />
         )}
       </fieldset>

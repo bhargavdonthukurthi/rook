@@ -103,7 +103,7 @@ These are code observations, not end-to-end validation:
 - [x] Load the quotation pipeline in filtered server pages with an explicit load-more action; search includes reference, customer, project, status and purchase-order number.
 - [x] Search payment-allocation invoices by number in customer-scoped pages while preserving chosen invoices, with retry and an explicit load-more action; automatic allocation only covers the invoices already loaded.
 - [x] Preserve unfinished date, currency and numeric text alongside the typed local recovery draft, restoring the raw text without treating it as a committed financial value. Storage failures are shown; priced or modified-quantity lines without descriptions surface an error instead of being dropped.
-- [x] Present standard line items as compact, labelled cards on narrow screens using the same form controls; desktop retains the table. This is unverified and contractor tables still need mobile review.
+- [x] Present standard line items as compact, labelled cards on narrow screens using the same form controls; desktop retains the table. Use jurisdiction-neutral tax labels in the editor. This is unverified and contractor tables still need mobile review.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
