@@ -841,6 +841,9 @@ pub async fn allocate_multi_invoice_payment(
             "Select at least one invoice to allocate this payment".to_string(),
         ));
     }
+    let client_id = payload.client_id.filter(|id| *id > 0).ok_or_else(|| {
+        AppError::UnprocessableEntity("Select a saved customer for a split payment".to_string())
+    })?;
 
     let mut seen_invoices = HashSet::new();
     for target in &payload.allocations {
@@ -864,10 +867,9 @@ pub async fn allocate_multi_invoice_payment(
         return Ok(response);
     }
 
-    if let Some(cid) = payload.client_id
-        && crate::db::clients::find_by_id(&tx, org_id, cid)
-            .await?
-            .is_none()
+    if crate::db::clients::find_by_id(&tx, org_id, client_id)
+        .await?
+        .is_none()
     {
         return Err(AppError::ResourceNotFound);
     }
@@ -898,9 +900,7 @@ pub async fn allocate_multi_invoice_payment(
                 "Payments can only be allocated to active issued invoices with outstanding balances".to_string(),
             ));
         }
-        if let Some(cid) = payload.client_id
-            && invoice.get("client_id").and_then(|v| v.as_i64()) != Some(cid)
-        {
+        if invoice.get("client_id").and_then(|v| v.as_i64()) != Some(client_id) {
             return Err(AppError::UnprocessableEntity(
                 "All allocated invoices must belong to the selected client".to_string(),
             ));
