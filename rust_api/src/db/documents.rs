@@ -5657,9 +5657,21 @@ pub async fn compare_quote_revisions(
     let to_doc = find_rev(to_rev).ok_or(AppError::ResourceNotFound)?;
 
     let extract_items = |doc: &Value| -> Vec<Value> {
-        match doc.get("items_json") {
-            Some(Value::Array(arr)) => arr.clone(),
-            Some(Value::String(s)) => serde_json::from_str::<Vec<Value>>(s).unwrap_or_default(),
+        let value = match doc.get("items_json") {
+            Some(Value::String(raw)) => serde_json::from_str::<Value>(raw).unwrap_or(Value::Null),
+            Some(value) => value.clone(),
+            None => Value::Null,
+        };
+        match value {
+            Value::Array(items) => items,
+            Value::Object(mut root) => {
+                let additional = root.remove("additionalTables").or_else(|| root.remove("additional_tables"));
+                let mut sections = vec![Value::Object(root)];
+                if let Some(Value::Array(tables)) = additional {
+                    sections.extend(tables.into_iter().filter(Value::is_object));
+                }
+                sections
+            }
             _ => Vec::new(),
         }
     };
@@ -5686,17 +5698,25 @@ pub async fn compare_quote_revisions(
     }
 
     let get_i64 = |doc: &Value, key: &str| doc.get(key).and_then(|v| v.as_i64()).unwrap_or(0);
-    let subtotal_delta_minor =
-        get_i64(&to_doc, "subtotal_minor") - get_i64(&from_doc, "subtotal_minor");
-    let tax_delta_minor =
-        get_i64(&to_doc, "tax_amount_minor") - get_i64(&from_doc, "tax_amount_minor");
-    let total_delta_minor = get_i64(&to_doc, "total_minor") - get_i64(&from_doc, "total_minor");
+    let currency = |doc: &Value| doc.get("currency").and_then(Value::as_str).and_then(|value| normalize_currency(Some(value)));
+    let from_currency = currency(&from_doc);
+    let to_currency = currency(&to_doc);
+    let rates_only = |doc: &Value| doc.get("meta_json").and_then(Value::as_object).and_then(|meta| meta.get("quote_pricing_mode")).and_then(Value::as_str) == Some("rates_only");
+    let same_currency = from_currency.is_some() && from_currency == to_currency;
+    let no_fixed_total = rates_only(&from_doc) || rates_only(&to_doc);
+    let comparable = same_currency && !no_fixed_total;
+    // Prices in different currencies cannot be subtracted without an exchange rate.
+    let subtotal_delta_minor = comparable.then(|| get_i64(&to_doc, "subtotal_minor") - get_i64(&from_doc, "subtotal_minor"));
+    let tax_delta_minor = comparable.then(|| get_i64(&to_doc, "tax_amount_minor") - get_i64(&from_doc, "tax_amount_minor"));
+    let total_delta_minor = comparable.then(|| get_i64(&to_doc, "total_minor") - get_i64(&from_doc, "total_minor"));
 
     Ok(json!({
         "from_revision": from_rev,
         "to_revision": to_rev,
         "from_document": from_doc,
         "to_document": to_doc,
+        "currency": if comparable { from_currency } else { None },
+        "financial_delta_reason": if no_fixed_total { Some("rates_only") } else if !same_currency { Some("currency") } else { None },
         "subtotal_delta_minor": subtotal_delta_minor,
         "tax_delta_minor": tax_delta_minor,
         "total_delta_minor": total_delta_minor,

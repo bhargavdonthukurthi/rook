@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import {
   formatQuoteRevision,
   formatQuoteRevisionLong,
@@ -8,7 +9,9 @@ import { Link } from "react-router-dom";
 import { ArrowRight, GitCompare, ShieldCheck } from "lucide-react";
 import {
   Badge,
+  Button,
   DateText,
+  LoadingState,
   DetailPanel,
   EmptyState,
   FormField,
@@ -100,6 +103,10 @@ export function QuoteRevisionsPanel({
     enabled: orgId !== null && canCompare,
   });
 
+  if (revQuery.isPending) {
+    return <DetailPanel title="Revisions & negotiation history"><LoadingState label="Loading revisions" /></DetailPanel>;
+  }
+
   if (revQuery.isError) {
     return (
       <DetailPanel title="Revisions & Negotiation History">
@@ -112,7 +119,7 @@ export function QuoteRevisionsPanel({
     <div className="space-y-4">
       <DetailPanel title="Revision History">
         <p className="text-xs text-muted-foreground mb-3">
-          Immutable quotation versions within this negotiation family.
+          Issued versions and working drafts in this quotation family.
         </p>
         {revisions.length === 0 ? (
           <EmptyState
@@ -148,7 +155,7 @@ export function QuoteRevisionsPanel({
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="font-medium tabular-nums">
-                      <MoneyText minor={rev.total_minor ?? 0} currency={rev.currency || currency} />
+                      {isRatesOnly("quote", rev.meta_json) ? "Rates only" : <MoneyText minor={rev.total_minor ?? 0} currency={rev.currency || currency} />}
                     </span>
                     {!isCurrent && orgId !== null && (
                       <Link
@@ -206,15 +213,18 @@ export function QuoteRevisionsPanel({
               </InlineAlert>
             )}
 
+            {canCompare && compareQuery.isPending && <LoadingState label="Comparing revisions" />}
+            {canCompare && compareQuery.isError && <InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void compareQuery.refetch()}>Retry</Button>}>{safeMessage(compareQuery.error)}</InlineAlert>}
             {canCompare && compareQuery.data && (
               <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border border-border p-3 text-xs">
+                {!compareQuery.data.currency && <InlineAlert tone="info">{compareQuery.data.financial_delta_reason === "rates_only" ? "A rates-only quotation has no fixed total to compare. Review the line changes below." : "These revisions use different or unspecified currencies. Their amounts cannot be compared without an exchange rate."}</InlineAlert>}
+                {compareQuery.data.currency && compareQuery.data.subtotal_delta_minor !== null && compareQuery.data.tax_delta_minor !== null && compareQuery.data.total_delta_minor !== null && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border border-border p-3 text-xs">
                   <div>
                     <div className="text-muted-foreground">Subtotal delta</div>
                     <div className="font-semibold tabular-nums">
                       <MoneyText
                         minor={compareQuery.data.subtotal_delta_minor}
-                        currency={currency}
+                        currency={compareQuery.data.currency}
                       />
                     </div>
                   </div>
@@ -223,7 +233,7 @@ export function QuoteRevisionsPanel({
                     <div className="font-semibold tabular-nums">
                       <MoneyText
                         minor={compareQuery.data.tax_delta_minor}
-                        currency={currency}
+                        currency={compareQuery.data.currency}
                       />
                     </div>
                   </div>
@@ -232,20 +242,20 @@ export function QuoteRevisionsPanel({
                     <div className="font-semibold tabular-nums">
                       <MoneyText
                         minor={compareQuery.data.total_delta_minor}
-                        currency={currency}
+                        currency={compareQuery.data.currency}
                       />
                     </div>
                   </div>
-                </div>
+                </div>}
 
                 <div className="divide-y divide-border border border-border">
                   {compareQuery.data.items.map((item) => {
-                    const desc =
-                      String(
-                        item.to?.description ??
-                          item.from?.description ??
-                          `Line ${item.index + 1}`,
-                      );
+                    const section = item.to ?? item.from;
+                    const isTable = Array.isArray(section?.rows) || Array.isArray(section?.columns);
+                    const desc = String(
+                      section?.description ?? section?.title ?? section?.label ??
+                        `${isTable ? "Section" : "Line"} ${item.index + 1}`,
+                    );
                     return (
                       <div
                         key={item.index}

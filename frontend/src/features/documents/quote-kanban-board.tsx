@@ -1,5 +1,6 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { formatQuoteRevisionBadge } from "../../domain/quote-revision";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Send } from "lucide-react";
@@ -75,21 +76,27 @@ export function QuoteKanbanBoard({
   const { notify } = useToast();
   const queryClient = useQueryClient();
   const [busyId, setBusyId] = useState<number | null>(null);
+  const inFlight = useRef(false);
   const [error, setError] = useState("");
 
   const activeRows = rows.filter((r) => r.status !== "superseded");
 
   async function runAction(id: number, fn: () => Promise<unknown>, msg: string) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusyId(id);
     setError("");
     try {
       await fn();
-      await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
-      notify({ tone: "success", title: msg });
+      if (store.isCurrent(context)) {
+        void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
+        notify({ tone: "success", title: msg });
+      }
     } catch (err) {
-      setError(safeMessage(err));
+      if (store.isCurrent(context)) setError(safeMessage(err));
     } finally {
-      setBusyId(null);
+      inFlight.current = false;
+      if (store.isCurrent(context)) setBusyId(null);
     }
   }
 
@@ -109,7 +116,7 @@ export function QuoteKanbanBoard({
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-foreground">
                   {col.title}
                 </h3>
-                <Badge tone="neutral">{cards.length}</Badge>
+                <Badge tone="neutral">{cards.length} loaded</Badge>
               </header>
               {cards.length === 0 ? (
                 <p className="text-xs text-muted-foreground py-3">No quotations</p>
@@ -141,10 +148,10 @@ export function QuoteKanbanBoard({
                         </p>
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium tabular-nums text-foreground">
-                            <MoneyText
+                            {isRatesOnly("quote", row.meta_json) ? "Rates only" : <MoneyText
                               currency={row.currency}
                               minor={row.total_minor ?? 0}
-                            />
+                            />}
                           </span>
                           <StatusBadge domain="quote" value={row.status} />
                         </div>

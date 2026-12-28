@@ -420,9 +420,11 @@ export const documentsApi = {
         to_revision: z.number().int(),
         from_document: anyDocumentRowSchema,
         to_document: anyDocumentRowSchema,
-        subtotal_delta_minor: z.number().int().default(0),
-        tax_delta_minor: z.number().int().default(0),
-        total_delta_minor: z.number().int().default(0),
+        currency: z.string().nullable(),
+        financial_delta_reason: z.enum(["rates_only", "currency"]).nullable(),
+        subtotal_delta_minor: z.number().int().nullable(),
+        tax_delta_minor: z.number().int().nullable(),
+        total_delta_minor: z.number().int().nullable(),
         items: z
           .array(
             z.object({

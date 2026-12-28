@@ -81,7 +81,6 @@ export function ClientCard({
         .filter(Boolean)
         .join(" · ") || undefined,
   }));
-  const selectedClient = clients.find((c) => String(c.id) === currentClientId);
   const [editDetails, setEditDetails] = useState(false);
   const recipientHasErrors = Boolean(
     form.formState.errors.clientName || form.formState.errors.clientEmail ||
@@ -179,7 +178,7 @@ export function ClientCard({
         disabled={locked}
         className="space-y-3 min-w-0 max-w-full [min-inline-size:0]"
       >
-        {selectedClient && (
+        {currentClientId && (
           <div className="document-editor-client-overview">
             <div className="document-editor-client-summary flex items-start justify-between gap-4">
               <div className="document-editor-client-identity flex items-start gap-3">
@@ -187,7 +186,7 @@ export function ClientCard({
                   className="document-editor-client-avatar"
                   aria-hidden="true"
                 >
-                  {selectedClient.name.slice(0, 2).toUpperCase()}
+                  {(form.watch("clientName") || "?").slice(0, 2).toUpperCase()}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -255,10 +254,10 @@ export function ClientCard({
         <div
           className={cn(
             "document-editor-recipient-fields space-y-3",
-            !recipientHasErrors && ((selectedClient && !editDetails) || (!currentClientId && oneTimeComplete)) && "hidden",
+            !recipientHasErrors && ((currentClientId && !editDetails) || (!currentClientId && oneTimeComplete)) && "hidden",
           )}
         >
-          {selectedClient && (
+          {currentClientId && (
             <div className="flex items-center justify-between pb-2 border-b border-border/50">
               <span className="text-xs font-medium text-muted-foreground">
                 Editing details for this document. The saved customer will not be changed.
