@@ -20,6 +20,7 @@ import { useWriteKey } from "../../api/idempotency";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { exponentForCurrency, toMinor } from "../../domain/money";
+import { orgCalendarDate } from "../../domain/dates";
 import { useInvalidateDocuments } from "../documents/public";
 import {
   documentPayload,
@@ -142,7 +143,7 @@ function QuoteActions({
         store.api,
         context,
         row.id,
-        conversionBody.current ??= documentPayload(quoteInvoiceDraft(row, orgCurrency, reference)),
+        conversionBody.current ??= documentPayload(quoteInvoiceDraft(row, orgCurrency, reference, orgCalendarDate(organization.timezone).date)),
         conversionKey.key(),
       );
       if (!active()) return;

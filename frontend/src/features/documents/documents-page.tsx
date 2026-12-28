@@ -49,12 +49,11 @@ import {
 } from "../../design-system";
 import { ListPage } from "../../layouts";
 import { currencyExponent, normalizeCurrency } from "../../domain/money";
-import { dateOnly } from "../../domain/dates";
+import { dateOnly, orgCalendarDate } from "../../domain/dates";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { useAnyDocumentsInfinite, useAnyDocumentsPaged, useDocumentCustomerOptions } from "./hooks";
 import {
-  calendarToday,
   effectiveCurrency,
   currencyConflict,
   savedMinor,
@@ -1090,7 +1089,7 @@ export default function DocumentsPage() {
     archived: showArchived,
     client_name: client || undefined,
     q: isKanban ? undefined : tableState.globalFilter.trim() || undefined,
-    today: calendarToday(),
+    today: orgCalendarDate(organization.timezone).date,
   };
 
   return (

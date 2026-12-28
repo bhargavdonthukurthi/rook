@@ -10,6 +10,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { queryKey } from "../../auth/session";
+import { orgCalendarDate } from "../../domain/dates";
 import {
   Badge,
   Button,
@@ -807,6 +808,7 @@ export function DocumentEditor({
                     if (!workflow.startNewDraft()) return;
                     const fresh = duplicateDocument(
                       toDraft(saved, organization.currency),
+                      orgCalendarDate(organization.timezone).date,
                     );
                     setBase(fresh);
                     setSaved(null);

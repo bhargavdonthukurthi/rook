@@ -23,6 +23,7 @@ import { useTaxes } from "../../api/resource-hooks";
 import { clientsApi } from "../../api/clients";
 import { projectsApi } from "../../api/projects";
 import { safeMessage } from "../../api/errors";
+import { orgCalendarDate } from "../../domain/dates";
 import type { DocumentDraft } from "../../domain/document";
 import { useDocument, useInvalidateDocuments } from "../documents/public";
 import { DocumentEditor } from "../documents/public";
@@ -164,6 +165,7 @@ function LinkedSource({
         p,
         m,
         clients.data?.data[0],
+        orgCalendarDate(organization.timezone).date,
       );
       link = (saved) =>
         projectsApi.saveMilestone(
@@ -199,7 +201,7 @@ function LinkedSource({
               </Link>
             </DetailPage>
           );
-        initial = quoteInvoiceDraft(row, organization.currency, reference);
+        initial = quoteInvoiceDraft(row, organization.currency, reference, orgCalendarDate(organization.timezone).date);
         // The invoice carries its source quotation in its saved metadata.
         link = async () => undefined;
       } else {
@@ -223,7 +225,7 @@ function LinkedSource({
               </Link>
             </DetailPage>
           );
-        initial = retentionDraft(row, organization.currency);
+        initial = retentionDraft(row, organization.currency, orgCalendarDate(organization.timezone).date);
         // Saving reserves the source atomically; issuance marks retention released.
         link = async () => undefined;
       }

@@ -26,6 +26,7 @@ import {
 } from "./templates/template-model";
 import { clientDefaultItem } from "./templates/use-client-default-design";
 import { safeMessage } from "../../api/errors";
+import { orgCalendarDate } from "../../domain/dates";
 export default function DocumentFormPage() {
   const { documentId } = useParams();
   const location = useLocation();
@@ -87,9 +88,9 @@ export default function DocumentFormPage() {
   let startedFromClient = false;
   let initial = query.data
     ? toDraft(query.data, organization.currency)
-    : newDocument(organization, kind);
+    : newDocument(organization, kind, orgCalendarDate(organization.timezone).date);
   const duplicate = search.get("duplicate") === "1";
-  if (duplicate) initial = duplicateDocument(initial);
+  if (duplicate) initial = duplicateDocument(initial, orgCalendarDate(organization.timezone).date);
   else if (!query.data) {
     initial.taxPercent = taxes.data?.find((t) => t.is_default)?.percent ?? 0;
     // A new document starts from a canvas design, copied (not linked): the organization's default template when it set

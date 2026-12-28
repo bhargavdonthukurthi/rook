@@ -2053,8 +2053,9 @@ pub async fn list_document_page(
         scoped.push_str(&format!(" AND (instr(lower(COALESCE(reference, '')), ?) > 0 OR instr(lower({client_expr}), ?) > 0 OR instr(lower(COALESCE(recipient, '')), ?) > 0 OR instr(lower(COALESCE(project, '')), ?) > 0 OR instr(lower(COALESCE(status, '')), ?) > 0 OR instr(COALESCE(issue_date, ''), ?) > 0 OR instr(COALESCE(due_date, ''), ?) > 0 OR instr(CAST(COALESCE(total_minor, total, 0) AS TEXT), ?) > 0 OR instr(CAST(COALESCE(balance_due_minor, balance_due, 0) AS TEXT), ?) > 0)"));
         for _ in 0..9 { args.push(LibsqlValue::Text(search.clone())); }
     }
-    let fallback_today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let today = filters.today.as_deref().filter(|value| value.len() == 10 && value.bytes().enumerate().all(|(i, c)| if i == 4 || i == 7 { c == b'-' } else { c.is_ascii_digit() })).unwrap_or(&fallback_today);
+    // The organization calendar is authoritative even if a browser is in a different zone.
+    let organization_today = crate::db::customer_accounts::org_today(db, org_id).await?;
+    let today = organization_today.as_str();
     let stats_sql = format!("SELECT status, COUNT(*) AS n, SUM(CASE WHEN COALESCE(balance_due_minor, balance_due, 0) > 0 AND status NOT IN ('draft', 'open', 'pending_approval', 'void', 'paid') THEN 1 ELSE 0 END) AS unpaid, SUM(CASE WHEN status = 'paid' OR (status NOT IN ('draft', 'open', 'pending_approval', 'void') AND COALESCE(balance_due_minor, balance_due, 0) = 0) THEN 1 ELSE 0 END) AS paid_count, SUM(CASE WHEN status NOT IN ('draft', 'open', 'pending_approval', 'paid', 'void') AND COALESCE(balance_due_minor, balance_due, 0) > 0 AND due_date IS NOT NULL AND due_date != '' AND substr(due_date, 1, 10) < ? THEN 1 ELSE 0 END) AS overdue FROM documents {scoped} GROUP BY status");
     let mut stat_args = vec![LibsqlValue::Text(today.to_string())];
     stat_args.extend(args.clone());

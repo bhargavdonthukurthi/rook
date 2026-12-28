@@ -19,13 +19,13 @@ import { useWriteKey } from "../../api/idempotency";
 import { safeMessage } from "../../api/errors";
 import { useAllocationInvoices, useInvalidateDocuments } from "./hooks";
 import {
-  calendarToday,
   effectiveCurrency,
   paymentMethods,
   savedMinor,
   type DocumentRow,
 } from "./model";
 import { decimalMoney, exponentForCurrency, sumMinor } from "../../domain/money";
+import { orgCalendarDate } from "../../domain/dates";
 
 type CurrencyDraft = {
   totalAmount: string;
@@ -83,6 +83,7 @@ export function AllocatePaymentDialog({
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
+  const organizationToday = orgCalendarDate(organization.timezone).date;
   const invalidate = useInvalidateDocuments();
   const write = useWriteKey(`invoice-allocation:${context.userId}:${context.orgId}`);
 
@@ -97,7 +98,7 @@ export function AllocatePaymentDialog({
   const [draftsByCurrency, setDraftsByCurrency] = useState<
     Record<string, CurrencyDraft>
   >({});
-  const [paymentDate, setPaymentDate] = useState(calendarToday());
+  const [paymentDate, setPaymentDate] = useState(organizationToday);
   const [method, setMethod] = useState<string>(paymentMethods[0] ?? "Bank Transfer");
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
@@ -206,10 +207,10 @@ export function AllocatePaymentDialog({
 
   const isDirty = useMemo(() => {
     if (notes.trim() !== "") return true;
-    if (paymentDate !== calendarToday()) return true;
+    if (paymentDate !== organizationToday) return true;
     if (!defaultClientId && selectedClientId !== "") return true;
     return Object.values(draftsByCurrency).some(hasDraftEntries);
-  }, [notes, paymentDate, defaultClientId, selectedClientId, draftsByCurrency]);
+  }, [notes, paymentDate, defaultClientId, selectedClientId, draftsByCurrency, organizationToday]);
 
   function updateTotalAmount(value: string) {
     setDraftsByCurrency((prev) => ({
@@ -250,7 +251,7 @@ export function AllocatePaymentDialog({
     setInvoiceSearch("");
     setSelectedCurrency("");
     if (!defaultClientId) setSelectedClientId("");
-    setPaymentDate(calendarToday());
+    setPaymentDate(organizationToday);
     setMethod(paymentMethods[0] ?? "Bank Transfer");
     setNotes("");
     setError(null);

@@ -23,12 +23,12 @@ import {
   exponentForCurrency,
 } from "../../domain/money";
 import { mapFormError } from "../../auth/form-errors";
+import { orgCalendarDate } from "../../domain/dates";
 import {
   paymentFormSchema,
   paymentMethods,
   effectiveCurrency,
   savedMinor,
-  calendarToday,
   type DocumentRow,
 } from "./model";
 import { useInvalidateDocuments } from "./hooks";
@@ -59,7 +59,7 @@ export function PaymentDialog({
     resolver: zodResolver(paymentFormSchema(currency, balance)),
     defaultValues: {
       amount: decimalMoney(balance, exponentForCurrency(currency)),
-      payment_date: calendarToday(),
+      payment_date: orgCalendarDate(organization.timezone).date,
       method: paymentMethods[0]!,
       notes: "",
     },

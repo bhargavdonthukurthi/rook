@@ -21,6 +21,7 @@ import {
 } from "../../design-system";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
+import { orgCalendarDate } from "../../domain/dates";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useClientSearch } from "../../api/record-search";
 import { clientsApi } from "../../api/clients";
@@ -583,7 +584,7 @@ export function DraftImportDialog({
     setSubmitting(true);
     setError("");
     try {
-      const base = newDocument(organization, kind);
+      const base = newDocument(organization, kind, orgCalendarDate(organization.timezone).date);
       const selectedClient = clients.find((c) => String(c.id) === clientId);
 
       base.status = "draft";
