@@ -652,6 +652,7 @@ pub async fn get_document_transitions(
 pub async fn convert_quote_to_invoice(
     State(state): State<AppState>,
     ctx: OrgContext,
+    headers: HeaderMap,
     Path((_org_id, quote_id)): Path<(i64, i64)>,
     Json(raw): Json<Value>,
 ) -> Result<Json<Value>, AppError> {
@@ -659,18 +660,39 @@ pub async fn convert_quote_to_invoice(
     if !ctx.can_manage() {
         return Err(AppError::Forbidden);
     }
-
     ctx.require_module(&conn, "quotes").await?;
     ctx.require_module(&conn, "invoices").await?;
 
+    let key = headers.get("idempotency-key").map(|value| {
+        let key = value.to_str().map_err(|_| AppError::UnprocessableEntity("Idempotency-Key must be 1-200 characters".to_string()))?.trim();
+        if key.is_empty() || key.len() > 200 {
+            return Err(AppError::UnprocessableEntity("Idempotency-Key must be 1-200 characters".to_string()));
+        }
+        Ok(key.to_string())
+    }).transpose()?;
+    let path = format!("/organizations/{}/quotes/{}/convert-to-invoice", ctx.org_id, quote_id);
+    let principal = format!("user:{}", ctx.user_id);
+    let request_hash = if key.is_some() {
+        let mut hasher = Sha256::new();
+        hasher.update(format!("POST\n{}\n{}", path, raw).as_bytes());
+        Some(format!("{:x}", hasher.finalize()))
+    } else { None };
     let payload = value_to_payload(raw)?;
-
-    let tx = conn
-        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-        .await?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    if let (Some(key), Some(hash)) = (key.as_deref(), request_hash.as_deref())
+        && let Some(previous) = crate::db::customer_accounts::lookup_idempotency_key(&tx, ctx.org_id, &principal, key, hash).await?
+    {
+        tx.commit().await?;
+        return Ok(Json(previous));
+    }
     let res = db_convert_quote(&tx, ctx.org_id, ctx.user_id, quote_id, payload).await?;
+    if let (Some(key), Some(hash)) = (key, request_hash) {
+        tx.execute(
+            "INSERT INTO idempotency_keys (org_id, principal, idem_key, method, path, request_hash, status_code, response_json) VALUES (?, ?, ?, 'POST', ?, ?, 200, ?)",
+            [LibsqlValue::Integer(ctx.org_id), LibsqlValue::Text(principal), LibsqlValue::Text(key), LibsqlValue::Text(path), LibsqlValue::Text(hash), LibsqlValue::Text(res.to_string())],
+        ).await?;
+    }
     tx.commit().await?;
-
     Ok(Json(res))
 }
 

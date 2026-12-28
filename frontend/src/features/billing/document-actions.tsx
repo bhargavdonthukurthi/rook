@@ -16,6 +16,7 @@ import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
 import { canEditNonRetail, canManage, canReadBackOffice } from "../../auth/permissions";
 import { billingApi, type TradeRateInput } from "../../api/billing";
+import { useWriteKey } from "../../api/idempotency";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { exponentForCurrency, toMinor } from "../../domain/money";
@@ -84,6 +85,8 @@ function QuoteActions({
   const { context, role } = useWorkspace();
   const navigate = useNavigate();
   const invalidate = useInvalidateDocuments();
+  const conversionKey = useWriteKey(`quote-conversion:${context.userId}:${context.orgId}:${row.id}`);
+  const conversionBody = useRef<ReturnType<typeof documentPayload> | null>(null);
   const [open, setOpen] = useState(false),
     [project, setProject] = useState(false),
     [billingModel, setBillingModel] = useState<"HOURLY" | "DAILY" | "MONTHLY">("HOURLY"),
@@ -118,7 +121,6 @@ function QuoteActions({
   async function convert() {
     if (
       busy.current ||
-      uncertain ||
       saved ||
       !canManage(role) ||
       !approved ||
@@ -134,12 +136,15 @@ function QuoteActions({
         store.api,
         context,
         row.id,
-        documentPayload(quoteInvoiceDraft(row, orgCurrency, reference)),
+        conversionBody.current ??= documentPayload(quoteInvoiceDraft(row, orgCurrency, reference)),
+        conversionKey.key(),
       );
       if (!active()) return;
       created = result.invoice;
       setSaved(created);
-      await invalidate(context);
+      conversionKey.renew();
+      conversionBody.current = null;
+      void invalidate(context).catch(() => undefined);
       if (active()) void navigate(`/org/${context.orgId}/invoices/${created.id}/edit`);
     } catch (e) {
       if (active()) {
@@ -221,7 +226,7 @@ function QuoteActions({
                 <Input
                   value={reference}
                   onChange={(e) => setReference(e.target.value)}
-                  disabled={pending}
+                  disabled={pending || uncertain}
                 />
               </FormField>
               <div className="page-actions">
@@ -240,18 +245,19 @@ function QuoteActions({
                 {canManage(role) && !ratesOnly && (
                   <Button
                     pending={pending}
-                    disabled={uncertain || !approved}
+                    disabled={!approved}
                     onClick={() => void convert()}
                   >
-                    Create draft invoice
+                    {uncertain ? "Retry conversion" : "Create draft invoice"}
                   </Button>
                 )}
               </div>
               {uncertain && (
                 <InlineAlert tone="warning">
-                  The outcome may be uncertain. Refresh the invoice list and
-                  source quote to reconcile records before another deliberate
-                  conversion.
+                  The result is uncertain. Retry the same conversion safely, or check the invoice list before starting a new one.
+                  <Button type="button" variant="secondary" size="sm" disabled={pending} onClick={() => { conversionKey.renew(); conversionBody.current = null; setUncertain(false); setError(""); }}>
+                    I checked history; start a new conversion
+                  </Button>
                 </InlineAlert>
               )}
             </>

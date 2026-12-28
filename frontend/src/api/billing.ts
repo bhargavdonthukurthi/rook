@@ -367,11 +367,12 @@ export const billingApi = {
     context: RequestContext,
     id: number,
     body: DocumentPayload,
+    idempotencyKey?: string,
   ) =>
     api.request(`${orgPath(context)}/quotes/${id}/convert-to-invoice`, {
       context,
       method: "POST",
-      idempotencyKey: crypto.randomUUID(),
+      idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
       body,
       schema: z.object({
         invoice: documentRowSchema,
