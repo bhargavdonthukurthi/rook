@@ -47,7 +47,7 @@ function QuoteNegotiation() {
       <StatCard label="Win rate" scope="Accepted vs declined" value={`${a.win_rate_percent}%`} />
       <StatCard label="Converted to invoice" scope="Distinct quotation families linked by active, non-void invoices" value={a.converted_count} />
       <StatCard label="Avg revisions" scope="Latest active quote revisions" value={a.avg_revisions} />
-      <StatCard label="Avg approval rounds" scope="Per quotation with a customer response" value={a.avg_approval_rounds} />
+      <StatCard label="Avg approval rounds" scope="Responses per active quotation family" value={a.avg_approval_rounds} />
       <StatCard label="Under negotiation" scope="Latest active quotes under negotiation" value={a.under_negotiation_count} />
       <StatCard label="Overdue follow-ups" scope="Active quotes with a past follow-up" value={a.overdue_follow_ups_count} />
     </section>

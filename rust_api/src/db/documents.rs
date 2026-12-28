@@ -6029,8 +6029,9 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
 
     let mut round_rows = db
         .query(
-            "SELECT COUNT(*), COUNT(DISTINCT document_id) \
-             FROM quote_responses WHERE org_id = ?",
+            "SELECT COUNT(*), COUNT(DISTINCT COALESCE(q.quote_family_id, q.id)) \
+             FROM quote_responses r JOIN documents q ON q.org_id = r.org_id AND q.id = r.document_id AND q.kind = 'quote' \
+             WHERE r.org_id = ? AND EXISTS (SELECT 1 FROM documents latest WHERE latest.org_id = q.org_id AND latest.kind = 'quote' AND latest.is_latest_revision = 1 AND latest.archived_at IS NULL AND COALESCE(latest.quote_family_id, latest.id) = COALESCE(q.quote_family_id, q.id))",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
@@ -6087,7 +6088,7 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
     drop(pipe_rows);
 
     let mut src_rows = db.query(
-        "SELECT COALESCE(decision_source, 'portal') AS source, COUNT(*) AS count FROM quote_responses WHERE org_id = ? GROUP BY COALESCE(decision_source, 'portal')",
+        "SELECT COALESCE(r.decision_source, 'portal') AS source, COUNT(*) AS count FROM quote_responses r JOIN documents q ON q.org_id = r.org_id AND q.id = r.document_id AND q.kind = 'quote' WHERE r.org_id = ? AND EXISTS (SELECT 1 FROM documents latest WHERE latest.org_id = q.org_id AND latest.kind = 'quote' AND latest.is_latest_revision = 1 AND latest.archived_at IS NULL AND COALESCE(latest.quote_family_id, latest.id) = COALESCE(q.quote_family_id, q.id)) GROUP BY COALESCE(r.decision_source, 'portal')",
         [LibsqlValue::Integer(org_id)],
     ).await?;
     let mut by_decision_source = Vec::new();
