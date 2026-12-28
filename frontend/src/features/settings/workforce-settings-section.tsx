@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm, type Path } from "react-hook-form";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -220,6 +220,9 @@ export function WorkforceSettingsSection() {
       team_lead_approval: eff.approvals.team_lead_approval,
       require_timesheet_approval_for_payroll:
         eff.approvals.require_timesheet_approval_for_payroll,
+      proration_strategy:
+        (eff.proration_strategy as WorkforceForm["proration_strategy"]) ||
+        defaults.proration_strategy,
     };
   }, [defaults, policyList.data?.effective]);
   const form = useForm<WorkforceForm>({
@@ -1181,16 +1184,17 @@ export function WorkforceSettingsSection() {
             <label className="text-xs font-medium">Workweek preset</label>
             <Select
               value={schedPreset}
-              onValueChange={(v) =>
-                setSchedPreset(v as WorkforceForm["work_week_schedule"])
+              onChange={(e) =>
+                setSchedPreset(
+                  e.target.value as WorkforceForm["work_week_schedule"],
+                )
               }
-              options={[
-                { value: "mon_fri", label: WORK_WEEK_PRESETS.mon_fri.label },
-                { value: "sun_thu", label: WORK_WEEK_PRESETS.sun_thu.label },
-                { value: "mon_sat", label: WORK_WEEK_PRESETS.mon_sat.label },
-                { value: "sun_fri", label: WORK_WEEK_PRESETS.sun_fri.label },
-              ]}
-            />
+            >
+              <option value="mon_fri">{WORK_WEEK_PRESETS.mon_fri.label}</option>
+              <option value="sun_thu">{WORK_WEEK_PRESETS.sun_thu.label}</option>
+              <option value="mon_sat">{WORK_WEEK_PRESETS.mon_sat.label}</option>
+              <option value="sun_fri">{WORK_WEEK_PRESETS.sun_fri.label}</option>
+            </Select>
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium">Standard hours / day</label>
@@ -1366,38 +1370,33 @@ export function WorkforceSettingsSection() {
                 <label className="text-xs font-medium">Resolution option</label>
                 <Select
                   value={conflictStrategy}
-                  onValueChange={(v) =>
+                  onChange={(e) =>
                     setConflictStrategy(
-                      v as
+                      e.target.value as
                         | "CLOSE_OLDER"
                         | "ADJUST_NEWER"
                         | "ARCHIVE_OLDER"
                         | "ARCHIVE_NEWER",
                     )
                   }
-                  options={[
-                    {
-                      value: "CLOSE_OLDER",
-                      label: item.proposed_close_older_effective_to
-                        ? `Close older agreement on ${item.proposed_close_older_effective_to}`
-                        : "Close older agreement before newer starts",
-                    },
-                    {
-                      value: "ADJUST_NEWER",
-                      label: item.proposed_adjust_newer_effective_from
-                        ? `Start newer agreement on ${item.proposed_adjust_newer_effective_from}`
-                        : "Adjust newer agreement start date",
-                    },
-                    {
-                      value: "ARCHIVE_OLDER",
-                      label: `Archive older agreement #${item.older.id} as duplicate`,
-                    },
-                    {
-                      value: "ARCHIVE_NEWER",
-                      label: `Archive newer agreement #${item.newer.id} as duplicate`,
-                    },
-                  ]}
-                />
+                >
+                  <option value="CLOSE_OLDER">
+                    {item.proposed_close_older_effective_to
+                      ? `Close older agreement on ${item.proposed_close_older_effective_to}`
+                      : "Close older agreement before newer starts"}
+                  </option>
+                  <option value="ADJUST_NEWER">
+                    {item.proposed_adjust_newer_effective_from
+                      ? `Start newer agreement on ${item.proposed_adjust_newer_effective_from}`
+                      : "Adjust newer agreement start date"}
+                  </option>
+                  <option value="ARCHIVE_OLDER">
+                    {`Archive older agreement #${item.older.id} as duplicate`}
+                  </option>
+                  <option value="ARCHIVE_NEWER">
+                    {`Archive newer agreement #${item.newer.id} as duplicate`}
+                  </option>
+                </Select>
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-medium">Audit reason</label>

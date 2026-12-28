@@ -5,7 +5,6 @@ use libsql::Connection;
 use serde_json::{Value, json};
 
 use crate::db::row::row_to_json;
-use crate::db::timesheets::resolve_worker_rate;
 use crate::db::uow::UnitOfWork;
 use crate::error::AppError;
 
@@ -2486,7 +2485,7 @@ pub async fn calculate_payroll_run_with_access(
                                     .find(|v| v.effective_from.as_str() <= cur_s.as_str());
                                 let is_work = if let Some(v) = active_ver {
                                     let dow = cur.weekday().num_days_from_monday();
-                                    v.work_days.contains(&dow)
+                                    v.policy.work_days_of_week.contains(&dow)
                                 } else {
                                     !org_policy.is_rest_day(cur)
                                 };

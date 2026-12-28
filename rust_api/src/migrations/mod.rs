@@ -4897,7 +4897,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
-    if current_version < 95 {
+    if !versions.contains(&95) {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
@@ -4923,7 +4923,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
-    if current_version < 96 {
+    if !versions.contains(&96) {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
@@ -4964,7 +4964,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
-    if current_version < 97 {
+    if !versions.contains(&97) {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
@@ -5000,7 +5000,7 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
-    if current_version < 98 {
+    if !versions.contains(&98) {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;

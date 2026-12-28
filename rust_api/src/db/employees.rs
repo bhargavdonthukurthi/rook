@@ -2771,7 +2771,7 @@ pub async fn save_compensation(
     {
         db.execute(
             "UPDATE employee_compensation SET schedule_id = NULL WHERE id = ? AND org_id = ?",
-            [LibsqlValue::Integer(final_id), LibsqlValue::Integer(org_id)],
+            [LibsqlValue::Integer(target_comp_id), LibsqlValue::Integer(org_id)],
         )
         .await?;
     }
@@ -3656,7 +3656,7 @@ pub async fn resolve_compensation_conflict(
         ));
     }
 
-    let uow = UnitOfWork::new(db, org_id);
+    let uow = crate::db::uow::UnitOfWork::new(db, org_id);
     match strategy {
         "CLOSE_OLDER" => {
             let n_from_d = crate::db::workforce_policy::parse_ymd(n_from, "effective_from")?;

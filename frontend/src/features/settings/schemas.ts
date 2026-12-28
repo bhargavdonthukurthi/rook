@@ -266,16 +266,13 @@ export const workforceSchema = z
     ),
     team_lead_approval: z.boolean(),
     require_timesheet_approval_for_payroll: z.boolean(),
-    proration_strategy: z
-      .enum([
-        "NONE",
-        "CALENDAR_DAYS",
-        "SCHEDULED_WORKING_DAYS",
-        "FIXED_DIVISOR",
-        "SCHEDULED_WORKING_HOURS",
-      ])
-      .optional()
-      .default("NONE"),
+    proration_strategy: z.enum([
+      "NONE",
+      "CALENDAR_DAYS",
+      "SCHEDULED_WORKING_DAYS",
+      "FIXED_DIVISOR",
+      "SCHEDULED_WORKING_HOURS",
+    ]),
   })
   .superRefine((v, ctx) => {
     const stdDay = Number(v.standard_hours_per_day);
@@ -704,6 +701,11 @@ export function workforceDefaults(org: Organization): WorkforceForm {
     require_timesheet_approval_for_payroll: Boolean(
       rawMeta.require_timesheet_approval_for_payroll ?? false,
     ),
+    proration_strategy: (["NONE", "CALENDAR_DAYS", "SCHEDULED_WORKING_DAYS", "FIXED_DIVISOR", "SCHEDULED_WORKING_HOURS"].includes(
+      String(rawMeta.proration_strategy ?? ""),
+    )
+      ? rawMeta.proration_strategy
+      : "NONE") as WorkforceForm["proration_strategy"],
   };
 }
 
