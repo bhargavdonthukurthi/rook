@@ -2888,7 +2888,7 @@ pub async fn save_document_with_modules(
             && (prev_issued
                 || matches!(
                     prev_status,
-                    "approved" | "rejected" | "changes_requested" | "superseded" | "expired"
+                    "approved" | "rejected" | "superseded" | "expired"
                 ))
         {
             return Err(AppError::Conflict(
@@ -2904,12 +2904,12 @@ pub async fn save_document_with_modules(
             ));
         }
         let target_status = normalize_status(&payload.status);
-        if prev_kind == "quote" && prev_status == "draft" && !matches!(target_status.as_str(), "draft" | "pending_approval") {
+        if prev_kind == "quote" && !matches!(target_status.as_str(), "draft" | "pending_approval" | "changes_requested") && !(prev_status == "open" && target_status == "open") {
             return Err(AppError::Conflict(
                 "Use the Issue quotation endpoint to issue a draft quotation.".to_string(),
             ));
         }
-        if prev_kind == "invoice" && PRE_ISSUE_STATUSES.contains(&prev_status) && target_status == "approved" {
+        if prev_kind == "invoice" && PRE_ISSUE_STATUSES.contains(&prev_status) && !PRE_ISSUE_STATUSES.contains(&target_status.as_str()) {
             return Err(AppError::Conflict("Use the invoice issue action after saving its PDF.".to_string()));
         }
     }
@@ -3814,10 +3814,7 @@ pub async fn save_document_with_modules(
         }
         let invalidate_draft_approvals = previous.as_ref().is_some_and(|prev| {
             prev.get("kind").and_then(|v| v.as_str()) == Some("quote")
-                && matches!(
-                    prev.get("status").and_then(Value::as_str).unwrap_or("draft"),
-                    "draft" | "pending_approval"
-                )
+                && prev.get("issued_at").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty())
         });
         if invalidate_draft_approvals && let Some(doc_id) = document_id {
             let revision_number = previous.as_ref()
