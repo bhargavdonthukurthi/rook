@@ -2685,7 +2685,7 @@ pub async fn find_by_id_with_client(
     }
 
     if let Some(cid) = doc_obj.get("client_id").and_then(|v| v.as_i64())
-        && let Ok(Some(client)) = crate::db::clients::find_by_id(db, org_id, cid).await
+        && let Some(client) = crate::db::clients::find_by_id(db, org_id, cid).await?
     {
         doc_obj.insert("client".to_string(), client);
     }
@@ -2708,28 +2708,19 @@ pub async fn find_by_id_with_client(
                 doc_obj.insert("retention_release_invoice_id".to_string(), json!(row.get::<i64>(0)?));
             }
         }
-        if let Ok(mut cn_rows) = db
-            .query(
-                "SELECT id, reference, status, issue_date, total, total_minor, currency, tax_amount_minor \
-                 FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? ORDER BY id DESC",
-                [
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(document_id),
-                ],
-            )
-            .await
-        {
-            let mut list = Vec::new();
-            while let Ok(Some(row)) = cn_rows.next().await {
-                if let Ok(j) = row_to_json(&row) {
-                    list.push(j);
-                }
-            }
-            doc_obj.insert("credit_notes".to_string(), Value::Array(list));
+        let mut cn_rows = db.query(
+            "SELECT id, reference, status, issue_date, total, total_minor, currency, tax_amount_minor \
+             FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? ORDER BY id DESC",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(document_id)],
+        ).await?;
+        let mut list = Vec::new();
+        while let Some(row) = cn_rows.next().await? {
+            list.push(row_to_json(&row)?);
         }
+        doc_obj.insert("credit_notes".to_string(), Value::Array(list));
     } else if doc_kind == "credit_note"
         && let Some(orig_id) = doc_obj.get("credited_document_id").and_then(|v| v.as_i64())
-        && let Ok(Some(orig)) = find_by_id(db, org_id, orig_id).await
+        && let Some(orig) = find_by_id(db, org_id, orig_id).await?
     {
         doc_obj.insert("credited_invoice".to_string(), orig);
     }

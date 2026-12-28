@@ -116,6 +116,7 @@ These are code observations, not end-to-end validation:
 - [x] Use the organization calendar date for overdue and upcoming invoice summary buckets, matching the document list instead of UTC. Unverified.
 - [x] Return internal invoice summary balances grouped by currency in minor units, excluding drafts, voids and archived invoices rather than adding currencies together. This changes the internal summary response to a `groups` array.
 - [x] Keep the saved customer snapshot compact even when the customer lookup has not loaded. Pipeline column counts explicitly describe loaded cards; a failed refresh no longer presents a completed action as a failure.
+- [x] Propagate failures loading related customers and credit notes on document details rather than showing incomplete relationships as empty. Unverified; related credit-note history remains unpaged.
 - [x] Make quotation analytics fail on query or decoding errors, count converted quotation families including rates-only sources without void invoices, aggregate responses across active families, and handle date-only expiry consistently. Revision comparisons now suppress deltas when saved amounts are missing or unsafe. Unverified.
 - [x] Show revision loading and error states, compare custom-table sections, label rates-only quotes, and suppress financial deltas across currencies or rates-only revisions.
 - [x] Load the quotation pipeline in filtered server pages with an explicit load-more action; search includes reference, customer, project, status and purchase-order number.
