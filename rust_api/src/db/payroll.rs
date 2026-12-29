@@ -2981,6 +2981,10 @@ pub async fn calculate_payroll_run_with_access(
                 }));
             }
             if emp_ot_h > 0.0 {
+                let ot_mult_cfg = comp
+                    .and_then(|c| c.get("overtime_multiplier").and_then(Value::as_f64))
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(org_policy.ot_multiplier);
                 let hourly_equiv = (base_rate_minor as f64) / std_hours_day.max(1.0);
                 let ot_eff_rate = if overtime_rate_minor > 0 {
                     overtime_rate_minor
@@ -3046,6 +3050,10 @@ pub async fn calculate_payroll_run_with_access(
                 "reference_id": Value::Null,
             }));
             if emp_ot_h > 0.0 {
+                let ot_mult_cfg = comp
+                    .and_then(|c| c.get("overtime_multiplier").and_then(Value::as_f64))
+                    .filter(|v| *v > 0.0)
+                    .unwrap_or(org_policy.ot_multiplier);
                 let hourly_equiv = (scaled_base as f64) / expected_hours;
                 let ot_eff_rate = if overtime_rate_minor > 0 {
                     overtime_rate_minor
