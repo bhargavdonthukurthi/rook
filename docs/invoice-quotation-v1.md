@@ -148,6 +148,8 @@ These are code observations, not end-to-end validation:
 
 - [x] Scope project suggestions to the selected customer plus unassigned projects, preserve the currently linked project, and reject changed customer/project pairs that conflict. Existing unchanged links and one-time customers remain intact. Unverified.
 
+- [x] Keep typed line-item descriptions when Enter is pressed on an unhighlighted partial suggestion; only a unique exact match or a chosen suggestion is applied. Code mode no longer picks a partial result automatically. Unverified.
+
 ## Important remaining risks
 
 - Invoice and quotation issuance now require a saved PDF and retain its object key; issued PDFs are protected against replacement in the normal upload route. Migration 96 adds a monotonic content revision that changes on document content edits and invalidates a stale draft PDF; uploads must match that revision before and after storage upload. This is unverified and relies on object storage retaining the file. Existing issued documents without a snapshot may need recovery. Review issuance, upload, download, concurrent edits and retry behavior before relying on the guarantee.

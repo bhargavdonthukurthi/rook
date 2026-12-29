@@ -475,7 +475,7 @@ function PriceBookPicker({
           );
           const highlighted =
             showList && activeIndex >= 0 ? results[activeIndex] : undefined;
-          const chosen = highlighted ?? exactMatch ?? pool[0];
+          const chosen = highlighted ?? exactMatch;
           if (chosen) {
             pick(chosen);
             return;
@@ -489,13 +489,16 @@ function PriceBookPicker({
             void lookUpBarcode(text);
             return;
           }
-          const exact = results.find((item) => item.barcode === text);
+          const exactMatches = results.filter((item) =>
+            item.barcode?.toLowerCase() === textLower ||
+            item.sku?.toLowerCase() === textLower ||
+            item.name.toLowerCase() === textLower,
+          );
+          // An unhighlighted partial suggestion must not replace the text the
+          // owner entered, especially when several catalog items look alike.
           const chosen =
-            exact ??
             (showList && activeIndex >= 0 ? results[activeIndex] : undefined) ??
-            (showList && (fresh || localResults.length > 0)
-              ? results[0]
-              : undefined);
+            (exactMatches.length === 1 ? exactMatches[0] : undefined);
           if (chosen) {
             event.preventDefault();
             pick(chosen);
