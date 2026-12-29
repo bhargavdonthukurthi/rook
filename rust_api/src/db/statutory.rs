@@ -18,24 +18,23 @@ pub async fn load_org_statutory_context(
 ) -> Result<(String, Value), AppError> {
     let mut rows = db
         .query(
-            "SELECT country, meta_json FROM organizations WHERE id = ? LIMIT 1",
+            "SELECT meta_json FROM orgs WHERE id = ? LIMIT 1",
             [LibsqlValue::Integer(org_id)],
         )
         .await?;
-    let mut country = String::new();
     let mut meta = json!({});
-    if let Some(r) = rows.next().await? {
-        country = r.get::<String>(0).unwrap_or_default();
-        if let Ok(m_str) = r.get::<String>(1) {
-            meta = serde_json::from_str(&m_str).unwrap_or_else(|_| json!({}));
-        }
+    if let Some(r) = rows.next().await?
+        && let Ok(m_str) = r.get::<String>(0)
+    {
+        meta = serde_json::from_str(&m_str).unwrap_or_else(|_| json!({}));
     }
     while rows.next().await?.is_some() {}
     let jurisdiction = meta
         .get("tax_jurisdiction")
         .and_then(Value::as_str)
         .or_else(|| meta.get("jurisdiction").and_then(Value::as_str))
-        .unwrap_or(&country)
+        .or_else(|| meta.get("country").and_then(Value::as_str))
+        .unwrap_or("")
         .trim()
         .to_lowercase();
     Ok((jurisdiction, meta))

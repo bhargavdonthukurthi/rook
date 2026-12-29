@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { Plus, Trash2, TriangleAlert } from "lucide-react";
-import { Button, IconButton, MoneyInput } from "../../design-system";
+import { Button, ButtonGroup, IconButton, MoneyInput } from "../../design-system";
 import { formatMoney } from "../../domain/money";
 import {
   computeLineProgress,
@@ -9,7 +10,7 @@ import {
   updateLineScheduledTotal,
   type PaymentApplicationLine,
 } from "../../domain/payment-application";
-import { CellNumberInput, CellTextInput } from "./cell-inputs";
+import { CellNumberInput, CellTextInput, ProgressCellInput } from "./cell-inputs";
 import "./payment-applications.css";
 
 export interface PaymentApplicationTableProps {
@@ -43,6 +44,7 @@ export function PaymentApplicationTable({
 }: PaymentApplicationTableProps) {
   const editable = !readOnly && Boolean(onChange);
   const canAdd = !readOnly && Boolean(onChange || onAddLine);
+  const [progressMode, setProgressMode] = useState<"percent" | "qty">("percent");
 
   const replaceLine = (index: number, next: PaymentApplicationLine) => {
     if (!editable) return;
@@ -84,6 +86,33 @@ export function PaymentApplicationTable({
 
   return (
     <div className="payment-apps-container">
+      {editable && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+          <span className="text-xs text-muted-foreground">
+            {progressMode === "qty"
+              ? "Entering work in No.s / Qty (add % after a number to enter percentage)."
+              : "Entering work in % (switch to No.s / Qty to enter completed units)."}
+          </span>
+          <ButtonGroup>
+            <Button
+              type="button"
+              size="sm"
+              variant={progressMode === "percent" ? "primary" : "secondary"}
+              onClick={() => setProgressMode("percent")}
+            >
+              Work in %
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={progressMode === "qty" ? "primary" : "secondary"}
+              onClick={() => setProgressMode("qty")}
+            >
+              Work in No.s (Qty)
+            </Button>
+          </ButtonGroup>
+        </div>
+      )}
       <div className="payment-apps-grid-wrapper">
         {/* design-standard §7 exemption: 11-column schedule-of-values spreadsheet grid */}
         {/* eslint-disable-next-line local/feature-policy */}
@@ -106,10 +135,10 @@ export function PaymentApplicationTable({
                 TOTAL ({currency})
               </th>
               <th className="text-right col-prev" style={{ width: 95 }}>
-                PREV WORK %
+                {progressMode === "qty" ? "PREV WORK (QTY)" : "PREV WORK %"}
               </th>
               <th className="text-right col-curr" style={{ width: 105 }}>
-                CURR WORK %
+                {progressMode === "qty" ? "CURR WORK (QTY)" : "CURR WORK %"}
               </th>
               <th className="text-right" style={{ width: 95 }}>
                 OVERALL %
@@ -230,11 +259,13 @@ export function PaymentApplicationTable({
                     </td>
                     <td className="text-right col-prev">
                       {editable ? (
-                        <CellNumberInput
+                        <ProgressCellInput
                           aria-label={`Previous work percent for line ${sn}`}
                           className="payment-apps-pct-input"
-                          value={line.previous_progress_percent}
-                          onCommit={(percent) =>
+                          percent={line.previous_progress_percent}
+                          lineQuantity={quantityAsNumber(line)}
+                          mode={progressMode}
+                          onCommitPercent={(percent) =>
                             replaceLine(idx, updateLinePreviousPercent(line, percent))
                           }
                         />
@@ -246,11 +277,13 @@ export function PaymentApplicationTable({
                     </td>
                     <td className="text-right col-curr">
                       {editable ? (
-                        <CellNumberInput
+                        <ProgressCellInput
                           aria-label={`Current work percent for line ${sn}`}
                           className="payment-apps-pct-input"
-                          value={line.current_progress_percent}
-                          onCommit={(percent) =>
+                          percent={line.current_progress_percent}
+                          lineQuantity={quantityAsNumber(line)}
+                          mode={progressMode}
+                          onCommitPercent={(percent) =>
                             replaceLine(idx, computeLineProgress(line, percent))
                           }
                         />
