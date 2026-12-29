@@ -464,37 +464,60 @@ function PayslipDetail({ row }: { row: Payslip }) {
                 ? (row.meta_json.policy_provenance as Record<string, unknown>)
                 : null;
             return (
-              <DetailPanel title="Policy provenance">
-                {prov ? (
-                  <DetailGrid
-                    aria-label="Policy provenance"
-                    items={[
-                      {
-                        label: "Business default",
-                        value:
-                          typeof prov.org_policy_version_number === "number"
-                            ? `Version ${prov.org_policy_version_number}`
-                            : "Workspace settings fallback",
-                      },
-                      {
-                        label: "Working hours basis",
-                        value: String(prov.working_hours_source ?? "Not recorded"),
-                      },
-                      {
-                        label: "Standard hours",
-                        value: `${String(prov.standard_hours_per_day ?? "—")}h/day · ${String(prov.standard_hours_per_week ?? "—")}h/wk`,
-                      },
-                      {
-                        label: "Overtime mode",
-                        value: String(prov.overtime_calculation_mode ?? "—"),
-                      },
-                    ]}
-                  />
-                ) : (
-                  <p className="text-secondary">
-                    Policy source not recorded (legacy run).
-                  </p>
-                )}
+              <DetailPanel title="Policy & calculation provenance">
+                <details>
+                  <summary className="cursor-pointer text-sm font-medium text-foreground">
+                    Calculation details &amp; rate provenance
+                  </summary>
+                  <div className="pt-3">
+                    {prov ? (
+                      <DetailGrid
+                        aria-label="Policy provenance"
+                        items={[
+                          {
+                            label: "Business default",
+                            value:
+                              typeof prov.org_policy_version_number === "number"
+                                ? `Version ${prov.org_policy_version_number}`
+                                : "Workspace settings fallback",
+                          },
+                          {
+                            label: "Working hours basis",
+                            value: String(prov.working_hours_source ?? "Not recorded"),
+                          },
+                          {
+                            label: "Standard hours",
+                            value: `${String(prov.standard_hours_per_day ?? "—")}h/day · ${String(prov.standard_hours_per_week ?? "—")}h/wk`,
+                          },
+                          {
+                            label: "Overtime mode",
+                            value: String(prov.overtime_calculation_mode ?? "—"),
+                          },
+                          {
+                            label: "Pay cycle",
+                            value: String(prov.pay_cycle_frequency ?? "MONTHLY"),
+                          },
+                          {
+                            label: "Proration strategy",
+                            value: String(prov.proration_strategy ?? "NONE"),
+                          },
+                          ...(prov.compensation_id
+                            ? [
+                                {
+                                  label: "Compensation revision",
+                                  value: `#${String(prov.compensation_id)}`,
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
+                    ) : (
+                      <p className="text-secondary">
+                        Policy source not recorded (legacy run).
+                      </p>
+                    )}
+                  </div>
+                </details>
               </DetailPanel>
             );
           })()}

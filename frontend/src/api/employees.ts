@@ -284,4 +284,80 @@ export const employeesApi = {
       response: "void",
       refresh: false,
     }),
+  compensationConflicts: (a: ApiClient, c: RequestContext, signal?: AbortSignal) =>
+    a.request(`${orgPath(c)}/employees/compensation-conflicts`, {
+      context: c,
+      signal,
+      schema: z.array(
+        z.object({
+          employee_id: z.number(),
+          employee_name: z.string(),
+          older: z.object({
+            id: z.number(),
+            pay_type: z.string(),
+            rate_minor: z.number(),
+            currency: z.string(),
+            effective_from: z.string(),
+            effective_to: z.string().nullish(),
+          }),
+          newer: z.object({
+            id: z.number(),
+            pay_type: z.string(),
+            rate_minor: z.number(),
+            currency: z.string(),
+            effective_from: z.string(),
+            effective_to: z.string().nullish(),
+          }),
+          overlap_start: z.string(),
+          overlap_end: z.string().nullish(),
+          affected_draft_runs: z
+            .array(
+              z.object({
+                id: z.number(),
+                run_number: z.string(),
+                status: z.string(),
+                period_start: z.string(),
+                period_end: z.string(),
+              }),
+            )
+            .default([]),
+          affected_locked_runs: z
+            .array(
+              z.object({
+                id: z.number(),
+                run_number: z.string(),
+                status: z.string(),
+                period_start: z.string(),
+                period_end: z.string(),
+              }),
+            )
+            .default([]),
+          proposed_close_older_effective_to: z.string().nullish(),
+          proposed_adjust_newer_effective_from: z.string().nullish(),
+        }),
+      ),
+    }),
+  resolveCompensationConflict: (
+    a: ApiClient,
+    c: RequestContext,
+    body: {
+      older_id: number;
+      newer_id: number;
+      strategy: "CLOSE_OLDER" | "ADJUST_NEWER" | "ARCHIVE_OLDER" | "ARCHIVE_NEWER";
+      reason: string;
+    },
+  ) =>
+    a.request(`${orgPath(c)}/employees/compensation-conflicts/resolve`, {
+      context: c,
+      method: "POST",
+      idempotencyKey: crypto.randomUUID(),
+      body,
+      schema: z.object({
+        resolved: z.boolean(),
+        strategy: z.string(),
+        older_id: z.number(),
+        newer_id: z.number(),
+      }),
+      refresh: false,
+    }),
 };

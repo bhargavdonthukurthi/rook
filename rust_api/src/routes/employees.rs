@@ -615,3 +615,32 @@ pub async fn import_employees_handler(
     let res = import_employees(&conn, ctx.org_id, Some(ctx.user_id), payload).await?;
     Ok(Json(res))
 }
+
+pub async fn list_compensation_conflicts_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&conn, "employees").await?;
+    let conflicts = crate::db::employees::list_compensation_conflicts(&conn, ctx.org_id).await?;
+    Ok(Json(conflicts))
+}
+
+pub async fn resolve_compensation_conflict_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    ctx.require_module(&conn, "employees").await?;
+    let res = crate::db::employees::resolve_compensation_conflict(
+        &conn,
+        ctx.org_id,
+        Some(ctx.user_id),
+        &payload,
+    )
+    .await?;
+    Ok(Json(res))
+}

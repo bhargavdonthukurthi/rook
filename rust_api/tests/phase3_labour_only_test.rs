@@ -174,8 +174,8 @@ async fn setup_phase3_app() -> (AppState, String, String, String) {
     .unwrap();
     conn.execute(
         "INSERT INTO employee_compensation (id, org_id, employee_id, effective_from, pay_type, rate_minor, currency, overtime_rate_minor, overtime_multiplier)
-         VALUES (1, 1, 1, '2026-01-01', 'hourly_rate', 1500, 'AED', 1875, 1.25),
-                (2, 1, 2, '2026-01-01', 'hourly_rate', 2000, 'AED', 3000, 1.50)",
+         VALUES (1, 1, 1, '2026-01-01', 'hourly', 1500, 'AED', 1875, 1.25),
+                (2, 1, 2, '2026-01-01', 'hourly', 2000, 'AED', 3000, 1.50)",
         (),
     )
     .await

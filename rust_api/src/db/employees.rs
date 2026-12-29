@@ -193,6 +193,10 @@ pub struct CompensationPayload {
     pub weekend_overtime_multiplier: Option<f64>,
     #[serde(default)]
     pub close_previous_open: bool,
+    #[serde(default)]
+    pub expected_updated_at: Option<String>,
+    #[serde(default)]
+    pub schedule_id: Option<i64>,
 }
 
 fn default_pay_type() -> String {
@@ -205,8 +209,6 @@ pub const SUPPORTED_NEW_PAY_TYPES: &[&str] = &[
     "annual_salary",
     "hourly",
     "daily",
-    "commission",
-    "hybrid",
 ];
 
 pub const SUPPORTED_TIMESHEET_COST_PAY_TYPES: &[&str] = &[
@@ -236,6 +238,8 @@ pub fn unsupported_pay_type_message(pay_type: &str) -> String {
         "shift" => "Pay type 'shift' is not supported because per-shift and night-shift calculations are not implemented. Choose a supported pay type instead.".to_string(),
         "piece_rate" => "Pay type 'piece_rate' is not supported because piece-rate payroll calculations are not implemented. Choose a supported pay type instead.".to_string(),
         "project_fixed" => "Pay type 'project_fixed' is not supported because one-time end-date project fee calculations are not implemented. Choose a supported pay type instead.".to_string(),
+        "commission" => "Pay type 'commission' is not supported because commission earning events and reversals are not implemented. Choose a supported pay type instead.".to_string(),
+        "hybrid" => "Pay type 'hybrid' is not supported because hybrid base-plus-commission calculations are not implemented. Choose a supported pay type instead.".to_string(),
         _ => format!(
             "Pay type '{shown}' is not supported. Choose a supported pay type instead."
         ),
@@ -2161,6 +2165,20 @@ pub async fn save_compensation(
                 "Restore this compensation revision before editing it.".into(),
             ));
         }
+        if let Some(expected) = payload
+            .expected_updated_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let actual = comp.get("updated_at").and_then(Value::as_str).unwrap_or("");
+            if actual != expected {
+                return Err(AppError::Conflict(
+                    "This compensation agreement was modified by another request. Reload and retry."
+                        .to_string(),
+                ));
+            }
+        }
         Some(comp)
     } else {
         None
@@ -2717,6 +2735,46 @@ pub async fn save_compensation(
 
         db.last_insert_rowid()
     };
+
+    if crate::db::workforce_policy::table_has_column(
+        db,
+        "employee_compensation",
+        "schedule_id",
+    )
+    .await?
+        && let Some(sid) = payload.schedule_id
+    {
+        let sched = crate::db::verify_child(db, org_id, "org_schedules", sid).await?;
+        if sched.get("archived_at").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::Conflict(
+                "This work schedule is archived and cannot be assigned to new or updated agreements."
+                    .into(),
+            ));
+        }
+        db.execute(
+            "UPDATE employee_compensation SET schedule_id = ? WHERE id = ? AND org_id = ?",
+            [
+                LibsqlValue::Integer(sid),
+                LibsqlValue::Integer(target_comp_id),
+                LibsqlValue::Integer(org_id),
+            ],
+        )
+        .await?;
+    } else if crate::db::workforce_policy::table_has_column(
+        db,
+        "employee_compensation",
+        "schedule_id",
+    )
+    .await?
+        && comp_id.is_some()
+        && payload.schedule_id.is_none()
+    {
+        db.execute(
+            "UPDATE employee_compensation SET schedule_id = NULL WHERE id = ? AND org_id = ?",
+            [LibsqlValue::Integer(target_comp_id), LibsqlValue::Integer(org_id)],
+        )
+        .await?;
+    }
 
     // Insert compensation components
     for comp in payload.components {
@@ -3433,5 +3491,292 @@ pub async fn import_employees(
         "errors": errors,
         "warnings": [],
         "results": results,
+    }))
+}
+
+pub async fn list_compensation_conflicts(
+    db: &Connection,
+    org_id: i64,
+) -> Result<Vec<Value>, AppError> {
+    let mut rows = db
+        .query(
+            "SELECT ec.id, ec.employee_id, e.name, ec.pay_type, ec.rate_minor, ec.currency, \
+                    ec.effective_from, ec.effective_to, ec.status, ec.updated_at \
+             FROM employee_compensation ec \
+             JOIN employees e ON e.id = ec.employee_id AND e.org_id = ec.org_id \
+             WHERE ec.org_id = ? AND ec.archived_at IS NULL AND UPPER(COALESCE(ec.status, 'ACTIVE')) != 'CANCELLED' \
+             ORDER BY ec.employee_id ASC, ec.effective_from ASC, ec.id ASC",
+            [org_id],
+        )
+        .await?;
+    let mut by_emp: std::collections::BTreeMap<i64, Vec<Value>> = std::collections::BTreeMap::new();
+    while let Some(r) = rows.next().await? {
+        let val = row_to_json(&r)?;
+        if let Some(eid) = val.get("employee_id").and_then(Value::as_i64) {
+            by_emp.entry(eid).or_default().push(val);
+        }
+    }
+    drop(rows);
+
+    let has_runs = crate::db::workforce_policy::table_exists(db, "payroll_runs").await?;
+    let mut conflicts = Vec::new();
+    for (eid, list) in by_emp {
+        for i in 0..list.len() {
+            for j in (i + 1)..list.len() {
+                let older = &list[i];
+                let newer = &list[j];
+                let o_from = older.get("effective_from").and_then(Value::as_str).unwrap_or("");
+                let o_to = older.get("effective_to").and_then(Value::as_str).filter(|s| !s.is_empty());
+                let n_from = newer.get("effective_from").and_then(Value::as_str).unwrap_or("");
+                let n_to = newer.get("effective_to").and_then(Value::as_str).filter(|s| !s.is_empty());
+                if !crate::db::workforce_policy::ranges_overlap(o_from, o_to, n_from, n_to) {
+                    continue;
+                }
+                let overlap_start = if o_from >= n_from { o_from } else { n_from };
+                let overlap_end: Option<&str> = match (o_to, n_to) {
+                    (Some(a), Some(b)) => Some(if a <= b { a } else { b }),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                let mut draft_runs = Vec::new();
+                let mut locked_runs = Vec::new();
+                if has_runs {
+                    let mut r_rows = db
+                        .query(
+                            "SELECT id, run_number, title, status, period_start, period_end \
+                             FROM payroll_runs \
+                             WHERE org_id = ? AND archived_at IS NULL AND status != 'CANCELLED' \
+                               AND period_end >= ? AND (? IS NULL OR period_start <= ?) \
+                             ORDER BY period_start DESC, id DESC LIMIT 20",
+                            [
+                                LibsqlValue::Integer(org_id),
+                                LibsqlValue::Text(overlap_start.to_string()),
+                                overlap_end.map(|s| LibsqlValue::Text(s.to_string())).unwrap_or(LibsqlValue::Null),
+                                overlap_end.map(|s| LibsqlValue::Text(s.to_string())).unwrap_or(LibsqlValue::Null),
+                            ],
+                        )
+                        .await?;
+                    while let Some(rr) = r_rows.next().await? {
+                        let rv = row_to_json(&rr)?;
+                        let st = rv.get("status").and_then(Value::as_str).unwrap_or("");
+                        if matches!(st, "APPROVED" | "PAID") {
+                            locked_runs.push(rv);
+                        } else {
+                            draft_runs.push(rv);
+                        }
+                    }
+                }
+                let proposed_close_older_effective_to = chrono::NaiveDate::parse_from_str(n_from, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|d| {
+                        let prev = d - chrono::Duration::days(1);
+                        let prev_s = prev.format("%Y-%m-%d").to_string();
+                        (prev_s.as_str() >= o_from).then_some(prev_s)
+                    });
+                let proposed_adjust_newer_effective_from = o_to
+                    .and_then(|end| chrono::NaiveDate::parse_from_str(end, "%Y-%m-%d").ok())
+                    .and_then(|d| {
+                        let next = d + chrono::Duration::days(1);
+                        let next_s = next.format("%Y-%m-%d").to_string();
+                        if let Some(nt) = n_to {
+                            (next_s.as_str() <= nt).then_some(next_s)
+                        } else {
+                            Some(next_s)
+                        }
+                    });
+                conflicts.push(json!({
+                    "employee_id": eid,
+                    "employee_name": older.get("name").and_then(Value::as_str).unwrap_or(""),
+                    "older": older,
+                    "newer": newer,
+                    "overlap_start": overlap_start,
+                    "overlap_end": overlap_end,
+                    "affected_draft_runs": draft_runs,
+                    "affected_locked_runs": locked_runs,
+                    "proposed_close_older_effective_to": proposed_close_older_effective_to,
+                    "proposed_adjust_newer_effective_from": proposed_adjust_newer_effective_from,
+                }));
+            }
+        }
+    }
+    Ok(conflicts)
+}
+
+pub async fn resolve_compensation_conflict(
+    db: &Connection,
+    org_id: i64,
+    user_id: Option<i64>,
+    payload: &Value,
+) -> Result<Value, AppError> {
+    let older_id = payload
+        .get("older_id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| AppError::BadRequest("older_id is required.".into()))?;
+    let newer_id = payload
+        .get("newer_id")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| AppError::BadRequest("newer_id is required.".into()))?;
+    let strategy = payload
+        .get("strategy")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let reason = payload
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if reason.is_empty() {
+        return Err(AppError::BadRequest(
+            "An audit reason is required to resolve a compensation conflict.".into(),
+        ));
+    }
+    if older_id == newer_id {
+        return Err(AppError::BadRequest(
+            "older_id and newer_id must be distinct.".into(),
+        ));
+    }
+    let older = crate::db::verify_child(db, org_id, "employee_compensation", older_id).await?;
+    let newer = crate::db::verify_child(db, org_id, "employee_compensation", newer_id).await?;
+    let o_emp = older.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+    let n_emp = newer.get("employee_id").and_then(Value::as_i64).unwrap_or(0);
+    if o_emp == 0 || o_emp != n_emp {
+        return Err(AppError::BadRequest(
+            "Both compensation agreements must belong to the same employee.".into(),
+        ));
+    }
+    let o_from = older.get("effective_from").and_then(Value::as_str).unwrap_or("");
+    let o_to = older.get("effective_to").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let n_from = newer.get("effective_from").and_then(Value::as_str).unwrap_or("");
+    let n_to = newer.get("effective_to").and_then(Value::as_str).filter(|s| !s.is_empty());
+    if !crate::db::workforce_policy::ranges_overlap(o_from, o_to, n_from, n_to) {
+        return Err(AppError::Conflict(
+            "These compensation agreements no longer overlap.".into(),
+        ));
+    }
+
+    let mut uow = crate::db::uow::UnitOfWork::new(db, org_id);
+    if let Some(uid) = user_id {
+        uow = uow.with_user(uid);
+    }
+    match strategy {
+        "CLOSE_OLDER" => {
+            let n_from_d = crate::db::workforce_policy::parse_ymd(n_from, "effective_from")?;
+            let new_end = (n_from_d - chrono::Duration::days(1))
+                .format("%Y-%m-%d")
+                .to_string();
+            if new_end.as_str() < o_from {
+                return Err(AppError::BadRequest(
+                    "Cannot close older agreement before its own start date.".into(),
+                ));
+            }
+            crate::db::workforce_policy::ensure_no_locked_payroll_overlap(
+                db,
+                org_id,
+                Some(o_emp),
+                n_from,
+                o_to,
+            )
+            .await?;
+            uow.add(
+                "UPDATE employee_compensation SET effective_to = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                vec![
+                    LibsqlValue::Text(new_end),
+                    LibsqlValue::Integer(older_id),
+                    LibsqlValue::Integer(org_id),
+                ],
+            );
+        }
+        "ADJUST_NEWER" => {
+            let o_to_s = o_to.ok_or_else(|| {
+                AppError::BadRequest(
+                    "Older agreement has no end date; cannot adjust newer start date past it."
+                        .into(),
+                )
+            })?;
+            let o_to_d = crate::db::workforce_policy::parse_ymd(o_to_s, "effective_to")?;
+            let new_start = (o_to_d + chrono::Duration::days(1))
+                .format("%Y-%m-%d")
+                .to_string();
+            if let Some(nt) = n_to
+                && new_start.as_str() > nt
+            {
+                return Err(AppError::BadRequest(
+                    "Adjusted start date would fall after the newer agreement's end date.".into(),
+                ));
+            }
+            crate::db::workforce_policy::ensure_no_locked_payroll_overlap(
+                db,
+                org_id,
+                Some(o_emp),
+                n_from,
+                Some(o_to_s),
+            )
+            .await?;
+            uow.add(
+                "UPDATE employee_compensation SET effective_from = ?, updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                vec![
+                    LibsqlValue::Text(new_start),
+                    LibsqlValue::Integer(newer_id),
+                    LibsqlValue::Integer(org_id),
+                ],
+            );
+        }
+        "ARCHIVE_OLDER" => {
+            crate::db::workforce_policy::ensure_no_locked_payroll_overlap(
+                db,
+                org_id,
+                Some(o_emp),
+                o_from,
+                o_to,
+            )
+            .await?;
+            uow.add(
+                "UPDATE employee_compensation SET status = 'CANCELLED', archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                vec![LibsqlValue::Integer(older_id), LibsqlValue::Integer(org_id)],
+            );
+        }
+        "ARCHIVE_NEWER" => {
+            crate::db::workforce_policy::ensure_no_locked_payroll_overlap(
+                db,
+                org_id,
+                Some(o_emp),
+                n_from,
+                n_to,
+            )
+            .await?;
+            uow.add(
+                "UPDATE employee_compensation SET status = 'CANCELLED', archived_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND org_id = ?",
+                vec![LibsqlValue::Integer(newer_id), LibsqlValue::Integer(org_id)],
+            );
+        }
+        _ => {
+            return Err(AppError::BadRequest(
+                "Invalid resolution strategy. Use CLOSE_OLDER, ADJUST_NEWER, ARCHIVE_OLDER, or ARCHIVE_NEWER.".into(),
+            ));
+        }
+    }
+
+    uow.event(
+        "compensation.conflict_resolved",
+        "employee_compensation",
+        older_id,
+        json!({
+            "employee_id": o_emp,
+            "older_id": older_id,
+            "newer_id": newer_id,
+            "strategy": strategy,
+            "reason": reason,
+            "user_id": user_id,
+        }),
+    );
+    uow.commit().await?;
+
+    Ok(json!({
+        "resolved": true,
+        "strategy": strategy,
+        "older_id": older_id,
+        "newer_id": newer_id,
     }))
 }

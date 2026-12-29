@@ -1222,6 +1222,12 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     ),
     ("GET", "/payroll-runs", None, &["cashier"]),
     (
+        "GET",
+        "/payroll-runs/{run_id}/readiness",
+        None,
+        &["cashier"],
+    ),
+    (
         "POST",
         "/payroll-runs/{run_id}/approve",
         None,
@@ -1232,6 +1238,49 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
         "/payroll-runs/{run_id}/reverse-payment",
         Some(r#"{"no_payment_sent":true,"reason":"test"}"#),
         &["admin", "member", "viewer", "cashier"],
+    ),
+    (
+        "GET",
+        "/employees/compensation-conflicts",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/employees/compensation-conflicts/resolve",
+        Some(r#"{"older_id":1,"newer_id":2,"strategy":"CLOSE_OLDER","reason":"test"}"#),
+        &["member", "viewer", "cashier"],
+    ),
+    ("GET", "/org-schedules", None, &["cashier"]),
+    (
+        "POST",
+        "/org-schedules",
+        Some(r#"{"name":"Test"}"#),
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "PUT",
+        "/org-schedules/1",
+        Some(r#"{"name":"Test"}"#),
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "DELETE",
+        "/org-schedules/1",
+        None,
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/timesheets/bulk-approve",
+        Some(r#"{"timesheet_ids":[],"status":"APPROVED"}"#),
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "POST",
+        "/timesheets/bulk-log",
+        Some(r#"{"entries":[]}"#),
+        &["member", "viewer", "cashier"],
     ),
     (
         "POST",

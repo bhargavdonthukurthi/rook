@@ -117,6 +117,8 @@ export const compensationSchema = z.object({
   half_day_hours_threshold: z.number().finite().nullish(),
   overtime_calculation_mode: z.string().nullish(),
   weekend_overtime_multiplier: z.number().finite().nullish(),
+  schedule_id: idSchema.nullish(),
+  updated_at: z.string().optional(),
 });
 export type Compensation = z.infer<typeof compensationSchema>;
 export const employeeSchema = z.object({
@@ -547,8 +549,6 @@ export const SUPPORTED_NEW_PAY_TYPES = [
   "annual_salary",
   "hourly",
   "daily",
-  "commission",
-  "hybrid",
 ] as const;
 
 export const SUPPORTED_TIMESHEET_COST_PAY_TYPES = [
@@ -860,6 +860,7 @@ export function compensationPayload(
         ? Number(v.weekend_overtime_multiplier)
         : null,
     ...(v.close_previous_open ? { close_previous_open: true } : {}),
+    ...(r?.updated_at ? { expected_updated_at: r.updated_at } : {}),
     pay_group_id: v.pay_group_id ? Number(v.pay_group_id) : null,
     status: v.status,
     effective_from: v.effective_from,

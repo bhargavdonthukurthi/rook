@@ -4731,7 +4731,6 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
-
     if !versions.contains(&91) {
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
@@ -4898,19 +4897,393 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
-
+    if !versions.contains(&95) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS compensation_component_settlements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                component_id INTEGER NOT NULL REFERENCES compensation_components(id) ON DELETE CASCADE,
+                payroll_run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+                payslip_id INTEGER NOT NULL REFERENCES payslips(id) ON DELETE CASCADE,
+                employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                settled_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, component_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_comp_settlements_run
+                ON compensation_component_settlements(org_id, payroll_run_id);",
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (95)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if !versions.contains(&96) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS org_schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+                week_start_day INTEGER NOT NULL DEFAULT 0,
+                work_days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+                standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+                standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+                overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+                half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+                overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_org_schedules_org ON org_schedules(org_id);",
+        )
+        .await?;
+        if table_exists(&tx, "org_workforce_policies").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE org_workforce_policies ADD COLUMN proration_strategy TEXT NOT NULL DEFAULT 'NONE'",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "employee_compensation").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE employee_compensation ADD COLUMN schedule_id INTEGER REFERENCES org_schedules(id)",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "payroll_runs").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE payroll_runs ADD COLUMN pay_group_id INTEGER REFERENCES pay_groups(id)",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "pay_rate_rules").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE pay_rate_rules ADD COLUMN rate_scope TEXT NOT NULL DEFAULT 'BOTH'",
+            )
+            .await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (96)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if !versions.contains(&97) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS payroll_adjustment_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                adjustment_run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+                parent_run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+                payslip_id INTEGER NOT NULL REFERENCES payslips(id) ON DELETE CASCADE,
+                employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                adjustment_key TEXT NOT NULL,
+                item_type TEXT NOT NULL DEFAULT 'RETRO_PAY',
+                amount_minor INTEGER NOT NULL DEFAULT 0,
+                settled_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, parent_run_id, employee_id, adjustment_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_payroll_adj_run
+                ON payroll_adjustment_items(org_id, adjustment_run_id);",
+        )
+        .await?;
+        if table_exists(&tx, "payroll_runs").await? {
+            for col_sql in [
+                "ALTER TABLE payroll_runs ADD COLUMN run_type TEXT NOT NULL DEFAULT 'REGULAR'",
+                "ALTER TABLE payroll_runs ADD COLUMN parent_run_id INTEGER REFERENCES payroll_runs(id)",
+                "ALTER TABLE payroll_runs ADD COLUMN adjustment_reason TEXT NOT NULL DEFAULT ''",
+            ] {
+                execute_ignore_dup(&tx, col_sql).await?;
+            }
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (97)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if !versions.contains(&98) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS org_schedule_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                schedule_id INTEGER NOT NULL REFERENCES org_schedules(id) ON DELETE CASCADE,
+                version_number INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                effective_from TEXT NOT NULL,
+                effective_to TEXT,
+                work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+                week_start_day INTEGER NOT NULL DEFAULT 0,
+                work_days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+                standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+                standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+                overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+                half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+                overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_org_schedule_versions_lookup
+                ON org_schedule_versions(org_id, schedule_id, effective_from);",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE org_schedules ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        tx.execute_batch(
+            "INSERT INTO org_schedule_versions (
+                org_id, schedule_id, version_number, status, effective_from, effective_to,
+                work_week_schedule, week_start_day, work_days_of_week_json,
+                standard_hours_per_day, standard_hours_per_week, overtime_calculation_mode,
+                half_day_hours_threshold, overtime_multiplier, weekend_overtime_multiplier,
+                allow_rest_day_logging
+            )
+            SELECT s.org_id, s.id, 1, 'ACTIVE', '1970-01-01', NULL,
+                   s.work_week_schedule, s.week_start_day, s.work_days_of_week_json,
+                   s.standard_hours_per_day, s.standard_hours_per_week, s.overtime_calculation_mode,
+                   s.half_day_hours_threshold, s.overtime_multiplier, s.weekend_overtime_multiplier,
+                   s.allow_rest_day_logging
+            FROM org_schedules s
+            WHERE NOT EXISTS (
+                SELECT 1 FROM org_schedule_versions v WHERE v.schedule_id = s.id AND v.org_id = s.org_id
+            );",
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (98)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    // Reconcile pre-production branches that used versions 95–98 for other migrations.
+    // These operations are additive and idempotent; 109 is recorded only after all four complete.
+    if !versions.contains(&109) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS compensation_component_settlements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                component_id INTEGER NOT NULL REFERENCES compensation_components(id) ON DELETE CASCADE,
+                payroll_run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+                payslip_id INTEGER NOT NULL REFERENCES payslips(id) ON DELETE CASCADE,
+                employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                settled_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, component_id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_comp_settlements_run
+                ON compensation_component_settlements(org_id, payroll_run_id);",
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (95)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if !versions.contains(&109) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS org_schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+                week_start_day INTEGER NOT NULL DEFAULT 0,
+                work_days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+                standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+                standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+                overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+                half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+                overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_org_schedules_org ON org_schedules(org_id);",
+        )
+        .await?;
+        if table_exists(&tx, "org_workforce_policies").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE org_workforce_policies ADD COLUMN proration_strategy TEXT NOT NULL DEFAULT 'NONE'",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "employee_compensation").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE employee_compensation ADD COLUMN schedule_id INTEGER REFERENCES org_schedules(id)",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "payroll_runs").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE payroll_runs ADD COLUMN pay_group_id INTEGER REFERENCES pay_groups(id)",
+            )
+            .await?;
+        }
+        if table_exists(&tx, "pay_rate_rules").await? {
+            execute_ignore_dup(
+                &tx,
+                "ALTER TABLE pay_rate_rules ADD COLUMN rate_scope TEXT NOT NULL DEFAULT 'BOTH'",
+            )
+            .await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (96)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if !versions.contains(&109) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS payroll_adjustment_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                adjustment_run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+                parent_run_id INTEGER NOT NULL REFERENCES payroll_runs(id) ON DELETE CASCADE,
+                payslip_id INTEGER NOT NULL REFERENCES payslips(id) ON DELETE CASCADE,
+                employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                adjustment_key TEXT NOT NULL,
+                item_type TEXT NOT NULL DEFAULT 'RETRO_PAY',
+                amount_minor INTEGER NOT NULL DEFAULT 0,
+                settled_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(org_id, parent_run_id, employee_id, adjustment_key)
+            );
+            CREATE INDEX IF NOT EXISTS idx_payroll_adj_run
+                ON payroll_adjustment_items(org_id, adjustment_run_id);",
+        )
+        .await?;
+        if table_exists(&tx, "payroll_runs").await? {
+            for col_sql in [
+                "ALTER TABLE payroll_runs ADD COLUMN run_type TEXT NOT NULL DEFAULT 'REGULAR'",
+                "ALTER TABLE payroll_runs ADD COLUMN parent_run_id INTEGER REFERENCES payroll_runs(id)",
+                "ALTER TABLE payroll_runs ADD COLUMN adjustment_reason TEXT NOT NULL DEFAULT ''",
+            ] {
+                execute_ignore_dup(&tx, col_sql).await?;
+            }
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (97)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if !versions.contains(&109) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS org_schedule_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                schedule_id INTEGER NOT NULL REFERENCES org_schedules(id) ON DELETE CASCADE,
+                version_number INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'ACTIVE',
+                effective_from TEXT NOT NULL,
+                effective_to TEXT,
+                work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+                week_start_day INTEGER NOT NULL DEFAULT 0,
+                work_days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+                standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+                standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+                overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+                half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+                overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+                allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_org_schedule_versions_lookup
+                ON org_schedule_versions(org_id, schedule_id, effective_from);",
+        )
+        .await?;
+        execute_ignore_dup(
+            &tx,
+            "ALTER TABLE org_schedules ADD COLUMN archived_at TEXT",
+        )
+        .await?;
+        tx.execute_batch(
+            "INSERT INTO org_schedule_versions (
+                org_id, schedule_id, version_number, status, effective_from, effective_to,
+                work_week_schedule, week_start_day, work_days_of_week_json,
+                standard_hours_per_day, standard_hours_per_week, overtime_calculation_mode,
+                half_day_hours_threshold, overtime_multiplier, weekend_overtime_multiplier,
+                allow_rest_day_logging
+            )
+            SELECT s.org_id, s.id, 1, 'ACTIVE', '1970-01-01', NULL,
+                   s.work_week_schedule, s.week_start_day, s.work_days_of_week_json,
+                   s.standard_hours_per_day, s.standard_hours_per_week, s.overtime_calculation_mode,
+                   s.half_day_hours_threshold, s.overtime_multiplier, s.weekend_overtime_multiplier,
+                   s.allow_rest_day_logging
+            FROM org_schedules s
+            WHERE NOT EXISTS (
+                SELECT 1 FROM org_schedule_versions v WHERE v.schedule_id = s.id AND v.org_id = s.org_id
+            );",
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (98)",
+            (),
+        )
+        .await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (109)", ()).await?;
+        tx.commit().await?;
+    }
 
     // Keep approval history when a quotation draft is edited.
-    if !versions.contains(&95) {
+    if !versions.contains(&110) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE quote_internal_approvals ADD COLUMN invalidated_at TEXT").await?;
         execute_ignore_dup(&tx, "ALTER TABLE quote_internal_approvals ADD COLUMN invalidated_by_user_id INTEGER").await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (95)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (110)", ()).await?;
         tx.commit().await?;
     }
 
     // A monotonic content revision ties rendered PDFs to the exact saved document.
-    if !versions.contains(&96) {
+    if !versions.contains(&111) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 1").await?;
         tx.execute("CREATE INDEX IF NOT EXISTS idx_documents_org_kind_archive_created ON documents(org_id, kind, archived_at, created_at DESC, id DESC)", ()).await?;
@@ -4929,65 +5302,65 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
              THEN NULL ELSE pdf_reference END WHERE org_id = NEW.org_id AND id = NEW.id; END",
             (),
         ).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (96)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (111)", ()).await?;
         tx.commit().await?;
     }
 
 
     // Recurring line prices retain the currency in effect when the schedule was created.
-    if !versions.contains(&97) {
+    if !versions.contains(&112) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE recurring_schedules ADD COLUMN currency TEXT").await?;
         execute_ignore_dup(&tx, "ALTER TABLE recurring_schedules ADD COLUMN schedule_day INTEGER").await?;
         tx.execute("UPDATE recurring_schedules SET currency = (SELECT currency FROM orgs WHERE orgs.id = recurring_schedules.org_id) WHERE currency IS NULL OR trim(currency) = ''", ()).await?;
         tx.execute("UPDATE recurring_schedules SET schedule_day = CAST(substr(next_run_date, 9, 2) AS INTEGER) WHERE schedule_day IS NULL", ()).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (97)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (112)", ()).await?;
         tx.commit().await?;
     }
 
     // Draft credit note PDFs are invalidated when their document content changes.
-    if !versions.contains(&98) {
+    if !versions.contains(&113) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         tx.execute("CREATE TRIGGER IF NOT EXISTS credit_note_content_invalidates_pdf AFTER UPDATE OF client_id, project_id, contract_id, reference, recipient, client_email, client_address, status, issue_date, due_date, notes, tax_percent, items_json, total, balance_due, meta_json, project, payment_terms, bank_details, pdf_layout, retention_percent, retention_amount, retention_release_date, retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, round_off, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, adjustment_minor, round_off_minor, total_minor, retention_amount_minor, balance_due_minor, prices_include_tax, tax_summary_json ON documents WHEN NEW.kind = 'credit_note' AND NEW.status IN ('draft', 'open', 'pending_approval') BEGIN UPDATE documents SET pdf_reference = NULL WHERE org_id = NEW.org_id AND id = NEW.id; END", ()).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (98)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (113)", ()).await?;
         tx.commit().await?;
     }
 
     // Retention release claims are reserved while a draft exists, and closed
     // on void or deletion. History is retained for financial auditability.
-    if !versions.contains(&99) {
+    if !versions.contains(&114) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         tx.execute("CREATE TABLE IF NOT EXISTS retention_release_claims (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, source_invoice_id INTEGER NOT NULL, release_invoice_id INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active', 'cancelled')), created_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT)", ()).await?;
         tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_claim_source_active ON retention_release_claims(org_id, source_invoice_id) WHERE state = 'active'", ()).await?;
         tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_retention_claim_release_active ON retention_release_claims(org_id, release_invoice_id) WHERE state = 'active'", ()).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (99)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (114)", ()).await?;
         tx.commit().await?;
     }
 
     // A send claim survives crashes so a reminder cannot be retried blindly.
-    if !versions.contains(&100) {
+    if !versions.contains(&115) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE notification_drafts ADD COLUMN send_state TEXT").await?;
         execute_ignore_dup(&tx, "ALTER TABLE notification_drafts ADD COLUMN send_attempted_at TEXT").await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (100)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (115)", ()).await?;
         tx.commit().await?;
     }
 
     // Monotonic schedule revisions protect edits and manual generation from stale views.
-    if !versions.contains(&101) {
+    if !versions.contains(&116) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE recurring_schedules ADD COLUMN revision INTEGER NOT NULL DEFAULT 1").await?;
         tx.execute("CREATE TRIGGER IF NOT EXISTS recurring_schedule_revision AFTER UPDATE OF client_id, project_id, title, frequency, next_run_date, due_days, tax_rate, lines_json, note, active, last_run_at, archived_at, currency, schedule_day ON recurring_schedules BEGIN UPDATE recurring_schedules SET revision = revision + 1 WHERE org_id = NEW.org_id AND id = NEW.id; END", ()).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (101)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (116)", ()).await?;
         tx.commit().await?;
     }
 
     // A new follow-up cycle can reuse the same date without reusing an old reminder.
-    if !versions.contains(&102) {
+    if !versions.contains(&117) {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN follow_up_revision INTEGER NOT NULL DEFAULT 0").await?;
         tx.execute("CREATE TRIGGER IF NOT EXISTS document_follow_up_revision AFTER UPDATE OF next_follow_up_at ON documents WHEN NEW.next_follow_up_at IS NOT OLD.next_follow_up_at BEGIN UPDATE documents SET follow_up_revision = follow_up_revision + 1 WHERE org_id = NEW.org_id AND id = NEW.id; END", ()).await?;
-        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (102)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (117)", ()).await?;
         tx.commit().await?;
     }
 

@@ -21,6 +21,7 @@ import {
   RHFSelect,
   RHFCheckbox,
   RHFTextarea,
+  Select,
   InlineAlert,
   DetailPanel,
   RowActions,
@@ -93,6 +94,18 @@ export function CompensationDialog({
   const action = useResourceAction();
   const formId = useId();
   const [managingGroups, setManagingGroups] = useState(false);
+  const [scheduleId, setScheduleId] = useState<string>(
+    current?.schedule_id
+      ? String(current.schedule_id)
+      : carryFrom?.schedule_id
+        ? String(carryFrom.schedule_id)
+        : "",
+  );
+  const schedulesQuery = useQuery({
+    queryKey: queryKey(context, "org-schedules"),
+    queryFn: ({ signal }) => workforcePolicyApi.listSchedules(store.api, context, signal),
+    retry: false,
+  });
   const form = useForm<CompensationForm>({
     resolver: zodResolver(compensationFormSchema),
     defaultValues: current
@@ -278,7 +291,10 @@ export function CompensationDialog({
                 store.api,
                 context,
                 employeeId,
-                compensationPayload(v, current),
+                {
+                  ...compensationPayload(v, current),
+                  schedule_id: scheduleId ? Number(scheduleId) : null,
+                } as Parameters<typeof employeesApi.saveCompensation>[3],
                 current?.id,
               );
               if (store.isCurrent(context)) {
@@ -468,6 +484,9 @@ export function CompensationDialog({
             orgPolicy.isError ? (
               <InlineAlert tone="error">
                 Business default hours could not load. Retry before saving.
+                {orgPolicy.error instanceof Error && orgPolicy.error.message
+                  ? ` (${orgPolicy.error.message})`
+                  : null}
               </InlineAlert>
             ) : (
               <div className="space-y-2">
@@ -858,11 +877,11 @@ export function CompensationDialog({
             <RHFSelect
               control={form.control}
               name="pay_group_id"
-              label="Pay group (grouping label only)"
-              hint="Organizes workers for reference — does not control working hours or overtime."
+              label="Pay cycle"
+              hint="Assigns the worker's payroll frequency (Monthly, Weekly, Biweekly, Semimonthly)."
               disabled={groups.isPending || groups.isError}
               options={[
-                { value: "", label: "No pay group" },
+                { value: "", label: "Default (Monthly)" },
                 ...(groups.data ?? []).map((g) => ({
                   value: String(g.id),
                   label: `${g.name} (${g.frequency})`,
@@ -872,12 +891,31 @@ export function CompensationDialog({
                   ? [
                       {
                         value: String(current.pay_group_id),
-                        label: `Current schedule ${current.pay_group_id}`,
+                        label: `Current pay cycle ${current.pay_group_id}`,
                       },
                     ]
                   : []),
               ]}
             />
+            <div className="space-y-1">
+              <label className="text-sm font-medium text-foreground">
+                Work schedule template
+              </label>
+              <Select
+                value={scheduleId}
+                onChange={(e) => setScheduleId(e.target.value)}
+              >
+                <option value="">Organization default</option>
+                {(schedulesQuery.data ?? []).map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name} ({s.work_days_of_week.length}d · {s.standard_hours_per_day}h/d)
+                  </option>
+                ))}
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Assign a reusable 5-day, 6-day, or custom schedule when this worker differs from organization defaults.
+              </p>
+            </div>
             {canManage(role) && (
               <div className="pay-group-manage">
                 <Button

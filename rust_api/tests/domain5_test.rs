@@ -468,6 +468,80 @@ async fn setup_domain5_test_db() -> AppState {
     .await
     .unwrap();
 
+    conn.execute_batch(
+        r#"CREATE TABLE IF NOT EXISTS compensation_component_settlements (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            component_id INTEGER NOT NULL,
+            payroll_run_id INTEGER NOT NULL,
+            payslip_id INTEGER NOT NULL,
+            employee_id INTEGER NOT NULL,
+            settled_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, component_id)
+        );
+        CREATE TABLE IF NOT EXISTS org_schedules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            name TEXT NOT NULL,
+            work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+            week_start_day INTEGER NOT NULL DEFAULT 0,
+            work_days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+            standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+            standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+            overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+            half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+            overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+            weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+            allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+            is_default INTEGER NOT NULL DEFAULT 0,
+            archived_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE IF NOT EXISTS org_schedule_versions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            schedule_id INTEGER NOT NULL,
+            version_number INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'ACTIVE',
+            effective_from TEXT NOT NULL,
+            effective_to TEXT,
+            work_week_schedule TEXT NOT NULL DEFAULT 'mon_fri',
+            week_start_day INTEGER NOT NULL DEFAULT 0,
+            work_days_of_week_json TEXT NOT NULL DEFAULT '[0,1,2,3,4]',
+            standard_hours_per_day REAL NOT NULL DEFAULT 8.0,
+            standard_hours_per_week REAL NOT NULL DEFAULT 40.0,
+            overtime_calculation_mode TEXT NOT NULL DEFAULT 'daily',
+            half_day_hours_threshold REAL NOT NULL DEFAULT 4.0,
+            overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+            weekend_overtime_multiplier REAL NOT NULL DEFAULT 1.5,
+            allow_rest_day_logging INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        CREATE TABLE IF NOT EXISTS payroll_adjustment_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            org_id INTEGER NOT NULL,
+            adjustment_run_id INTEGER NOT NULL,
+            parent_run_id INTEGER NOT NULL,
+            payslip_id INTEGER NOT NULL,
+            employee_id INTEGER NOT NULL,
+            adjustment_key TEXT NOT NULL,
+            item_type TEXT NOT NULL DEFAULT 'RETRO_PAY',
+            amount_minor INTEGER NOT NULL DEFAULT 0,
+            settled_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE(org_id, parent_run_id, employee_id, adjustment_key)
+        );
+        ALTER TABLE employee_compensation ADD COLUMN schedule_id INTEGER;
+        ALTER TABLE payroll_runs ADD COLUMN pay_group_id INTEGER;
+        ALTER TABLE payroll_runs ADD COLUMN run_type TEXT NOT NULL DEFAULT 'REGULAR';
+        ALTER TABLE payroll_runs ADD COLUMN parent_run_id INTEGER;
+        ALTER TABLE payroll_runs ADD COLUMN adjustment_reason TEXT NOT NULL DEFAULT '';
+        ALTER TABLE pay_rate_rules ADD COLUMN rate_scope TEXT NOT NULL DEFAULT 'BOTH';"#,
+    )
+    .await
+    .unwrap();
+
     // Seed Orgs & Users
     conn.execute(
         "INSERT INTO orgs (id, slug, name, currency) VALUES (1, 'workforce-org', 'Workforce Corp', 'USD')",
@@ -3889,8 +3963,6 @@ async fn b1_compensation_safeguards_block_new_unsupported_and_preserve_legacy() 
             "2026-06-01",
             "2026-06-30",
         ),
-        ("commission", json!({}), "2026-07-01", "2026-07-31"),
-        ("hybrid", json!({}), "2026-08-01", "2026-08-31"),
     ] {
         let saved = rust_api::db::employees::save_compensation(
             &conn,
@@ -3916,25 +3988,11 @@ async fn b1_compensation_safeguards_block_new_unsupported_and_preserve_legacy() 
             saved["payroll_calculation_support_reason"].is_null(),
             "for {pt}"
         );
-        let expects_auto_cost = !matches!(pt, "commission" | "hybrid");
         assert_eq!(
-            saved["automatic_timesheet_costing_supported"], expects_auto_cost,
+            saved["automatic_timesheet_costing_supported"], true,
             "for {pt}"
         );
-        if expects_auto_cost {
-            assert!(saved["automatic_timesheet_costing_support_reason"].is_null());
-        } else {
-            let reason = saved["automatic_timesheet_costing_support_reason"]
-                .as_str()
-                .unwrap();
-            assert!(
-                reason.contains("project or site")
-                    && reason.contains("assignment cost override")
-                    && reason.contains("owners and admins only")
-                    && !reason.to_lowercase().contains("role"),
-                "unexpected costing guidance for {pt}: {reason}"
-            );
-        }
+        assert!(saved["automatic_timesheet_costing_support_reason"].is_null());
     }
 
     // New unsupported agreements (including aliases, unknown modes, and unsupported daily options) are rejected.
@@ -3957,6 +4015,8 @@ async fn b1_compensation_safeguards_block_new_unsupported_and_preserve_legacy() 
         ("shift", json!({ "night_shift_rate": 50 })),
         ("piece_rate", json!({})),
         ("project_fixed", json!({})),
+        ("commission", json!({})),
+        ("hybrid", json!({})),
         ("unknown_mode", json!({})),
         ("daily", json!({ "daily_method": "PROPORTIONAL" })),
         ("daily", json!({ "daily_full_threshold": 10 })),
@@ -4281,7 +4341,7 @@ async fn b1_payroll_blocks_unsupported_modes_preserves_results_and_respects_b10_
         .body(Body::empty())
         .unwrap();
     let res = app.oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("Bob"), "leaked worker name: {text}");
@@ -5228,7 +5288,7 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
         44.0
     );
 
-    // D3: payroll run spanning v1 -> v2 is blocked before mutating payslips.
+    // D3: payroll run spanning v1 -> v2 succeeds with split-period calculation.
     let span_run = rust_api::db::payroll::save_payroll_run(
         &conn,
         1,
@@ -5245,7 +5305,7 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
     )
     .await
     .unwrap();
-    let span_err = rust_api::db::payroll::calculate_payroll_run(
+    let span_res = rust_api::db::payroll::calculate_payroll_run(
         &conn,
         1,
         span_run["id"].as_i64().unwrap(),
@@ -5253,10 +5313,10 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
         Some(1),
     )
     .await;
-    assert!(matches!(
-        span_err,
-        Err(rust_api::error::AppError::Conflict(_))
-    ));
+    assert!(
+        span_res.is_ok(),
+        "D3 split-period calculation should succeed: {span_res:?}"
+    );
 
     // Cancel future v2 and verify v1 reopens.
     rust_api::db::workforce_policy::cancel_org_workforce_policy_version(&conn, 1, v2_id, Some(1))
@@ -5828,4 +5888,434 @@ async fn integration_scheduled_activation_reader_consistency_and_policy_token() 
     assert_eq!(reverted.working_hours.standard_hours_per_week, 48.0);
     assert_eq!(reverted.org_policy_version_number, Some(1));
     assert_ne!(reverted.policy_token, on.policy_token);
+}
+
+#[tokio::test]
+async fn phase1_to_5_financial_and_security_regression() {
+    let state = setup_domain5_test_db().await;
+    let conn = state.conn().unwrap();
+    let (emp1, emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
+    let app = create_router(state.clone());
+    let owner_token = create_auth_token(1, &state.config.jwt_secret);
+    let member_token = create_auth_token(3, &state.config.jwt_secret);
+
+    // Initialize org workforce policy so INHERIT_ORG agreements resolve schedules
+    rust_api::db::workforce_policy::save_org_workforce_policy_version(
+        &conn,
+        1,
+        serde_json::from_value(json!({
+            "effective_from": "2026-01-01",
+            "work_week_schedule": "mon_fri",
+            "week_start_day": 0,
+            "work_days_of_week": [0, 1, 2, 3, 4],
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 40.0
+        }))
+        .unwrap(),
+        Some(1),
+    )
+    .await
+    .unwrap();
+
+    // 1. Schedule Template Revision Safety & Archival Protection
+    let (s, sched) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/org-schedules",
+        &owner_token,
+        Some(json!({
+            "name": "Site 6-Day",
+            "effective_from": "2026-01-01",
+            "work_week_schedule": "mon_sat",
+            "week_start_day": 0,
+            "work_days_of_week": [0, 1, 2, 3, 4, 5],
+            "standard_hours_per_day": 8.0,
+            "standard_hours_per_week": 48.0,
+            "overtime_multiplier": 1.5
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let sched_id = sched["id"].as_i64().unwrap();
+
+    // Update schedule for a future date -> creates v2 without mutating v1
+    let (s, _) = ts_call(
+        &app,
+        "PUT",
+        &format!("/api/v1/organizations/1/org-schedules/{sched_id}"),
+        &owner_token,
+        Some(json!({
+            "name": "Site 6-Day",
+            "effective_from": "2026-06-01",
+            "work_week_schedule": "mon_sat",
+            "week_start_day": 0,
+            "work_days_of_week": [0, 1, 2, 3, 4, 5],
+            "standard_hours_per_day": 9.0,
+            "standard_hours_per_week": 54.0,
+            "overtime_multiplier": 1.5
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Assign schedule to emp1 with ONE_TIME bonus + optimistic concurrency check
+    conn.execute(
+        "DELETE FROM employee_compensation WHERE employee_id = ?1",
+        [emp1],
+    )
+    .await
+    .unwrap();
+    let (s, comp_created) = ts_call(
+        &app,
+        "POST",
+        &format!("/api/v1/organizations/1/employees/{emp1}/compensations"),
+        &owner_token,
+        Some(json!({
+            "pay_type": "monthly_salary",
+            "rate_minor": 100_000,
+            "currency": "USD",
+            "effective_from": "2026-01-01",
+            "working_hours_basis": "INHERIT_ORG",
+            "schedule_id": sched_id,
+            "components": [
+                {
+                    "component_type": "EARNING",
+                    "name": "Joining Bonus",
+                    "amount_minor": 20_000,
+                    "frequency": "ONE_TIME"
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let comp_id = comp_created["id"].as_i64().unwrap();
+
+    // Historical resolution on 2026-02-15 sees v1 (8h/day); 2026-06-15 sees v2 (9h/day)
+    let p_v1 = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(emp1),
+        "2026-02-15",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(p_v1.working_hours.standard_hours_per_day, 8.0);
+    let p_v2 = rust_api::db::workforce_policy::resolve_workforce_policy(
+        &conn,
+        1,
+        Some(emp1),
+        "2026-06-15",
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        p_v2.working_hours.standard_hours_per_day,
+        9.0,
+        "comp_created={comp_created}, p_v2={p_v2:?}"
+    );
+
+    // Stale expected_updated_at on compensation returns 409 Conflict
+    let (stale_comp, _) = ts_call(
+        &app,
+        "PUT",
+        &format!("/api/v1/organizations/1/employees/{emp1}/compensations/{comp_id}"),
+        &owner_token,
+        Some(json!({
+            "pay_type": "monthly_salary",
+            "rate_minor": 110_000,
+            "currency": "USD",
+            "effective_from": "2026-01-01",
+            "expected_updated_at": "1999-01-01 00:00:00"
+        })),
+    )
+    .await;
+    assert_eq!(stale_comp, StatusCode::CONFLICT);
+
+    // Deleting referenced schedule archives it instead of destroying history, and blocks new assignments
+    let (del_s, _) = ts_call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/organizations/1/org-schedules/{sched_id}"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(del_s, StatusCode::NO_CONTENT);
+    let (assign_arch_s, _) = ts_call(
+        &app,
+        "POST",
+        &format!("/api/v1/organizations/1/employees/{emp2}/compensations"),
+        &owner_token,
+        Some(json!({
+            "pay_type": "hourly",
+            "rate_minor": 5_000,
+            "currency": "USD",
+            "effective_from": "2026-01-01",
+            "schedule_id": sched_id
+        })),
+    )
+    .await;
+    assert_eq!(assign_arch_s, StatusCode::CONFLICT);
+
+    // 2. ONE_TIME settlement + Adjustment Run + Parent Reversal Guard
+    let (s, run1) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/payroll-runs",
+        &owner_token,
+        Some(json!({
+            "title": "Jan 2026",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "pay_date": "2026-01-31",
+            "employee_ids": [emp1]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let run1_id = run1["id"].as_i64().unwrap();
+    let (s, calc1) = ts_call(
+        &app,
+        "POST",
+        &format!("/api/v1/organizations/1/payroll-runs/{run1_id}/calculate"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(calc1["total_gross_minor"], 120_000);
+    assert_eq!(
+        ts_call(
+            &app,
+            "POST",
+            &format!("/api/v1/organizations/1/payroll-runs/{run1_id}/approve"),
+            &owner_token,
+            None,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        ts_call(
+            &app,
+            "POST",
+            &format!("/api/v1/organizations/1/payroll-runs/{run1_id}/pay"),
+            &owner_token,
+            Some(json!({"payment_reference": "PAY-JAN"})),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    // Run 2 in Feb excludes settled ONE_TIME bonus
+    let (s, run2) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/payroll-runs",
+        &owner_token,
+        Some(json!({
+            "title": "Feb 2026",
+            "period_start": "2026-02-01",
+            "period_end": "2026-02-28",
+            "pay_date": "2026-02-28",
+            "employee_ids": [emp1]
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let run2_id = run2["id"].as_i64().unwrap();
+    let (s, calc2) = ts_call(
+        &app,
+        "POST",
+        &format!("/api/v1/organizations/1/payroll-runs/{run2_id}/calculate"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(calc2["total_gross_minor"], 100_000);
+
+    // Adjustment run requires non-empty adjustment_reason
+    let (bad_adj, _) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/payroll-runs",
+        &owner_token,
+        Some(json!({
+            "title": "Adj Missing Reason",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "pay_date": "2026-02-05",
+            "run_type": "ADJUSTMENT",
+            "parent_run_id": run1_id,
+            "adjustment_reason": ""
+        })),
+    )
+    .await;
+    assert_eq!(bad_adj, StatusCode::BAD_REQUEST);
+
+    let (s, adj_run) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/payroll-runs",
+        &owner_token,
+        Some(json!({
+            "title": "Jan 2026 OT Adj",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "pay_date": "2026-02-05",
+            "run_type": "ADJUSTMENT",
+            "parent_run_id": run1_id,
+            "adjustment_reason": "Missed Saturday overtime",
+            "meta_json": {
+                "adjustment_items": [{
+                    "employee_id": emp1,
+                    "adjustment_key": "jan-ot-1",
+                    "item_type": "MISSED_OVERTIME",
+                    "name": "Missed OT",
+                    "amount_minor": 15_000
+                }]
+            }
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let adj_id = adj_run["id"].as_i64().unwrap();
+    let (s, adj_calc) = ts_call(
+        &app,
+        "POST",
+        &format!("/api/v1/organizations/1/payroll-runs/{adj_id}/calculate"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(adj_calc["total_net_minor"], 15_000);
+    assert_eq!(
+        ts_call(
+            &app,
+            "POST",
+            &format!("/api/v1/organizations/1/payroll-runs/{adj_id}/approve"),
+            &owner_token,
+            None,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        ts_call(
+            &app,
+            "POST",
+            &format!("/api/v1/organizations/1/payroll-runs/{adj_id}/pay"),
+            &owner_token,
+            Some(json!({"payment_reference": "ADJ-1"})),
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    // Parent run cannot be reversed while child adjustment run is active/paid
+    let (parent_rev_s, _) = ts_call(
+        &app,
+        "POST",
+        &format!("/api/v1/organizations/1/payroll-runs/{run1_id}/reverse-payment"),
+        &owner_token,
+        Some(json!({"no_payment_sent": true, "reason": "Try parent reverse"})),
+    )
+    .await;
+    assert_eq!(parent_rev_s, StatusCode::CONFLICT);
+
+    // Duplicate adjustment_key against same parent_run_id is rejected
+    let (s, dup_adj) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/payroll-runs",
+        &owner_token,
+        Some(json!({
+            "title": "Dup Adj",
+            "period_start": "2026-01-01",
+            "period_end": "2026-01-31",
+            "pay_date": "2026-02-06",
+            "run_type": "ADJUSTMENT",
+            "parent_run_id": run1_id,
+            "adjustment_reason": "Duplicate test",
+            "meta_json": {
+                "adjustment_items": [{
+                    "employee_id": emp1,
+                    "adjustment_key": "jan-ot-1",
+                    "item_type": "MISSED_OVERTIME",
+                    "name": "Missed OT",
+                    "amount_minor": 15_000
+                }]
+            }
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let dup_adj_id = dup_adj["id"].as_i64().unwrap();
+    let (dup_calc_s, _) = ts_call(
+        &app,
+        "POST",
+        &format!("/api/v1/organizations/1/payroll-runs/{dup_adj_id}/calculate"),
+        &owner_token,
+        None,
+    )
+    .await;
+    assert_eq!(dup_calc_s, StatusCode::CONFLICT);
+
+    // 3. Safe Bulk Approve Timesheets: member forbidden, deduplicates, skips DRAFT
+    let draft_ts = rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        1,
+        &json!({ "employee_id": emp1, "work_date": "2026-03-02", "total_hours": 8.0 }),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    let sub_ts = rust_api::db::timesheets::save_timesheet(
+        &conn,
+        1,
+        1,
+        &json!({ "employee_id": emp1, "work_date": "2026-03-03", "total_hours": 8.0 }),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    let draft_id = draft_ts["id"].as_i64().unwrap();
+    let sub_id = sub_ts["id"].as_i64().unwrap();
+    rust_api::db::timesheets::submit_timesheets(&conn, 1, 1, &[sub_id])
+        .await
+        .unwrap();
+
+    let (mem_bulk_s, _) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/timesheets/bulk-approve",
+        &member_token,
+        Some(json!({ "timesheet_ids": [sub_id], "status": "APPROVED" })),
+    )
+    .await;
+    assert_eq!(mem_bulk_s, StatusCode::FORBIDDEN);
+
+    let (bulk_s, bulk_res) = ts_call(
+        &app,
+        "POST",
+        "/api/v1/organizations/1/timesheets/bulk-approve",
+        &owner_token,
+        Some(json!({ "timesheet_ids": [sub_id, sub_id, draft_id], "status": "APPROVED" })),
+    )
+    .await;
+    assert_eq!(bulk_s, StatusCode::OK);
+    assert_eq!(bulk_res["approved_count"], 1);
+    assert_eq!(bulk_res["skipped"].as_array().unwrap().len(), 1);
 }

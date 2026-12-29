@@ -148,7 +148,7 @@ jobs:
 
           # 6. Deploy the Rust API and worker (stop legacy nginx container if present)
           echo "Starting Rust API and worker..."
-          ssh -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose rm -sf web 2>/dev/null || true && docker compose up -d --build --remove-orphans rust_api rust_worker"
+          ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=60 -p $SSH_PORT $SSH_USER@$SSH_HOST "cd ~/rook && docker compose rm -sf web 2>/dev/null || true && docker compose up -d --build --remove-orphans rust_api rust_worker"
 
           # 7. Healthcheck verification on VM
           echo "Verifying backend health on VM..."

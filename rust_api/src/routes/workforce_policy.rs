@@ -250,3 +250,58 @@ pub async fn my_workforce_policy_handler(
     }
     Ok(Json(val))
 }
+
+pub async fn list_org_schedules_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Vec<Value>>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin", "member", "viewer"])?;
+    require_workforce_read(&ctx, &conn).await?;
+    let list = crate::db::workforce_policy::list_org_schedules(&conn, ctx.org_id).await?;
+    Ok(Json(list))
+}
+
+pub async fn create_org_schedule_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    require_workforce_read(&ctx, &conn).await?;
+    let created =
+        crate::db::workforce_policy::save_org_schedule(&conn, ctx.org_id, &payload, None).await?;
+    Ok(Json(created))
+}
+
+pub async fn update_org_schedule_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, schedule_id)): Path<(i64, i64)>,
+    Json(payload): Json<Value>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    require_workforce_read(&ctx, &conn).await?;
+    let updated = crate::db::workforce_policy::save_org_schedule(
+        &conn,
+        ctx.org_id,
+        &payload,
+        Some(schedule_id),
+    )
+    .await?;
+    Ok(Json(updated))
+}
+
+pub async fn delete_org_schedule_handler(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, schedule_id)): Path<(i64, i64)>,
+) -> Result<axum::http::StatusCode, AppError> {
+    let conn = state.conn()?;
+    ctx.require_role(&["owner", "admin"])?;
+    require_workforce_read(&ctx, &conn).await?;
+    crate::db::workforce_policy::delete_org_schedule(&conn, ctx.org_id, schedule_id).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}

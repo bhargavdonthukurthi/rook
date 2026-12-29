@@ -32,6 +32,10 @@ export const payRateRuleSchema = z.object({
   effective_from: text,
   effective_to: z.string().nullish(),
   notes: text,
+  rate_scope: z
+    .enum(["COST", "PAY", "BOTH"])
+    .nullish()
+    .transform((v) => v ?? "BOTH"),
   is_active: z
     .union([z.boolean(), z.number()])
     .optional()
@@ -41,6 +45,7 @@ export type PayRateRule = z.infer<typeof payRateRuleSchema>;
 
 export type SavePayRateRulePayload = {
   rule_type: string;
+  rate_scope?: "COST" | "PAY" | "BOTH";
   employee_id?: number | null;
   project_id?: number | null;
   location?: string;
@@ -51,6 +56,14 @@ export type SavePayRateRulePayload = {
   effective_from?: string;
   effective_to?: string | null;
   notes?: string;
+};
+export type PayrollRunSaveExtendedPayload = PayrollRunPayload & {
+  pay_group_id?: number | null;
+  expected_updated_at?: string;
+  run_type?: "REGULAR" | "ADJUSTMENT";
+  parent_run_id?: number;
+  adjustment_reason?: string;
+  meta_json?: Record<string, unknown>;
 };
 const path = (c: RequestContext, id?: number) =>
   `${orgPath(c)}/payroll-runs${id === undefined ? "" : `/${id}`}`;
@@ -119,7 +132,7 @@ export const payrollApi = {
   save: (
     a: ApiClient,
     c: RequestContext,
-    body: PayrollRunPayload,
+    body: PayrollRunSaveExtendedPayload,
     id?: number,
   ) =>
     a.request(path(c, id), {
@@ -150,6 +163,35 @@ export const payrollApi = {
       body,
       schema: payrollRunSchema,
       refresh: false,
+    }),
+  readiness: (a: ApiClient, c: RequestContext, id: number, signal?: AbortSignal) =>
+    a.request(`${path(c, id)}/readiness`, {
+      context: c,
+      signal,
+      schema: z.object({
+        run_id: z.number(),
+        eligible_workers_count: z.number(),
+        missing_agreements: z
+          .array(z.object({ employee_id: z.number(), employee_name: z.string() }))
+          .default([]),
+        conflicting_agreements: z
+          .array(z.object({ employee_id: z.number(), employee_name: z.string() }))
+          .default([]),
+        unsupported_pay_types: z
+          .array(
+            z.object({
+              employee_id: z.number(),
+              employee_name: z.string(),
+              pay_type: z.string(),
+              reason: z.string(),
+            }),
+          )
+          .default([]),
+        unapproved_timesheets_count: z.number().default(0),
+        blockers: z.array(z.string()).default([]),
+        warnings: z.array(z.string()).default([]),
+        ready: z.boolean(),
+      }),
     }),
   approve: (a: ApiClient, c: RequestContext, id: number) =>
     a.request(`${path(c, id)}/approve`, {

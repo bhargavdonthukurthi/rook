@@ -294,7 +294,8 @@ test("sunday multiplier is stored in the agreement meta, kept when set and remov
 test("pay mode safeguards classify supported, costing-restricted, and unsupported modes accurately", () => {
   expect(isSupportedNewPayType("monthly_salary")).toBe(true);
   expect(isSupportedNewPayType("daily")).toBe(true);
-  expect(isSupportedNewPayType("commission")).toBe(true);
+  expect(isSupportedNewPayType("commission")).toBe(false);
+  expect(isSupportedNewPayType("hybrid")).toBe(false);
   expect(isSupportedNewPayType("monthly_timesheet_hours")).toBe(false);
   expect(isSupportedNewPayType("monthly_hourly_prorated")).toBe(false);
   expect(isSupportedNewPayType("shift")).toBe(false);
@@ -332,11 +333,11 @@ test("pay mode safeguards classify supported, costing-restricted, and unsupporte
     rate_minor: 500000,
     currency: "AED",
     effective_from: "2026-01-01",
-    payroll_calculation_supported: true,
+    payroll_calculation_supported: false,
     automatic_timesheet_costing_supported: false,
-    calculation_supported: true,
+    calculation_supported: false,
   });
-  expect(payrollSupportIssue(commission)).toBeNull();
+  expect(payrollSupportIssue(commission)).toMatch(/not supported/i);
   expect(automaticCostingSupportIssue(commission)).toMatch(/project or site/i);
   expect(automaticCostingSupportIssue(commission)).not.toMatch(/role/i);
   const hourly = compensationSchema.parse({
