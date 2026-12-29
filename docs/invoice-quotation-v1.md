@@ -148,7 +148,7 @@ These are code observations, not end-to-end validation:
 
 - [x] Scope project suggestions to the selected customer plus unassigned projects, preserve the currently linked project, and reject changed customer/project pairs that conflict. Existing unchanged links and one-time customers remain intact. Unverified.
 
-- [x] Keep typed line-item descriptions when Enter is pressed on an unhighlighted partial suggestion; only a unique exact match or a chosen suggestion is applied. Code mode no longer picks a partial result automatically. Unverified.
+- [x] Keep typed line-item descriptions when Enter is pressed on an unhighlighted partial suggestion; only a unique exact match or a chosen suggestion is applied. Code mode no longer picks a partial result automatically and reports incomplete code checks when either lookup fails. Unverified.
 
 ## Important remaining risks
 

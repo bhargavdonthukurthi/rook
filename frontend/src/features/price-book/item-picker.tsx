@@ -426,10 +426,10 @@ function PriceBookPicker({
         setActiveIndex(-1);
         setNotice("");
       } else if (
-        barcodeRes.status === "rejected" &&
+        barcodeRes.status === "rejected" ||
         skuRes.status === "rejected"
       ) {
-        setNotice("Code could not be checked.");
+        setNotice("The code could not be fully checked. Try again.");
       } else {
         setNotice(`No item matches code ${code}.`);
       }
