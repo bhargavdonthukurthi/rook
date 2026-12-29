@@ -7,7 +7,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
   FormErrorSummary,
-  IconButton,
   InlineAlert,
   Input,
   LoadingState,
@@ -29,11 +28,10 @@ import {
 } from "../../api/payment-applications";
 import {
   computePaymentApplicationSummary,
-  extractCustomFields,
   extractWorkTables,
   newPaymentApplicationLine,
   type PaymentApplicationBaseline,
-  type PaymentApplicationCustomField,
+  type PaymentApplicationCustomColumn,
   type PaymentApplicationLine,
   type PaymentApplicationRecord,
 } from "../../domain/payment-application";
@@ -181,18 +179,21 @@ function PaymentApplicationFormContent({
   const [error, setError] = useState<string>("");
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
   const [tables, setTables] = useState<
-    Array<{ id: string; title: string; lines: PaymentApplicationLine[] }>
+    Array<{
+      id: string;
+      title: string;
+      lines: PaymentApplicationLine[];
+      customColumns: PaymentApplicationCustomColumn[];
+    }>
   >(() =>
     extractWorkTables(initial?.lines ?? [], initial?.meta_json).map((t, idx) => ({
       id: `table-${idx + 1}`,
       title: t.title,
       lines: t.lines,
+      customColumns: t.customColumns,
     })),
   );
   const lines = useMemo(() => tables.flatMap((t) => t.lines), [tables]);
-  const [customFields, setCustomFields] = useState<PaymentApplicationCustomField[]>(() =>
-    extractCustomFields(initial?.meta_json),
-  );
   const [linesDirty, setLinesDirty] = useState(false);
   const [editingBankOverride, setEditingBankOverride] = useState(
     Boolean(initial?.bank_details?.trim()),
@@ -256,6 +257,16 @@ function PaymentApplicationFormContent({
     setLinesDirty(true);
   };
 
+  const handleTableCustomColumnsChange = (
+    tableIndex: number,
+    customColumns: PaymentApplicationCustomColumn[],
+  ) => {
+    setTables((prev) =>
+      prev.map((t, i) => (i === tableIndex ? { ...t, customColumns } : t)),
+    );
+    setLinesDirty(true);
+  };
+
   const handleTableTitleChange = (tableIndex: number, title: string) => {
     setTables((prev) =>
       prev.map((t, i) => (i === tableIndex ? { ...t, title } : t)),
@@ -270,6 +281,7 @@ function PaymentApplicationFormContent({
         id: `table-${Date.now()}-${prev.length + 1}`,
         title: `Table ${prev.length + 1}`,
         lines: [newPaymentApplicationLine("1")],
+        customColumns: [],
       },
     ]);
     setLinesDirty(true);
@@ -280,26 +292,6 @@ function PaymentApplicationFormContent({
       if (prev.length <= 1) return prev;
       return prev.filter((_, i) => i !== tableIndex);
     });
-    setLinesDirty(true);
-  };
-
-  const handleAddCustomField = () => {
-    setCustomFields((prev) => [...prev, { label: "", value: "" }]);
-    setLinesDirty(true);
-  };
-
-  const handleUpdateCustomField = (
-    index: number,
-    patch: Partial<PaymentApplicationCustomField>,
-  ) => {
-    setCustomFields((prev) =>
-      prev.map((f, i) => (i === index ? { ...f, ...patch } : f)),
-    );
-    setLinesDirty(true);
-  };
-
-  const handleRemoveCustomField = (index: number) => {
-    setCustomFields((prev) => prev.filter((_, i) => i !== index));
     setLinesDirty(true);
   };
 
@@ -335,7 +327,7 @@ function PaymentApplicationFormContent({
         );
         if (seq !== baselineSeqRef.current) return;
         form.reset(baselineValues(baseline, formToday));
-        setTables([{ id: "table-1", title: "", lines: baseline.lines }]);
+        setTables([{ id: "table-1", title: "", lines: baseline.lines, customColumns: [] }]);
         setLinesDirty(true);
       } catch (err) {
         if (seq !== baselineSeqRef.current) return;
@@ -438,16 +430,18 @@ function PaymentApplicationFormContent({
   }, [lines]);
 
   const buildMetaJson = (): Record<string, unknown> => {
-    const cleanedFields = customFields
-      .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
-      .filter((f) => f.label || f.value);
+    const hasCustomCols = tables.some((t) => t.customColumns.length > 0);
     const workTablesMeta =
-      tables.length > 1 || tables[0]?.title.trim()
-        ? tables.map((t) => ({ title: t.title.trim(), count: t.lines.length }))
+      tables.length > 1 || tables[0]?.title.trim() || hasCustomCols
+        ? tables.map((t) => ({
+            title: t.title.trim(),
+            count: t.lines.length,
+            custom_columns: t.customColumns,
+          }))
         : [];
     return {
       ...(initial?.meta_json ?? {}),
-      custom_fields: cleanedFields,
+      custom_columns: tables[0]?.customColumns ?? [],
       work_tables: workTablesMeta,
     };
   };
@@ -777,70 +771,6 @@ function PaymentApplicationFormContent({
                 </div>
               </div>
             </details>
-
-            {/* Left-section custom fields (printed below Subject on PDF) */}
-            <div className="space-y-2 rounded-md border border-border p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-sm font-medium text-foreground">
-                    Additional Left-Section Fields
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    Optional custom fields (e.g. PO No., Location, Building) shown in the left header section.
-                  </p>
-                </div>
-                {!locked && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleAddCustomField}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    Add Field
-                  </Button>
-                )}
-              </div>
-              {customFields.length > 0 && (
-                <div className="space-y-2 pt-1">
-                  {customFields.map((field, fIdx) => (
-                    <div
-                      key={fIdx}
-                      className="grid grid-cols-1 md:grid-cols-[1fr_1.5fr_auto] gap-2 items-center"
-                    >
-                      <Input
-                        aria-label={`Custom field ${fIdx + 1} label`}
-                        placeholder="Field label (e.g. PO No.)"
-                        value={field.label}
-                        disabled={locked}
-                        onChange={(e) =>
-                          handleUpdateCustomField(fIdx, { label: e.target.value })
-                        }
-                      />
-                      <Input
-                        aria-label={`Custom field ${fIdx + 1} value`}
-                        placeholder="Value (e.g. PO-2026-01)"
-                        value={field.value}
-                        disabled={locked}
-                        onChange={(e) =>
-                          handleUpdateCustomField(fIdx, { value: e.target.value })
-                        }
-                      />
-                      {!locked && (
-                        <IconButton
-                          label={`Remove custom field ${fIdx + 1}`}
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleRemoveCustomField(fIdx)}
-                        >
-                          <Trash2 size={14} aria-hidden="true" />
-                        </IconButton>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </FormSection>
 
           {/* Section 2: Progress Spreadsheet (supports single or multiple tables) */}
@@ -879,6 +809,12 @@ function PaymentApplicationFormContent({
                     lines={table.lines}
                     onChange={
                       locked ? undefined : (next) => handleTableLinesChange(tIdx, next)
+                    }
+                    customColumns={table.customColumns}
+                    onCustomColumnsChange={
+                      locked
+                        ? undefined
+                        : (cols) => handleTableCustomColumnsChange(tIdx, cols)
                     }
                     currency={form.watch("currency") || "USD"}
                     readOnly={locked}

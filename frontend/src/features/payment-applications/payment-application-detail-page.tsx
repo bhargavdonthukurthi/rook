@@ -517,6 +517,7 @@ export function PaymentApplicationDetailPage() {
                     )}
                     <PaymentApplicationTable
                       lines={app.lines}
+                      customColumns={workTables[0]?.customColumns}
                       currency={currency}
                       readOnly
                     />
@@ -532,6 +533,7 @@ export function PaymentApplicationDetailPage() {
                       </p>
                       <PaymentApplicationTable
                         lines={wt.lines}
+                        customColumns={wt.customColumns}
                         currency={currency}
                         readOnly
                       />

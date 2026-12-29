@@ -365,9 +365,29 @@ export interface PaymentApplicationCustomField {
   value: string;
 }
 
+export interface PaymentApplicationCustomColumn {
+  id: string;
+  title: string;
+  values: string[];
+}
+
 export interface PaymentApplicationWorkTable {
   title: string;
   count: number;
+  custom_columns?: PaymentApplicationCustomColumn[];
+}
+
+function parseCustomColumns(raw: unknown): PaymentApplicationCustomColumn[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, idx) => ({
+      id: typeof item.id === "string" && item.id ? item.id : `col-${idx + 1}`,
+      title: typeof item.title === "string" ? item.title : `Column ${idx + 1}`,
+      values: Array.isArray(item.values)
+        ? item.values.map((v) => (typeof v === "string" ? v : v == null ? "" : String(v)))
+        : [],
+    }));
 }
 
 export function extractCustomFields(
@@ -386,12 +406,21 @@ export function extractCustomFields(
 export function extractWorkTables(
   lines: PaymentApplicationLine[],
   metaJson?: Record<string, unknown> | null,
-): Array<{ title: string; lines: PaymentApplicationLine[] }> {
+): Array<{
+  title: string;
+  lines: PaymentApplicationLine[];
+  customColumns: PaymentApplicationCustomColumn[];
+}> {
+  const topCols = parseCustomColumns(metaJson?.custom_columns);
   const raw = metaJson?.work_tables;
   if (!Array.isArray(raw) || raw.length === 0) {
-    return [{ title: "", lines }];
+    return [{ title: "", lines, customColumns: topCols }];
   }
-  const tables: Array<{ title: string; lines: PaymentApplicationLine[] }> = [];
+  const tables: Array<{
+    title: string;
+    lines: PaymentApplicationLine[];
+    customColumns: PaymentApplicationCustomColumn[];
+  }> = [];
   let offset = 0;
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
@@ -400,10 +429,11 @@ export function extractWorkTables(
     const count = Math.max(0, Math.floor(Number(rec.count) || 0));
     const slice = lines.slice(offset, offset + count);
     offset += count;
-    tables.push({ title, lines: slice });
+    const cols = parseCustomColumns(rec.custom_columns);
+    tables.push({ title, lines: slice, customColumns: cols });
   }
   if (tables.length === 0) {
-    return [{ title: "", lines }];
+    return [{ title: "", lines, customColumns: topCols }];
   }
   if (offset < lines.length) {
     const last = tables[tables.length - 1]!;

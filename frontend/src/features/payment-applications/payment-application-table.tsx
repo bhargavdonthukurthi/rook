@@ -8,6 +8,7 @@ import {
   updateLinePreviousPercent,
   updateLineQuantityPrice,
   updateLineScheduledTotal,
+  type PaymentApplicationCustomColumn,
   type PaymentApplicationLine,
 } from "../../domain/payment-application";
 import {
@@ -21,6 +22,8 @@ import "./payment-applications.css";
 export interface PaymentApplicationTableProps {
   lines: PaymentApplicationLine[];
   onChange?: (lines: PaymentApplicationLine[]) => void;
+  customColumns?: PaymentApplicationCustomColumn[];
+  onCustomColumnsChange?: (columns: PaymentApplicationCustomColumn[]) => void;
   currency: string;
   readOnly?: boolean;
   onAddLine?: () => void;
@@ -43,12 +46,15 @@ function quantityAsNumber(line: PaymentApplicationLine): number {
 export function PaymentApplicationTable({
   lines,
   onChange,
+  customColumns = [],
+  onCustomColumnsChange,
   currency,
   readOnly = false,
   onAddLine,
 }: PaymentApplicationTableProps) {
   const editable = !readOnly && Boolean(onChange);
   const canAdd = !readOnly && Boolean(onChange || onAddLine);
+  const canEditColumns = editable && Boolean(onCustomColumnsChange);
   const [defaultMode, setDefaultMode] = useState<"percent" | "qty">("percent");
   const [rowModes, setRowModes] = useState<Record<string, "percent" | "qty">>({});
 
@@ -92,6 +98,14 @@ export function PaymentApplicationTable({
   const handleRemoveLine = (index: number) => {
     if (!editable) return;
     onChange?.(lines.filter((_, i) => i !== index));
+    if (onCustomColumnsChange && customColumns.length > 0) {
+      onCustomColumnsChange(
+        customColumns.map((col) => ({
+          ...col,
+          values: col.values.filter((_, i) => i !== index),
+        })),
+      );
+    }
   };
 
   const handleAdd = () => {
@@ -107,7 +121,53 @@ export function PaymentApplicationTable({
         }, 0) + 1,
       );
       onChange([...lines, newPaymentApplicationLine(nextNumber)]);
+      if (onCustomColumnsChange && customColumns.length > 0) {
+        onCustomColumnsChange(
+          customColumns.map((col) => ({
+            ...col,
+            values: [...col.values, ""],
+          })),
+        );
+      }
     }
+  };
+
+  const handleAddColumn = () => {
+    if (!canEditColumns) return;
+    const nextNum = customColumns.length + 1;
+    onCustomColumnsChange?.([
+      ...customColumns,
+      {
+        id: `col-${Date.now()}-${nextNum}`,
+        title: `Column ${nextNum}`,
+        values: lines.map(() => ""),
+      },
+    ]);
+  };
+
+  const handleRenameColumn = (colIdx: number, title: string) => {
+    if (!canEditColumns) return;
+    onCustomColumnsChange?.(
+      customColumns.map((col, i) => (i === colIdx ? { ...col, title } : col)),
+    );
+  };
+
+  const handleRemoveColumn = (colIdx: number) => {
+    if (!canEditColumns) return;
+    onCustomColumnsChange?.(customColumns.filter((_, i) => i !== colIdx));
+  };
+
+  const handleColumnCellChange = (colIdx: number, rowIdx: number, value: string) => {
+    if (!canEditColumns) return;
+    onCustomColumnsChange?.(
+      customColumns.map((col, i) => {
+        if (i !== colIdx) return col;
+        const nextValues = lines.map((_, r) =>
+          r === rowIdx ? value : (col.values[r] ?? ""),
+        );
+        return { ...col, values: nextValues };
+      }),
+    );
   };
 
   const totals = lines.reduce(
@@ -120,7 +180,7 @@ export function PaymentApplicationTable({
     { contract: 0, prev: 0, curr: 0, cum: 0 },
   );
 
-  const columnCount = editable ? BASE_COLUMNS + 1 : BASE_COLUMNS;
+  const columnCount = (editable ? BASE_COLUMNS + 1 : BASE_COLUMNS) + customColumns.length;
 
   return (
     <div className="payment-apps-container">
@@ -133,24 +193,37 @@ export function PaymentApplicationTable({
                 ? "Entering work in No.s / Qty (click No.s on any row or type 93% for percentage)."
                 : "Entering work in % (click % on any row to switch it to No.s / Qty)."}
           </span>
-          <ButtonGroup label="Work progress entry mode">
-            <Button
-              type="button"
-              size="sm"
-              variant={tableModeSummary === "percent" ? "primary" : "secondary"}
-              onClick={() => setAllRowsMode("percent")}
-            >
-              Work in %
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={tableModeSummary === "qty" ? "primary" : "secondary"}
-              onClick={() => setAllRowsMode("qty")}
-            >
-              Work in No.s (Qty)
-            </Button>
-          </ButtonGroup>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEditColumns && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={handleAddColumn}
+              >
+                <Plus size={14} aria-hidden="true" />
+                Add Column
+              </Button>
+            )}
+            <ButtonGroup label="Work progress entry mode">
+              <Button
+                type="button"
+                size="sm"
+                variant={tableModeSummary === "percent" ? "primary" : "secondary"}
+                onClick={() => setAllRowsMode("percent")}
+              >
+                Work in %
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={tableModeSummary === "qty" ? "primary" : "secondary"}
+                onClick={() => setAllRowsMode("qty")}
+              >
+                Work in No.s (Qty)
+              </Button>
+            </ButtonGroup>
+          </div>
         </div>
       )}
       <div className="payment-apps-grid-wrapper">
@@ -165,6 +238,30 @@ export function PaymentApplicationTable({
               <th className="payment-apps-col-desc" style={{ minWidth: 200 }}>
                 DESCRIPTION
               </th>
+              {customColumns.map((col, cIdx) => (
+                <th key={col.id} style={{ minWidth: 130 }}>
+                  {canEditColumns ? (
+                    <div className="flex items-center gap-1">
+                      <CellTextInput
+                        aria-label={`Column header ${cIdx + 1}`}
+                        className="font-semibold"
+                        value={col.title}
+                        onCommit={(title) => handleRenameColumn(cIdx, title)}
+                      />
+                      <IconButton
+                        label={`Remove column ${col.title || cIdx + 1}`}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleRemoveColumn(cIdx)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                      </IconButton>
+                    </div>
+                  ) : (
+                    col.title || `Column ${cIdx + 1}`
+                  )}
+                </th>
+              ))}
               <th className="text-center" style={{ width: 96 }}>
                 QTY
               </th>
@@ -243,6 +340,21 @@ export function PaymentApplicationTable({
                         </span>
                       )}
                     </td>
+                    {customColumns.map((col, cIdx) => (
+                      <td key={col.id}>
+                        {canEditColumns ? (
+                          <CellTextareaInput
+                            aria-label={`${col.title || `Column ${cIdx + 1}`} for line ${sn}`}
+                            value={col.values[idx] ?? ""}
+                            onCommit={(val) => handleColumnCellChange(cIdx, idx, val)}
+                          />
+                        ) : (
+                          <span className="whitespace-pre-wrap">
+                            {col.values[idx] ?? ""}
+                          </span>
+                        )}
+                      </td>
+                    ))}
                     <td className="text-center">
                       {editable ? (
                         <span className="payment-apps-qty-cell">
@@ -412,7 +524,7 @@ export function PaymentApplicationTable({
           {lines.length > 0 && (
             <tfoot>
               <tr className="payment-apps-tfoot-row">
-                <td colSpan={4} className="text-right" style={{ padding: "8px 10px" }}>
+                <td colSpan={4 + customColumns.length} className="text-right" style={{ padding: "8px 10px" }}>
                   TOTAL AMOUNT
                 </td>
                 <td className="text-right" style={{ padding: "8px 10px" }}>

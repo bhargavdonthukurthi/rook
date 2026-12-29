@@ -8,6 +8,7 @@ import { formatNumber } from "../../domain/number-format";
 import {
   extractCustomFields,
   extractWorkTables,
+  type PaymentApplicationCustomColumn,
   type PaymentApplicationLine,
   type PaymentApplicationRecord,
 } from "../../domain/payment-application";
@@ -129,7 +130,10 @@ export function paymentApplicationSpec(
   const customFields = extractCustomFields(app.meta_json);
   const workTables = extractWorkTables(app.lines, app.meta_json);
 
-  const buildLineRows = (tableLines: PaymentApplicationLine[]): string[][] =>
+  const buildLineRows = (
+    tableLines: PaymentApplicationLine[],
+    customCols: PaymentApplicationCustomColumn[],
+  ): string[][] =>
     tableLines.map((line, index) => {
       const sn = line.item_number || String(index + 1);
       const qty =
@@ -139,6 +143,7 @@ export function paymentApplicationSpec(
       return [
         sn,
         line.description,
+        ...customCols.map((col) => col.values[index] ?? ""),
         qty,
         formatNum(line.unit_price_minor, currency),
         formatNum(line.total_amount_minor, currency),
@@ -151,132 +156,149 @@ export function paymentApplicationSpec(
       ];
     });
 
-  const buildSummaryRows = (): string[][] => [
-    [
-      "TOTAL AMOUNT",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(contractTotalMinor, currency),
-      "<<",
-      "<<",
-      "<<",
-      formatNum(previousWorkMinor, currency),
-      formatNum(currentWorkMinor, currency),
-      formatNum(cumulativeWorkMinor, currency),
-    ],
-    [
-      "A",
-      "PREVIOUS WORK DONE AMOUNT",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(previousWorkMinor, currency),
-    ],
-    [
-      "B",
-      "CURRENT WORK DONE AMOUNT",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(currentWorkMinor, currency),
-    ],
-    [
-      "C",
-      "CUMULATIVE WORK DONE AMOUNT",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(cumulativeWorkMinor, currency),
-    ],
-    [
-      "SUB TOTAL OF CURRENT MONTH",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(currentWorkMinor, currency),
-    ],
-    [
-      `RETENTION ${app.retention_percent}%`,
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(retentionMinor, currency),
-    ],
-    [
-      "OVERALL AMOUNT OF CURRENT MONTH",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(overallCurrentMinor, currency),
-    ],
-    [
-      `VAT ${app.tax_percent}%`,
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(taxMinor, currency),
-    ],
-    [
-      "TOTAL",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      "<<",
-      formatNum(totalClaimMinor, currency),
-    ],
-  ];
+  const padSpan = (row: string[], extraCols: number): string[] =>
+    extraCols > 0
+      ? [...row.slice(0, 2), ...Array(extraCols).fill("<<"), ...row.slice(2)]
+      : row;
 
-  const makeTableBlock = (tableRows: string[][]): PdfBlock => ({
-    type: "table",
-    currency,
-    columnAlign: [
+  const buildSummaryRows = (extraCols: number): string[][] =>
+    [
+      [
+        "TOTAL AMOUNT",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(contractTotalMinor, currency),
+        "<<",
+        "<<",
+        "<<",
+        formatNum(previousWorkMinor, currency),
+        formatNum(currentWorkMinor, currency),
+        formatNum(cumulativeWorkMinor, currency),
+      ],
+      [
+        "A",
+        "PREVIOUS WORK DONE AMOUNT",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(previousWorkMinor, currency),
+      ],
+      [
+        "B",
+        "CURRENT WORK DONE AMOUNT",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(currentWorkMinor, currency),
+      ],
+      [
+        "C",
+        "CUMULATIVE WORK DONE AMOUNT",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(cumulativeWorkMinor, currency),
+      ],
+      [
+        "SUB TOTAL OF CURRENT MONTH",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(currentWorkMinor, currency),
+      ],
+      [
+        `RETENTION ${app.retention_percent}%`,
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(retentionMinor, currency),
+      ],
+      [
+        "OVERALL AMOUNT OF CURRENT MONTH",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(overallCurrentMinor, currency),
+      ],
+      [
+        `VAT ${app.tax_percent}%`,
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(taxMinor, currency),
+      ],
+      [
+        "TOTAL",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        "<<",
+        formatNum(totalClaimMinor, currency),
+      ],
+    ].map((r) => padSpan(r, extraCols));
+
+  const makeTableBlock = (
+    tableRows: string[][],
+    customCols: PaymentApplicationCustomColumn[],
+  ): PdfBlock => {
+    const extraHeaders = customCols.map((c, i) => c.title.trim() || `Col ${i + 1}`);
+    const extraCount = customCols.length;
+    const descWidth = Math.max(58, 118 - extraCount * 28);
+    const customWidth = extraCount > 0 ? Math.max(28, Math.floor((118 - descWidth) / extraCount)) : 0;
+    const tableHeaders = [
+      ...headers.slice(0, 2),
+      ...extraHeaders,
+      ...headers.slice(2),
+    ];
+    const columnAlign: Array<"left" | "center" | "right"> = [
       "center",
       "left",
+      ...Array<"left">(extraCount).fill("left"),
       "center",
       "right",
       "right",
@@ -286,21 +308,41 @@ export function paymentApplicationSpec(
       "right",
       "right",
       "right",
-    ],
-    table: customTable({
-      headers,
-      rows: tableRows,
-      columnWidths: [22, 118, 28, 42, 52, 34, 34, 35, 54, 56, 60],
-      fontSize: 7,
-      cellPadding: 2.5,
-      showSubtotal: false,
-      showTotal: false,
-    }),
-  });
+    ];
+    const columnWidths = [
+      22,
+      descWidth,
+      ...Array<number>(extraCount).fill(customWidth),
+      28,
+      42,
+      52,
+      34,
+      34,
+      35,
+      54,
+      56,
+      60,
+    ];
+    return {
+      type: "table",
+      currency,
+      columnAlign,
+      table: customTable({
+        headers: tableHeaders,
+        rows: tableRows,
+        columnWidths,
+        fontSize: 7,
+        cellPadding: 2.5,
+        showSubtotal: false,
+        showTotal: false,
+      }),
+    };
+  };
 
   const tableBlocks: PdfBlock[] = [];
   if (workTables.length <= 1) {
     const onlyTable = workTables[0];
+    const customCols = onlyTable?.customColumns ?? [];
     if (onlyTable?.title.trim()) {
       tableBlocks.push({
         type: "text",
@@ -310,10 +352,17 @@ export function paymentApplicationSpec(
       });
     }
     tableBlocks.push(
-      makeTableBlock([...buildLineRows(app.lines), ...buildSummaryRows()]),
+      makeTableBlock(
+        [
+          ...buildLineRows(app.lines, customCols),
+          ...buildSummaryRows(customCols.length),
+        ],
+        customCols,
+      ),
     );
   } else {
     workTables.forEach((wt, idx) => {
+      const customCols = wt.customColumns;
       const titleText = wt.title.trim() || `Table ${idx + 1}`;
       tableBlocks.push({
         type: "text",
@@ -326,25 +375,28 @@ export function paymentApplicationSpec(
       const tCurr = wt.lines.reduce((s, l) => s + (l.current_amount_minor || 0), 0);
       const tCum = wt.lines.reduce((s, l) => s + (l.cumulative_amount_minor || 0), 0);
       const tRows: string[][] = [
-        ...buildLineRows(wt.lines),
-        [
-          `${titleText.toUpperCase()} SUBTOTAL`,
-          "<<",
-          "<<",
-          "<<",
-          formatNum(tContract, currency),
-          "<<",
-          "<<",
-          "<<",
-          formatNum(tPrev, currency),
-          formatNum(tCurr, currency),
-          formatNum(tCum, currency),
-        ],
+        ...buildLineRows(wt.lines, customCols),
+        padSpan(
+          [
+            `${titleText.toUpperCase()} SUBTOTAL`,
+            "<<",
+            "<<",
+            "<<",
+            formatNum(tContract, currency),
+            "<<",
+            "<<",
+            "<<",
+            formatNum(tPrev, currency),
+            formatNum(tCurr, currency),
+            formatNum(tCum, currency),
+          ],
+          customCols.length,
+        ),
       ];
       if (idx === workTables.length - 1) {
-        tRows.push(...buildSummaryRows());
+        tRows.push(...buildSummaryRows(customCols.length));
       }
-      tableBlocks.push(makeTableBlock(tRows));
+      tableBlocks.push(makeTableBlock(tRows, customCols));
     });
   }
 
