@@ -6268,7 +6268,7 @@ async fn phase1_to_5_financial_and_security_regression() {
         1,
         &json!({ "employee_id": emp1, "work_date": "2026-03-02", "total_hours": 8.0 }),
         None,
-        true,
+        false,
     )
     .await
     .unwrap();
@@ -6278,7 +6278,7 @@ async fn phase1_to_5_financial_and_security_regression() {
         1,
         &json!({ "employee_id": emp1, "work_date": "2026-03-03", "total_hours": 8.0 }),
         None,
-        true,
+        false,
     )
     .await
     .unwrap();
