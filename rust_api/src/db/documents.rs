@@ -5656,10 +5656,14 @@ async fn issue_quote_revision_in_transaction(
     .await?;
 
     let valid_until = doc.get("due_date").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
-    if let Some(date) = valid_until
-        && chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
-    {
-        return Err(AppError::UnprocessableEntity("Enter a valid quotation validity date.".to_string()));
+    if let Some(date) = valid_until {
+        let expiry = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .map_err(|_| AppError::UnprocessableEntity("Enter a valid quotation validity date.".to_string()))?;
+        if expiry < chrono::Utc::now().date_naive() {
+            return Err(AppError::UnprocessableEntity(
+                "The quotation validity date has passed. Update it and regenerate the PDF before issuing.".to_string(),
+            ));
+        }
     }
     if let Some(requested) = expires_at.map(str::trim).filter(|value| !value.is_empty())
         && Some(requested) != valid_until
