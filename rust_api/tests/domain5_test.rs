@@ -4341,7 +4341,7 @@ async fn b1_payroll_blocks_unsupported_modes_preserves_results_and_respects_b10_
         .body(Body::empty())
         .unwrap();
     let res = app.oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8_lossy(&body);
     assert!(!text.contains("Bob"), "leaked worker name: {text}");
@@ -5288,7 +5288,7 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
         44.0
     );
 
-    // D3: payroll run spanning v1 -> v2 is blocked before mutating payslips.
+    // D3: payroll run spanning v1 -> v2 succeeds with split-period calculation.
     let span_run = rust_api::db::payroll::save_payroll_run(
         &conn,
         1,
@@ -5305,7 +5305,7 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
     )
     .await
     .unwrap();
-    let span_err = rust_api::db::payroll::calculate_payroll_run(
+    let span_res = rust_api::db::payroll::calculate_payroll_run(
         &conn,
         1,
         span_run["id"].as_i64().unwrap(),
@@ -5313,10 +5313,10 @@ async fn migration_94_idempotency_backfill_dry_run_inheritance_transitions_and_p
         Some(1),
     )
     .await;
-    assert!(matches!(
-        span_err,
-        Err(rust_api::error::AppError::Conflict(_))
-    ));
+    assert!(
+        span_res.is_ok(),
+        "D3 split-period calculation should succeed: {span_res:?}"
+    );
 
     // Cancel future v2 and verify v1 reopens.
     rust_api::db::workforce_policy::cancel_org_workforce_policy_version(&conn, 1, v2_id, Some(1))
