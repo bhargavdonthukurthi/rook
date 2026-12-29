@@ -5993,7 +5993,11 @@ async fn phase1_to_5_financial_and_security_regression() {
     )
     .await
     .unwrap();
-    assert_eq!(p_v2.working_hours.standard_hours_per_day, 9.0);
+    assert_eq!(
+        p_v2.working_hours.standard_hours_per_day,
+        9.0,
+        "comp_created={comp_created}, p_v2={p_v2:?}"
+    );
 
     // Stale expected_updated_at on compensation returns 409 Conflict
     let (stale_comp, _) = ts_call(

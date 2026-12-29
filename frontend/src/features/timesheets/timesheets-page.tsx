@@ -88,6 +88,7 @@ import {
   scheduleSummaryLabel,
   standards,
   sumHours,
+  type Standards,
   type Timesheet,
 } from "./model";
 import { WeekDialog, Receipts } from "./week-dialog";
@@ -1774,13 +1775,13 @@ function BulkLogDialog({
       title="Bulk log crew hours"
       description="Log standard or custom hours for multiple workers at once. Rest days are skipped automatically in week mode."
       submitLabel={submitting ? "Logging..." : "Log hours"}
-      submitting={submitting}
+      pending={submitting}
       onOpenChange={(open) => {
         if (!open) close();
       }}
       onSubmit={handleSubmit}
     >
-      {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
       {skippedResults.length > 0 && (
         <InlineAlert tone="warning" title="Some entries were skipped">
           <ul className="list-disc pl-4 space-y-1 text-xs">
@@ -1897,13 +1898,13 @@ function BulkLogDialog({
                   key={w.id}
                   className="flex items-center justify-between gap-3 px-3 py-2"
                 >
-                  <label className="flex items-center gap-2 text-sm cursor-pointer flex-1 min-w-0">
+                  <div className="flex-1 min-w-0">
                     <Checkbox
                       checked={checked}
                       onCheckedChange={() => toggleWorker(w.id)}
+                      label={w.name}
                     />
-                    <span className="truncate">{w.name}</span>
-                  </label>
+                  </div>
                   <div className="w-24">
                     <Input
                       type="number"
