@@ -168,7 +168,7 @@ These are code observations, not end-to-end validation:
 
 - [x] Track quotation follow-up cycles with additive migration 117, allowing a reminder to recur on the same date after completion or rescheduling. Old reminder drafts expire when the follow-up is changed; old event records remain intact. New follow-up events respect inactive organizations and disabled Quotes modules. Unverified.
 
-- [x] Offer a clearly marked, temporary proforma PDF preview from a valid unissued invoice draft. It uses the standard layout, does not save a separate proforma or issue an invoice, and cannot replace the stored invoice PDF. Unverified; a full proforma lifecycle remains missing.
+- [x] Offer a clearly marked, temporary proforma PDF preview from a valid unissued invoice draft, both in the editor and on the saved draft detail page. The detail page reloads the saved draft and uses stored financial values. It uses the standard layout, does not save a separate proforma or issue an invoice, and cannot replace the stored invoice PDF. Unverified; a full proforma lifecycle remains missing.
 
 ## Important remaining risks
 

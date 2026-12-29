@@ -65,7 +65,7 @@ import {
 } from "./model";
 import { PaymentDialog } from "./payment-dialog";
 import { PaymentsTable } from "./payments-table";
-import { createDocumentPdf } from "./pdf";
+import { createDocumentPdf, createProformaPreviewPdf } from "./pdf";
 import { issueQuoteWithPdf } from "./issue-quote";
 import { InternalRejectionDialog } from "./internal-rejection-dialog";
 import {
@@ -228,6 +228,7 @@ function DocumentDetail({
   const [creditOpen, setCreditOpen] = useState(false);
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [previewKind, setPreviewKind] = useState<"document" | "proforma">("document");
   const [brandingWarning, setBrandingWarning] = useState("");
   const [bankRevealed, setBankRevealed] = useState(false);
   const urlRef = useRef<string | null>(null);
@@ -400,6 +401,27 @@ function DocumentDetail({
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     const url = URL.createObjectURL(blob);
     urlRef.current = url;
+    setPreviewKind("document");
+    setPreview(url);
+  }
+
+  async function viewProforma() {
+    const owner = abort.current;
+    setBrandingWarning("");
+    const current = await documentsApi.get(store.api, context, id, owner.signal);
+    if (current.kind !== "invoice" || !preIssue(current.status) || current.archived_at) {
+      throw new ApiError(409, "Proforma previews are available for active, unissued invoice drafts only.");
+    }
+    const blob = await createProformaPreviewPdf(
+      organization, toDraft(current, organization.currency), context,
+      (captured) => store.isCurrent(captured), owner.signal, current, undefined,
+      (message) => { if (store.isCurrent(context)) setBrandingWarning(message); },
+    );
+    if (!store.isCurrent(context) || owner.signal.aborted) return;
+    if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+    const url = URL.createObjectURL(blob);
+    urlRef.current = url;
+    setPreviewKind("proforma");
     setPreview(url);
   }
 
@@ -537,6 +559,9 @@ function DocumentDetail({
     label: "Issue credit note", icon: <ReceiptText />, onSelect: () => setCreditOpen(true),
   });
   const editVisible = canEdit && kind !== "credit_note" && !quoteIssuedOrDecided && (kind !== "invoice" || preIssue(row.status));
+  if (kind === "invoice" && preIssue(row.status) && !row.archived_at) {
+    overflow.push({ label: "Preview proforma", icon: <FileText />, disabled: action.pending, onSelect: () => void action.run(viewProforma, [], "") });
+  }
   if (canManage(role)) {
     overflow.push({ label: row.archived_at ? "Restore" : "Archive", onSelect: () => setLifecycle(row.archived_at ? "restore" : "archive") });
     if (row.archived_at && row.status === "draft") overflow.push({ label: "Delete permanently", destructive: true, onSelect: () => setLifecycle("delete") });
@@ -1027,8 +1052,8 @@ function DocumentDetail({
       )}
       <Dialog
         open={!!preview}
-        title="Saved PDF"
-        description="Document PDF from the current workspace."
+        title={previewKind === "proforma" ? "Proforma preview" : "Saved PDF"}
+        description={previewKind === "proforma" ? "Preview from the saved invoice draft, using the standard layout. This does not create a separate proforma or issue an invoice." : "Document PDF from the current workspace."}
         onOpenChange={(v) => {
           if (!v) {
             setPreview(null);
@@ -1039,8 +1064,8 @@ function DocumentDetail({
       >
         {preview && (
           <>
-            <a href={preview} download={`${row.reference || "draft"}.pdf`}>
-              Download document PDF
+            <a href={preview} download={`${previewKind === "proforma" ? "proforma-preview" : (row.reference || "draft")}.pdf`}>
+              {previewKind === "proforma" ? "Download proforma preview" : "Download document PDF"}
             </a>
             <object
               data={preview}

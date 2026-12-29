@@ -473,7 +473,7 @@ export async function createDocumentPdf(...args: DocumentPdfArgs): Promise<Blob>
 }
 /** A transient proforma preview from an invoice draft. It is never uploaded or issued. */
 export async function createProformaPreviewPdf(...args: DocumentPdfArgs): Promise<Blob> {
-  const [org, draft, context, current, signal, , , onBrandingWarning] = args;
+  const [org, draft, context, current, signal, saved, , onBrandingWarning] = args;
   if (draft.kind !== "invoice") throw new Error("A proforma preview requires an invoice draft.");
   // A canvas can contain a hard-coded tax-invoice heading. Use the standard
   // layout so the temporary preview cannot inherit that heading.
@@ -483,7 +483,7 @@ export async function createProformaPreviewPdf(...args: DocumentPdfArgs): Promis
   delete meta.document_title;
   const preview = { ...draft, metaJson: meta };
   const { spec, isCurrent } = await prepareDocumentPdf(
-    org, preview, context, current, signal, undefined, undefined, onBrandingWarning,
+    org, preview, context, current, signal, saved, undefined, onBrandingWarning,
   );
   spec.title = "PROFORMA PREVIEW";
   spec.reference = draft.reference ? `Draft reference: ${draft.reference}` : "Unnumbered preview";
