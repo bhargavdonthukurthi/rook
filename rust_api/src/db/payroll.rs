@@ -859,6 +859,65 @@ pub async fn get_payroll_runs_summary(
         "complete"
     };
 
+    let mut statutory_by_currency: std::collections::BTreeMap<String, (i64, i64, i64)> =
+        std::collections::BTreeMap::new();
+    let mut stat_rows = db
+        .query(
+            &format!(
+                "SELECT r.currency, p.line_items_json \
+                 FROM payslips p \
+                 JOIN payroll_runs r ON r.id = p.payroll_run_id AND r.org_id = p.org_id \
+                 WHERE r.org_id = ? AND r.status = 'PAID' \
+                   AND {eff_date_expr} IS NOT NULL \
+                   AND {eff_date_expr} >= ? AND {eff_date_expr} < ?"
+            ),
+            [
+                libsql::Value::Integer(org_id),
+                libsql::Value::Text(year_start.clone()),
+                libsql::Value::Text(year_end.clone()),
+            ],
+        )
+        .await?;
+    while let Some(sr) = stat_rows.next().await? {
+        let raw_curr: String = sr.get(0).unwrap_or_default();
+        let Some(norm_curr) = crate::db::documents::normalize_currency(Some(raw_curr.as_str()))
+        else {
+            continue;
+        };
+        let raw_items: String = sr.get(1).unwrap_or_else(|_| "[]".to_string());
+        let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&raw_items) else {
+            continue;
+        };
+        let entry = statutory_by_currency
+            .entry(norm_curr)
+            .or_insert((0, 0, 0));
+        for item in items {
+            let cat = item.get("category").and_then(Value::as_str).unwrap_or("");
+            let unit = item.get("unit").and_then(Value::as_str).unwrap_or("");
+            let amt = item.get("amount_minor").and_then(Value::as_i64).unwrap_or(0);
+            if cat == "DEDUCTION" && unit == "STATUTORY" {
+                entry.0 = entry.0.saturating_add(amt);
+            } else if cat == "EMPLOYER_CONTRIBUTION" {
+                entry.1 = entry.1.saturating_add(amt);
+            } else if cat == "PROVISION" {
+                entry.2 = entry.2.saturating_add(amt);
+            }
+        }
+    }
+    drop(stat_rows);
+    let statutory_totals: Vec<Value> = statutory_by_currency
+        .into_iter()
+        .filter(|(_, (emp_s, er_s, prov_s))| *emp_s > 0 || *er_s > 0 || *prov_s > 0)
+        .map(|(currency, (emp_s, er_s, prov_s))| {
+            json!({
+                "currency": currency,
+                "employee_statutory_minor": emp_s,
+                "employer_contribution_minor": er_s,
+                "gratuity_provision_minor": prov_s,
+            })
+        })
+        .collect();
+
     Ok(json!({
         "year": target_year,
         "default_year_basis": default_year_basis,
@@ -880,6 +939,7 @@ pub async fn get_payroll_runs_summary(
             "fallback_date_count": year_fallback_date_count,
             "invalid_currency_count": year_invalid_currency_count,
             "by_currency": totals,
+            "statutory_by_currency": statutory_totals,
         },
     }))
 }

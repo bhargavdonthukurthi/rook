@@ -273,6 +273,8 @@ export const workforceSchema = z
       "FIXED_DIVISOR",
       "SCHEDULED_WORKING_HOURS",
     ]),
+    enable_advanced_pay_models: z.boolean(),
+    enable_statutory_payroll: z.boolean(),
   })
   .superRefine((v, ctx) => {
     const stdDay = Number(v.standard_hours_per_day);
@@ -706,6 +708,12 @@ export function workforceDefaults(org: Organization): WorkforceForm {
     )
       ? rawMeta.proration_strategy
       : "NONE") as WorkforceForm["proration_strategy"],
+    enable_advanced_pay_models: Boolean(
+      rawMeta.enable_advanced_pay_models ?? false,
+    ),
+    enable_statutory_payroll: Boolean(
+      rawMeta.enable_statutory_payroll ?? false,
+    ),
   };
 }
 
@@ -728,6 +736,8 @@ export function workforcePatch(v: WorkforceForm): Partial<OrganizationPayload> {
       team_lead_approval: v.team_lead_approval,
       require_timesheet_approval_for_payroll:
         v.require_timesheet_approval_for_payroll,
+      enable_advanced_pay_models: v.enable_advanced_pay_models,
+      enable_statutory_payroll: v.enable_statutory_payroll,
     },
   };
 }

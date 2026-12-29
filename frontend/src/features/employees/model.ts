@@ -551,6 +551,15 @@ export const SUPPORTED_NEW_PAY_TYPES = [
   "daily",
 ] as const;
 
+export const ADVANCED_PAY_TYPES = [
+  "monthly_hourly_prorated",
+  "shift",
+  "piece_rate",
+  "project_fixed",
+  "commission",
+  "hybrid",
+] as const;
+
 export const SUPPORTED_TIMESHEET_COST_PAY_TYPES = [
   "hourly",
   "daily",

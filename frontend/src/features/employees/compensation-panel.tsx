@@ -58,6 +58,7 @@ import {
   payrollSupportIssue,
   payTypeInfo,
   payTypeLabel,
+  ADVANCED_PAY_TYPES,
   SUPPORTED_NEW_PAY_TYPES,
   unsupportedDailyOptionReason,
   type Compensation,
@@ -132,8 +133,18 @@ export function CompensationDialog({
       : null;
   const needsCostOverride =
     isSupportedNewPayType(payType) && !isSupportedTimesheetCostPayType(payType);
+  const advancedPayEnabled = Boolean(
+    organization.meta_json?.enable_advanced_pay_models,
+  );
   const payTypeOptions = [
-    ...(current && !isSupportedNewPayType(current.pay_type)
+    ...(current &&
+    !isSupportedNewPayType(current.pay_type) &&
+    !(
+      advancedPayEnabled &&
+      ADVANCED_PAY_TYPES.includes(
+        current.pay_type as (typeof ADVANCED_PAY_TYPES)[number],
+      )
+    )
       ? [
           {
             value: current.pay_type,
@@ -145,6 +156,12 @@ export function CompensationDialog({
       value,
       label: payTypeLabel(value),
     })),
+    ...(advancedPayEnabled
+      ? ADVANCED_PAY_TYPES.map((value) => ({
+          value,
+          label: payTypeLabel(value),
+        }))
+      : []),
   ];
   const exp = exponentForCurrency(values.currency || organization.currency);
   const basisMinor = overtimeBasisMinor(

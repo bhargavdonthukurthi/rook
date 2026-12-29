@@ -99,6 +99,17 @@ export const payrollSummarySchema = z.object({
         archived_count: z.number().int(),
       }),
     ),
+    statutory_by_currency: z
+      .array(
+        z.object({
+          currency: z.string(),
+          employee_statutory_minor: z.number().int(),
+          employer_contribution_minor: z.number().int(),
+          gratuity_provision_minor: z.number().int(),
+        }),
+      )
+      .optional()
+      .default([]),
   }),
 });
 export type PayrollSummaryData = z.infer<typeof payrollSummarySchema>;
