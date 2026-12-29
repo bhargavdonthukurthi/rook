@@ -93,7 +93,7 @@ export function PaymentApplicationTable({
               ? "Entering work in No.s / Qty (add % after a number to enter percentage)."
               : "Entering work in % (switch to No.s / Qty to enter completed units)."}
           </span>
-          <ButtonGroup>
+          <ButtonGroup label="Work progress entry mode">
             <Button
               type="button"
               size="sm"
