@@ -23,6 +23,7 @@ const publicDetails = new Set([
   "The saved proforma no longer calculates to the same total. Review the source document before converting.",
   "The saved proforma financial breakdown changed. Review the source document before converting.",
   "This proforma is for a retention release. Review its source invoice and create the release through the retention workflow.",
+  "A retention release cannot be copied while its original invoice is active. Review the original release before creating another.",
   "Issue and restore this proforma before emailing it.",
   "The issued proforma PDF is unavailable.",
   "An email attempt is still in progress. Check its status before trying again.",

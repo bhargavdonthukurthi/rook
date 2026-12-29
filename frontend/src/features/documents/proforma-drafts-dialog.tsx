@@ -35,7 +35,7 @@ export function ProformaDraftsDialog({ invoice, canEdit, canManage, close, onPre
   const listKey = queryKey(context, "proforma-drafts", invoice.id, archived);
   const list = useQuery({ queryKey: listKey, queryFn: ({ signal }) => proformasApi.list(store.api, context, invoice.id, archived, signal), retry: false });
   const canCreate = canEdit && invoice.kind === "invoice" && !invoice.archived_at && preIssue(invoice.status);
-  const refresh = () => { void cache.invalidateQueries({ queryKey: queryKey(context, "proforma-drafts", invoice.id) }).catch(() => undefined); };
+  const refresh = () => { void cache.invalidateQueries({ queryKey: queryKey(context, "proforma-drafts") }).catch(() => undefined); };
 
   async function create() {
     if (inFlight.current || !canCreate) return;
@@ -55,7 +55,7 @@ export function ProformaDraftsDialog({ invoice, canEdit, canManage, close, onPre
     setBusy(true); setError("");
     try {
       const saved = await proformasApi.get(store.api, context, row.id);
-      if (saved.source_invoice_id !== invoice.id) throw new Error("This proforma belongs to a different invoice.");
+      if (saved.source_invoice_id !== invoice.id && saved.converted_invoice_id !== invoice.id) throw new Error("This proforma belongs to a different invoice.");
       const blob = saved.issued_at
         ? await proformasApi.pdf(store.api, context, saved.id)
         : await createProformaPreviewPdf(organization, toDraft(saved.snapshot_json, organization.currency), context, (captured) => store.isCurrent(captured), undefined, saved.snapshot_json);
@@ -139,12 +139,14 @@ export function ProformaDraftsDialog({ invoice, canEdit, canManage, close, onPre
         {shareFile && <div className="flex flex-wrap items-center gap-2 border border-border p-3"><span className="text-sm">Ready: {shareFile.name}</span><Button type="button" variant="secondary" size="sm" onClick={downloadPrepared}>Download PDF</Button>{typeof navigator.canShare === "function" && navigator.canShare({ files: [shareFile] }) && <Button type="button" variant="secondary" size="sm" onClick={() => void sharePrepared()}>Share PDF</Button>}<Button type="button" variant="ghost" size="sm" onClick={() => setShareFile(null)}>Close</Button><span className="text-sm text-muted-foreground">Share using an app on your device, or download and attach the PDF yourself.</span></div>}
         {list.isPending ? <p>Loading proformas…</p> : list.isError ? <InlineAlert tone="error">{safeMessage(list.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void list.refetch()}>Retry</Button></InlineAlert> : list.data.data.length === 0 ? <p>No {archived ? "archived " : ""}proformas.</p> : <ul className="space-y-2">
           {list.data.data.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 border border-border p-3">
-            <div><strong>{row.reference}</strong> <Badge tone={row.issued_at ? "success" : "neutral"}>{row.issued_at ? "Issued" : "Draft"}</Badge><div className="text-sm text-muted-foreground">Created <DateText value={row.created_at} />{row.issued_at && <> · Issued <DateText value={row.issued_at} /></>} · <CurrencyAmount minor={row.total_minor} currency={row.currency} /></div></div>
+            <div><strong>{row.reference}</strong> <Badge tone={row.issued_at ? "success" : "neutral"}>{row.issued_at ? "Issued" : "Draft"}</Badge><div className="text-sm text-muted-foreground">Created <DateText value={row.created_at} />{row.issued_at && <> · Issued <DateText value={row.issued_at} /></>} · <CurrencyAmount minor={row.total_minor} currency={row.currency} /></div>{row.email_status && <div className="text-sm text-muted-foreground">Email: {row.email_status === "sent" ? "accepted by provider" : row.email_status === "pending" ? "in progress or interrupted" : "needs review"}{row.email_attempted_at && <> · <DateText value={row.email_attempted_at} /></>}</div>}</div>
             <div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void preview(row)}>{row.issued_at ? "View issued PDF" : "Preview PDF"}</Button>
               {canManage && !archived && !row.issued_at && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setConfirm({ row, action: "issue" })}>Issue</Button>}
               {row.issued_at && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void prepareShare(row)}>Share or download</Button>}
               {canEdit && row.issued_at && !archived && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void openEmail(row)}>Email PDF</Button>}
-              {row.converted_invoice_id ? <Link className="text-sm underline" to={`/org/${context.orgId}/invoices/${row.converted_invoice_id}`}>View linked invoice</Link> : canEdit && row.issued_at && !archived && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setConfirm({ row, action: "convert" })}>Create invoice draft</Button>}
+              {row.converted_invoice_id && row.converted_invoice_id !== invoice.id && <Link className="text-sm underline" to={`/org/${context.orgId}/invoices/${row.converted_invoice_id}`}>View linked invoice</Link>}
+              {row.source_invoice_id !== invoice.id && <Link className="text-sm underline" to={`/org/${context.orgId}/invoices/${row.source_invoice_id}`}>View original invoice</Link>}
+              {!row.converted_invoice_id && canEdit && row.issued_at && !archived && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setConfirm({ row, action: "convert" })}>Create invoice draft</Button>}
               {canManage && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm({ row, action: archived ? "restore" : "archive" })}>{archived ? "Restore" : "Archive"}</Button>}
               {canManage && archived && !row.issued_at && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm({ row, action: "delete" })}>Delete</Button>}
               {archived && row.issued_at && <span className="text-sm text-muted-foreground">Issued proformas are retained.</span>}
@@ -195,7 +197,7 @@ function ProformaEmailDialog({ row, defaultEmail, close }: { row: ProformaDraft;
     <form className="space-y-4" onSubmit={(event) => void send(event)}>
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
       {sent && <InlineAlert tone="success">Email sent to the provider. Delivery to the recipient is not guaranteed.</InlineAlert>}
-      {uncertain && <InlineAlert tone="warning">A previous attempt may have been sent. Check the activity below and your email provider before trying again. An in-progress attempt must be allowed to finish.</InlineAlert>}
+      {uncertain && <InlineAlert tone="warning">A previous attempt may have been sent. Check the activity below and your email provider before trying again. In-progress attempts block another send for at least five minutes.</InlineAlert>}
       <div className="space-y-2"><strong className="text-sm">Recent email activity</strong>
         {history.isPending ? <p className="text-sm">Loading activity…</p> : history.isError ? <InlineAlert tone="error">Could not load email activity. <Button type="button" variant="secondary" size="sm" onClick={() => void history.refetch()}>Retry</Button></InlineAlert> : history.data.data.length === 0 ? <p className="text-sm text-muted-foreground">No recorded deliveries. An interrupted attempt may still have reached the provider.</p> : <ul className="space-y-1">{history.data.data.map((delivery) => <li className="text-sm" key={delivery.id}>{delivery.recipient_email} · {delivery.status} · <DateText value={delivery.created_at} /></li>)}</ul>}
       </div>

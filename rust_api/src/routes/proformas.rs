@@ -22,7 +22,7 @@ pub async fn list(
     ctx.require_read()?;
     let invoice = find_by_id(&conn, ctx.org_id, invoice_id).await?.ok_or(AppError::ResourceNotFound)?;
     if invoice.get("kind").and_then(Value::as_str) != Some("invoice") { return Err(AppError::ResourceNotFound); }
-    let mut rows = conn.query("SELECT p.id, p.source_invoice_id, p.reference, p.currency, p.total_minor, p.source_revision, p.created_at, p.archived_at, p.issued_at, p.converted_invoice_id, (SELECT a.state FROM proforma_email_attempts a WHERE a.org_id = p.org_id AND a.proforma_id = p.id ORDER BY a.id DESC LIMIT 1) AS email_status, (SELECT a.created_at FROM proforma_email_attempts a WHERE a.org_id = p.org_id AND a.proforma_id = p.id ORDER BY a.id DESC LIMIT 1) AS email_attempted_at FROM proforma_drafts p WHERE p.org_id = ? AND p.source_invoice_id = ? AND (p.archived_at IS NOT NULL) = ? ORDER BY p.id DESC LIMIT 100", [ctx.org_id, invoice_id, query.archived.unwrap_or(false) as i64]).await?;
+    let mut rows = conn.query("SELECT p.id, p.source_invoice_id, p.reference, p.currency, p.total_minor, p.source_revision, p.created_at, p.archived_at, p.issued_at, p.converted_invoice_id, (SELECT a.state FROM proforma_email_attempts a WHERE a.org_id = p.org_id AND a.proforma_id = p.id ORDER BY a.id DESC LIMIT 1) AS email_status, (SELECT a.created_at FROM proforma_email_attempts a WHERE a.org_id = p.org_id AND a.proforma_id = p.id ORDER BY a.id DESC LIMIT 1) AS email_attempted_at FROM proforma_drafts p WHERE p.org_id = ? AND (p.source_invoice_id = ? OR p.converted_invoice_id = ?) AND (p.archived_at IS NOT NULL) = ? ORDER BY p.id DESC LIMIT 100", [ctx.org_id, invoice_id, invoice_id, query.archived.unwrap_or(false) as i64]).await?;
     let mut data = Vec::new();
     while let Some(row) = rows.next().await? { data.push(row_to_json(&row)?); }
     Ok(Json(json!({"data": data})))
@@ -165,8 +165,9 @@ pub async fn convert(State(state): State<AppState>, ctx: OrgContext, Path((_org,
     let invoice_id = if source_unchanged && !already_linked { source_id } else {
         let snapshot: Value = serde_json::from_str(&snapshot_json).map_err(|_| AppError::Conflict("The saved proforma snapshot is invalid. Review it before converting.".into()))?;
         let mut meta = snapshot.get("meta_json").and_then(Value::as_object).cloned().ok_or_else(|| AppError::Conflict("The saved proforma metadata is invalid.".into()))?;
-        if meta.get("is_retention_release").is_some_and(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1)) || meta.get("retention_release_for_invoice_id").and_then(Value::as_i64).is_some() {
-            return Err(AppError::Conflict("This proforma is for a retention release. Review its source invoice and create the release through the retention workflow.".into()));
+        let retention_release = meta.get("is_retention_release").is_some_and(|value| value.as_bool() == Some(true) || value.as_i64() == Some(1)) || meta.get("retention_release_for_invoice_id").and_then(Value::as_i64).is_some();
+        if retention_release && invoice.get("status").and_then(Value::as_str) != Some("void") {
+            return Err(AppError::Conflict("A retention release cannot be copied while its original invoice is active. Review the original release before creating another.".into()));
         }
         for key in ["source_quote_id", "source_quote_revision", "source_quote_reference", "source_rates_quote_id"] { meta.remove(key); }
         let s = |key: &str| snapshot.get(key).and_then(Value::as_str).unwrap_or("").to_string();
