@@ -108,6 +108,7 @@ export type ProgressCellInputProps = Omit<
   lineQuantity: number;
   mode: "percent" | "qty";
   onCommitPercent: (nextPercent: number) => void;
+  onModeHint?: (mode: "percent" | "qty") => void;
 };
 
 /**
@@ -120,6 +121,7 @@ export function ProgressCellInput({
   lineQuantity,
   mode,
   onCommitPercent,
+  onModeHint,
   disabled,
   className,
   onFocus,
@@ -139,13 +141,17 @@ export function ProgressCellInput({
     if (trimmed === "") return;
     if (trimmed.endsWith("%")) {
       const parsed = Number(trimmed.slice(0, -1).trim());
-      if (Number.isFinite(parsed)) onCommitPercent(parsed);
+      if (Number.isFinite(parsed)) {
+        onModeHint?.("percent");
+        onCommitPercent(parsed);
+      }
       return;
     }
     const lower = trimmed.toLowerCase();
     if (lower.endsWith("nos") || lower.endsWith("qty")) {
       const numPart = Number(lower.replace(/(nos|qty)$/, "").trim());
       if (Number.isFinite(numPart) && lineQuantity > 0) {
+        onModeHint?.("qty");
         onCommitPercent(Math.round((numPart / lineQuantity) * 10000) / 100);
       }
       return;

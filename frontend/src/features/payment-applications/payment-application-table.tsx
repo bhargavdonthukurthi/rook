@@ -44,7 +44,40 @@ export function PaymentApplicationTable({
 }: PaymentApplicationTableProps) {
   const editable = !readOnly && Boolean(onChange);
   const canAdd = !readOnly && Boolean(onChange || onAddLine);
-  const [progressMode, setProgressMode] = useState<"percent" | "qty">("percent");
+  const [defaultMode, setDefaultMode] = useState<"percent" | "qty">("percent");
+  const [rowModes, setRowModes] = useState<Record<string, "percent" | "qty">>({});
+
+  const getRowMode = (line: PaymentApplicationLine): "percent" | "qty" => {
+    if (quantityAsNumber(line) <= 0) return "percent";
+    return rowModes[lineKey(line)] ?? defaultMode;
+  };
+
+  const setRowMode = (line: PaymentApplicationLine, mode: "percent" | "qty") => {
+    if (quantityAsNumber(line) <= 0) return;
+    setRowModes((prev) => ({ ...prev, [lineKey(line)]: mode }));
+  };
+
+  const toggleRowMode = (line: PaymentApplicationLine) => {
+    const current = getRowMode(line);
+    setRowMode(line, current === "qty" ? "percent" : "qty");
+  };
+
+  const setAllRowsMode = (mode: "percent" | "qty") => {
+    setDefaultMode(mode);
+    setRowModes({});
+  };
+
+  const activeModes = lines
+    .filter((l) => quantityAsNumber(l) > 0)
+    .map((l) => getRowMode(l));
+  const tableModeSummary: "percent" | "qty" | "mixed" =
+    activeModes.length === 0
+      ? defaultMode
+      : activeModes.every((m) => m === "percent")
+        ? "percent"
+        : activeModes.every((m) => m === "qty")
+          ? "qty"
+          : "mixed";
 
   const replaceLine = (index: number, next: PaymentApplicationLine) => {
     if (!editable) return;
@@ -89,24 +122,26 @@ export function PaymentApplicationTable({
       {editable && (
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
           <span className="text-xs text-muted-foreground">
-            {progressMode === "qty"
-              ? "Entering work in No.s / Qty (add % after a number to enter percentage)."
-              : "Entering work in % (switch to No.s / Qty to enter completed units)."}
+            {tableModeSummary === "mixed"
+              ? "Mixed mode: click % or No.s on any row to switch it individually."
+              : tableModeSummary === "qty"
+                ? "Entering work in No.s / Qty (click No.s on any row or type 93% for percentage)."
+                : "Entering work in % (click % on any row to switch it to No.s / Qty)."}
           </span>
           <ButtonGroup label="Work progress entry mode">
             <Button
               type="button"
               size="sm"
-              variant={progressMode === "percent" ? "primary" : "secondary"}
-              onClick={() => setProgressMode("percent")}
+              variant={tableModeSummary === "percent" ? "primary" : "secondary"}
+              onClick={() => setAllRowsMode("percent")}
             >
               Work in %
             </Button>
             <Button
               type="button"
               size="sm"
-              variant={progressMode === "qty" ? "primary" : "secondary"}
-              onClick={() => setProgressMode("qty")}
+              variant={tableModeSummary === "qty" ? "primary" : "secondary"}
+              onClick={() => setAllRowsMode("qty")}
             >
               Work in No.s (Qty)
             </Button>
@@ -134,11 +169,19 @@ export function PaymentApplicationTable({
               <th className="text-right" style={{ width: 130 }}>
                 TOTAL ({currency})
               </th>
-              <th className="text-right col-prev" style={{ width: 95 }}>
-                {progressMode === "qty" ? "PREV WORK (QTY)" : "PREV WORK %"}
+              <th className="text-right col-prev" style={{ minWidth: 112 }}>
+                {tableModeSummary === "qty"
+                  ? "PREV WORK (QTY)"
+                  : tableModeSummary === "percent"
+                    ? "PREV WORK %"
+                    : "PREV WORK"}
               </th>
-              <th className="text-right col-curr" style={{ width: 105 }}>
-                {progressMode === "qty" ? "CURR WORK (QTY)" : "CURR WORK %"}
+              <th className="text-right col-curr" style={{ minWidth: 112 }}>
+                {tableModeSummary === "qty"
+                  ? "CURR WORK (QTY)"
+                  : tableModeSummary === "percent"
+                    ? "CURR WORK %"
+                    : "CURR WORK"}
               </th>
               <th className="text-right" style={{ width: 95 }}>
                 OVERALL %
@@ -168,6 +211,8 @@ export function PaymentApplicationTable({
               lines.map((line, idx) => {
                 const isOver = line.overall_progress_percent > 100;
                 const sn = line.item_number || String(idx + 1);
+                const lineQty = quantityAsNumber(line);
+                const rowMode = getRowMode(line);
                 const qtyDisplay =
                   line.quantity !== undefined && line.quantity !== null && line.quantity !== ""
                     ? line.unit_of_measure && line.unit_of_measure !== "NOS"
@@ -259,16 +304,31 @@ export function PaymentApplicationTable({
                     </td>
                     <td className="text-right col-prev">
                       {editable ? (
-                        <ProgressCellInput
-                          aria-label={`Previous work percent for line ${sn}`}
-                          className="payment-apps-pct-input"
-                          percent={line.previous_progress_percent}
-                          lineQuantity={quantityAsNumber(line)}
-                          mode={progressMode}
-                          onCommitPercent={(percent) =>
-                            replaceLine(idx, updateLinePreviousPercent(line, percent))
-                          }
-                        />
+                        <div className="payment-apps-progress-cell">
+                          <ProgressCellInput
+                            aria-label={`Previous work percent for line ${sn}`}
+                            className="payment-apps-pct-input"
+                            percent={line.previous_progress_percent}
+                            lineQuantity={lineQty}
+                            mode={rowMode}
+                            onModeHint={(hint) => setRowMode(line, hint)}
+                            onCommitPercent={(percent) =>
+                              replaceLine(idx, updateLinePreviousPercent(line, percent))
+                            }
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={rowMode === "qty" ? "primary" : "secondary"}
+                            className="payment-apps-mode-toggle"
+                            disabled={lineQty <= 0}
+                            aria-label={`Switch progress unit for line ${sn} (currently ${rowMode === "qty" ? "No.s" : "%"})`}
+                            title="Switch this row between % and No.s (Qty)"
+                            onClick={() => toggleRowMode(line)}
+                          >
+                            {rowMode === "qty" ? "No.s" : "%"}
+                          </Button>
+                        </div>
                       ) : (
                         <span className="payment-apps-badge-prev">
                           {line.previous_progress_percent}%
@@ -277,16 +337,31 @@ export function PaymentApplicationTable({
                     </td>
                     <td className="text-right col-curr">
                       {editable ? (
-                        <ProgressCellInput
-                          aria-label={`Current work percent for line ${sn}`}
-                          className="payment-apps-pct-input"
-                          percent={line.current_progress_percent}
-                          lineQuantity={quantityAsNumber(line)}
-                          mode={progressMode}
-                          onCommitPercent={(percent) =>
-                            replaceLine(idx, computeLineProgress(line, percent))
-                          }
-                        />
+                        <div className="payment-apps-progress-cell">
+                          <ProgressCellInput
+                            aria-label={`Current work percent for line ${sn}`}
+                            className="payment-apps-pct-input"
+                            percent={line.current_progress_percent}
+                            lineQuantity={lineQty}
+                            mode={rowMode}
+                            onModeHint={(hint) => setRowMode(line, hint)}
+                            onCommitPercent={(percent) =>
+                              replaceLine(idx, computeLineProgress(line, percent))
+                            }
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={rowMode === "qty" ? "primary" : "secondary"}
+                            className="payment-apps-mode-toggle"
+                            disabled={lineQty <= 0}
+                            aria-label={`Switch current work unit for line ${sn} (currently ${rowMode === "qty" ? "No.s" : "%"})`}
+                            title="Switch this row between % and No.s (Qty)"
+                            onClick={() => toggleRowMode(line)}
+                          >
+                            {rowMode === "qty" ? "No.s" : "%"}
+                          </Button>
+                        </div>
                       ) : (
                         <span>{line.current_progress_percent}%</span>
                       )}

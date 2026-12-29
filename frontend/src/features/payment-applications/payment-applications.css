@@ -162,6 +162,22 @@
   text-align: right;
 }
 
+.payment-apps-progress-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-4);
+}
+
+.payment-apps-mode-toggle {
+  min-width: 36px;
+  min-height: 28px;
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--font-xs, 11px);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
 .payment-apps-money-cell {
   max-width: 152px;
 }
