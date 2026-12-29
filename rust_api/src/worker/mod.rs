@@ -1473,7 +1473,9 @@ pub async fn run_once_with_storage(
     let overdue_count = detect_overdue_invoices(conn, today, &DEFAULT_OVERDUE_THRESHOLDS).await?;
     let retention_count = detect_retention_due(conn, today).await?;
     let budget_count = detect_budget_thresholds(conn, &DEFAULT_BUDGET_THRESHOLDS).await?;
-    let _ = detect_quote_followups_and_expiry(conn, now).await;
+    if let Err(error) = detect_quote_followups_and_expiry(conn, now).await {
+        warn!(error = ?error, "Quotation expiry and follow-up processing failed; it will be retried");
+    }
     let drafts_created = run_consumer(conn, 200).await?;
     let drafts_expired = expire_stale_drafts(conn, now).await?;
     let recurring_generated =

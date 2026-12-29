@@ -138,6 +138,7 @@ These are code observations, not end-to-end validation:
 
 - [x] Evaluate recurring invoice due dates in each organization’s timezone and page past candidates that are not yet due locally. Invalid timezones fall back to UTC. Unverified.
 
+- [x] Log quotation expiry and follow-up processing errors so failures are visible and retried by the worker. Unverified.
 - [x] Keep date-only quotations valid for their whole expiry date in the worker, matching the portal’s current UTC-day rule, and include today in expiring-soon events. Unverified.
 - [x] Propagate reminder draft storage failures instead of advancing the event cursor and silently losing the notification. Unverified.
 - [x] Format reminder and retention amounts using the document currency exponent and integer arithmetic; correct the accounting export description so it does not imply reusable credits exist. Unverified.
