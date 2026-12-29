@@ -25,12 +25,13 @@ import { canEditNonRetail } from "../../auth/permissions";
 import { clientsApi } from "../../api/clients";
 import { projectsApi } from "../../api/projects";
 import { billingApi } from "../../api/billing";
+import { useTaxes } from "../../api/resource-hooks";
 import {
   paymentApplicationsApi,
 } from "../../api/payment-applications";
 import {
   computePaymentApplicationSummary,
-  createNextProgressClaim,
+  createNextApplicationDraft,
   extractWorkTables,
   newPaymentApplicationLine,
   type PaymentApplicationBaseline,
@@ -330,10 +331,7 @@ function PaymentApplicationFormContent({
     queryFn: ({ signal }) => billingApi.contracts(store.api, context, undefined, signal),
   });
 
-  const taxesQuery = useQuery({
-    queryKey: queryKey(context, "taxes"),
-    queryFn: ({ signal }) => billingApi.taxes(store.api, context, signal),
-  });
+  const taxesQuery = useTaxes();
 
   const [progressiveSourceRef, setProgressiveSourceRef] = useState<string>("");
 
@@ -390,7 +388,7 @@ function PaymentApplicationFormContent({
       try {
         setError("");
         const prevApp = await paymentApplicationsApi.get(store.api, context, qFromAppId);
-        const nextClaim = createNextProgressClaim(prevApp, formToday);
+        const nextClaim = createNextApplicationDraft(prevApp, formToday);
         form.reset({
           clientId: "",
           projectId: nextClaim.project_id ? String(nextClaim.project_id) : "",
@@ -979,7 +977,7 @@ function PaymentApplicationFormContent({
                 {(() => {
                   const currentTax = Number(form.watch("taxPercent") ?? 0);
                   const taxList = taxesQuery.data ?? [];
-                  const matchedTax = taxList.find((t) => Number(t.rate) === currentTax);
+                  const matchedTax = taxList.find((t) => Number(t.percent) === currentTax);
                   const selectVal =
                     currentTax === 0
                       ? "0"
@@ -1000,8 +998,8 @@ function PaymentApplicationFormContent({
                       >
                         <option value="0">No tax</option>
                         {taxList.map((t) => (
-                          <option key={t.id} value={String(t.rate)}>
-                            {t.name} ({t.rate}%)
+                          <option key={t.id} value={String(t.percent)}>
+                            {t.name} ({t.percent}%)
                           </option>
                         ))}
                         {selectVal === "custom" && (
@@ -1029,7 +1027,7 @@ function PaymentApplicationFormContent({
                 const currentTax = Number(form.watch("taxPercent") ?? 0);
                 const taxList = taxesQuery.data ?? [];
                 const isPreset =
-                  currentTax === 0 || taxList.some((t) => Number(t.rate) === currentTax);
+                  currentTax === 0 || taxList.some((t) => Number(t.percent) === currentTax);
                 if (isPreset) return null;
                 return (
                   <div className="max-w-xs">
