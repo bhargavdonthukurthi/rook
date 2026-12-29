@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-27. Working branch began at `9270754e`. Verification is pending; no tests have been run or added for this work.
 
-The feature branch incorporates `origin/main` at `715d1433`. Main now owns migrations 95–98. Migration 109 additively reconciles databases that previously recorded those version numbers for earlier development work; the invoice/quotation changes use migrations 110–119. Existing version records and data are preserved. This reconciliation and the combined branch remain unverified and need developer review before merge or deployment.
+The feature branch incorporates `origin/main` at `53ea356b`. Main now owns migrations 95–98. Migration 109 additively reconciles databases that previously recorded those version numbers for earlier development work; the invoice/quotation changes use migrations 110–119. Existing version records and data are preserved. This reconciliation and the combined branch remain unverified and need developer review before merge or deployment.
 
 ## Direction
 
