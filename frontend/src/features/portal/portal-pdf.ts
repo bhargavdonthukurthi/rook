@@ -31,7 +31,7 @@ export async function downloadPortalDocumentPdf({
   const orgName = strVal(organization, "name", "Organization");
   const orgAddress = strVal(organization, "address");
   const orgTaxId = strVal(organization, "tax_id");
-  const orgBank = strVal(doc, "bank_details") || strVal(organization, "bank_details");
+  const orgBank = strVal(doc, "bank_details");
   const defaultCurrency = strVal(organization, "currency", "AED");
 
   const docKind = strVal(doc, "kind", "invoice");

@@ -19,7 +19,6 @@ import type {
 } from "../../api/communications";
 import { safeMessage } from "../../api/errors";
 import { Badge, Button, DateText, MoneyText } from "../../design-system";
-import { downloadPortalDocumentPdf } from "./portal-pdf";
 import {
   extractDocumentMetadata,
   extractTaxSlabs,
@@ -169,7 +168,6 @@ export function PortalInvoiceView({
 
   const orgName = strVal(organization, "name", "Organization");
   const orgTaxId = strVal(organization, "tax_id");
-  const orgBank = strVal(organization, "bank_details");
   const defaultCurrency = strVal(organization, "currency", "AED");
 
   const docKind = strVal(doc, "kind", "invoice");
@@ -197,7 +195,7 @@ export function PortalInvoiceView({
 
   const paymentTerms = strVal(doc, "payment_terms");
   const notes = strVal(doc, "notes");
-  const bankDetailsRaw = strVal(doc, "bank_details") || (docKind === "invoice" ? orgBank : "");
+  const bankDetailsRaw = strVal(doc, "bank_details");
 
   const meta = useMemo(() => extractDocumentMetadata(doc), [doc]);
   const parsedLines = useMemo(
@@ -272,13 +270,7 @@ export function PortalInvoiceView({
         }
         return;
       }
-      if (previewTab && !previewTab.closed) previewTab.close();
-      await downloadPortalDocumentPdf({
-        doc,
-        organization,
-        clientTaxId: clientTaxId ?? undefined,
-        paidMinor: effectivePaidMinor,
-      });
+      throw new Error("The issued PDF is currently unavailable. Please contact the sender.");
     };
     void run()
       .catch((err) => {
@@ -656,7 +648,7 @@ export function PortalInvoiceView({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={pdfPending}
+                disabled={pdfPending || !onDownloadServerPdf}
                 onClick={() => handlePdfAction("view")}
                 className="flex-1"
               >
@@ -666,7 +658,7 @@ export function PortalInvoiceView({
               <Button
                 type="button"
                 variant="secondary"
-                disabled={pdfPending}
+                disabled={pdfPending || !onDownloadServerPdf}
                 onClick={() => handlePdfAction("download")}
                 className="flex-1"
               >
@@ -674,6 +666,7 @@ export function PortalInvoiceView({
                 <span>Download PDF</span>
               </Button>
             </div>
+            {!onDownloadServerPdf && <p className="text-xs text-muted-foreground px-1">The issued PDF is unavailable. Please contact the sender.</p>}
             {pdfError && <p className="text-xs text-danger px-1">{pdfError}</p>}
           </div>
         )}

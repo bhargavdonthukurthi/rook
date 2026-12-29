@@ -1637,13 +1637,15 @@ pub async fn get_public_portal(
         )
         .await;
 
-    let organization = public_org_profile(conn, target.org_id, raw_token).await?;
+    let mut organization = public_org_profile(conn, target.org_id, raw_token).await?;
     let otp_verified = if target.require_otp {
         is_portal_otp_verified(conn, target.link_id, otp_session_token).await?
     } else {
         true
     };
     if target.require_otp && !otp_verified {
+        // A private link must not expose settlement details before verification.
+        if let Some(profile) = organization.as_object_mut() { profile.remove("bank_details"); }
         let masked_hint = target.allowed_email.as_deref().map(|e| {
             if let Some((local, dom)) = e.split_once('@') {
                 let head: String = local.chars().take(2).collect();
@@ -1663,6 +1665,11 @@ pub async fn get_public_portal(
         }));
     }
 
+    // Document payment details come from its saved snapshot, not today's
+    // organization profile. Statements intentionally use the current profile.
+    if target.entity_type == "document" {
+        if let Some(profile) = organization.as_object_mut() { profile.remove("bank_details"); }
+    }
     let org_currency = organization
         .get("currency")
         .and_then(|v| v.as_str())

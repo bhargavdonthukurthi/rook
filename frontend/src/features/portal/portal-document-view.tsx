@@ -38,7 +38,6 @@ import type {
 } from "../../api/communications";
 import { safeMessage } from "../../api/errors";
 import { PortalBankCard } from "./portal-bank-card";
-import { downloadPortalDocumentPdf } from "./portal-pdf";
 import {
   extractDocumentMetadata,
   extractTaxSlabs,
@@ -150,7 +149,6 @@ export function PortalDocumentView({
   const orgName = strVal(organization, "name", "Organization");
   const orgTaxId = strVal(organization, "tax_id");
   const orgAddress = strVal(organization, "address");
-  const orgBank = strVal(organization, "bank_details");
   const defaultCurrency = strVal(organization, "currency", "AED");
 
   const docKind = strVal(doc, "kind", "invoice");
@@ -204,7 +202,7 @@ export function PortalDocumentView({
     docStatus !== "draft";
   const isPaidInFull =
     docKind === "invoice" && (docStatus === "paid" || balanceMinor <= 0);
-  const bankDetailsRaw = strVal(doc, "bank_details") || (docKind === "invoice" ? orgBank : "");
+  const bankDetailsRaw = strVal(doc, "bank_details");
 
   const lineColumns = useMemo<ColumnDef<PortalLine>[]>(() => {
     const showQty = !meta.hiddenColumns.has("quantity") && !meta.hiddenColumns.has("qty");
@@ -623,6 +621,7 @@ export function PortalDocumentView({
                 size="sm"
                 className="flex-1"
                 pending={pdfPending}
+                disabled={!onDownloadServerPdf}
                 onClick={() => {
                   setPdfError(null);
                   setPdfPending(true);
@@ -634,17 +633,7 @@ export function PortalDocumentView({
                       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
                       return;
                     }
-                    if (docKind === "quote") {
-                      throw new Error(
-                        "The issued PDF for this quotation is currently unavailable. Please contact the sender.",
-                      );
-                    }
-                    await downloadPortalDocumentPdf({
-                      doc,
-                      organization,
-                      clientTaxId: clientTaxId ?? undefined,
-                      paidMinor: effectivePaidMinor,
-                    });
+                    throw new Error("The issued PDF is currently unavailable. Please contact the sender.");
                   };
                   void run()
                     .catch((err) => setPdfError(safeMessage(err)))
@@ -661,6 +650,7 @@ export function PortalDocumentView({
                 size="sm"
                 className="flex-1"
                 pending={pdfPending}
+                disabled={!onDownloadServerPdf}
                 onClick={() => {
                   setPdfError(null);
                   setPdfPending(true);
@@ -678,17 +668,7 @@ export function PortalDocumentView({
                       URL.revokeObjectURL(url);
                       return;
                     }
-                    if (docKind === "quote") {
-                      throw new Error(
-                        "The issued PDF for this quotation is currently unavailable. Please contact the sender.",
-                      );
-                    }
-                    await downloadPortalDocumentPdf({
-                      doc,
-                      organization,
-                      clientTaxId: clientTaxId ?? undefined,
-                      paidMinor: effectivePaidMinor,
-                    });
+                    throw new Error("The issued PDF is currently unavailable. Please contact the sender.");
                   };
                   void run()
                     .catch((err) => setPdfError(safeMessage(err)))
@@ -710,9 +690,9 @@ export function PortalDocumentView({
             </Button>
           </div>
           {pdfError && <p className="text-xs text-danger">{pdfError}</p>}
-          {docKind === "quote" && portalPermissions.can_download_pdf && !onDownloadServerPdf && (
+          {portalPermissions.can_download_pdf && !onDownloadServerPdf && (
             <p className="text-xs text-muted-foreground">
-              The issued PDF file is not yet available for this quotation.
+              The issued PDF file is currently unavailable. Please contact the sender.
             </p>
           )}
         </div>
