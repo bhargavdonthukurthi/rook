@@ -822,7 +822,7 @@ pub async fn draft_for_event(
         }
     } else if event_type == "quote.follow_up_due" || event_type == "quote.expiring_soon" {
         let mut rows = conn.query(
-            "SELECT reference, status, archived_at, is_latest_revision, issued_at, next_follow_up_at, quote_expires_at FROM documents WHERE org_id = ? AND id = ? AND kind = 'quote'",
+            "SELECT d.reference, d.status, d.archived_at, d.is_latest_revision, d.issued_at, d.next_follow_up_at, d.quote_expires_at FROM documents d JOIN orgs o ON o.id = d.org_id AND o.status = 'active' JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'quotes' AND m.enabled = 1 WHERE d.org_id = ? AND d.id = ? AND d.kind = 'quote'",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
         ).await?;
         let Some(row) = rows.next().await? else { return Ok(None) };

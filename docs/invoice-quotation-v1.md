@@ -164,7 +164,7 @@ These are code observations, not end-to-end validation:
 
 - [x] Evaluate quotation follow-up dates in the organization timezone, paginate past not-yet-due candidates, and recheck the saved date before emitting an event. Pipeline overdue counts use the same local-day rule. Unverified.
 
-- [x] Create internal owner notification drafts when quotation follow-ups become due or issued quotations approach expiry; check the current quotation and date before creating each draft and link the notification to that quotation. Unverified. Events already passed by the consumer cursor are not backfilled.
+- [x] Create internal owner notification drafts when quotation follow-ups become due or issued quotations approach expiry; check that the organization and Quotes module are active and that the quotation and date still match before creating each draft, and link the notification to that quotation. Unverified. Events already passed by the consumer cursor are not backfilled.
 
 ## Important remaining risks
 
