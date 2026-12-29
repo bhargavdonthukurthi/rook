@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Pause, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
 import {
@@ -38,6 +38,7 @@ import {
   type RecurringSchedule,
 } from "../../api/recurring";
 import { ListPage } from "../../layouts";
+import { ClientDialog } from "../clients/public";
 
 type DraftLine = {
   description: string;
@@ -64,9 +65,10 @@ export default function RecurringInvoicesPage() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringSchedule | null>(null);
   const [clientId, setClientId] = useState("");
+  const [creatingClient, setCreatingClient] = useState(false);
   const [projectId, setProjectId] = useState("");
   const clientsQuery = useClientSearch(open, Number(clientId) || undefined);
-  const projectsQuery = useProjectSearch(open && modules.includes("projects"), Number(projectId) || undefined);
+  const projectsQuery = useProjectSearch(open && modules.includes("projects"), Number(projectId) || undefined, Number(clientId) || undefined);
   const [title, setTitle] = useState("");
   const [frequency, setFrequency] = useState<"weekly" | "monthly" | "quarterly">(
     "monthly",
@@ -84,6 +86,8 @@ export default function RecurringInvoicesPage() {
   const clients = clientsQuery.data ?? [];
   const projects = projectsQuery.data ?? [];
   const rows = (query.data?.data ?? []).filter((row) => !row.archived_at);
+  const selectedProject = projects.find((project) => String(project.id) === projectId);
+  const projectMismatch = Boolean(clientId && selectedProject?.client_id && String(selectedProject.client_id) !== clientId);
 
   function openCreateDialog() {
     setEditing(null);
@@ -143,6 +147,15 @@ export default function RecurringInvoicesPage() {
         id: "client_name",
         header: "Client",
         accessorKey: "client_name",
+      }),
+      tableTextColumn({
+        id: "last_invoice_reference",
+        header: "Latest invoice",
+        cell: ({ row }) => row.original.last_invoice_id ? (
+          <Link className="underline" to={`/org/${context.orgId}/invoices/${row.original.last_invoice_id}`}>
+            {row.original.last_invoice_reference || "View invoice"}
+          </Link>
+        ) : <span className="text-muted-foreground">No active invoices</span>,
       }),
       tableTokenColumn({
         id: "frequency",
@@ -234,6 +247,7 @@ export default function RecurringInvoicesPage() {
                               context,
                               item.id,
                               !item.active,
+                              item.revision,
                             ),
                           ["recurring-invoices"],
                           item.active ? "Schedule paused." : "Schedule resumed.",
@@ -274,6 +288,23 @@ export default function RecurringInvoicesPage() {
     [action, canDelete, canEdit, context, currency, navigate, store.api, toast],
   );
 
+  const previewSubtotal = lines.reduce<number | null>((sum, line) => {
+    const quantity = Number(line.quantity);
+    if (sum === null || !line.quantity.trim() || !Number.isFinite(quantity) || quantity <= 0 || line.unit_price_minor === null || !Number.isSafeInteger(line.unit_price_minor) || line.unit_price_minor < 0) return null;
+    const amount = Math.round(quantity * line.unit_price_minor);
+    const next = sum + amount;
+    return Number.isSafeInteger(amount) && Number.isSafeInteger(next) ? next : null;
+  }, 0);
+  const previewDueDate = (() => {
+    const days = Number(dueDays);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextRunDate) || !dueDays.trim() || !Number.isInteger(days) || days < 0 || days > 3650) return null;
+    const date = new Date(`${nextRunDate}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== nextRunDate) return null;
+    date.setUTCDate(date.getUTCDate() + days);
+    const result = date.toISOString().slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(result) ? result : null;
+  })();
+
   async function handleSave() {
     const validLines = lines.map((line) => ({
       description: line.description.trim(),
@@ -282,6 +313,10 @@ export default function RecurringInvoicesPage() {
     }));
     if (!clientId || !title.trim() || !nextRunDate) {
       setFormError("Choose a client, enter a title and select the next invoice date.");
+      return;
+    }
+    if (projectMismatch) {
+      setFormError("The selected project belongs to another customer. Choose a matching project or clear it.");
       return;
     }
     if (validLines.length === 0 || validLines.some((line) =>
@@ -433,9 +468,7 @@ export default function RecurringInvoicesPage() {
                 aria-label="Client"
                 value={clientId || null}
                 onValueChange={(value) => {
-                  const next = value ?? "";
-                  if (next !== clientId) setProjectId("");
-                  setClientId(next);
+                  setClientId(value ?? "");
                 }}
                 options={clients.map((client) => ({ value: String(client.id), label: client.name }))}
                 onQueryChange={clientsQuery.setQuery}
@@ -445,6 +478,7 @@ export default function RecurringInvoicesPage() {
                 placeholder="Search clients"
               />
             </FormField>
+            {modules.includes("clients") && canEdit && <div className="md:col-span-2"><Button type="button" variant="ghost" size="sm" onClick={() => setCreatingClient(true)}><Plus aria-hidden="true" /> New customer</Button></div>}
             <FormField label="Schedule title" required>
               <Input
                 value={title}
@@ -503,6 +537,11 @@ export default function RecurringInvoicesPage() {
             {Number(dueDays) === 1 ? "" : "s"}. Generated invoices start as
             drafts for review.
           </p>
+          <div className="flex flex-wrap gap-4 text-sm" aria-live="polite">
+            <span>Estimated before tax: {previewSubtotal === null ? "Complete line items" : <CurrencyAmount minor={previewSubtotal} currency={editing?.currency || currency} />}</span>
+            {previewDueDate && <span>First invoice due: <DateText value={previewDueDate} /></span>}
+          </div>
+          {projectMismatch && <InlineAlert tone="warning">The linked project belongs to another customer. Choose a matching project or clear it before saving.</InlineAlert>}
           {modules.includes("projects") && (
             <FormField label="Project (optional)">
               <Combobox
@@ -619,6 +658,8 @@ export default function RecurringInvoicesPage() {
           </FormField>
         </div>
       </Dialog>
+
+      {creatingClient && <ClientDialog quick quickDescription="Add a customer for this recurring schedule." close={() => setCreatingClient(false)} onSaved={(client) => setClientId(String(client.id))} />}
 
       {removing && (
         <ConfirmDialog

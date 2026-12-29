@@ -22,6 +22,7 @@ pub struct GeneratePayload {
 #[derive(Debug, Deserialize)]
 pub struct TogglePayload {
     pub active: bool,
+    pub expected_revision: i64,
 }
 
 pub async fn list(
@@ -78,7 +79,7 @@ pub async fn toggle(
     org_ctx.require_role(&["owner", "admin", "member"])?;
     let conn = state.db.connect()?;
     org_ctx.require_module(&conn, "invoices").await?;
-    let data = toggle_recurring(&conn, org_ctx.org_id, id, payload.active).await?;
+    let data = toggle_recurring(&conn, org_ctx.org_id, id, payload.active, payload.expected_revision).await?;
     Ok(Json(data))
 }
 

@@ -69,11 +69,13 @@ export function ClientDialog({
   close,
   onSaved,
   quick = false,
+  quickDescription,
 }: {
   current?: Client;
   close: () => void;
   onSaved?: (client: Client) => void;
   quick?: boolean;
+  quickDescription?: string;
 }) {
   const { store } = useAuth();
   const { context, organization } = useWorkspace();
@@ -100,7 +102,7 @@ export function ClientDialog({
       open
       size="lg"
       title={current ? "Edit client" : "Add client"}
-      description={quick ? "Add a customer and use them on this document." : "Client legal name, contact and display preferences."}
+      description={quick ? (quickDescription ?? "Add a customer and use them on this document.") : "Client legal name, contact and display preferences."}
       submitLabel="Save client"
       dirty={form.formState.isDirty}
       pending={action.pending}

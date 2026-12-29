@@ -36,6 +36,8 @@ export const recurringScheduleSchema = z.object({
     .union([z.boolean(), z.number()])
     .transform((v) => v === true || v === 1),
   last_run_at: z.string().nullish(),
+  last_invoice_id: z.number().int().positive().nullish(),
+  last_invoice_reference: text,
   archived_at: z.string().nullish(),
 });
 export type RecurringSchedule = z.infer<typeof recurringScheduleSchema>;
@@ -116,10 +118,11 @@ export const recurringApi = {
     context: RequestContext,
     id: number,
     active: boolean,
+    expectedRevision: number,
   ) {
     return api.request(`${orgPath(context)}/recurring-invoices/${id}`, {
       method: "PATCH",
-      body: { active },
+      body: { active, expected_revision: expectedRevision },
       context,
       schema: recurringListSchema,
     });

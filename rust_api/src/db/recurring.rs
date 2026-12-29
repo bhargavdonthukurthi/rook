@@ -104,14 +104,25 @@ fn add_days(date_str: &str, days: i64) -> Result<String, AppError> {
 pub async fn list_recurring(db: &Connection, org_id: i64) -> Result<Value, AppError> {
     let stmt = db
         .prepare(
-            r#"SELECT r.*, c.name AS client_name
+            r#"SELECT r.*, c.name AS client_name, generated.last_invoice_id, d.reference AS last_invoice_reference
                FROM recurring_schedules r
                LEFT JOIN clients c ON c.org_id = r.org_id AND c.id = r.client_id
+               LEFT JOIN (
+                   SELECT CAST(json_extract(e.payload_json, '$.schedule_id') AS INTEGER) AS schedule_id,
+                          MAX(d.id) AS last_invoice_id
+                   FROM events e
+                   JOIN documents d ON d.org_id = e.org_id AND d.id = e.entity_id
+                   WHERE e.org_id = ? AND e.event_type = 'recurring.invoice_generated'
+                     AND e.entity_type = 'documents' AND d.kind = 'invoice' AND d.archived_at IS NULL
+                     AND CASE WHEN json_valid(e.payload_json) THEN json_type(e.payload_json, '$.schedule_id') = 'integer' ELSE 0 END
+                   GROUP BY schedule_id
+               ) generated ON generated.schedule_id = r.id
+               LEFT JOIN documents d ON d.org_id = r.org_id AND d.id = generated.last_invoice_id
                WHERE r.org_id = ?
                ORDER BY r.active DESC, r.next_run_date ASC, r.id DESC"#,
         )
         .await?;
-    let mut rows = stmt.query([LibsqlValue::Integer(org_id)]).await?;
+    let mut rows = stmt.query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(org_id)]).await?;
     let mut data = Vec::new();
     while let Some(row) = rows.next().await? {
         data.push(row_to_json(&row)?);
@@ -220,21 +231,29 @@ pub async fn toggle_recurring(
     org_id: i64,
     id: i64,
     active: bool,
+    expected_revision: i64,
 ) -> Result<Value, AppError> {
-    let res = db
+    if expected_revision <= 0 {
+        return Err(AppError::UnprocessableEntity("Reload the schedule before changing its status.".into()));
+    }
+    let tx = db.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let res = tx
         .execute(
-            "UPDATE recurring_schedules SET active = ? WHERE org_id = ? AND id = ? AND archived_at IS NULL",
+            "UPDATE recurring_schedules SET active = ? WHERE org_id = ? AND id = ? AND archived_at IS NULL AND revision = ?",
             [
                 LibsqlValue::Integer(if active { 1 } else { 0 }),
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(id),
+                LibsqlValue::Integer(expected_revision),
             ],
         )
         .await?;
     if res == 0 {
-        return Err(AppError::NotFound);
+        return Err(AppError::Conflict("The schedule changed or was archived. Reload it before changing its status.".into()));
     }
-    list_recurring(db, org_id).await
+    let result = list_recurring(&tx, org_id).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn set_recurring_archived(
