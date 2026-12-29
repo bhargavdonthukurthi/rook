@@ -65,6 +65,8 @@ import {
 } from "./model";
 import { PaymentDialog } from "./payment-dialog";
 import { ProformaDraftsDialog } from "./proforma-drafts-dialog";
+import { DebitNotesDialog } from "./debit-notes-dialog";
+import { CustomerCreditsDialog } from "./customer-credits-dialog";
 import { PaymentsTable } from "./payments-table";
 import { createDocumentPdf, createProformaPreviewPdf } from "./pdf";
 import { issueQuoteWithPdf } from "./issue-quote";
@@ -228,6 +230,8 @@ function DocumentDetail({
   const [pendingTab, setPendingTab] = useState<DocumentTab | null>(null);
   const [creditOpen, setCreditOpen] = useState(false);
   const [proformasOpen, setProformasOpen] = useState(false);
+  const [debitNotesOpen, setDebitNotesOpen] = useState(false);
+  const [customerCreditsOpen, setCustomerCreditsOpen] = useState(false);
   const [proformaReference, setProformaReference] = useState("");
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
@@ -362,7 +366,7 @@ function DocumentDetail({
     canManage(role) && !row.archived_at && transitions.data
       ? transitionActions(kind, row.status, transitions.data.allowed.filter((target) =>
           kind !== "quote" || target !== "pending_approval" || canSubmitQuoteForApproval,
-        ))
+        ), Boolean(row.debit_note_source_id))
       : undefined;
   const lifecyclePath = documentPath(kind, row.status, transitions.data?.allowed, Boolean(approvalRequired));
   const visited = new Set((history.data?.transitions ?? []).filter((entry) => entry.document_id === id).flatMap((entry) => [entry.from_status, entry.to_status]));
@@ -662,6 +666,7 @@ function DocumentDetail({
       ? row.meta_json.payment_application_ref
       : undefined;
   const linked: { label: string; to: string }[] = [
+    ...(row.debit_note_source_id ? [{ label: `Original invoice #${row.debit_note_source_id}`, to: `/org/${context.orgId}/invoices/${row.debit_note_source_id}` }] : []),
     ...(row.client_id && modules.includes("clients") && row.recipient
       ? [
           {
@@ -751,6 +756,8 @@ function DocumentDetail({
           </Button>
         )}
         {kind === "invoice" && <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setProformasOpen(true)}><FileText aria-hidden="true" /> Proformas</Button>}
+        {kind === "invoice" && !row.debit_note_source_id && <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setDebitNotesOpen(true)}><FileText aria-hidden="true" /> Debit notes</Button>}
+        {kind === "invoice" && row.client_id && capabilities.invoicePayments && <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setCustomerCreditsOpen(true)}>Customer advances</Button>}
         {canViewPdf && (
           <Button
             variant="secondary"
@@ -795,7 +802,7 @@ function DocumentDetail({
           <HighlightsPanel
             icon={kind === "quote" ? <FileText /> : kind === "credit_note" ? <ReceiptText /> : <Receipt />}
             objectLabel={
-              kind === "quote"
+              row.debit_note_source_id ? "Debit note" : kind === "quote"
                 ? (() => {
                     const revBadge = formatQuoteRevisionBadge(row.revision_number);
                     return revBadge ? `${noun} · ${revBadge}` : noun;
@@ -987,6 +994,8 @@ function DocumentDetail({
         setProformasOpen(false);
         window.setTimeout(() => { if (store.isCurrent(context) && !abort.current.signal.aborted) { setPreviewKind(issued ? "issued-proforma" : "saved-proforma"); setPreview(url); } }, 0);
       }} />}
+      {debitNotesOpen && row.kind === "invoice" && <DebitNotesDialog invoice={row} canEdit={canEdit} close={() => setDebitNotesOpen(false)} />}
+      {customerCreditsOpen && row.client_id && <CustomerCreditsDialog defaultClientId={row.client_id} close={() => setCustomerCreditsOpen(false)} />}
       {payment && row.kind === "invoice" && (
         <PaymentDialog
           invoice={row as import("./model").DocumentRow}

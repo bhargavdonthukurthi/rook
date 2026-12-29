@@ -120,12 +120,13 @@ export function transitionActions(
   kind: Kind,
   status: string,
   allowed: readonly string[],
+  debitNote = false,
 ): { primary: TransitionAction | undefined; others: TransitionAction[] } {
   const actions = allowed
     .filter((target) => target !== status && !(kind === "quote" && ["approved", "rejected", "changes_requested"].includes(target)))
     .map<TransitionAction>((target) => ({
       target,
-      label: actionLabel(kind, status, target),
+      label: debitNote && target === "approved" && status !== "overdue" ? "Issue debit note" : debitNote && target === "void" ? "Void debit note" : actionLabel(kind, status, target),
       destructive: target === "void",
     }));
   const path = documentPath(kind, status)?.steps.map((step) => step.id) ?? [];
@@ -162,7 +163,7 @@ export function StatusTransitionDialog({
   const invalidate = useInvalidateDocuments();
   const kind: Kind = row.kind;
   const label = statusLabel(kind === "credit_note" ? "invoice" : kind, target);
-  const actionName = actionLabel(kind, row.status, target);
+  const actionName = row.debit_note_source_id && target === "approved" && row.status !== "overdue" ? "Issue debit note" : row.debit_note_source_id && target === "void" ? "Void debit note" : actionLabel(kind, row.status, target);
   const description = target === "void"
     ? kind === "credit_note"
       ? `Void ${row.reference || "this credit note"}? Its credit will be removed from the original invoice.`
@@ -170,7 +171,7 @@ export function StatusTransitionDialog({
     : target === "approved" && kind === "credit_note"
       ? `Issue ${row.reference || "this credit note"}? A PDF will be saved and the credit applied to the invoice.`
       : target === "approved" && kind === "invoice" && ["draft", "open", "pending_approval"].includes(row.status)
-        ? `Issue ${row.reference || "this invoice"}? A PDF will be saved and the invoice will be locked for editing.`
+        ? `Issue ${row.reference || (row.debit_note_source_id ? "this debit note" : "this invoice")}? A PDF will be saved and the document will be locked for editing.`
         : `Move ${row.reference || "this draft"} to ${label}?`;
   return (
     <ConfirmDialog

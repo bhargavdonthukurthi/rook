@@ -215,7 +215,9 @@ export function PortalInvoiceView({
     docKind === "invoice" && (docStatus === "paid" || balanceMinor <= 0);
 
   const objectLabel =
-    docKind === "credit_note"
+    numVal(doc, "is_debit_note") === 1
+      ? "Debit Note"
+      : docKind === "credit_note"
       ? "Tax Credit Note"
       : orgTaxId
         ? "Tax Invoice"

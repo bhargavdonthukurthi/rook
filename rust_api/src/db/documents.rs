@@ -1312,7 +1312,7 @@ pub async fn get_paid_minor(
     org_id: i64,
     invoice_id: i64,
 ) -> Result<i64, AppError> {
-    invoice_aggregate(db, "SELECT COALESCE(SUM(amount_minor), 0) FROM invoice_payments WHERE org_id = ? AND invoice_id = ?", vec![LibsqlValue::Integer(org_id), LibsqlValue::Integer(invoice_id)]).await
+    invoice_aggregate(db, "SELECT COALESCE((SELECT SUM(amount_minor) FROM invoice_payments WHERE org_id = ?1 AND invoice_id = ?2), 0) + COALESCE((SELECT SUM(amount_minor) FROM customer_credit_applications WHERE org_id = ?1 AND invoice_id = ?2 AND reversed_at IS NULL), 0)", vec![LibsqlValue::Integer(org_id), LibsqlValue::Integer(invoice_id)]).await
 }
 
 pub async fn get_credited_minor(
@@ -1661,7 +1661,7 @@ pub fn issued_invoice_changes(
     changed
 }
 
-async fn reference_in_use(
+pub(crate) async fn reference_in_use(
     db: &Connection,
     org_id: i64,
     kind: &str,
@@ -1944,7 +1944,7 @@ pub async fn get_document_columns(db: &Connection) -> Result<HashSet<String>, Ap
     crate::db::table_columns(db, "documents").await
 }
 
-const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, contract_id, kind, reference, \
+const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, contract_id, kind, debit_note_source_id, reference, \
     recipient, client_email, status, issue_date, due_date, tax_percent, project, pdf_layout, \
     retention_percent, retention_amount, retention_amount_minor, retention_release_date, \
     retention_status, discount_value, discount_is_percent, shipping_charges, adjustment, \
@@ -2860,6 +2860,18 @@ pub async fn save_document_with_modules(
         _ => None,
     });
     let meta_obj = payload.meta_json.as_object();
+    if let Some(source_id) = previous.as_ref().and_then(|row| row.get("debit_note_source_id")).and_then(Value::as_i64) {
+        let source = find_by_id(db, org_id, source_id).await?.ok_or(AppError::ResourceNotFound)?;
+        let old_reference = previous.as_ref().and_then(|row| row.get("reference")).and_then(Value::as_str).unwrap_or("");
+        if payload.kind != "invoice" || payload.client_id != source.get("client_id").and_then(Value::as_i64)
+            || normalize_currency(payload.currency.as_deref()) != normalize_currency(source.get("currency").and_then(Value::as_str))
+            || payload.reference.as_deref().unwrap_or("").trim() != old_reference
+            || meta_obj.and_then(|meta| meta.get("document_type")).and_then(Value::as_str) != Some("debit_note")
+            || meta_obj.and_then(|meta| meta.get("document_title")).and_then(Value::as_str) != Some("DEBIT NOTE")
+            || meta_obj.and_then(|meta| meta.get("source_invoice_id")).and_then(Value::as_i64) != Some(source_id)
+            || meta_obj.and_then(|meta| meta.get("source_invoice_reference")).and_then(Value::as_str) != source.get("reference").and_then(Value::as_str)
+        { return Err(AppError::Conflict("A debit note must retain its original invoice, customer, currency, number and document type.".into())); }
+    }
     let mode = meta_obj
         .and_then(|m| m.get("quote_pricing_mode"))
         .and_then(|v| v.as_str());
@@ -3604,7 +3616,7 @@ pub async fn save_document_with_modules(
                 })? > max_credit
             {
                 return Err(AppError::UnprocessableEntity(
-                    "This credit exceeds the unpaid invoice amount. Refunds and reusable customer credits are not yet available.".to_string(),
+                    "This credit exceeds the unpaid invoice amount. Credit-note surplus and refunds are not supported.".to_string(),
                 ));
             }
         }
@@ -4523,6 +4535,7 @@ pub async fn sync_credited_invoice_balance(
             Some(user_id),
         )
         .await?;
+
     }
     Ok(())
 }
@@ -4733,6 +4746,18 @@ pub async fn set_document_status(
         .unwrap_or("draft");
     let target = normalize_status(new_status);
 
+    if kind == "invoice" && target == "approved" && let Some(source_id) = document.get("debit_note_source_id").and_then(Value::as_i64) {
+        let source = find_by_id(db, org_id, source_id).await?.ok_or(AppError::ResourceNotFound)?;
+        if source.get("kind").and_then(Value::as_str) != Some("invoice") || source.get("archived_at").is_some_and(|v| !v.is_null())
+            || !matches!(source.get("status").and_then(Value::as_str), Some("approved" | "overdue" | "partially_paid" | "paid" | "paid_retention")) {
+            return Err(AppError::Conflict("The original invoice must be active and issued before issuing a debit note.".into()));
+        }
+    }
+    if kind == "invoice" && target == "void" {
+        let mut notes = db.query("SELECT 1 FROM documents WHERE org_id = ? AND debit_note_source_id = ? AND status != 'void' LIMIT 1", [org_id, document_id]).await?;
+        if notes.next().await?.is_some() { return Err(AppError::Conflict("Void the linked debit notes before voiding this invoice.".into())); }
+    }
+
     let valid_statuses = if kind == "invoice" {
         INVOICE_STATUSES
     } else if kind == "credit_note" {
@@ -4808,7 +4833,7 @@ pub async fn set_document_status(
             to_minor(document.get("total").and_then(Value::as_f64).unwrap_or(0.0), exponent)
         });
         if amount <= 0 || others.checked_add(amount).is_none_or(|total| total > original_total.saturating_sub(paid).max(0)) {
-            return Err(AppError::Conflict("The unpaid invoice amount changed. Refunds and reusable customer credits are not yet available.".to_string()));
+            return Err(AppError::Conflict("The unpaid invoice amount changed. This credit note cannot create an advance or refund.".to_string()));
         }
     }
 
@@ -4960,6 +4985,14 @@ pub async fn set_document_status(
             Some(user_id),
         )
         .await?;
+
+        if let Some(source_id) = document.get("debit_note_source_id").and_then(Value::as_i64) {
+            if issuing_document_invoice {
+                emit_event(db, org_id, "debit_note.issued", "documents", document_id, Some(&json!({"source_invoice_id":source_id})), Some(user_id)).await?;
+            } else if target == "void" {
+                emit_event(db, org_id, "debit_note.voided", "documents", document_id, Some(&json!({"source_invoice_id":source_id})), Some(user_id)).await?;
+            }
+        }
 
         if target == "void" {
             let void_payload = json!({

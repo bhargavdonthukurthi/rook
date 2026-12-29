@@ -62,7 +62,7 @@ export function documentPdfSpec(
   // A document created from a template with a canvas design prints that design; any other document, or one whose
   // stored design is not valid, prints the fixed sections below exactly as before.
   const schema = readLayoutSnapshot(d.metaJson);
-  if (schema) return schemaPdfSpec(org, d, saved, tmpl, schema, extraContext, runtimeData);
+  if (schema && d.metaJson.document_type !== "debit_note") return schemaPdfSpec(org, d, saved, tmpl, schema, extraContext, runtimeData);
   const tables = documentTables(d, ratesOnly);
   const layout = d.pdfLayout || "letterhead";
   const isCorporate = layout === "classic_corporate";
@@ -270,8 +270,10 @@ export function documentPdfSpec(
     typeof d.metaJson.document_title === "string"
       ? d.metaJson.document_title.trim()
       : "";
-  const title = metaTitle || tmpl.documentTitle.trim();
-  const reference = d.metaJson.document_type === "credit_note" ? `Credit note ${d.reference}` : `${tmpl.referencePrefix.trim()} ${d.reference}`;
+  const isDebitNote = d.metaJson.document_type === "debit_note";
+  const title = isDebitNote ? "DEBIT NOTE" : metaTitle || tmpl.documentTitle.trim();
+  const reference = isDebitNote ? `Debit note ${d.reference}` : d.metaJson.document_type === "credit_note" ? `Credit note ${d.reference}` : `${tmpl.referencePrefix.trim()} ${d.reference}`;
+  if (isDebitNote && typeof d.metaJson.source_invoice_reference === "string") blocks.unshift({ type: "text", text: `Against invoice ${d.metaJson.source_invoice_reference}`, bold: true });
   const brandColor = orgBrandHex({ brand_color: tmpl.accentColor });
   const brandDetails = [
     tmpl.showArabicName ? org.name_arabic : null,

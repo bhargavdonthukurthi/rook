@@ -698,6 +698,7 @@ export default function PublicPortalPage() {
             rawEntries={data.entries}
             payments={data.payments ?? []}
             currencyTotals={data.currency_totals}
+            advanceTotals={data.advance_totals}
             expiresAt={data.expires_at}
           />
         )}

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Banknote, Split } from "lucide-react";
 import { AllocatePaymentDialog } from "./allocate-payment-dialog";
+import { CustomerCreditsDialog } from "./customer-credits-dialog";
 import {
   Button,
   ButtonGroup,
@@ -47,6 +48,7 @@ function readPaymentDateParam(params: URLSearchParams, name: string) {
 export default function PaymentsPage() {
   const [search, setSearch] = useSearchParams();
   const [allocateOpen, setAllocateOpen] = useState(false);
+  const [creditsOpen, setCreditsOpen] = useState(false);
   const { context, role } = useWorkspace();
   const capabilities = useWorkspaceCapabilities();
   const hasInvoicePayments = capabilities.invoicePayments;
@@ -207,6 +209,7 @@ export default function PaymentsPage() {
           primaryAction={
             role !== "viewer" && (hasInvoicePayments || hasAccounts) ? (
               <div className="flex flex-wrap gap-2">
+                {hasInvoicePayments && <Button variant="secondary" onClick={() => setCreditsOpen(true)}>Customer advances</Button>}
                 {hasInvoicePayments && !mergedSource && (
                   <Button onClick={() => setAllocateOpen(true)}>
                     <Split aria-hidden="true" />
@@ -278,6 +281,7 @@ export default function PaymentsPage() {
       {hasInvoicePayments && (
         <AllocatePaymentDialog open={allocateOpen} onOpenChange={setAllocateOpen} />
       )}
+      {creditsOpen && <CustomerCreditsDialog close={() => setCreditsOpen(false)} />}
     </ListPage>
   );
 }

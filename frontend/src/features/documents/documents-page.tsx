@@ -507,6 +507,7 @@ export default function DocumentsPage() {
                     {isEarlier && <Badge tone="neutral">Earlier</Badge>}
                   </span>
                 )}
+                {row.original.debit_note_source_id && <Badge tone="neutral">Debit note</Badge>}
               </span>
             );
           },
@@ -1110,7 +1111,7 @@ export default function DocumentsPage() {
                       {
                         id: "xero",
                         label: "Xero Invoices CSV",
-                        description: "Line-item import format for Xero",
+                        description: "Line-item import; debit notes export as invoices. Review tax mapping.",
                         spec: {
                           route: "exports/accounting/xero",
                           name: "xero-invoices",
@@ -1120,7 +1121,7 @@ export default function DocumentsPage() {
                       {
                         id: "quickbooks",
                         label: "QuickBooks Online CSV",
-                        description: "Invoice & credit memo import format",
+                        description: "Invoice & credit memo import; debit notes export as invoices. Review tax mapping.",
                         spec: {
                           route: "exports/accounting/quickbooks",
                           name: "quickbooks-invoices",
@@ -1130,7 +1131,7 @@ export default function DocumentsPage() {
                       {
                         id: "tally",
                         label: "Accounting Voucher XML",
-                        description: "Tally Prime / B2B XML vouchers",
+                        description: "B2B XML vouchers; debit notes export as sales vouchers. Review tax mapping.",
                         spec: {
                           route: "exports/accounting/tally",
                           name: "accounting-b2b-vouchers",

@@ -34,7 +34,7 @@ export function ProformaDraftsDialog({ invoice, canEdit, canManage, close, onPre
   const write = useWriteKey(`proforma-draft:${context.userId}:${context.orgId}:${invoice.id}`);
   const listKey = queryKey(context, "proforma-drafts", invoice.id, archived);
   const list = useQuery({ queryKey: listKey, queryFn: ({ signal }) => proformasApi.list(store.api, context, invoice.id, archived, signal), retry: false });
-  const canCreate = canEdit && invoice.kind === "invoice" && !invoice.archived_at && preIssue(invoice.status);
+  const canCreate = canEdit && invoice.kind === "invoice" && !invoice.debit_note_source_id && !invoice.archived_at && preIssue(invoice.status);
   const refresh = () => { void cache.invalidateQueries({ queryKey: queryKey(context, "proforma-drafts") }).catch(() => undefined); };
 
   async function create() {

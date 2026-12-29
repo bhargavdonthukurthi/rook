@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Trash2 } from "lucide-react";
 import {
   Badge,
+  Button,
   ConfirmDialog,
   CurrencyAmount,
   DataTable,
@@ -27,6 +29,8 @@ import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
 import { paymentsApi } from "../../api/documents";
+import { customerCreditsApi } from "../../api/customer-credits";
+import { queryKey } from "../../auth/session";
 import { safeMessage } from "../../api/errors";
 import { usePayments, useInvalidateDocuments } from "./hooks";
 import {
@@ -35,16 +39,18 @@ import {
   paymentMethods,
   type PaymentRow,
 } from "./model";
-import { normalizeCurrency } from "../../domain/money";
+import { normalizeCurrency, sumMinor } from "../../domain/money";
 
 /** Sentinel for "no method filter"; never sent to the server. */
 export const ALL_METHODS = "All";
 
 /** Totals per currency; currencies are never summed together. */
 export function PaymentSummary() {
-  const { organization } = useWorkspace();
+  const { organization, context } = useWorkspace();
+  const { store } = useAuth();
   const query = usePayments();
-  if (query.isPending)
+  const advances = useQuery({ queryKey: queryKey(context, "customer-credit-summary"), queryFn: ({ signal }) => customerCreditsApi.summary(store.api, context, signal), retry: false });
+  if (query.isPending || advances.isPending)
     return (
       <section aria-label="Payment summary" className="metric-grid">
         <StatCard
@@ -61,11 +67,21 @@ export function PaymentSummary() {
     );
   if (query.isError)
     return <ErrorState description={safeMessage(query.error)} onRetry={() => void query.refetch()} />;
-  if (!query.data.length)
+  if (advances.isError)
+    return <ErrorState description={safeMessage(advances.error)} onRetry={() => void advances.refetch()} />;
+  if (!query.data.length && !advances.data.data.length)
     return <EmptyState title="No invoice payments" description="Collections appear here after the first invoice payment is recorded." />;
   let groups: ReturnType<typeof paymentSummary>;
   try {
     groups = paymentSummary(query.data, organization.currency);
+    for (const advance of advances.data.data) {
+      const currency = normalizeCurrency(advance.currency);
+      if (!currency) throw Error("Review advance currency.");
+      let group = groups.find((entry) => entry.currency === currency);
+      if (!group) { group = { currency, total: 0, thisMonth: 0, count: 0 }; groups.push(group); }
+      group.total = sumMinor([group.total, advance.total_minor]);
+      group.thisMonth = sumMinor([group.thisMonth, advance.this_month_minor]);
+    }
   } catch (error) {
     return (
       <InlineAlert tone="warning">
@@ -326,6 +342,7 @@ export function PaymentsTable({
           ) : undefined
         }
       />
+      {invoiceId !== undefined && <InvoiceCreditApplications invoiceId={invoiceId} />}
       {removal && (
         <ConfirmDialog
           open
@@ -356,4 +373,14 @@ export function PaymentsTable({
       )}
     </>
   );
+}
+
+function InvoiceCreditApplications({ invoiceId }: { invoiceId: number }) {
+  const { store } = useAuth();
+  const { context } = useWorkspace();
+  const query = useQuery({ queryKey: queryKey(context, "invoice-credit-applications", invoiceId), queryFn: ({ signal }) => customerCreditsApi.invoiceApplications(store.api, context, invoiceId, signal), retry: false });
+  if (query.isPending) return <p className="text-sm">Loading customer advance applications…</p>;
+  if (query.isError) return <InlineAlert tone="error">{safeMessage(query.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button></InlineAlert>;
+  if (!query.data.data.length) return null;
+  return <section className="space-y-2"><h3 className="font-semibold">Customer advance applications</h3><p className="text-sm text-muted-foreground">These reduce the invoice balance; they are not new receipts.</p><ul className="space-y-2">{query.data.data.map((row) => <li key={row.id} className="flex flex-wrap justify-between gap-2 border border-border p-3"><span><CurrencyAmount currency={row.currency} minor={row.amount_minor} /> · Applied <DateText value={row.created_at} />{row.reversed_at && " · Reversed"}</span><span className="text-sm text-muted-foreground">Advance received <DateText value={row.received_date} /></span></li>)}</ul></section>;
 }

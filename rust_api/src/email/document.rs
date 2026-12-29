@@ -89,6 +89,8 @@ pub async fn render_document_email(
     link: Option<&EmailShareLink>,
 ) -> Result<DocumentEmail, AppError> {
     let kind = document.get("kind").and_then(Value::as_str).unwrap_or("");
+    let is_debit_note = kind == "invoice" && document.get("debit_note_source_id").and_then(Value::as_i64).is_some();
+    let requested_key = if is_debit_note && requested_key == "default" { "generic_document" } else { requested_key };
     if !matches!(kind, "quote" | "invoice" | "credit_note" | "statement")
         || document
             .get("archived_at")
@@ -289,7 +291,9 @@ pub async fn render_document_email(
         contact_name: string(document, "contact_name").or_else(|| string(document, "recipient")),
         organization_name: Some(org_name.clone()),
         product_name: Some("SoloHQ".into()),
-        document_type: Some(if kind == "statement" {
+        document_type: Some(if is_debit_note {
+            "debit note".into()
+        } else if kind == "statement" {
             "Customer statement".into()
         } else {
             kind.replace('_', " ")

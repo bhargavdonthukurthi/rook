@@ -350,7 +350,7 @@ export function AllocatePaymentDialog({
       return;
     }
     if (allocatedMinor !== totalMinor) {
-      setError("Allocate the entire payment. Reusable customer advances are not yet available.");
+      setError("Allocate the entire payment here. Record any additional amount as a customer advance.");
       return;
     }
 

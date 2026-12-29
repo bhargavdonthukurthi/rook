@@ -971,7 +971,7 @@ export function IssueCreditNoteDialog({
       open={open}
       onOpenChange={(next) => { if (!busy) onOpenChange(next); }}
       title={`Issue Credit Note for ${invoice.reference}`}
-      description="Create a partial or full credit note against the unpaid invoice amount. Refunds and reusable customer credits are not yet available."
+      description="Create a partial or full credit note against the unpaid invoice amount. A credit note does not create an advance or refund."
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}

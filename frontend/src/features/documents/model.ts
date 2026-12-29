@@ -51,6 +51,7 @@ export const documentRowSchema = z.object({
       return v ?? null;
     }),
   credit_notes: z.array(z.record(z.string(), z.unknown())).optional(),
+  debit_note_source_id: idSchema.nullish(),
   credited_invoice: z.record(z.string(), z.unknown()).optional(),
   reference: rowText,
   recipient: rowText,
@@ -333,6 +334,12 @@ export function duplicateDocument(
     : 15;
   const copy = structuredClone(d);
   if (copy.kind === "invoice") {
+    if (copy.metaJson.document_type === "debit_note") {
+      delete copy.metaJson.document_type;
+      delete copy.metaJson.document_title;
+      delete copy.metaJson.source_invoice_id;
+      delete copy.metaJson.source_invoice_reference;
+    }
     // A duplicate is a new draft, not another conversion of the source quotation.
     delete copy.metaJson.source_quote_id;
     delete copy.metaJson.source_quote_revision;

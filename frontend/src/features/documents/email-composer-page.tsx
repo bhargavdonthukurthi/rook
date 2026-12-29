@@ -136,10 +136,10 @@ function Composer({
   const { context, organization, role } = useWorkspace();
   const { id, kind } = row;
   const invalidateDocuments = useInvalidateDocuments();
-  const label = kind === "quote" ? "Quotation" : kind === "credit_note" ? "Credit note" : "Invoice";
+  const label = row.debit_note_source_id ? "Debit note" : kind === "quote" ? "Quotation" : kind === "credit_note" ? "Credit note" : "Invoice";
 
   const defaultTemplate =
-    kind === "quote"
+    row.debit_note_source_id ? "generic_document" : kind === "quote"
       ? row.revision_number > 1
         ? "revised_quotation"
         : "quotation_issued"

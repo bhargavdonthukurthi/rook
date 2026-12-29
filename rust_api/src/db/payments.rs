@@ -1004,7 +1004,7 @@ pub async fn allocate_multi_invoice_payment(
     let unapplied_minor = total_received_minor - allocated_total_minor;
     if unapplied_minor != 0 {
         return Err(AppError::UnprocessableEntity(
-            "Allocate the entire payment; reusable customer advances are not yet available.".to_string(),
+            "Allocate the entire payment here; record any additional amount as a customer advance.".to_string(),
         ));
     }
     let group_id = format!("PAY-{}", uuid::Uuid::new_v4());

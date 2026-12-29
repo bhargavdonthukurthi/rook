@@ -101,6 +101,7 @@ export function PortalStatementView({
   rawEntries,
   payments,
   currencyTotals,
+  advanceTotals,
   expiresAt,
 }: {
   client: Record<string, unknown>;
@@ -109,6 +110,7 @@ export function PortalStatementView({
   rawEntries?: Record<string, unknown>[];
   payments: PortalPaymentRow[];
   currencyTotals?: PortalCurrencyTotal[];
+  advanceTotals?: { currency: string; available_minor: number }[];
   expiresAt?: string | null;
 }) {
   const [filterTab, setFilterTab] = useState<FilterTab>("all");
@@ -346,6 +348,7 @@ export function PortalStatementView({
           summarized separately per currency below.
         </InlineAlert>
       )}
+      {advanceTotals && advanceTotals.length > 0 && <InlineAlert tone="info">Available customer advance: {advanceTotals.map((entry, index) => <span key={entry.currency}>{index > 0 && ", "}<CurrencyAmount currency={entry.currency} minor={entry.available_minor} /></span>)}. This has not yet been applied to an invoice.</InlineAlert>}
 
       {effectiveCurrencyTotals.map((totals) => (
         <SummaryStrip
@@ -483,6 +486,7 @@ export function PortalStatementView({
                     client,
                     organization,
                     rows: docRows,
+                    advanceTotals,
                   })
                     .catch((err) => setPdfError(safeMessage(err)))
                     .finally(() => setPdfPending(false));

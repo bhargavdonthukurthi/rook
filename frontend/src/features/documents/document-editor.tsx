@@ -608,6 +608,7 @@ export function DocumentEditor({
     }
   }
 
+  const debitNote = Boolean(saved?.debit_note_source_id);
   const docTitle = saved
     ? saved.reference ||
       `${base.kind === "invoice" ? "Invoice" : "Quote"} #${saved.id}`
@@ -686,6 +687,7 @@ export function DocumentEditor({
       onSubmit={form.handleSubmit((v) => { if (!initialClientPending && !recordLocked) void save(v, pre ? "draft" : "changes"); })}
       actions={null}
     >
+      {debitNote && <InlineAlert tone="info">This debit note is an additional charge for the original invoice. Its customer, currency, number and document type must stay linked to that invoice. Its PDF uses the standard layout so the debit-note heading is retained.</InlineAlert>}
       {initial.kind === "quote" && approvalHistory.isError && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalHistory.refetch()}>Try again</Button>}>Could not load internal approval history. Save a draft or retry before continuing.</InlineAlert>}
       {initial.kind === "quote" && approvalPolicy.isError && <InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalPolicy.refetch()}>Try again</Button>}>Could not load quotation approval requirements. You can still save a draft.</InlineAlert>}
       <div className="document-editor-page">
@@ -706,7 +708,7 @@ export function DocumentEditor({
             </Link>
             <h1>
               {values.reference
-                ? `${base.kind === "invoice" ? "Invoice" : "Quote"} ${values.reference}`
+                ? `${debitNote ? "Debit note" : base.kind === "invoice" ? "Invoice" : "Quote"} ${values.reference}`
                 : docTitle}
             </h1>
             {/* Status badge in the heading; lifecycle transitions live under More document actions. */}

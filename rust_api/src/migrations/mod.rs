@@ -5404,6 +5404,28 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Advance receipts and their invoice applications are separate financial events.
+    if !versions.contains(&122) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS customer_credit_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, client_id INTEGER NOT NULL, currency TEXT NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), received_date TEXT NOT NULL, method TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', created_by_user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), reversed_at TEXT, reversed_by_user_id INTEGER)", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_credit_receipts_customer ON customer_credit_receipts(org_id, client_id, currency, id DESC)", ()).await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS customer_credit_applications (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, credit_id INTEGER NOT NULL, invoice_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), created_by_user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), reversed_at TEXT, reversed_by_user_id INTEGER)", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_credit_applications_credit ON customer_credit_applications(org_id, credit_id, reversed_at)", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_credit_applications_invoice ON customer_credit_applications(org_id, invoice_id, reversed_at)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (122)", ()).await?;
+        tx.commit().await?;
+    }
+
+    // Debit notes are additional receivables using the invoice engine, linked to an issued invoice.
+    if !versions.contains(&123) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE orgs ADD COLUMN next_debit_note_number INTEGER NOT NULL DEFAULT 1").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN debit_note_source_id INTEGER").await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_debit_note_source ON documents(org_id, debit_note_source_id, id DESC)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (123)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

@@ -1682,7 +1682,7 @@ pub async fn get_public_portal(
     if target.entity_type == "document" {
         let mut doc_rows = conn
             .query(
-                "SELECT id, client_id, kind, credited_document_id, reference, recipient, client_email, client_address, status, \
+                "SELECT id, client_id, kind, (debit_note_source_id IS NOT NULL) AS is_debit_note, credited_document_id, reference, recipient, client_email, client_address, status, \
                  issue_date, due_date, project, notes, tax_percent, prices_include_tax, tax_summary_json, payment_link_url, \
                  items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
                  adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
@@ -1755,8 +1755,8 @@ pub async fn get_public_portal(
             credited_minor = get_credited_minor(conn, target.org_id, target.entity_id).await?;
             let mut pay_rows = conn
                 .query(
-                    "SELECT id, amount_minor, payment_date, method, notes \
-                     FROM invoice_payments WHERE org_id = ? AND invoice_id = ? ORDER BY payment_date DESC, id DESC LIMIT 50",
+                    "SELECT id, amount_minor, payment_date, method, notes FROM invoice_payments WHERE org_id = ?1 AND invoice_id = ?2 \
+                     UNION ALL SELECT -id, amount_minor, substr(created_at, 1, 10), 'Customer advance', '' FROM customer_credit_applications WHERE org_id = ?1 AND invoice_id = ?2 AND reversed_at IS NULL ORDER BY payment_date DESC, id DESC LIMIT 50",
                     [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
                 )
                 .await?;
@@ -1827,7 +1827,7 @@ pub async fn get_public_portal(
         .query(
             "SELECT d.id, d.kind, d.reference, d.status, d.issue_date, d.due_date, d.project, d.currency, \
              d.total_minor, d.balance_due_minor, d.retention_amount_minor, d.retention_status, \
-             COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.org_id = d.org_id AND p.invoice_id = d.id), 0) AS paid_minor \
+             COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.org_id = d.org_id AND p.invoice_id = d.id), 0) + COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = d.org_id AND a.invoice_id = d.id AND a.reversed_at IS NULL), 0) AS paid_minor \
              FROM documents d WHERE d.org_id = ? AND d.client_id = ? AND d.kind IN ('invoice', 'credit_note') AND d.status NOT IN ('draft', 'void') \
              ORDER BY d.issue_date DESC, d.id DESC LIMIT 200",
             [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
@@ -1841,11 +1841,14 @@ pub async fn get_public_portal(
     let mut stmt_pay_rows = conn
         .query(
             "SELECT ip.id, ip.invoice_id, d.reference AS invoice_reference, ip.amount_minor, \
-             ip.payment_date, ip.method, ip.notes, COALESCE(NULLIF(d.currency, ''), ?) AS currency \
+             ip.payment_date, ip.method, ip.notes, COALESCE(NULLIF(d.currency, ''), ?1) AS currency \
              FROM invoice_payments ip \
              JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
-             WHERE ip.org_id = ? AND d.client_id = ? AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') \
-             ORDER BY ip.payment_date DESC, ip.id DESC LIMIT 100",
+             WHERE ip.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') \
+             UNION ALL SELECT -a.id, a.invoice_id, d.reference, a.amount_minor, substr(a.created_at, 1, 10), 'Customer advance', '', COALESCE(NULLIF(d.currency, ''), ?1) \
+             FROM customer_credit_applications a JOIN documents d ON d.id = a.invoice_id AND d.org_id = a.org_id \
+             WHERE a.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') AND a.reversed_at IS NULL \
+             ORDER BY payment_date DESC, id DESC LIMIT 100",
             [
                 LibsqlValue::Text(org_currency.clone()),
                 LibsqlValue::Integer(target.org_id),
@@ -1860,6 +1863,9 @@ pub async fn get_public_portal(
 
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let currency_totals = compute_statement_currency_totals(&documents, &org_currency, &today);
+    let mut advance_rows = conn.query("SELECT r.currency, SUM(r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0)) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.client_id = ? AND r.reversed_at IS NULL GROUP BY r.currency HAVING available_minor > 0 ORDER BY r.currency", [target.org_id, target.entity_id]).await?;
+    let mut advance_totals = Vec::new();
+    while let Some(row) = advance_rows.next().await? { advance_totals.push(row_to_json(&row)?); }
 
     Ok(json!({
         "entity_type": "statement",
@@ -1873,7 +1879,8 @@ pub async fn get_public_portal(
         "client": client,
         "documents": documents,
         "payments": statement_payments,
-        "currency_totals": currency_totals
+        "currency_totals": currency_totals,
+        "advance_totals": advance_totals
     }))
 }
 

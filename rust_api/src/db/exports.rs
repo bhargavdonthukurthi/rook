@@ -1512,7 +1512,7 @@ pub async fn export_documents_filtered(
         ).await?;
     }
 
-    let mut sql = "SELECT id, client_id, kind, reference, recipient, client_email, status, issue_date, due_date, \
+    let mut sql = "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, status, issue_date, due_date, \
         currency, subtotal_minor, discount_amount_minor, tax_percent, tax_amount_minor, retention_amount_minor, \
         total_minor, balance_due_minor, total, balance_due, project, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id \
@@ -1647,7 +1647,7 @@ pub async fn export_documents_filtered(
                 false,
             ),
             sanitize_cell(
-                j.get("kind").and_then(|v| v.as_str()).unwrap_or(kind),
+                if j.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() { "debit_note" } else { j.get("kind").and_then(|v| v.as_str()).unwrap_or(kind) },
                 false,
             ),
             sanitize_cell(

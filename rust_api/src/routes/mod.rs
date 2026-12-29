@@ -12,6 +12,8 @@ pub mod contract_archives;
 pub mod contracts;
 pub mod custom_fields;
 pub mod customer_accounts;
+pub mod customer_credits;
+pub mod debit_notes;
 pub mod document_imports;
 pub mod document_templates;
 pub mod documents;
@@ -549,6 +551,14 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/payments/allocate",
             post(payments::allocate_payment),
         )
+        .route("/api/v1/organizations/{org_id}/customer-credits", get(customer_credits::list).post(customer_credits::create))
+        .route("/api/v1/organizations/{org_id}/customer-credits/summary", get(customer_credits::summary))
+        .route("/api/v1/organizations/{org_id}/customer-credits/export", get(customer_credits::export))
+        .route("/api/v1/organizations/{org_id}/invoices/{invoice_id}/credit-applications", get(customer_credits::invoice_applications))
+        .route("/api/v1/organizations/{org_id}/invoices/{invoice_id}/debit-notes", get(debit_notes::list).post(debit_notes::create))
+        .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/applications", get(customer_credits::applications).post(customer_credits::apply))
+        .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/applications/{application_id}/reverse", post(customer_credits::reverse_application))
+        .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/reverse", post(customer_credits::reverse_receipt))
         .route(
             "/api/v1/organizations/{org_id}/payments/{payment_id}/allocations",
             get(payments::get_payment_allocations),

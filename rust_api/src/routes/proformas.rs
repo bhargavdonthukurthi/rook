@@ -64,6 +64,7 @@ pub async fn create(
     if source.get("kind").and_then(Value::as_str) != Some("invoice") || source.get("archived_at").is_some_and(|value| !value.is_null()) || !PRE_ISSUE_STATUSES.contains(&source.get("status").and_then(Value::as_str).unwrap_or("")) {
         return Err(AppError::Conflict("Restore an unissued invoice draft before creating a proforma.".into()));
     }
+    if source.get("debit_note_source_id").and_then(Value::as_i64).is_some() { return Err(AppError::Conflict("A debit note cannot be used to create a proforma.".into())); }
     if source.get("content_revision").and_then(Value::as_i64) != Some(payload.expected_content_revision) {
         return Err(AppError::Conflict("The invoice draft changed. Reload it before creating a proforma.".into()));
     }

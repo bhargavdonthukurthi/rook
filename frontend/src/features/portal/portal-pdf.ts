@@ -36,7 +36,9 @@ export async function downloadPortalDocumentPdf({
 
   const docKind = strVal(doc, "kind", "invoice");
   const titleLabel =
-    docKind === "quote"
+    numVal(doc, "is_debit_note") === 1
+      ? "DEBIT NOTE"
+      : docKind === "quote"
       ? "QUOTATION"
       : docKind === "credit_note"
         ? "CREDIT NOTE"
@@ -203,6 +205,7 @@ export async function downloadPortalStatementPdf({
   client,
   organization,
   rows,
+  advanceTotals,
 }: {
   client: Record<string, unknown>;
   organization: Record<string, unknown>;
@@ -217,6 +220,7 @@ export async function downloadPortalStatementPdf({
     paid_minor: number;
     balance_due_minor: number;
   }[];
+  advanceTotals?: { currency: string; available_minor: number }[];
 }): Promise<void> {
   const fonts = await loadDocumentFonts();
   const orgName = strVal(organization, "name", "Organization");
@@ -257,6 +261,10 @@ export async function downloadPortalStatementPdf({
       }),
     },
   ];
+  if (advanceTotals?.length) {
+    blocks.push({ type: "text", text: "Available customer advances (not yet applied):", bold: true });
+    for (const entry of advanceTotals) blocks.push({ type: "text", text: formatMoney(entry.available_minor, entry.currency) });
+  }
 
   const spec: PdfDocumentSpec = {
     orgId: numVal(organization, "id") || 0,

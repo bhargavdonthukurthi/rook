@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -19,6 +20,9 @@ import {
   tableTokenColumn,
 } from "../../design-system";
 import { useWorkspace } from "../../app/workspace-context";
+import { useAuth } from "../../auth/provider";
+import { queryKey } from "../../auth/session";
+import { customerCreditsApi } from "../../api/customer-credits";
 import { useAccountPayments } from "../../api/account-payments";
 import { safeMessage } from "../../api/errors";
 import { usePayments } from "./hooks";
@@ -64,7 +68,9 @@ export function ReceivedPayments({
   report?: boolean;
 }) {
   const { context, organization } = useWorkspace();
+  const { store } = useAuth();
   const withInvoices = source === "all";
+  const advances = useQuery({ queryKey: queryKey(context, "customer-credit-summary"), queryFn: ({ signal }) => customerCreditsApi.summary(store.api, context, signal), enabled: withInvoices, retry: false });
   const accountCode = method === ALL_METHODS ? undefined : accountMethodCode(method);
   // Check and Other only exist on invoice payments: asking the server for them would only return an empty list.
   const withAccounts = method === ALL_METHODS || accountCode !== null;
@@ -216,6 +222,8 @@ export function ReceivedPayments({
   ].find(Boolean);
   return (
     <>
+      {withInvoices && advances.data?.data.some((entry) => entry.total_minor > 0) && <InlineAlert tone="warning">Advance receipts are managed separately and are not included in this combined list or its totals. Open Customer advances to review them.</InlineAlert>}
+      {withInvoices && advances.isError && <InlineAlert tone="warning">Advance receipt totals could not be loaded; this list may be incomplete.</InlineAlert>}
       {withInvoices && invoices.data?.some((payment) => (payment.unapplied_minor ?? 0) !== 0) && <InlineAlert tone="warning">Older invoice payments include unapplied amounts that are not included in the totals here. Select invoice payments to review them.</InlineAlert>}
       {report && !allFailed && <ReceivedSummary totals={totals} pending={pending} hasMore={hasMore} />}
       {invoiceFailed && !allFailed && (

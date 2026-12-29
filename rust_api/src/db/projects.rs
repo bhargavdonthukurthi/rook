@@ -1489,6 +1489,22 @@ async fn load_revenue_summaries_map(
             map.entry(pid).or_default().cash_collected_minor = cash;
         }
         while pay_rows.next().await?.is_some() {}
+        let credit_sql = format!(
+            "SELECT d.project_id, COALESCE(SUM(a.amount_minor), 0) FROM customer_credit_applications a \
+             JOIN documents d ON d.org_id = a.org_id AND d.id = a.invoice_id \
+             WHERE d.org_id = ?{d_pid} AND d.kind = 'invoice' AND d.currency = ? \
+             AND d.status NOT IN ('draft', 'void') AND a.reversed_at IS NULL{doc_arch} GROUP BY d.project_id"
+        );
+        let mut credit_params = vec![LibsqlValue::Integer(org_id)];
+        if let Some(pid) = project_id { credit_params.push(LibsqlValue::Integer(pid)); }
+        credit_params.push(LibsqlValue::Text(currency.to_string()));
+        let mut credit_rows = db.query(&credit_sql, credit_params).await?;
+        while let Some(row) = credit_rows.next().await? {
+            let pid = row.get::<i64>(0)?;
+            let amount = row.get::<i64>(1)?;
+            let entry = map.entry(pid).or_default();
+            entry.cash_collected_minor = entry.cash_collected_minor.checked_add(amount).ok_or_else(|| AppError::Internal("Project cash total exceeds supported range.".into()))?;
+        }
     }
 
     Ok(map)

@@ -52,6 +52,8 @@ pub async fn export_org(
         "proforma_pdf_uploads",
         "proforma_email_attempts",
         "invoice_payments",
+        "customer_credit_receipts",
+        "customer_credit_applications",
         "payment_reversals",
         "payment_applications",
         "payment_allocations",
