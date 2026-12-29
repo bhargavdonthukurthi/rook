@@ -982,7 +982,7 @@ function PaymentApplicationFormContent({
                     currentTax === 0
                       ? "0"
                       : matchedTax
-                        ? String(matchedTax.rate)
+                        ? String(matchedTax.percent)
                         : "custom";
                   return (
                     <FormField label="Tax">
