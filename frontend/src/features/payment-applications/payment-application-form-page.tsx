@@ -50,7 +50,19 @@ import { PaymentApplicationTable } from "./payment-application-table";
 import { PaymentApplicationSummaryCard } from "./payment-application-summary-card";
 import { safeMessage } from "../../api/errors";
 import type { PdfDocumentSpec } from "../../document-engine";
-import { Eye, Building2, User, Mail, Phone, MapPin, Plus, Trash2 } from "lucide-react";
+import {
+  Building2,
+  Calculator,
+  CreditCard,
+  Eye,
+  Mail,
+  MapPin,
+  Phone,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  User,
+} from "lucide-react";
 import "./payment-applications.css";
 
 /** Terminal states the UI must not allow editing back into a draft or claim. */
@@ -886,13 +898,17 @@ function PaymentApplicationFormContent({
             </div>
           </FormSection>
 
-          {/* Section 3: Commercial Terms & Calculations */}
-          <FormSection
-            title="Calculations & Withholding"
-            description="Configure contract currency, retention withholding, and VAT rates."
-          >
-            <div className="payment-apps-calc-grid">
-              <div className="payment-apps-form-grid is-compact">
+          {/* Section 3: Tax & Withholding + Summary (Invoice/Quote editor style) */}
+          <div className="payment-apps-financial-grid">
+            <section
+              className="payment-apps-section"
+              aria-label="Tax & withholding"
+            >
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="h-4 w-4 text-brand" aria-hidden="true" />
+                <h3 className="payment-apps-section-title">Tax &amp; withholding</h3>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
                 <RHFField
                   control={form.control}
                   name="currency"
@@ -915,33 +931,48 @@ function PaymentApplicationFormContent({
                   inputProps={{ inputMode: "decimal" }}
                 />
               </div>
+            </section>
 
-              <div>
+            <section
+              className="payment-apps-section"
+              aria-label="Payment application summary"
+            >
+              <div className="flex items-center gap-2">
+                <Calculator className="h-4 w-4 text-brand" aria-hidden="true" />
+                <h3 className="payment-apps-section-title">Summary</h3>
+              </div>
+              <div className="pt-1">
                 <PaymentApplicationSummaryCard
                   summary={summary}
                   currency={form.watch("currency") || orgCurrency}
                   retentionPercent={retentionPercent}
                   taxPercent={taxPercent}
+                  hideTitle
+                  className="payment-apps-summary-card--embedded"
                 />
               </div>
-            </div>
-          </FormSection>
+            </section>
+          </div>
 
-          {/* Section 4: Settlement Terms & Bank Wire */}
-          <FormSection
-            title="Settlement & Payment Terms"
-            description="Organization payment terms and bank wire settlement information."
+          {/* Section 4: Payment terms & bank details (Invoice/Quote editor style) */}
+          <section
+            className="payment-apps-section"
+            aria-label="Payment terms and bank details"
           >
-            <div className="payment-apps-form-grid">
-              <div className="payment-apps-field-wide">
-                <RHFTextarea
-                  control={form.control}
-                  name="paymentTerms"
-                  label="Payment Terms"
-                  inputProps={{ rows: 3 }}
-                />
-              </div>
-              <div className="payment-apps-field-wide space-y-3">
+            <div className="flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-brand" aria-hidden="true" />
+              <h3 className="payment-apps-section-title">
+                Payment terms &amp; bank details
+              </h3>
+            </div>
+            <div className="space-y-4 pt-1">
+              <RHFTextarea
+                control={form.control}
+                name="paymentTerms"
+                label="Payment Terms"
+                inputProps={{ rows: 3 }}
+              />
+              <div className="space-y-3">
                 {(() => {
                   const currentBank = form.watch("bankDetails") ?? "";
                   const isOverridden = currentBank.trim().length > 0;
@@ -1027,7 +1058,7 @@ function PaymentApplicationFormContent({
                 })()}
               </div>
             </div>
-          </FormSection>
+          </section>
         </fieldset>
       </div>
 

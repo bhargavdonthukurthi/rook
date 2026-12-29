@@ -286,6 +286,45 @@
   align-items: start;
 }
 
+.payment-apps-financial-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: var(--space-16);
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .payment-apps-financial-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.payment-apps-section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: var(--space-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.payment-apps-section-title {
+  margin: 0;
+  font-size: var(--font-h3);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.payment-apps-summary-card--embedded {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  max-width: none;
+  margin-left: 0;
+  background: transparent;
+}
+
 .payment-apps-actions {
   display: flex;
   gap: var(--space-8);
