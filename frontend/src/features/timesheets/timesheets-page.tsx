@@ -1697,29 +1697,77 @@ function BulkLogDialog({
     return initial;
   });
   const [submitting, setSubmitting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState("");
   const [skippedResults, setSkippedResults] = useState<
     Array<{ employee_id: number; work_date: string; reason: string }>
   >([]);
 
   const workDays = weekDates(week, std).filter((_, idx) => !isRestDay(idx, std));
+  const targetDates = scope === "week" ? workDays : [workDate];
+  const dayCount = targetDates.length;
   const toggleWorker = (id: number) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const previewRows = selectedIds.map((empId) => {
+    const w = workers.find((x) => x.id === empId);
+    const stdDay = w?.active_compensation?.standard_hours_per_day ?? std.daily;
+    const hrs = Number(hoursByWorker[empId] ?? stdDay);
+    const valid = Number.isFinite(hrs) && hrs > 0 && hrs <= 24;
+    const regPerDay = valid ? Math.min(hrs, stdDay) : 0;
+    const otPerDay = valid ? Math.max(0, hrs - stdDay) : 0;
+    return {
+      employee_id: empId,
+      name: w?.name ?? `Worker #${empId}`,
+      hoursPerDay: valid ? hrs : 0,
+      valid,
+      regularHours: Math.round(regPerDay * dayCount * 100) / 100,
+      overtimeHours: Math.round(otPerDay * dayCount * 100) / 100,
+      totalHours: Math.round((valid ? hrs : 0) * dayCount * 100) / 100,
+    };
+  });
+
+  const totalRegular =
+    Math.round(previewRows.reduce((acc, r) => acc + r.regularHours, 0) * 100) /
+    100;
+  const totalOvertime =
+    Math.round(previewRows.reduce((acc, r) => acc + r.overtimeHours, 0) * 100) /
+    100;
+  const totalHours = Math.round((totalRegular + totalOvertime) * 100) / 100;
+  const totalEntries = selectedIds.length * dayCount;
+
+  const validateSelection = (): boolean => {
     setError("");
     setSkippedResults([]);
     if (selectedIds.length === 0) {
       setError("Select at least one worker.");
-      return;
+      return false;
     }
-    const targetDates = scope === "week" ? workDays : [workDate];
     if (targetDates.length === 0) {
       setError("No working days found in this week.");
+      return false;
+    }
+    if (previewRows.some((r) => !r.valid)) {
+      setError("Hours for each selected worker must be between 0.5 and 24.");
+      return false;
+    }
+    if (totalEntries > 200) {
+      setError(
+        `This selection creates ${totalEntries} entries, exceeding the 200-entry limit per batch. Select fewer workers or log one day at a time.`,
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateSelection()) return;
+    if (!confirming) {
+      setConfirming(true);
       return;
     }
     const entries: Array<{
@@ -1730,34 +1778,24 @@ function BulkLogDialog({
       task_description?: string;
       status: "APPROVED" | "DRAFT";
     }> = [];
-    for (const empId of selectedIds) {
-      const hrs = Number(hoursByWorker[empId] ?? std.daily);
-      if (!Number.isFinite(hrs) || hrs <= 0 || hrs > 24) {
-        setError("Hours for each selected worker must be between 0.5 and 24.");
-        return;
-      }
+    for (const row of previewRows) {
       for (const dt of targetDates) {
         entries.push({
-          employee_id: empId,
+          employee_id: row.employee_id,
           work_date: dt,
-          hours: hrs,
+          hours: row.hoursPerDay,
           project_id: projectId ? Number(projectId) : undefined,
           task_description: taskNote.trim() || undefined,
           status,
         });
       }
     }
-    if (entries.length > 200) {
-      setError(
-        `This selection creates ${entries.length} entries, exceeding the 200-entry limit per batch. Select fewer workers or log one day at a time.`,
-      );
-      return;
-    }
     setSubmitting(true);
     try {
       const res = await timesheetsApi.bulkLog(store.api, context, entries);
       await onLogged(res.created_count, res.skipped);
       if (res.skipped.length > 0) {
+        setConfirming(false);
         setSkippedResults(res.skipped);
       } else {
         close();
@@ -1772,9 +1810,19 @@ function BulkLogDialog({
   return (
     <FormDialog
       open
-      title="Bulk log crew hours"
-      description="Log standard or custom hours for multiple workers at once. Rest days are skipped automatically in week mode."
-      submitLabel={submitting ? "Logging..." : "Log hours"}
+      title={confirming ? "Confirm bulk crew hours" : "Bulk log crew hours"}
+      description={
+        confirming
+          ? "Review each worker's regular and overtime hours before logging."
+          : "Log standard or custom hours for multiple workers at once. Rest days are skipped automatically in week mode."
+      }
+      submitLabel={
+        submitting
+          ? "Logging..."
+          : confirming
+            ? `Confirm & log ${totalEntries} ${totalEntries === 1 ? "entry" : "entries"}`
+            : "Review & confirm"
+      }
       pending={submitting}
       onOpenChange={(open) => {
         if (!open) close();
@@ -1801,133 +1849,203 @@ function BulkLogDialog({
           </ul>
         </InlineAlert>
       )}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <FormField label="Log for">
-          <Select
-            value={scope}
-            onChange={(e) => setScope(e.target.value as "day" | "week")}
-          >
-            <option value="day">Single day</option>
-            <option value="week">
-              Working days this week ({workDays.length} days)
-            </option>
-          </Select>
-        </FormField>
-        {scope === "day" ? (
-          <FormField label="Date">
-            <Input
-              type="date"
-              value={workDate}
-              onChange={(e) => setWorkDate(e.target.value)}
-            />
-          </FormField>
-        ) : (
-          <FormField label="Week">
-            <Input
-              value={`${workDays[0] ?? week} – ${workDays[workDays.length - 1] ?? week}`}
-              disabled
-            />
-          </FormField>
-        )}
-        <FormField label="Project (optional)">
-          <Select
-            value={projectId}
-            onChange={(e) => setProjectId(e.target.value)}
-          >
-            <option value="">No project (general / overhead)</option>
-            {projects.map((p) => (
-              <option key={p.id} value={String(p.id)}>
-                {p.name}
-              </option>
+      {confirming ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+            <span>
+              <strong>{previewRows.length}</strong> workers ·{" "}
+              <strong>{totalEntries}</strong> entries ({dayCount}{" "}
+              {dayCount === 1 ? "day" : "days"})
+            </span>
+            <span>
+              Normal: <strong>{formatHours(totalRegular)}</strong> · OT:{" "}
+              <strong>{formatHours(totalOvertime)}</strong> · Total:{" "}
+              <strong>{formatHours(totalHours)}</strong>
+            </span>
+          </div>
+          <div className="max-h-64 overflow-y-auto rounded-md border divide-y text-sm">
+            {previewRows.map((r) => (
+              <div
+                key={r.employee_id}
+                className="flex items-center justify-between gap-3 px-3 py-2"
+              >
+                <span className="font-medium truncate">{r.name}</span>
+                <span className="text-xs text-muted-foreground whitespace-nowrap">
+                  {formatHours(r.regularHours)} normal
+                  {r.overtimeHours > 0
+                    ? ` + ${formatHours(r.overtimeHours)} OT`
+                    : ""}{" "}
+                  · <strong>{formatHours(r.totalHours)}</strong>
+                </span>
+              </div>
             ))}
-          </Select>
-        </FormField>
-        <FormField label="Entry status">
-          <Select
-            value={status}
-            onChange={(e) =>
-              setStatus(e.target.value as "APPROVED" | "DRAFT")
-            }
-          >
-            <option value="APPROVED">Approved (ready for payroll)</option>
-            <option value="DRAFT">Draft (review later)</option>
-          </Select>
-        </FormField>
-      </div>
-      <FormField label="Task / note (optional)">
-        <Input
-          value={taskNote}
-          onChange={(e) => setTaskNote(e.target.value)}
-          placeholder="e.g. Site A framing & concrete pour"
-        />
-      </FormField>
-      <div className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-sm font-medium">
-            Workers ({selectedIds.length} of {workers.length} selected)
-          </span>
-          <div className="flex items-center gap-2">
+          </div>
+          <div className="flex justify-start">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => setSelectedIds(workers.map((w) => w.id))}
+              onClick={() => setConfirming(false)}
+              disabled={submitting}
             >
-              Select all
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setSelectedIds([])}
-            >
-              Clear
+              Back to edit
             </Button>
           </div>
         </div>
-        <div className="max-h-60 overflow-y-auto rounded-md border divide-y">
-          {workers.length === 0 ? (
-            <p className="p-3 text-sm text-muted-foreground">
-              No active workers available.
-            </p>
-          ) : (
-            workers.map((w) => {
-              const checked = selectedIds.includes(w.id);
-              return (
-                <div
-                  key={w.id}
-                  className="flex items-center justify-between gap-3 px-3 py-2"
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <FormField label="Log for">
+              <Select
+                value={scope}
+                onChange={(e) => setScope(e.target.value as "day" | "week")}
+              >
+                <option value="day">Single day</option>
+                <option value="week">
+                  Working days this week ({workDays.length} days)
+                </option>
+              </Select>
+            </FormField>
+            {scope === "day" ? (
+              <FormField label="Date">
+                <Input
+                  type="date"
+                  value={workDate}
+                  onChange={(e) => setWorkDate(e.target.value)}
+                />
+              </FormField>
+            ) : (
+              <FormField label="Week">
+                <Input
+                  value={`${workDays[0] ?? week} – ${workDays[workDays.length - 1] ?? week}`}
+                  disabled
+                />
+              </FormField>
+            )}
+            <FormField label="Project (optional)">
+              <Select
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+              >
+                <option value="">No project (general / overhead)</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            <FormField label="Entry status">
+              <Select
+                value={status}
+                onChange={(e) =>
+                  setStatus(e.target.value as "APPROVED" | "DRAFT")
+                }
+              >
+                <option value="APPROVED">Approved (ready for payroll)</option>
+                <option value="DRAFT">Draft (review later)</option>
+              </Select>
+            </FormField>
+          </div>
+          <FormField label="Task / note (optional)">
+            <Input
+              value={taskNote}
+              onChange={(e) => setTaskNote(e.target.value)}
+              placeholder="e.g. Site A framing & concrete pour"
+            />
+          </FormField>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium">
+                Workers ({selectedIds.length} of {workers.length} selected)
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedIds(workers.map((w) => w.id))}
                 >
-                  <div className="flex-1 min-w-0">
-                    <Checkbox
-                      checked={checked}
-                      onCheckedChange={() => toggleWorker(w.id)}
-                      label={w.name}
-                    />
-                  </div>
-                  <div className="w-24">
-                    <Input
-                      type="number"
-                      step="0.5"
-                      min="0.5"
-                      max="24"
-                      aria-label={`${w.name} hours`}
-                      value={hoursByWorker[w.id] ?? String(std.daily)}
-                      disabled={!checked}
-                      onChange={(e) =>
-                        setHoursByWorker((prev) => ({
-                          ...prev,
-                          [w.id]: e.target.value,
-                        }))
-                      }
-                    />
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
+                  Select all
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedIds([])}
+                >
+                  Clear
+                </Button>
+              </div>
+            </div>
+            <div className="max-h-60 overflow-y-auto rounded-md border divide-y">
+              {workers.length === 0 ? (
+                <p className="p-3 text-sm text-muted-foreground">
+                  No active workers available.
+                </p>
+              ) : (
+                workers.map((w) => {
+                  const checked = selectedIds.includes(w.id);
+                  const stdDay =
+                    w.active_compensation?.standard_hours_per_day ?? std.daily;
+                  const hrs = Number(hoursByWorker[w.id] ?? stdDay);
+                  const reg = Number.isFinite(hrs) ? Math.min(hrs, stdDay) : 0;
+                  const ot = Number.isFinite(hrs)
+                    ? Math.max(0, hrs - stdDay)
+                    : 0;
+                  return (
+                    <div
+                      key={w.id}
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={() => toggleWorker(w.id)}
+                          label={w.name}
+                        />
+                        {checked && Number.isFinite(hrs) && hrs > 0 && (
+                          <p className="pl-6 text-xs text-muted-foreground">
+                            {formatHours(reg * dayCount)} normal
+                            {ot > 0
+                              ? ` + ${formatHours(ot * dayCount)} OT`
+                              : ""}
+                          </p>
+                        )}
+                      </div>
+                      <div className="w-24">
+                        <Input
+                          type="number"
+                          step="0.5"
+                          min="0.5"
+                          max="24"
+                          aria-label={`${w.name} hours`}
+                          value={hoursByWorker[w.id] ?? String(stdDay)}
+                          disabled={!checked}
+                          onChange={(e) =>
+                            setHoursByWorker((prev) => ({
+                              ...prev,
+                              [w.id]: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            {selectedIds.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Preview ({totalEntries}{" "}
+                {totalEntries === 1 ? "entry" : "entries"}):{" "}
+                {formatHours(totalRegular)} normal ·{" "}
+                {formatHours(totalOvertime)} OT · {formatHours(totalHours)} total
+              </p>
+            )}
+          </div>
+        </>
+      )}
     </FormDialog>
   );
 }
