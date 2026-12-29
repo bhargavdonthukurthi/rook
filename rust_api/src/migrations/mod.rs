@@ -5374,6 +5374,18 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Issued proformas retain a separate immutable PDF and do not post receivables.
+    if !versions.contains(&119) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE proforma_drafts ADD COLUMN issued_at TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE proforma_drafts ADD COLUMN issued_pdf_storage_key TEXT").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE proforma_drafts ADD COLUMN issued_pdf_sha256 TEXT").await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS proforma_pdf_uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, proforma_id INTEGER NOT NULL, client_id INTEGER, object_key TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'attached', 'collision')), created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, object_key))", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_proforma_pdf_uploads_org ON proforma_pdf_uploads(org_id, state, id)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (119)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

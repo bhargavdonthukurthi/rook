@@ -12,6 +12,7 @@ const proformaSchema = z.object({
   source_revision: z.number().int().positive().safe(),
   created_at: z.string(),
   archived_at: z.string().nullish(),
+  issued_at: z.string().nullish(),
 });
 export type ProformaDraft = z.infer<typeof proformaSchema>;
 const snapshotSchema = proformaSchema.extend({ snapshot_json: documentRowSchema });
@@ -24,6 +25,14 @@ export const proformasApi = {
     api.request(`${orgPath(context)}/proforma-drafts/${id}`, { context, signal, schema: snapshotSchema }),
   create: (api: ApiClient, context: RequestContext, invoiceId: number, revision: number, idempotencyKey: string) =>
     api.request(`${orgPath(context)}/invoices/${invoiceId}/proforma-drafts`, { context, method: "POST", idempotencyKey, body: { expected_content_revision: revision }, schema: proformaSchema }),
+  issue: (api: ApiClient, context: RequestContext, id: number, reference: string, pdf: Blob) => {
+    const body = new FormData();
+    body.append("reference", reference);
+    body.append("file", pdf, "proforma.pdf");
+    return api.request(`${orgPath(context)}/proforma-drafts/${id}/issue`, { context, method: "POST", body, schema: z.object({ id: z.number().int(), issued: z.boolean() }) });
+  },
+  pdf: (api: ApiClient, context: RequestContext, id: number, signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/proforma-drafts/${id}/pdf`, { context, signal, response: "blob" }),
   archive: (api: ApiClient, context: RequestContext, id: number, archived: boolean) =>
     api.request(`${orgPath(context)}/proforma-drafts/${id}/${archived ? "archive" : "restore"}`, { context, method: "POST", response: "void" }),
   remove: (api: ApiClient, context: RequestContext, id: number) =>

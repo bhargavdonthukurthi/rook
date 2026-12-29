@@ -823,7 +823,7 @@ pub async fn execute_dsar_erasure(
                     )
                     .await?;
                     let mut draft_rows = tx.query(
-                        "SELECT EXISTS(SELECT 1 FROM proforma_drafts WHERE org_id = ? AND client_id = ?)",
+                        "SELECT EXISTS(SELECT 1 FROM proforma_drafts WHERE org_id = ?1 AND client_id = ?2) OR EXISTS(SELECT 1 FROM proforma_pdf_uploads WHERE org_id = ?1 AND client_id = ?2 AND state != 'collision')",
                         [LibsqlValue::Integer(org_id), LibsqlValue::Integer(subject_id)],
                     ).await?;
                     let has_proformas = draft_rows.next().await?.ok_or_else(|| AppError::Internal("Could not inspect proforma snapshots.".into()))?.get::<i64>(0)? != 0;

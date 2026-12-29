@@ -473,6 +473,15 @@ export async function createDocumentPdf(...args: DocumentPdfArgs): Promise<Blob>
 }
 /** A transient proforma preview from an invoice draft. It is never uploaded or issued. */
 export async function createProformaPreviewPdf(...args: DocumentPdfArgs): Promise<Blob> {
+  return renderProformaPdf(false, args);
+}
+
+/** The generated issue candidate is stored unchanged before a proforma is marked issued. */
+export async function createProformaIssuePdf(...args: DocumentPdfArgs): Promise<Blob> {
+  return renderProformaPdf(true, args);
+}
+
+async function renderProformaPdf(issue: boolean, args: DocumentPdfArgs): Promise<Blob> {
   const [org, draft, context, current, signal, saved, , onBrandingWarning] = args;
   if (draft.kind !== "invoice") throw new Error("A proforma preview requires an invoice draft.");
   // A canvas can contain a hard-coded tax-invoice heading. Use the standard
@@ -482,12 +491,20 @@ export async function createProformaPreviewPdf(...args: DocumentPdfArgs): Promis
   delete meta.template_customization;
   delete meta.document_title;
   const preview = { ...draft, metaJson: meta };
+  let brandingWarning = "";
   const { spec, isCurrent } = await prepareDocumentPdf(
-    org, preview, context, current, signal, saved, undefined, onBrandingWarning,
+    org, preview, context, current, signal, saved, undefined,
+    (message) => { brandingWarning = message; onBrandingWarning?.(message); },
   );
-  spec.title = "PROFORMA PREVIEW";
-  spec.reference = draft.reference ? `Draft reference: ${draft.reference}` : "Unnumbered preview";
-  spec.blocks.unshift({ type: "text", text: "Proforma preview only — not an issued invoice.", bold: true });
+  if (issue) {
+    if (brandingWarning) throw new Error(brandingWarning);
+    const wantsConfiguredLetterhead = typeof org.letterhead_url === "string" && Boolean(org.letterhead_url.trim()) && wantsLetterhead({ pdfLayout: preview.pdfLayout });
+    if (wantsConfiguredLetterhead && !spec.branding.letterhead) throw new Error("The configured letterhead could not be loaded. Check Branding before issuing the proforma.");
+    if (!spec.branding.letterhead && typeof org.logo_url === "string" && org.logo_url.trim() && !spec.branding.logo) throw new Error("The configured logo could not be loaded. Check Branding before issuing the proforma.");
+  }
+  spec.title = issue ? "PROFORMA INVOICE" : "PROFORMA PREVIEW";
+  spec.reference = draft.reference ? `${issue ? "Proforma" : "Draft reference:"} ${draft.reference}` : "Unnumbered preview";
+  spec.blocks.unshift({ type: "text", text: issue ? "Proforma only — this is not an issued invoice." : "Proforma preview only — not an issued invoice.", bold: true });
   spec.page = { ...spec.page, watermark: { text: "PROFORMA", opacity: 0.08 } };
   return renderDocumentPdf(spec, isCurrent, signal);
 }

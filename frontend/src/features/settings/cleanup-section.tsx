@@ -55,7 +55,7 @@ const choices = [
   { id: "quote", label: "Quotes", module: "quotes" },
   { id: "invoice", label: "Invoices", module: "invoices" },
   { id: "credit_note", label: "Credit notes", module: "invoices" },
-  { id: "proforma", label: "Proforma drafts", module: "invoices" },
+  { id: "proforma", label: "Proformas", module: "invoices" },
   { id: "payments", label: "Payments", module: "payments" },
   { id: "paymentReversals", label: "Reversed payments", module: "payments" },
   { id: "goods", label: "Goods ledger entries", module: "goods_ledger" },
@@ -131,7 +131,7 @@ export function CleanupSection() {
       }
       if (selected === "proforma") {
         const result = await proformasApi.archived(api, context, { q: debouncedSearch, limit: 100, offset: page * 100 });
-        return { rows: result.data.map((row) => ({ id: row.id, name: row.reference, canDelete: true })), hasMore: result.has_more };
+        return { rows: result.data.map((row) => ({ id: row.id, name: row.reference, canDelete: !row.issued_at, deleteReason: row.issued_at ? "Issued proformas must be retained." : null })), hasMore: result.has_more };
       }
       if (selected === "recurring") return { rows: (await recurringApi.list(api, context)).data.filter((row) => !!row.archived_at).map((row) => ({ id: row.id, name: row.title, canDelete: !row.last_run_at })), hasMore: false };
       if (selected === "payments") return { rows: (await paymentsApi.archived(api, context)).map((row) => ({ id: row.id, name: `${row.invoice_ref || "Invoice"} · ${row.payment_date} · ${formatMoney(row.amount_minor, row.currency)}`, canDelete: false, canReverse: row.can_reverse, groupSize: row.group_size, deleteReason: row.can_reverse ? row.group_size ? `Split payment: reversing this group affects ${row.group_size} invoice entries.` : "Payment history is protected; reverse to correct the invoice." : row.reverse_reason || "This payment has protected linked history." })), hasMore: false };

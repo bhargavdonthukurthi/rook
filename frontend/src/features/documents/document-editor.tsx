@@ -189,7 +189,7 @@ export function DocumentEditor({
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
-  const [previewKind, setPreviewKind] = useState<"document" | "proforma" | "saved-proforma">("document");
+  const [previewKind, setPreviewKind] = useState<"document" | "proforma" | "saved-proforma" | "issued-proforma">("document");
   const [proformasOpen, setProformasOpen] = useState(false);
   const [proformaReference, setProformaReference] = useState("");
   const [barInView, setBarInView] = useState(true);
@@ -776,7 +776,7 @@ export function DocumentEditor({
                   )}
                   {pre && initial.kind === "invoice" && (
                     <DropdownMenuItem disabled={!saved || dirty || pending} description={!saved ? "Save the invoice draft first." : dirty ? "Save your changes first." : undefined} onSelect={() => window.setTimeout(() => setProformasOpen(true), 0)}>
-                      Manage proforma drafts
+                      Manage proformas
                     </DropdownMenuItem>
                   )}
                   {!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired && (
@@ -1275,20 +1275,20 @@ export function DocumentEditor({
         />
       )}
 
-      {proformasOpen && saved && saved.kind === "invoice" && <ProformaDraftsDialog invoice={saved} canEdit={!viewer} canManage={canManage(role)} close={() => setProformasOpen(false)} onPreview={(blob, reference) => {
+      {proformasOpen && saved && saved.kind === "invoice" && <ProformaDraftsDialog invoice={saved} canEdit={!viewer} canManage={canManage(role)} close={() => setProformasOpen(false)} onPreview={(blob, reference, issued) => {
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         const url = URL.createObjectURL(blob);
         urlRef.current = url;
         setProformaReference(reference);
         setProformasOpen(false);
-        window.setTimeout(() => { if (active()) { setPreviewKind("saved-proforma"); setPreview(url); } }, 0);
+        window.setTimeout(() => { if (active()) { setPreviewKind(issued ? "issued-proforma" : "saved-proforma"); setPreview(url); } }, 0);
       }} />}
 
       {/* PDF Preview Modal */}
       <Dialog
         open={!!preview}
-        title={previewKind === "document" ? "Document PDF preview" : "Proforma preview"}
-        description={previewKind === "saved-proforma" ? "Saved draft snapshot rendered with current organization branding. This is not an issued invoice." : previewKind === "proforma" ? "Preview from the current entries, using the standard layout. Save the draft to keep your changes. This does not create a separate proforma or issue an invoice." : "Preview of the current document."}
+        title={previewKind === "document" ? "Document PDF preview" : previewKind === "issued-proforma" ? "Issued proforma" : "Proforma preview"}
+        description={previewKind === "issued-proforma" ? "The saved issued proforma PDF. This is not an issued invoice." : previewKind === "saved-proforma" ? "Saved draft snapshot rendered with current organization branding. This is not an issued invoice." : previewKind === "proforma" ? "Preview from the current entries, using the standard layout. Save the draft to keep your changes. This does not create a separate proforma or issue an invoice." : "Preview of the current document."}
         onOpenChange={(open) => {
           if (!open) {
             setPreview(null);
@@ -1302,7 +1302,7 @@ export function DocumentEditor({
             <div className="flex justify-end">
               <a
                 href={preview}
-                download={`${previewKind === "saved-proforma" ? proformaReference : previewKind === "proforma" ? "proforma-preview" : (saved?.reference || base.kind)}.pdf`}
+                download={`${(previewKind === "saved-proforma" || previewKind === "issued-proforma") ? proformaReference : previewKind === "proforma" ? "proforma-preview" : (saved?.reference || base.kind)}.pdf`}
                 className={buttonVariants({ variant: "primary", size: "sm" })}
               >
                 <Check aria-hidden="true" />

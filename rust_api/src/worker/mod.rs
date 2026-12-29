@@ -32,6 +32,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "customer_account_summary",
     "customer_account_dirty",
     "projects",
+    "proforma_pdf_uploads",
     "proforma_drafts",
     "documents",
     "invoice_payments",
@@ -1141,6 +1142,7 @@ pub async fn purge_expired_orgs_with_storage(
         )
         .await?;
 
+    let recent_upload_cutoff = (now - Duration::minutes(5)).format("%Y-%m-%d %H:%M:%S").to_string();
     let mut org_ids = Vec::new();
     while let Some(r) = rows.next().await? {
         if let Ok(v) = r.get_value(0) {
@@ -1157,8 +1159,9 @@ pub async fn purge_expired_orgs_with_storage(
             .execute(
                 "UPDATE orgs SET purge_started_at = COALESCE(purge_started_at, datetime('now')) \
                  WHERE id = ?1 AND deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?2 \
-                   AND NOT EXISTS (SELECT 1 FROM legal_holds WHERE org_id = ?1 AND status = 'active')",
-                [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone())],
+                   AND NOT EXISTS (SELECT 1 FROM legal_holds WHERE org_id = ?1 AND status = 'active') \
+                   AND NOT EXISTS (SELECT 1 FROM proforma_pdf_uploads WHERE org_id = ?1 AND state = 'pending' AND datetime(created_at) >= ?3)",
+                [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone()), LibsqlValue::Text(recent_upload_cutoff.clone())],
             )
             .await?;
         if claimed == 0 {
@@ -1182,6 +1185,22 @@ pub async fn purge_expired_orgs_with_storage(
                 }
             }
         }
+        let mut proforma_rows = conn.query(
+            "SELECT issued_pdf_storage_key FROM proforma_drafts WHERE org_id = ? AND issued_pdf_storage_key IS NOT NULL AND issued_pdf_storage_key != ''",
+            [LibsqlValue::Integer(org_id)],
+        ).await?;
+        while let Some(row) = proforma_rows.next().await? {
+            if let Some(key) = row.get_value(0)?.as_text() { object_keys.insert(key.to_string()); }
+        }
+        drop(proforma_rows);
+        let mut upload_rows = conn.query(
+            "SELECT object_key FROM proforma_pdf_uploads WHERE org_id = ? AND state != 'collision'",
+            [LibsqlValue::Integer(org_id)],
+        ).await?;
+        while let Some(row) = upload_rows.next().await? {
+            if let Some(key) = row.get_value(0)?.as_text() { object_keys.insert(key.to_string()); }
+        }
+        drop(upload_rows);
         if storage.is_none_or(|s| !s.configured()) {
             let mut rows = conn.query(
                 "SELECT EXISTS(SELECT 1 FROM orgs WHERE id = ?1 AND (COALESCE(logo_url, '') != '' OR COALESCE(stamp_url, '') != '' OR COALESCE(signature_url, '') != '' OR COALESCE(letterhead_url, '') != '')) OR \

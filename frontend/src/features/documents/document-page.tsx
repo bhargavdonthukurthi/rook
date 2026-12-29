@@ -231,7 +231,7 @@ function DocumentDetail({
   const [proformaReference, setProformaReference] = useState("");
   const [target, setTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
-  const [previewKind, setPreviewKind] = useState<"document" | "proforma" | "saved-proforma">("document");
+  const [previewKind, setPreviewKind] = useState<"document" | "proforma" | "saved-proforma" | "issued-proforma">("document");
   const [brandingWarning, setBrandingWarning] = useState("");
   const [bankRevealed, setBankRevealed] = useState(false);
   const urlRef = useRef<string | null>(null);
@@ -750,7 +750,7 @@ function DocumentDetail({
             <Link2 aria-hidden="true" /> Portal link
           </Button>
         )}
-        {kind === "invoice" && <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setProformasOpen(true)}><FileText aria-hidden="true" /> Proforma drafts</Button>}
+        {kind === "invoice" && <Button variant="secondary" size="sm" disabled={action.pending} onClick={() => setProformasOpen(true)}><FileText aria-hidden="true" /> Proformas</Button>}
         {canViewPdf && (
           <Button
             variant="secondary"
@@ -979,13 +979,13 @@ function DocumentDetail({
           </TabsContent>
         )}
       </RecordPage>
-      {proformasOpen && row.kind === "invoice" && <ProformaDraftsDialog invoice={row} canEdit={canEdit} canManage={canManage(role)} close={() => setProformasOpen(false)} onPreview={(blob, reference) => {
+      {proformasOpen && row.kind === "invoice" && <ProformaDraftsDialog invoice={row} canEdit={canEdit} canManage={canManage(role)} close={() => setProformasOpen(false)} onPreview={(blob, reference, issued) => {
         if (urlRef.current) URL.revokeObjectURL(urlRef.current);
         const url = URL.createObjectURL(blob);
         urlRef.current = url;
         setProformaReference(reference);
         setProformasOpen(false);
-        window.setTimeout(() => { if (store.isCurrent(context) && !abort.current.signal.aborted) { setPreviewKind("saved-proforma"); setPreview(url); } }, 0);
+        window.setTimeout(() => { if (store.isCurrent(context) && !abort.current.signal.aborted) { setPreviewKind(issued ? "issued-proforma" : "saved-proforma"); setPreview(url); } }, 0);
       }} />}
       {payment && row.kind === "invoice" && (
         <PaymentDialog
@@ -1064,8 +1064,8 @@ function DocumentDetail({
       )}
       <Dialog
         open={!!preview}
-        title={previewKind === "document" ? "Saved PDF" : "Proforma preview"}
-        description={previewKind === "saved-proforma" ? "Saved draft snapshot rendered with current organization branding. This is not an issued invoice." : previewKind === "proforma" ? "Preview from the saved invoice draft, using the standard layout. This does not create a separate proforma or issue an invoice." : "Document PDF from the current workspace."}
+        title={previewKind === "document" ? "Saved PDF" : previewKind === "issued-proforma" ? "Issued proforma" : "Proforma preview"}
+        description={previewKind === "issued-proforma" ? "The saved issued proforma PDF. This is not an issued invoice." : previewKind === "saved-proforma" ? "Saved draft snapshot rendered with current organization branding. This is not an issued invoice." : previewKind === "proforma" ? "Preview from the saved invoice draft, using the standard layout. This does not create a separate proforma or issue an invoice." : "Document PDF from the current workspace."}
         onOpenChange={(v) => {
           if (!v) {
             setPreview(null);
@@ -1076,7 +1076,7 @@ function DocumentDetail({
       >
         {preview && (
           <>
-            <a href={preview} download={`${previewKind === "saved-proforma" ? proformaReference : previewKind === "proforma" ? "proforma-preview" : (row.reference || "draft")}.pdf`}>
+            <a href={preview} download={`${(previewKind === "saved-proforma" || previewKind === "issued-proforma") ? proformaReference : previewKind === "proforma" ? "proforma-preview" : (row.reference || "draft")}.pdf`}>
               {previewKind === "document" ? "Download document PDF" : "Download proforma preview"}
             </a>
             <object

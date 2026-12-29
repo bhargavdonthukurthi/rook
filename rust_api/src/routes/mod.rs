@@ -539,6 +539,8 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}",
             get(proformas::get).delete(proformas::delete),
         )
+        .route("/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}/issue", post(proformas::issue))
+        .route("/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}/pdf", get(proformas::pdf))
         .route("/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}/archive", post(proformas::archive))
         .route("/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}/restore", post(proformas::restore))
         .route(
