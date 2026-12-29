@@ -140,6 +140,7 @@ These are code observations, not end-to-end validation:
 
 - [x] Save the invoice balance, reference, currency and due date with reminder drafts and recheck them atomically before sending; older reminders without a snapshot require review in the email composer. The notifications list flags these drafts and disables direct sending. Unverified.
 - [x] Log quotation expiry and follow-up processing errors so failures are visible and retried by the worker. Unverified.
+- [x] Restrict quote expiry and expiring-soon automation to issued quotations, so internal approval drafts are not expired as customer-facing offers. Unverified.
 - [x] Keep date-only quotations valid for their whole expiry date in the worker, matching the portal’s current UTC-day rule, and include today in expiring-soon events. Unverified.
 - [x] Propagate reminder draft storage failures instead of advancing the event cursor and silently losing the notification. Unverified.
 - [x] Format reminder and retention amounts using the document currency exponent and integer arithmetic; correct the accounting export description so it does not imply reusable credits exist. Unverified.

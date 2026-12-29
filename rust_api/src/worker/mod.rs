@@ -1288,6 +1288,7 @@ pub async fn detect_quote_followups_and_expiry(
              FROM documents \
              WHERE kind = 'quote' AND archived_at IS NULL \
                AND status IN ('open', 'pending_approval', 'changes_requested') \
+               AND issued_at IS NOT NULL AND trim(issued_at) != '' \
                AND quote_expires_at IS NOT NULL AND quote_expires_at != '' \
                AND ((length(trim(quote_expires_at)) = 10 AND date(quote_expires_at) < date(?)) \
                  OR (length(trim(quote_expires_at)) > 10 AND julianday(quote_expires_at) < julianday(?))) \
@@ -1308,6 +1309,7 @@ pub async fn detect_quote_followups_and_expiry(
             .execute(
                 "UPDATE documents SET status = 'expired', updated_at = datetime('now') \
                  WHERE id = ? AND org_id = ? AND status IN ('open', 'pending_approval', 'changes_requested') \
+                   AND issued_at IS NOT NULL AND trim(issued_at) != '' \
                    AND quote_expires_at IS NOT NULL AND quote_expires_at != '' \
                    AND ((length(trim(quote_expires_at)) = 10 AND date(quote_expires_at) < date(?)) \
                      OR (length(trim(quote_expires_at)) > 10 AND julianday(quote_expires_at) < julianday(?)))",
@@ -1410,6 +1412,7 @@ pub async fn detect_quote_followups_and_expiry(
              FROM documents d \
              WHERE d.kind = 'quote' AND d.archived_at IS NULL AND d.is_latest_revision = 1 \
                AND d.status IN ('open', 'pending_approval', 'changes_requested') \
+               AND d.issued_at IS NOT NULL AND trim(d.issued_at) != '' \
                AND d.quote_expires_at IS NOT NULL AND d.quote_expires_at != '' \
                AND ((length(trim(d.quote_expires_at)) = 10 AND date(d.quote_expires_at) BETWEEN date(?) AND date(?)) \
                  OR (length(trim(d.quote_expires_at)) > 10 AND julianday(d.quote_expires_at) BETWEEN julianday(?) AND julianday(?))) \
