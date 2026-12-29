@@ -134,8 +134,21 @@ pub fn touch_heartbeat(path: Option<&Path>) -> Result<(), std::io::Error> {
 }
 
 pub fn format_minor(minor: i64, currency: Option<&str>) -> String {
-    let cur = currency.unwrap_or("USD");
-    format!("{} {:.2}", cur, (minor as f64) / 100.0)
+    let cur = currency.filter(|value| !value.trim().is_empty()).unwrap_or("USD");
+    let exponent = crate::db::documents::currency_exponent(Some(cur)).max(0) as u32;
+    let scale = 10_i128.pow(exponent);
+    let absolute = i128::from(minor).abs();
+    if exponent == 0 {
+        return format!("{cur} {minor}");
+    }
+    format!(
+        "{} {}{}.{:0width$}",
+        cur,
+        if minor < 0 { "-" } else { "" },
+        absolute / scale,
+        absolute % scale,
+        width = exponent as usize
+    )
 }
 
 // ---------------------------------------------------------------------- Lease
@@ -647,7 +660,7 @@ pub async fn create_draft(
         .map(|m| serde_json::to_string(m).unwrap_or_else(|_| "{}".to_string()))
         .unwrap_or_else(|| "{}".to_string());
 
-    let res = conn
+    let affected = conn
         .execute(
             "INSERT OR IGNORE INTO notification_drafts (org_id, kind, entity_type, entity_id, title, body, \
              recipient, channel, source_event_id, dedupe_key, meta_json) \
@@ -672,12 +685,11 @@ pub async fn create_draft(
                 LibsqlValue::Text(meta_str),
             ],
         )
-        .await;
+        .await?;
 
-    match res {
-        Ok(affected) => Ok(affected > 0),
-        Err(_) => Ok(false),
-    }
+    // Only an ignored duplicate is benign. Other failures must stop the
+    // consumer before it advances past the event so it can be retried.
+    Ok(affected > 0)
 }
 
 pub async fn draft_for_event(
@@ -1270,9 +1282,10 @@ pub async fn detect_quote_followups_and_expiry(
              WHERE kind = 'quote' AND archived_at IS NULL \
                AND status IN ('open', 'pending_approval', 'changes_requested') \
                AND quote_expires_at IS NOT NULL AND quote_expires_at != '' \
-               AND quote_expires_at < ? \
+               AND ((length(trim(quote_expires_at)) = 10 AND date(quote_expires_at) < date(?)) \
+                 OR (length(trim(quote_expires_at)) > 10 AND julianday(quote_expires_at) < julianday(?))) \
              LIMIT 100",
-            [LibsqlValue::Text(now_iso.clone())],
+            [LibsqlValue::Text(now_iso.clone()), LibsqlValue::Text(now_iso.clone())],
         )
         .await?;
     while let Some(r) = exp_rows.next().await? {
@@ -1289,10 +1302,12 @@ pub async fn detect_quote_followups_and_expiry(
                 "UPDATE documents SET status = 'expired', updated_at = datetime('now') \
                  WHERE id = ? AND org_id = ? AND status IN ('open', 'pending_approval', 'changes_requested') \
                    AND quote_expires_at IS NOT NULL AND quote_expires_at != '' \
-                   AND quote_expires_at < ?",
+                   AND ((length(trim(quote_expires_at)) = 10 AND date(quote_expires_at) < date(?)) \
+                     OR (length(trim(quote_expires_at)) > 10 AND julianday(quote_expires_at) < julianday(?)))",
                 [
                     LibsqlValue::Integer(id),
                     LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(now_iso.clone()),
                     LibsqlValue::Text(now_iso.clone()),
                 ],
             )
@@ -1389,14 +1404,16 @@ pub async fn detect_quote_followups_and_expiry(
              WHERE d.kind = 'quote' AND d.archived_at IS NULL AND d.is_latest_revision = 1 \
                AND d.status IN ('open', 'pending_approval', 'changes_requested') \
                AND d.quote_expires_at IS NOT NULL AND d.quote_expires_at != '' \
-               AND d.quote_expires_at BETWEEN ? AND ? \
+               AND ((length(trim(d.quote_expires_at)) = 10 AND date(d.quote_expires_at) BETWEEN date(?) AND date(?)) \
+                 OR (length(trim(d.quote_expires_at)) > 10 AND julianday(d.quote_expires_at) BETWEEN julianday(?) AND julianday(?))) \
                AND NOT EXISTS ( \
                    SELECT 1 FROM events e \
                    WHERE e.org_id = d.org_id AND e.event_type = 'quote.expiring_soon' \
                      AND e.entity_id = d.id AND e.payload_json LIKE '%' || d.quote_expires_at || '%' \
                ) \
              LIMIT 100",
-            [LibsqlValue::Text(now_iso), LibsqlValue::Text(soon_iso)],
+            [LibsqlValue::Text(now_iso.clone()), LibsqlValue::Text(soon_iso.clone()),
+             LibsqlValue::Text(now_iso), LibsqlValue::Text(soon_iso)],
         )
         .await?;
     while let Some(r) = soon_rows.next().await? {

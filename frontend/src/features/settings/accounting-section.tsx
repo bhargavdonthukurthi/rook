@@ -82,7 +82,7 @@ export function AccountingSection() {
       ? [
           {
             title: "Invoice Payments CSV",
-            desc: "Multi-invoice allocations, payment groups, and unapplied customer credits.",
+            desc: "Invoice payments, multi-invoice allocations, and payment groups.",
             route: "payments/export",
             name: "invoice-payments",
             ext: "csv" as const,
