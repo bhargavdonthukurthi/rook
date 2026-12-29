@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Button, ButtonGroup, IconButton, MoneyInput } from "../../design-system";
-import { formatMoney } from "../../domain/money";
+import { exponentForCurrency, fromMinor } from "../../domain/money";
+import { formatNumber } from "../../domain/number-format";
 import {
   computeLineProgress,
   newPaymentApplicationLine,
@@ -31,6 +32,15 @@ export interface PaymentApplicationTableProps {
 
 /** 11 schedule-of-values columns plus the actions column in editable mode. */
 const BASE_COLUMNS = 11;
+
+function formatCellAmount(minor: number, currency: string): string {
+  const exp = exponentForCurrency(currency);
+  return formatNumber(fromMinor(minor, exp), {
+    locale: "en-US",
+    minimumFractionDigits: exp,
+    maximumFractionDigits: exp,
+  });
+}
 
 function lineKey(line: PaymentApplicationLine): string {
   return line.contract_item_id != null
@@ -388,7 +398,7 @@ export function PaymentApplicationTable({
                           aria-label={`Unit price for line ${sn}`}
                           className="payment-apps-money-cell"
                           currency={currency}
-                          currencyPosition="suffix"
+                          currencyPosition="none"
                           value={line.unit_price_minor}
                           onChange={(unitPriceMinor) =>
                             replaceLine(
@@ -402,7 +412,7 @@ export function PaymentApplicationTable({
                           }
                         />
                       ) : (
-                        formatMoney(line.unit_price_minor, currency)
+                        formatCellAmount(line.unit_price_minor, currency)
                       )}
                     </td>
                     <td className="text-right" style={{ fontWeight: 500 }}>
@@ -411,14 +421,14 @@ export function PaymentApplicationTable({
                           aria-label={`Total amount for line ${sn}`}
                           className="payment-apps-money-cell"
                           currency={currency}
-                          currencyPosition="suffix"
+                          currencyPosition="none"
                           value={line.total_amount_minor}
                           onChange={(totalMinor) =>
                             replaceLine(idx, updateLineScheduledTotal(line, totalMinor ?? 0))
                           }
                         />
                       ) : (
-                        formatMoney(line.total_amount_minor, currency)
+                        formatCellAmount(line.total_amount_minor, currency)
                       )}
                     </td>
                     <td className="text-right col-prev">
@@ -496,13 +506,13 @@ export function PaymentApplicationTable({
                       )}
                     </td>
                     <td className="text-right col-prev">
-                      {formatMoney(line.previous_amount_minor, currency)}
+                      {formatCellAmount(line.previous_amount_minor, currency)}
                     </td>
                     <td className="text-right col-curr">
-                      {formatMoney(line.current_amount_minor, currency)}
+                      {formatCellAmount(line.current_amount_minor, currency)}
                     </td>
                     <td className="text-right col-cum">
-                      {formatMoney(line.cumulative_amount_minor, currency)}
+                      {formatCellAmount(line.cumulative_amount_minor, currency)}
                     </td>
                     {editable && (
                       <td className="text-center">
@@ -528,19 +538,19 @@ export function PaymentApplicationTable({
                   TOTAL AMOUNT
                 </td>
                 <td className="text-right" style={{ padding: "8px 10px" }}>
-                  {formatMoney(totals.contract, currency)}
+                  {formatCellAmount(totals.contract, currency)}
                 </td>
                 <td className="col-prev" />
                 <td className="col-curr" />
                 <td />
                 <td className="text-right col-prev" style={{ padding: "8px 10px" }}>
-                  {formatMoney(totals.prev, currency)}
+                  {formatCellAmount(totals.prev, currency)}
                 </td>
                 <td className="text-right col-curr" style={{ padding: "8px 10px" }}>
-                  {formatMoney(totals.curr, currency)}
+                  {formatCellAmount(totals.curr, currency)}
                 </td>
                 <td className="text-right col-cum" style={{ padding: "8px 10px" }}>
-                  {formatMoney(totals.cum, currency)}
+                  {formatCellAmount(totals.cum, currency)}
                 </td>
                 {editable && <td />}
               </tr>

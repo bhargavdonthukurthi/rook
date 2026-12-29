@@ -33,7 +33,7 @@ export type MoneyInputProps = Omit<
   invalid?: boolean;
   /** Permit a leading minus sign (credits, adjustments). */
   allowNegative?: boolean;
-  currencyPosition?: "prefix" | "suffix";
+  currencyPosition?: "prefix" | "suffix" | "none";
   /** Override the rendered currency label (e.g. "₹" instead of "INR"). */
   currencyLabel?: string;
 };
@@ -138,7 +138,11 @@ export function MoneyInput({
         disabled={disabled}
         value={shown}
         aria-invalid={isInvalid ? true : undefined}
-        aria-describedby={[describedBy, currencyId, hint ? hintId : undefined]
+        aria-describedby={[
+          describedBy,
+          currencyPosition !== "none" ? currencyId : undefined,
+          hint ? hintId : undefined,
+        ]
           .filter(Boolean)
           .join(" ")}
         onFocus={(event) => {
@@ -167,9 +171,11 @@ export function MoneyInput({
           onBlur?.(event);
         }}
       />
-      <span id={currencyId} className="money-input-currency">
-        {code}
-      </span>
+      {currencyPosition !== "none" && (
+        <span id={currencyId} className="money-input-currency">
+          {code}
+        </span>
+      )}
       <span id={hintId} className="money-input-hint" role="status">
         {hint}
       </span>
@@ -182,7 +188,7 @@ export type RHFMoneyInputProps<T extends FieldValues> = {
   name: FieldPath<T>;
   label: string;
   currency: string;
-  currencyPosition?: "prefix" | "suffix";
+  currencyPosition?: "prefix" | "suffix" | "none";
   currencyLabel?: string;
   hint?: string;
   required?: boolean;
