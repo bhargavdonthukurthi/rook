@@ -822,7 +822,7 @@ pub async fn draft_for_event(
         }
     } else if event_type == "quote.follow_up_due" || event_type == "quote.expiring_soon" {
         let mut rows = conn.query(
-            "SELECT d.reference, d.status, d.archived_at, d.is_latest_revision, d.issued_at, d.next_follow_up_at, d.quote_expires_at FROM documents d JOIN orgs o ON o.id = d.org_id AND o.status = 'active' JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'quotes' AND m.enabled = 1 WHERE d.org_id = ? AND d.id = ? AND d.kind = 'quote'",
+            "SELECT d.reference, d.status, d.archived_at, d.is_latest_revision, d.issued_at, d.next_follow_up_at, d.quote_expires_at, d.follow_up_revision FROM documents d JOIN orgs o ON o.id = d.org_id AND o.status = 'active' JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'quotes' AND m.enabled = 1 WHERE d.org_id = ? AND d.id = ? AND d.kind = 'quote'",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
         ).await?;
         let Some(row) = rows.next().await? else { return Ok(None) };
@@ -833,6 +833,7 @@ pub async fn draft_for_event(
         let issued = row.get::<Option<String>>(4)?.is_some_and(|value| !value.trim().is_empty());
         let next_follow_up = row.get::<Option<String>>(5)?.unwrap_or_default();
         let expiry = row.get::<Option<String>>(6)?.unwrap_or_default();
+        let follow_up_revision = row.get::<i64>(7)?;
         drop(rows);
         if archived || !latest || !matches!(status.as_str(), "open" | "pending_approval" | "changes_requested") {
             return Ok(None);
@@ -845,6 +846,9 @@ pub async fn draft_for_event(
         };
         let event_date = facts.get(date_key).and_then(JsonValue::as_str).unwrap_or("");
         if current_date.is_empty() || current_date != event_date { return Ok(None); }
+        if event_type == "quote.follow_up_due" && facts.get("follow_up_revision").and_then(JsonValue::as_i64).unwrap_or(0) != follow_up_revision {
+            return Ok(None);
+        }
         let name = if reference.trim().is_empty() { format!("quotation #{entity_id}") } else { format!("quotation {reference}") };
         let title = format!("{label}: {name}");
         let body = if event_type == "quote.follow_up_due" {
@@ -1399,15 +1403,17 @@ pub async fn detect_quote_followups_and_expiry(
     let mut due_followups = Vec::new();
     loop {
         let mut rows = conn.query(
-            "SELECT d.id, d.org_id, d.reference, d.next_follow_up_at, o.timezone \
-             FROM documents d JOIN orgs o ON o.id = d.org_id \
+            "SELECT d.id, d.org_id, d.reference, d.next_follow_up_at, o.timezone, d.follow_up_revision \
+             FROM documents d JOIN orgs o ON o.id = d.org_id AND o.status = 'active' \
+             JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'quotes' AND m.enabled = 1 \
              WHERE d.kind = 'quote' AND d.archived_at IS NULL AND d.is_latest_revision = 1 \
                AND d.status IN ('open', 'pending_approval', 'changes_requested') \
                AND d.next_follow_up_at IS NOT NULL AND d.next_follow_up_at != '' \
                AND d.next_follow_up_at <= ? AND d.id > ? \
                AND NOT EXISTS (SELECT 1 FROM events e WHERE e.org_id = d.org_id \
                    AND e.event_type = 'quote.follow_up_due' AND e.entity_id = d.id \
-                   AND e.payload_json LIKE '%' || d.next_follow_up_at || '%') \
+                   AND CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json, '$.next_follow_up_at') END = d.next_follow_up_at \
+                   AND COALESCE(CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json, '$.follow_up_revision') END, 0) = d.follow_up_revision) \
              ORDER BY d.id LIMIT 200",
             [LibsqlValue::Text(latest_candidate.clone()), LibsqlValue::Integer(after_id)],
         ).await?;
@@ -1419,6 +1425,7 @@ pub async fn detect_quote_followups_and_expiry(
             let reference = row.get::<Option<String>>(2)?.unwrap_or_default();
             let due_at = row.get::<String>(3)?;
             let timezone = row.get::<Option<String>>(4)?.unwrap_or_default();
+            let revision = row.get::<i64>(5)?;
             after_id = id;
             let trimmed = due_at.trim();
             let due = if let Ok(day) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
@@ -1432,25 +1439,25 @@ pub async fn detect_quote_followups_and_expiry(
                 instant <= now.naive_utc()
             } else { false };
             if due {
-                due_followups.push((id, org_id, reference, due_at));
+                due_followups.push((id, org_id, reference, due_at, revision));
                 if due_followups.len() == 100 { break; }
             }
         }
         drop(rows);
         if count < 200 || due_followups.len() == 100 { break; }
     }
-    for (id, org_id, reference, due_at) in due_followups {
+    for (id, org_id, reference, due_at, revision) in due_followups {
         let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
         let mut current = tx.query(
-            "SELECT 1 FROM documents WHERE org_id = ? AND id = ? AND kind = 'quote' AND archived_at IS NULL AND is_latest_revision = 1 AND status IN ('open', 'pending_approval', 'changes_requested') AND next_follow_up_at = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.org_id = ? AND e.event_type = 'quote.follow_up_due' AND e.entity_id = ? AND e.payload_json LIKE ?)",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id), LibsqlValue::Text(due_at.clone()), LibsqlValue::Integer(org_id), LibsqlValue::Integer(id), LibsqlValue::Text(format!("%{due_at}%"))],
+            "SELECT 1 FROM documents d JOIN orgs o ON o.id = d.org_id AND o.status = 'active' JOIN org_modules m ON m.org_id = d.org_id AND m.module_id = 'quotes' AND m.enabled = 1 WHERE d.org_id = ? AND d.id = ? AND d.kind = 'quote' AND d.archived_at IS NULL AND d.is_latest_revision = 1 AND d.status IN ('open', 'pending_approval', 'changes_requested') AND d.next_follow_up_at = ? AND d.follow_up_revision = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.org_id = d.org_id AND e.event_type = 'quote.follow_up_due' AND e.entity_id = d.id AND CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json, '$.next_follow_up_at') END = d.next_follow_up_at AND COALESCE(CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json, '$.follow_up_revision') END, 0) = d.follow_up_revision)",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id), LibsqlValue::Text(due_at.clone()), LibsqlValue::Integer(revision)],
         ).await?;
         let eligible = current.next().await?.is_some();
         while current.next().await?.is_some() {}
         drop(current);
         if eligible {
             crate::db::events::emit_event(&tx, org_id, "quote.follow_up_due", "documents", id,
-                Some(&json!({ "reference": reference, "next_follow_up_at": due_at })), None).await?;
+                Some(&json!({ "reference": reference, "next_follow_up_at": due_at, "follow_up_revision": revision })), None).await?;
             tx.commit().await?;
             followup_count += 1;
         } else { tx.rollback().await?; }

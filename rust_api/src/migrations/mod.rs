@@ -4982,6 +4982,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // A new follow-up cycle can reuse the same date without reusing an old reminder.
+    if !versions.contains(&102) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN follow_up_revision INTEGER NOT NULL DEFAULT 0").await?;
+        tx.execute("CREATE TRIGGER IF NOT EXISTS document_follow_up_revision AFTER UPDATE OF next_follow_up_at ON documents WHEN NEW.next_follow_up_at IS NOT OLD.next_follow_up_at BEGIN UPDATE documents SET follow_up_revision = follow_up_revision + 1 WHERE org_id = NEW.org_id AND id = NEW.id; END", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (102)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

@@ -79,6 +79,8 @@ pub struct AddFollowUpPayload {
     pub next_follow_up_at: Option<String>,
     #[serde(default)]
     pub expected_next_follow_up_at: Option<String>,
+    #[serde(default)]
+    pub expected_follow_up_revision: Option<i64>,
 }
 
 fn default_channel() -> String {
@@ -881,13 +883,20 @@ pub async fn add_follow_up(
         }
         let expected = payload.expected_next_follow_up_at.as_deref()
             .ok_or_else(|| AppError::UnprocessableEntity("Reload the quotation before changing its follow-up date.".into()))?;
+        let expected_revision = payload.expected_follow_up_revision
+            .filter(|revision| *revision >= 0)
+            .ok_or_else(|| AppError::UnprocessableEntity("Reload the quotation before changing its follow-up date.".into()))?;
         let changed = tx.execute(
-            "UPDATE documents SET next_follow_up_at = NULLIF(?, ''), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND kind = 'quote' AND archived_at IS NULL AND COALESCE(next_follow_up_at, '') = ?",
-            [libsql::Value::Text(next.to_string()), libsql::Value::Integer(ctx.org_id), libsql::Value::Integer(document_id), libsql::Value::Text(expected.to_string())],
+            "UPDATE documents SET follow_up_revision = follow_up_revision + CASE WHEN COALESCE(next_follow_up_at, '') = ? AND ? != '' THEN 1 ELSE 0 END, next_follow_up_at = NULLIF(?, ''), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND kind = 'quote' AND archived_at IS NULL AND COALESCE(next_follow_up_at, '') = ? AND follow_up_revision = ?",
+            [libsql::Value::Text(next.to_string()), libsql::Value::Text(next.to_string()), libsql::Value::Text(next.to_string()), libsql::Value::Integer(ctx.org_id), libsql::Value::Integer(document_id), libsql::Value::Text(expected.to_string()), libsql::Value::Integer(expected_revision)],
         ).await?;
         if changed != 1 {
             return Err(AppError::Conflict("The follow-up date changed or the quotation was archived. Reload it before recording this activity.".into()));
         }
+        tx.execute(
+            "UPDATE notification_drafts SET status = 'expired', decided_at = datetime('now') WHERE org_id = ? AND kind = 'quote_follow_up' AND entity_id = ? AND status = 'pending' AND send_state IS NULL",
+            [ctx.org_id, document_id],
+        ).await?;
     }
     let row = add_document_follow_up(&tx, ctx.org_id, Some(ctx.user_id), document_id,
         &payload.channel, &payload.note).await?;

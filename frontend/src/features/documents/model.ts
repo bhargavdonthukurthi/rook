@@ -109,6 +109,7 @@ export const documentRowSchema = z.object({
   commercial_stage: z.string().nullish(),
   assigned_user_id: z.number().int().nullish(),
   next_follow_up_at: z.string().nullish(),
+  follow_up_revision: z.number().int().nonnegative().safe().default(0),
   internal_notes: z.string().nullish(),
   withdrawn_at: z.string().nullish(),
   withdrawn_reason: z.string().nullish(),

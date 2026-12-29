@@ -1095,11 +1095,13 @@ export function DocumentActivityTimelinePanel({
   documentKind,
   canEdit,
   nextFollowUpAt = "",
+  followUpRevision = 0,
 }: {
   documentId: number;
   documentKind: "quote" | "invoice" | "credit_note";
   canEdit: boolean;
   nextFollowUpAt?: string;
+  followUpRevision?: number;
 }) {
   const { store } = useAuth();
   const { context, role, organization } = useWorkspace();
@@ -1136,6 +1138,7 @@ export function DocumentActivityTimelinePanel({
         ...(documentKind === "quote" && followUpAction !== "keep" ? {
           next_follow_up_at: followUpAction === "complete" ? "" : nextDate,
           expected_next_follow_up_at: nextFollowUpAt,
+          expected_follow_up_revision: followUpRevision,
         } : {}),
       }, followUpWrite.key()));
       if (!result || !store.isCurrent(context)) return;

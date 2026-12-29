@@ -6946,6 +6946,7 @@ pub async fn update_quote_commercial(
             .map(String::from),
     };
 
+    let follow_up_changed = next_fu.as_deref() != doc.get("next_follow_up_at").and_then(Value::as_str);
     tx.execute(
         "UPDATE documents \
          SET commercial_stage = ?, assigned_user_id = ?, next_follow_up_at = ?, internal_notes = ?, \
@@ -6971,6 +6972,12 @@ pub async fn update_quote_commercial(
     )
     .await?;
 
+    if follow_up_changed {
+        tx.execute(
+            "UPDATE notification_drafts SET status = 'expired', decided_at = datetime('now') WHERE org_id = ? AND kind = 'quote_follow_up' AND entity_id = ? AND status = 'pending' AND send_state IS NULL",
+            [org_id, quote_id],
+        ).await?;
+    }
     if let Some(new_stage) = stage {
         let prev_stage = doc
             .get("commercial_stage")
