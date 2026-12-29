@@ -54,6 +54,7 @@ pub async fn export_org(
         "invoice_payments",
         "customer_credit_receipts",
         "customer_credit_applications",
+        "customer_credit_refunds",
         "payment_reversals",
         "payment_applications",
         "payment_allocations",

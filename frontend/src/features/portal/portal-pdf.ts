@@ -262,7 +262,7 @@ export async function downloadPortalStatementPdf({
     },
   ];
   if (advanceTotals?.length) {
-    blocks.push({ type: "text", text: "Available customer advances (not yet applied):", bold: true });
+    blocks.push({ type: "text", text: "Available customer credit (not yet applied):", bold: true });
     for (const entry of advanceTotals) blocks.push({ type: "text", text: formatMoney(entry.available_minor, entry.currency) });
   }
 

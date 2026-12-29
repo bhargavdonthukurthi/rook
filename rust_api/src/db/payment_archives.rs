@@ -41,6 +41,8 @@ pub async fn list(db: &Connection, org: i64) -> Result<Vec<Value>, AppError> {
         let invoice_archived = payment
             .get("invoice_archived_at")
             .is_some_and(|value| !value.is_null());
+        let invoice_id = payment.get("invoice_id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
+        let surplus = crate::db::documents::has_credit_note_surplus(db, org, invoice_id).await?;
         let linked = has_references(
             db,
             org,
@@ -49,7 +51,12 @@ pub async fn list(db: &Connection, org: i64) -> Result<Vec<Value>, AppError> {
             &["payment_allocations", "payment_reversals"],
         )
         .await?;
-        let reason = if unapplied {
+        let mut imported = db.query("SELECT 1 FROM customer_credit_receipts WHERE org_id = ? AND legacy_payment_id = ? AND reversed_at IS NOT NULL", [org, id]).await?;
+        let legacy_reversed = imported.next().await?.is_some();
+        while imported.next().await?.is_some() {} drop(imported);
+        let reason = if surplus {
+            Some("Resolve the credit-note surplus before reversing this payment.")
+        } else if unapplied && !legacy_reversed {
             Some("Payments with an unapplied balance need manual review.")
         } else if group_id.is_some() && unarchived_count > 0 {
             Some("Archive every entry in the split payment before reversing the group.")

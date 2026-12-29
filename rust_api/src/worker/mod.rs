@@ -38,6 +38,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "documents",
     "invoice_payments",
     "customer_credit_applications",
+    "customer_credit_refunds",
     "customer_credit_receipts",
     "payment_reversals",
     "letter_drafts",

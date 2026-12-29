@@ -48,7 +48,7 @@ export function CustomerCreditsDialog({ close, defaultClientId }: { close: () =>
   const write = useWriteKey(`customer-credit-receipt:${context.userId}:${context.orgId}:${client}`);
   const listKey = queryKey(context, "customer-credits", Number(client));
   const credits = useQuery({ queryKey: queryKey(context, "customer-credits", Number(client), page), queryFn: ({ signal }) => customerCreditsApi.list(store.api, context, Number(client), page * 50, signal), enabled: Number(client) > 0, retry: false });
-  const refresh = () => { void Promise.all([cache.invalidateQueries({ queryKey: listKey }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-summary") }), cache.invalidateQueries({ queryKey: queryKey(context, "dashboard") })]).catch(() => undefined); };
+  const refresh = () => { void Promise.all([cache.invalidateQueries({ queryKey: listKey }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-summary") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-cash-entries") }), cache.invalidateQueries({ queryKey: queryKey(context, "payments") }), cache.invalidateQueries({ queryKey: queryKey(context, "dashboard") })]).catch(() => undefined); };
   async function exportHistory() {
     if (!client || busy) return;
     setBusy(true); setError("");
@@ -75,7 +75,7 @@ export function CustomerCreditsDialog({ close, defaultClientId }: { close: () =>
     finally { submitting.current = false; if (store.isCurrent(context)) setBusy(false); }
   }
   return <>
-    <Dialog open title="Customer advances" description="Record a new receipt, then apply it to invoices for the same customer and currency. Do not record a payment that is already in Rook; applications are not additional cash receipts." onOpenChange={(open) => { if (!open && !busy) close(); }}>
+    <Dialog open title="Customer credit and advances" description="Record a new receipt, or use credit from an issued credit note, against invoices for the same customer and currency. Applications are not additional cash receipts." onOpenChange={(open) => { if (!open && !busy) close(); }}>
       <div className="space-y-4">
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         {uncertain && <InlineAlert tone="warning">Check the advance list before starting another receipt. You can retry the same details safely. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setUncertain(false); setError(""); }}>I checked; start another receipt</Button></InlineAlert>}
@@ -93,12 +93,12 @@ export function CustomerCreditsDialog({ close, defaultClientId }: { close: () =>
           <FormField label="Notes"><Textarea rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} disabled={busy} /></FormField>
           <Button type="submit" pending={busy} disabled={busy}>Record advance</Button>
         </form>}
-        {client && (credits.isPending ? <p>Loading advances…</p> : credits.isError ? <InlineAlert tone="error">{safeMessage(credits.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void credits.refetch()}>Retry</Button></InlineAlert> : credits.data.data.length === 0 ? <p>No advances for this customer.</p> : <ul className="space-y-2">{credits.data.data.map((row) => <li className="flex flex-wrap items-center justify-between gap-3 border border-border p-3" key={row.id}><div><strong><CurrencyAmount currency={row.currency} minor={row.amount_minor} /></strong> received <DateText value={row.received_date} /> · {row.method}<div className="text-sm text-muted-foreground">{row.reversed_at ? "Reversed" : <>Available <CurrencyAmount currency={row.currency} minor={row.available_minor} /></>}</div></div><div className="flex flex-wrap gap-2"><Button type="button" variant="secondary" size="sm" onClick={() => setSelected(row.id)}>Applications</Button>{canManage(role) && !row.reversed_at && row.available_minor === row.amount_minor && <Button type="button" variant="ghost" size="sm" onClick={() => setReverse(row)}>Reverse receipt</Button>}</div></li>)}</ul>)}
+        {client && (credits.isPending ? <p>Loading customer credit…</p> : credits.isError ? <InlineAlert tone="error">{safeMessage(credits.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void credits.refetch()}>Retry</Button></InlineAlert> : credits.data.data.length === 0 ? <p>No customer credit for this customer.</p> : <ul className="space-y-2">{credits.data.data.map((row) => <li className="flex flex-wrap items-center justify-between gap-3 border border-border p-3" key={row.id}><div><strong><CurrencyAmount currency={row.currency} minor={row.amount_minor} /></strong> · {row.source_kind === "credit_note" ? "Credit note" : row.source_kind === "legacy" ? "Transferred legacy payment" : "Advance received"} <DateText value={row.received_date} /> · {row.method}{row.source_document_id && <> · <Link className="underline" to={`/org/${context.orgId}/credit-notes/${row.source_document_id}`}>View credit note</Link></>}<div className="text-sm text-muted-foreground">{row.reversed_at ? "Reversed" : <>Available <CurrencyAmount currency={row.currency} minor={row.available_minor} /></>}</div></div><div className="flex flex-wrap gap-2"><Button type="button" variant="secondary" size="sm" onClick={() => setSelected(row.id)}>Use or refund</Button>{canManage(role) && row.source_kind !== "credit_note" && !row.reversed_at && row.available_minor === row.amount_minor && <Button type="button" variant="ghost" size="sm" onClick={() => setReverse(row)}>{row.source_kind === "legacy" ? "Reverse transfer" : "Reverse receipt"}</Button>}</div></li>)}</ul>)}
         {credits.data && <div className="flex gap-2"><Button type="button" variant="secondary" size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button><Button type="button" variant="secondary" size="sm" disabled={!credits.data.has_more} onClick={() => setPage(page + 1)}>Next</Button></div>}
       </div>
     </Dialog>
     {selected && credits.data?.data.find((row) => row.id === selected) && <CreditApplicationsDialog receipt={credits.data.data.find((row) => row.id === selected)!} close={() => { setSelected(null); refresh(); }} />}
-    {reverse && <ConfirmDialog open title="Reverse advance receipt?" description="Use this only to correct an incorrectly recorded receipt. This does not send a refund. The receipt remains in history." confirmLabel="Reverse receipt" destructive onOpenChange={(open) => { if (!open) setReverse(null); }} onConfirm={async () => { await customerCreditsApi.reverseReceipt(store.api, context, reverse.id); setReverse(null); refresh(); }} />}
+    {reverse && <ConfirmDialog open title={reverse.source_kind === "legacy" ? "Reverse the transfer?" : "Reverse advance receipt?"} description={reverse.source_kind === "legacy" ? "The credit becomes unavailable and the original payment returns to unapplied status. No money is transferred." : "Use this only to correct an incorrectly recorded receipt. This does not send a refund. The receipt remains in history."} confirmLabel={reverse.source_kind === "legacy" ? "Reverse transfer" : "Reverse receipt"} destructive onOpenChange={(open) => { if (!open) setReverse(null); }} onConfirm={async () => { await customerCreditsApi.reverseReceipt(store.api, context, reverse.id); setReverse(null); refresh(); }} />}
   </>;
 }
 
@@ -127,7 +127,7 @@ function CreditApplicationsDialog({ receipt, close }: { receipt: CustomerCredit;
     finally { sending.current = false; if (store.isCurrent(context)) setBusy(false); }
   }
   return <>
-    <Dialog open title="Advance applications" description="Apply available credit to an issued invoice in the same currency." onOpenChange={(open) => { if (!open && !busy) close(); }}>
+    <Dialog open title="Customer credit" description="Apply available credit to an issued invoice in the same currency, or record a refund." onOpenChange={(open) => { if (!open && !busy) close(); }}>
       <div className="space-y-4">{error && <InlineAlert tone="error">{error}</InlineAlert>}
         {uncertain && <InlineAlert tone="warning">Check application history before starting a new application. Retry unchanged safely. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setUncertain(false); setError(""); }}>I checked; start another</Button></InlineAlert>}
         <p>Available: <CurrencyAmount currency={receipt.currency} minor={receipt.available_minor} /></p>
@@ -141,8 +141,45 @@ function CreditApplicationsDialog({ receipt, close }: { receipt: CustomerCredit;
         <h3 className="font-semibold">Application history</h3>
         {history.isPending ? <p>Loading history…</p> : history.isError ? <InlineAlert tone="error">{safeMessage(history.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void history.refetch()}>Retry</Button></InlineAlert> : history.data.data.length === 0 ? <p>No applications yet.</p> : <ul className="space-y-2">{history.data.data.map((row) => <li className="flex flex-wrap items-center justify-between gap-2 border border-border p-3" key={row.id}><div><Link className="underline" to={`/org/${context.orgId}/invoices/${row.invoice_id}`}>{row.reference || `Invoice ${row.invoice_id}`}</Link> · <CurrencyAmount currency={receipt.currency} minor={row.amount_minor} /> · <DateText value={row.created_at} />{row.reversed_at && " · Reversed"}</div>{canManage(role) && !row.reversed_at && <Button type="button" variant="ghost" size="sm" onClick={() => setReverseId(row.id)}>Reverse application</Button>}</li>)}</ul>}
         {history.data && <div className="flex gap-2"><Button type="button" variant="secondary" size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button><Button type="button" variant="secondary" size="sm" disabled={!history.data.has_more} onClick={() => setPage(page + 1)}>Next</Button></div>}
+        <CreditRefunds receipt={receipt} onChanged={() => { refresh(); close(); }} />
       </div>
     </Dialog>
     {reverseId && <ConfirmDialog open title="Reverse this application?" description="The amount returns to the available advance and the invoice balance will increase. This does not refund money." confirmLabel="Reverse application" destructive onOpenChange={(open) => { if (!open) setReverseId(null); }} onConfirm={async () => { await customerCreditsApi.reverseApplication(store.api, context, receipt.id, reverseId); setReverseId(null); refresh(); close(); }} />}
   </>;
+}
+
+function CreditRefunds({ receipt, onChanged }: { receipt: CustomerCredit; onChanged: () => void }) {
+  const { store } = useAuth(); const { context, organization, role } = useWorkspace(); const cache = useQueryClient();
+  const [page, setPage] = useState(0); const [amount, setAmount] = useState(""); const [date, setDate] = useState(orgCalendarDate(organization.timezone).date);
+  const [method, setMethod] = useState(paymentMethods[0] ?? "Bank Transfer"); const [notes, setNotes] = useState(""); const [confirm, setConfirm] = useState(false); const [reverseId, setReverseId] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [uncertain, setUncertain] = useState(false); const inFlight = useRef(false);
+  const write = useWriteKey(`customer-credit-refund:${context.userId}:${context.orgId}:${receipt.id}`);
+  const history = useQuery({ queryKey: queryKey(context, "customer-credit-refunds", receipt.id, page), queryFn: ({ signal }) => customerCreditsApi.refunds(store.api, context, receipt.id, page * 50, signal), retry: false });
+  const refresh = () => { void Promise.all([cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-refunds", receipt.id) }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-summary") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-cash-entries") }), cache.invalidateQueries({ queryKey: queryKey(context, "dashboard") })]).catch(() => undefined); };
+  async function record() {
+    if (inFlight.current) return;
+    const value = amountMinor(amount, receipt.currency);
+    if (!value || value > receipt.available_minor) throw new Error("Enter a valid refund amount within the available credit.");
+    inFlight.current = true; setBusy(true); setError("");
+    try {
+      const result = await write.once(() => customerCreditsApi.refund(store.api, context, receipt.id, write.key(), { amount_minor: value, refund_date: date, method, notes }));
+      if (!result || !store.isCurrent(context)) return;
+      write.renew(); setConfirm(false); setUncertain(false); refresh(); onChanged();
+    } catch (err) { if (store.isCurrent(context)) { setError(safeMessage(err)); setUncertain(true); refresh(); } throw new Error(safeMessage(err)); }
+    finally { inFlight.current = false; if (store.isCurrent(context)) setBusy(false); }
+  }
+  return <section className="space-y-3 border-t border-border pt-4">
+    <h3 className="font-semibold">Refunds</h3>
+    <p className="text-sm text-muted-foreground">Record a refund already sent outside Rook. Recording it does not transfer money.</p>
+    {error && <InlineAlert tone="error">{error}</InlineAlert>}
+    {uncertain && <InlineAlert tone="warning">Check refund history before starting another refund. You can retry unchanged safely. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setUncertain(false); setError(""); }}>I checked; start another</Button></InlineAlert>}
+    {canManage(role) && !receipt.reversed_at && receipt.available_minor > 0 && <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2"><FormField label={`Refund amount (${receipt.currency})`}><Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} disabled={busy} /></FormField><FormField label="Refund date"><Input type="date" value={date} onChange={(event) => setDate(event.target.value)} disabled={busy} /></FormField><FormField label="Method"><Select value={method} onChange={(event) => setMethod(event.target.value)} disabled={busy}>{paymentMethods.map((item) => <option key={item}>{item}</option>)}</Select></FormField><FormField label="Notes"><Input maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} disabled={busy} /></FormField></div>
+      <Button type="button" variant="secondary" disabled={busy || !amountMinor(amount, receipt.currency)} onClick={() => setConfirm(true)}>Record refund</Button>
+    </div>}
+    {history.isPending ? <p>Loading refunds…</p> : history.isError ? <InlineAlert tone="error">{safeMessage(history.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void history.refetch()}>Retry</Button></InlineAlert> : history.data.data.length === 0 ? <p>No refunds recorded.</p> : <ul className="space-y-2">{history.data.data.map((row) => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 border border-border p-3"><span><CurrencyAmount currency={receipt.currency} minor={row.amount_minor} /> · <DateText value={row.refund_date} /> · {row.method}{row.reversed_at && " · Reversed"}</span>{canManage(role) && !row.reversed_at && <Button type="button" variant="ghost" size="sm" onClick={() => setReverseId(row.id)}>Reverse record</Button>}</li>)}</ul>}
+    {history.data && <div className="flex gap-2"><Button type="button" variant="secondary" size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</Button><Button type="button" variant="secondary" size="sm" disabled={!history.data.has_more} onClick={() => setPage(page + 1)}>Next</Button></div>}
+    {confirm && <ConfirmDialog open title="Record this refund?" description="Confirm this money was already sent to the customer. Rook records the refund but does not transfer money." confirmLabel="Record refund" destructive onOpenChange={(open) => { if (!open && !busy) setConfirm(false); }} onConfirm={record} />}
+    {reverseId && <ConfirmDialog open title="Reverse the refund record?" description="Use this only to correct an incorrect record. Credit will become available again; no money will be transferred." confirmLabel="Reverse record" destructive onOpenChange={(open) => { if (!open) setReverseId(null); }} onConfirm={async () => { await customerCreditsApi.reverseRefund(store.api, context, receipt.id, reverseId); setReverseId(null); refresh(); onChanged(); }} />}
+  </section>;
 }

@@ -31,6 +31,60 @@ pub struct CreditQuery {
 pub struct ApplicationQuery {
     offset: Option<i64>,
 }
+#[derive(Default, Deserialize)]
+pub struct CashQuery {
+    date_from: Option<String>,
+    date_to: Option<String>,
+}
+
+pub async fn cash_entries(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Query(query): Query<CashQuery>,
+) -> Result<Json<Value>, AppError> {
+    let db = state.conn()?;
+    ctx.require_invoice_payments(&db).await?;
+    ctx.require_read()?;
+    for date in [&query.date_from, &query.date_to].into_iter().flatten() {
+        if date.len() != 10
+            || chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err()
+            || date.starts_with("0000-")
+        {
+            return Err(AppError::UnprocessableEntity(
+                "Enter a valid date range.".into(),
+            ));
+        }
+    }
+    if query
+        .date_from
+        .as_ref()
+        .zip(query.date_to.as_ref())
+        .is_some_and(|(from, to)| from > to)
+    {
+        return Err(AppError::UnprocessableEntity(
+            "The start date must be before the end date.".into(),
+        ));
+    }
+    let from = query
+        .date_from
+        .map(SqlValue::Text)
+        .unwrap_or(SqlValue::Null);
+    let to = query.date_to.map(SqlValue::Text).unwrap_or(SqlValue::Null);
+    let sql = "SELECT 'receipt' AS entry_type, r.id, r.client_id, c.name AS client_name, r.received_date AS entry_date, r.currency, r.amount_minor, r.method, r.notes FROM customer_credit_receipts r JOIN clients c ON c.org_id = r.org_id AND c.id = r.client_id WHERE r.org_id = ?1 AND r.reversed_at IS NULL AND r.source_kind IN ('cash','legacy') AND (?2 IS NULL OR r.received_date >= ?2) AND (?3 IS NULL OR r.received_date <= ?3) UNION ALL SELECT 'refund', f.id, r.client_id, c.name, f.refund_date, r.currency, -f.amount_minor, f.method, f.notes FROM customer_credit_refunds f JOIN customer_credit_receipts r ON r.org_id = f.org_id AND r.id = f.credit_id JOIN clients c ON c.org_id = r.org_id AND c.id = r.client_id WHERE f.org_id = ?1 AND f.reversed_at IS NULL AND (?2 IS NULL OR f.refund_date >= ?2) AND (?3 IS NULL OR f.refund_date <= ?3) ORDER BY entry_date DESC, id DESC LIMIT 100001";
+    let mut rows = db
+        .query(sql, [SqlValue::Integer(ctx.org_id), from, to])
+        .await?;
+    let mut data = Vec::new();
+    while let Some(row) = rows.next().await? {
+        if data.len() >= 100000 {
+            return Err(AppError::UnprocessableEntity(
+                "Too many customer credit entries. Narrow the date range.".into(),
+            ));
+        }
+        data.push(row_to_json(&row)?);
+    }
+    Ok(Json(json!({"data":data})))
+}
 #[derive(Deserialize, Serialize)]
 pub struct CreateCredit {
     client_id: i64,
@@ -57,7 +111,7 @@ fn key<T: Serialize>(
         .ok_or_else(|| AppError::UnprocessableEntity("An Idempotency-Key is required.".into()))
 }
 async fn credit(db: &Connection, org: i64, id: i64) -> Result<Value, AppError> {
-    let mut rows = db.query("SELECT r.*, r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.id = ?", [org, id]).await?;
+    let mut rows = db.query("SELECT r.*, r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0) - COALESCE((SELECT SUM(f.amount_minor) FROM customer_credit_refunds f WHERE f.org_id = r.org_id AND f.credit_id = r.id AND f.reversed_at IS NULL), 0) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.id = ?", [org, id]).await?;
     let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
     let result = row_to_json(&row)?;
     while rows.next().await?.is_some() {}
@@ -147,7 +201,7 @@ pub async fn list(
     crate::db::clients::find_by_id(&db, ctx.org_id, query.client_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    let mut rows = db.query("SELECT r.*, r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.client_id = ? ORDER BY r.id DESC LIMIT 51 OFFSET ?", [ctx.org_id, query.client_id, query.offset.unwrap_or(0).max(0)]).await?;
+    let mut rows = db.query("SELECT r.*, r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0) - COALESCE((SELECT SUM(f.amount_minor) FROM customer_credit_refunds f WHERE f.org_id = r.org_id AND f.credit_id = r.id AND f.reversed_at IS NULL), 0) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.client_id = ? ORDER BY r.id DESC LIMIT 51 OFFSET ?", [ctx.org_id, query.client_id, query.offset.unwrap_or(0).max(0)]).await?;
     let mut data = Vec::new();
     while let Some(row) = rows.next().await? {
         data.push(row_to_json(&row)?);
@@ -166,7 +220,7 @@ pub async fn summary(
     ctx.require_read()?;
     let today = crate::db::customer_accounts::org_today(&db, ctx.org_id).await?;
     let month: String = today.chars().take(7).collect();
-    let mut rows = db.query("SELECT currency, COALESCE(SUM(amount_minor), 0) AS total_minor, COALESCE(SUM(CASE WHEN substr(received_date, 1, 7) = ? THEN amount_minor ELSE 0 END), 0) AS this_month_minor FROM customer_credit_receipts WHERE org_id = ? AND reversed_at IS NULL GROUP BY currency ORDER BY currency", [SqlValue::Text(month), SqlValue::Integer(ctx.org_id)]).await?;
+    let mut rows = db.query("SELECT currency, COALESCE(SUM(amount_minor), 0) AS total_minor, COALESCE(SUM(CASE WHEN substr(entry_date, 1, 7) = ?1 THEN amount_minor ELSE 0 END), 0) AS this_month_minor FROM (SELECT currency, amount_minor, received_date AS entry_date FROM customer_credit_receipts WHERE org_id = ?2 AND reversed_at IS NULL AND source_kind IN ('cash','legacy') UNION ALL SELECT r.currency, -f.amount_minor, f.refund_date FROM customer_credit_refunds f JOIN customer_credit_receipts r ON r.org_id = f.org_id AND r.id = f.credit_id WHERE f.org_id = ?2 AND f.reversed_at IS NULL) GROUP BY currency ORDER BY currency", [SqlValue::Text(month), SqlValue::Integer(ctx.org_id)]).await?;
     let mut data = Vec::new();
     while let Some(row) = rows.next().await? {
         data.push(row_to_json(&row)?);
@@ -185,7 +239,7 @@ pub async fn export(
     crate::db::clients::find_by_id(&db, ctx.org_id, query.client_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    let sql = "SELECT 'receipt' AS entry_type, r.id AS receipt_id, NULL AS application_id, r.received_date AS entry_date, r.currency, r.amount_minor, r.method, '' AS invoice_reference, r.reversed_at FROM customer_credit_receipts r WHERE r.org_id = ?1 AND r.client_id = ?2 UNION ALL SELECT 'application', r.id, a.id, substr(a.created_at,1,10), r.currency, a.amount_minor, '', COALESCE(d.reference,''), a.reversed_at FROM customer_credit_applications a JOIN customer_credit_receipts r ON r.org_id = a.org_id AND r.id = a.credit_id JOIN documents d ON d.org_id = a.org_id AND d.id = a.invoice_id WHERE r.org_id = ?1 AND r.client_id = ?2 ORDER BY entry_date DESC, receipt_id DESC LIMIT 100001";
+    let sql = "SELECT CASE r.source_kind WHEN 'credit_note' THEN 'credit_note_credit' WHEN 'legacy' THEN 'legacy_receipt' ELSE 'receipt' END AS entry_type, r.id AS receipt_id, NULL AS application_id, r.received_date AS entry_date, r.currency, r.amount_minor, r.method, '' AS invoice_reference, r.reversed_at FROM customer_credit_receipts r WHERE r.org_id = ?1 AND r.client_id = ?2 UNION ALL SELECT 'application', r.id, a.id, substr(a.created_at,1,10), r.currency, a.amount_minor, '', COALESCE(d.reference,''), a.reversed_at FROM customer_credit_applications a JOIN customer_credit_receipts r ON r.org_id = a.org_id AND r.id = a.credit_id JOIN documents d ON d.org_id = a.org_id AND d.id = a.invoice_id WHERE r.org_id = ?1 AND r.client_id = ?2 UNION ALL SELECT 'refund', r.id, f.id, f.refund_date, r.currency, -f.amount_minor, f.method, '', f.reversed_at FROM customer_credit_refunds f JOIN customer_credit_receipts r ON r.org_id = f.org_id AND r.id = f.credit_id WHERE r.org_id = ?1 AND r.client_id = ?2 ORDER BY entry_date DESC, receipt_id DESC LIMIT 100001";
     let mut rows = db.query(sql, [ctx.org_id, query.client_id]).await?;
     let mut data = Vec::new();
     while let Some(row) = rows.next().await? {
@@ -505,6 +559,9 @@ pub async fn reverse_application(
     let invoice = find_by_id(&tx, ctx.org_id, invoice_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
+    if crate::db::documents::has_credit_note_surplus(&tx, ctx.org_id, invoice_id).await? {
+        return Err(AppError::Conflict("Void the credit note and resolve its customer credit before reversing this application.".into()));
+    }
     if invoice.get("archived_at").is_some_and(|v| !v.is_null())
         || matches!(
             invoice.get("status").and_then(Value::as_str),
@@ -566,6 +623,11 @@ pub async fn reverse_receipt(
         tx.commit().await?;
         return Ok(Json(json!({"reversed":true})));
     }
+    if receipt.get("source_kind").and_then(Value::as_str) == Some("credit_note") {
+        return Err(AppError::Conflict(
+            "Void the originating credit note instead of reversing this credit directly.".into(),
+        ));
+    }
     ensure_no_hold(
         &tx,
         ctx.org_id,
@@ -595,4 +657,350 @@ pub async fn reverse_receipt(
     persist_audit_event(&tx, &audit).await?;
     tx.commit().await?;
     Ok(Json(json!({"reversed":true})))
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct RefundPayload {
+    amount_minor: i64,
+    refund_date: String,
+    method: String,
+    #[serde(default)]
+    notes: String,
+}
+#[derive(Deserialize, Serialize)]
+pub struct ImportLegacyPayload {
+    expected_unapplied_minor: i64,
+}
+
+pub async fn refunds(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org, credit_id)): Path<(i64, i64)>,
+    Query(query): Query<ApplicationQuery>,
+) -> Result<Json<Value>, AppError> {
+    let db = state.conn()?;
+    ctx.require_invoice_payments(&db).await?;
+    ctx.require_read()?;
+    credit(&db, ctx.org_id, credit_id).await?;
+    let mut rows = db.query("SELECT id, amount_minor, refund_date, method, notes, created_at, reversed_at FROM customer_credit_refunds WHERE org_id = ? AND credit_id = ? ORDER BY id DESC LIMIT 51 OFFSET ?", [ctx.org_id, credit_id, query.offset.unwrap_or(0).max(0)]).await?;
+    let mut data = Vec::new();
+    while let Some(row) = rows.next().await? {
+        data.push(row_to_json(&row)?);
+    }
+    let has_more = data.len() > 50;
+    data.truncate(50);
+    Ok(Json(json!({"data":data,"has_more":has_more})))
+}
+
+pub async fn refund(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    ctx: OrgContext,
+    Path((_org, credit_id)): Path<(i64, i64)>,
+    headers: HeaderMap,
+    Json(payload): Json<RefundPayload>,
+) -> Result<Json<Value>, AppError> {
+    let db = state.conn()?;
+    ctx.require_invoice_payments(&db).await?;
+    ctx.require_manage()?;
+    let key = key(
+        &headers,
+        &ctx,
+        format!(
+            "/organizations/{}/customer-credits/{credit_id}/refunds",
+            ctx.org_id
+        ),
+        &payload,
+    )?;
+    if payload.amount_minor <= 0
+        || payload.amount_minor > MAX_MINOR
+        || chrono::NaiveDate::parse_from_str(&payload.refund_date, "%Y-%m-%d").is_err()
+        || payload.refund_date.len() != 10
+        || payload.refund_date.starts_with("0000-")
+        || payload.method.trim().is_empty()
+        || payload.method.len() > 120
+        || payload.notes.len() > 2000
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Enter a valid refund amount, date and method.".into(),
+        ));
+    }
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    if let Some(result) = super::idempotency::replay(&tx, ctx.org_id, Some(&key)).await? {
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
+    if payload.refund_date > crate::db::customer_accounts::org_today(&tx, ctx.org_id).await? {
+        return Err(AppError::UnprocessableEntity(
+            "The refund date cannot be in the future.".into(),
+        ));
+    }
+    let receipt = credit(&tx, ctx.org_id, credit_id).await?;
+    if receipt.get("reversed_at").is_some_and(|v| !v.is_null()) {
+        return Err(AppError::Conflict(
+            "This customer credit has been reversed.".into(),
+        ));
+    }
+    if receipt
+        .get("received_date")
+        .and_then(Value::as_str)
+        .is_none_or(|date| payload.refund_date.as_str() < date)
+    {
+        return Err(AppError::UnprocessableEntity(
+            "The refund date cannot precede the credit date.".into(),
+        ));
+    }
+    if payload.amount_minor
+        > receipt
+            .get("available_minor")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    {
+        return Err(AppError::Conflict(
+            "The available credit changed. Reload and try again.".into(),
+        ));
+    }
+    ensure_no_hold(
+        &tx,
+        ctx.org_id,
+        receipt
+            .get("client_id")
+            .and_then(Value::as_i64)
+            .ok_or(AppError::ResourceNotFound)?,
+        credit_id,
+        None,
+    )
+    .await?;
+    tx.execute("INSERT INTO customer_credit_refunds (org_id, credit_id, amount_minor, refund_date, method, notes, created_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)", [SqlValue::Integer(ctx.org_id), SqlValue::Integer(credit_id), SqlValue::Integer(payload.amount_minor), SqlValue::Text(payload.refund_date), SqlValue::Text(payload.method.trim().into()), SqlValue::Text(payload.notes), SqlValue::Integer(ctx.user_id)]).await?;
+    let id = tx.last_insert_rowid();
+    let audit = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "customer_credit.refunded",
+        AuditCategory::Financial,
+        "customer_credit_receipts",
+        Some(credit_id),
+    )
+    .with_metadata(json!({"refund_id":id,"amount_minor":payload.amount_minor}));
+    persist_audit_event(&tx, &audit).await?;
+    let result = json!({"id":id});
+    super::idempotency::remember(&tx, ctx.org_id, Some(&key), &result).await?;
+    tx.commit().await?;
+    Ok(Json(result))
+}
+
+pub async fn reverse_refund(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    ctx: OrgContext,
+    Path((_org, credit_id, refund_id)): Path<(i64, i64, i64)>,
+) -> Result<Json<Value>, AppError> {
+    let db = state.conn()?;
+    ctx.require_invoice_payments(&db).await?;
+    ctx.require_manage()?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let receipt = credit(&tx, ctx.org_id, credit_id).await?;
+    let mut rows = tx.query("SELECT reversed_at FROM customer_credit_refunds WHERE org_id = ? AND credit_id = ? AND id = ?", [ctx.org_id, credit_id, refund_id]).await?;
+    let reversed = rows
+        .next()
+        .await?
+        .ok_or(AppError::ResourceNotFound)?
+        .get::<Option<String>>(0)?
+        .is_some();
+    while rows.next().await?.is_some() {}
+    drop(rows);
+    if reversed {
+        tx.commit().await?;
+        return Ok(Json(json!({"reversed":true})));
+    }
+    if receipt.get("reversed_at").is_some_and(|v| !v.is_null()) {
+        return Err(AppError::Conflict(
+            "This customer credit has been reversed.".into(),
+        ));
+    }
+    ensure_no_hold(
+        &tx,
+        ctx.org_id,
+        receipt
+            .get("client_id")
+            .and_then(Value::as_i64)
+            .ok_or(AppError::ResourceNotFound)?,
+        credit_id,
+        None,
+    )
+    .await?;
+    tx.execute("UPDATE customer_credit_refunds SET reversed_at = datetime('now'), reversed_by_user_id = ? WHERE org_id = ? AND credit_id = ? AND id = ? AND reversed_at IS NULL", [ctx.user_id, ctx.org_id, credit_id, refund_id]).await?;
+    let audit = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "customer_credit.refund_reversed",
+        AuditCategory::Financial,
+        "customer_credit_receipts",
+        Some(credit_id),
+    )
+    .with_metadata(json!({"refund_id":refund_id}));
+    persist_audit_event(&tx, &audit).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"reversed":true})))
+}
+
+/// Link a historical unapplied split-payment balance without changing the payment itself.
+pub async fn import_legacy(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    ctx: OrgContext,
+    Path((_org, payment_id)): Path<(i64, i64)>,
+    headers: HeaderMap,
+    Json(payload): Json<ImportLegacyPayload>,
+) -> Result<Json<Value>, AppError> {
+    let db = state.conn()?;
+    ctx.require_invoice_payments(&db).await?;
+    ctx.require_manage()?;
+    let key = key(
+        &headers,
+        &ctx,
+        format!(
+            "/organizations/{}/payments/{payment_id}/import-credit",
+            ctx.org_id
+        ),
+        &payload,
+    )?;
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    if let Some(result) = super::idempotency::replay(&tx, ctx.org_id, Some(&key)).await? {
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
+    let mut prior = tx.query("SELECT id, reversed_at, client_id, currency, amount_minor FROM customer_credit_receipts WHERE org_id = ? AND legacy_payment_id = ?", [ctx.org_id, payment_id]).await?;
+    let previous = if let Some(row) = prior.next().await? {
+        Some(row_to_json(&row)?)
+    } else {
+        None
+    };
+    while prior.next().await?.is_some() {}
+    drop(prior);
+    if let Some(previous) = &previous
+        && previous.get("reversed_at").is_none_or(Value::is_null)
+    {
+        let id = previous
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or(AppError::ResourceNotFound)?;
+        let result = json!({"credit_id":id});
+        super::idempotency::remember(&tx, ctx.org_id, Some(&key), &result).await?;
+        tx.commit().await?;
+        return Ok(Json(result));
+    }
+    let mut rows = tx.query("SELECT p.unapplied_minor, p.payment_group_id, p.payment_date, p.method, p.archived_at, d.client_id, d.currency FROM invoice_payments p JOIN documents d ON d.org_id = p.org_id AND d.id = p.invoice_id WHERE p.org_id = ? AND p.id = ? AND d.kind = 'invoice'", [ctx.org_id, payment_id]).await?;
+    let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let amount = row.get::<i64>(0)?;
+    let group = row
+        .get::<Option<String>>(1)?
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| AppError::Conflict("This legacy payment needs manual review.".into()))?;
+    let date = row.get::<String>(2)?;
+    let method = row.get::<String>(3)?;
+    let archived = row.get::<Option<String>>(4)?.is_some();
+    let client = row.get::<Option<i64>>(5)?.ok_or_else(|| {
+        AppError::Conflict("A saved customer is required to import this credit.".into())
+    })?;
+    let currency = normalize_currency(row.get::<Option<String>>(6)?.as_deref())
+        .ok_or_else(|| AppError::Conflict("Payment currency requires review.".into()))?;
+    while rows.next().await?.is_some() {}
+    drop(rows);
+    if archived
+        || amount <= 0
+        || amount > MAX_MINOR
+        || amount != payload.expected_unapplied_minor
+        || date.len() != 10
+        || chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err()
+    {
+        return Err(AppError::Conflict(
+            "The payment changed or needs review. Reload it before importing.".into(),
+        ));
+    }
+    let customer = crate::db::clients::find_by_id(&tx, ctx.org_id, client)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if customer.get("archived_at").is_some_and(|v| !v.is_null()) {
+        return Err(AppError::Conflict(
+            "Restore the customer before importing credit.".into(),
+        ));
+    }
+    let mut grouped = tx.query("SELECT p.unapplied_minor, p.archived_at, d.client_id, d.currency, d.kind, p.id, p.invoice_id, p.amount_minor, p.payment_date, p.method FROM invoice_payments p JOIN documents d ON d.org_id = p.org_id AND d.id = p.invoice_id WHERE p.org_id = ? AND p.payment_group_id = ?", [SqlValue::Integer(ctx.org_id), SqlValue::Text(group)]).await?;
+    let mut balances = 0;
+    let mut count = 0;
+    let mut entries = Vec::new();
+    while let Some(row) = grouped.next().await? {
+        count += 1;
+        if row.get::<i64>(0)? != 0 {
+            balances += 1;
+        }
+        let entry_amount = row.get::<i64>(7)?;
+        if row.get::<Option<String>>(1)?.is_some()
+            || row.get::<Option<i64>>(2)? != Some(client)
+            || normalize_currency(row.get::<Option<String>>(3)?.as_deref()).as_deref()
+                != Some(currency.as_str())
+            || row.get::<String>(4)? != "invoice"
+            || entry_amount <= 0
+            || row.get::<String>(8)? != date
+            || row.get::<String>(9)? != method
+        {
+            return Err(AppError::Conflict(
+                "This split payment has mixed or archived records and needs manual review.".into(),
+            ));
+        }
+        entries.push((row.get::<i64>(5)?, row.get::<i64>(6)?, entry_amount));
+    }
+    drop(grouped);
+    if count == 0 || balances != 1 {
+        return Err(AppError::Conflict(
+            "This split payment has unexpected balances and needs manual review.".into(),
+        ));
+    }
+    for (entry_id, invoice_id, entry_amount) in entries {
+        let mut checks = tx.query("SELECT COUNT(*), COALESCE(SUM(CASE WHEN invoice_id = ?3 AND amount_minor = ?4 THEN 1 ELSE 0 END), 0) FROM payment_allocations WHERE org_id = ?1 AND payment_id = ?2", [ctx.org_id, entry_id, invoice_id, entry_amount]).await?;
+        let row = checks.next().await?.ok_or(AppError::ResourceNotFound)?;
+        if row.get::<i64>(0)? != 1 || row.get::<i64>(1)? != 1 {
+            return Err(AppError::Conflict(
+                "This split payment has unexpected allocations and needs manual review.".into(),
+            ));
+        }
+        while checks.next().await?.is_some() {}
+    }
+    let id = if let Some(previous) = previous {
+        if previous.get("client_id").and_then(Value::as_i64) != Some(client)
+            || previous.get("currency").and_then(Value::as_str) != Some(currency.as_str())
+            || previous.get("amount_minor").and_then(Value::as_i64) != Some(amount)
+        {
+            return Err(AppError::Conflict(
+                "The legacy payment changed and needs manual review.".into(),
+            ));
+        }
+        let id = previous
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or(AppError::ResourceNotFound)?;
+        tx.execute("UPDATE customer_credit_receipts SET reversed_at = NULL, reversed_by_user_id = NULL WHERE org_id = ? AND id = ? AND reversed_at IS NOT NULL", [ctx.org_id,id]).await?;
+        id
+    } else {
+        tx.execute("INSERT INTO customer_credit_receipts (org_id, client_id, currency, amount_minor, received_date, method, notes, created_by_user_id, source_kind, legacy_payment_id) VALUES (?, ?, ?, ?, ?, ?, 'Imported from a legacy split payment', ?, 'legacy', ?)", [SqlValue::Integer(ctx.org_id), SqlValue::Integer(client), SqlValue::Text(currency), SqlValue::Integer(amount), SqlValue::Text(date), SqlValue::Text(method), SqlValue::Integer(ctx.user_id), SqlValue::Integer(payment_id)]).await?;
+        tx.last_insert_rowid()
+    };
+    let audit = AuditEvent::from_context(
+        &audit_ctx.with_org_context(&ctx, None),
+        "customer_credit.legacy_imported",
+        AuditCategory::Financial,
+        "customer_credit_receipts",
+        Some(id),
+    )
+    .with_metadata(json!({"payment_id":payment_id,"amount_minor":amount}));
+    persist_audit_event(&tx, &audit).await?;
+    let result = json!({"credit_id":id});
+    super::idempotency::remember(&tx, ctx.org_id, Some(&key), &result).await?;
+    tx.commit().await?;
+    Ok(Json(result))
 }

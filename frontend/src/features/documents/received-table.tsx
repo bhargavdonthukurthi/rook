@@ -30,6 +30,7 @@ import { ALL_METHODS } from "./payments-table";
 import {
   accountMethodCode,
   accountReceivedRow,
+  creditReceivedRow,
   invoiceReceivedRow,
   mergeReceived,
   receivedMethods,
@@ -70,7 +71,6 @@ export function ReceivedPayments({
   const { context, organization } = useWorkspace();
   const { store } = useAuth();
   const withInvoices = source === "all";
-  const advances = useQuery({ queryKey: queryKey(context, "customer-credit-summary"), queryFn: ({ signal }) => customerCreditsApi.summary(store.api, context, signal), enabled: withInvoices, retry: false });
   const accountCode = method === ALL_METHODS ? undefined : accountMethodCode(method);
   // Check and Other only exist on invoice payments: asking the server for them would only return an empty list.
   const withAccounts = method === ALL_METHODS || accountCode !== null;
@@ -79,6 +79,7 @@ export function ReceivedPayments({
       ? { date_from: dateFrom || undefined, date_to: dateTo || undefined }
       : undefined;
   const invoices = usePayments(undefined, withInvoices && !invalidDates, dateRange);
+  const advances = useQuery({ queryKey: queryKey(context, "customer-credit-cash-entries", dateRange ?? null), queryFn: ({ signal }) => customerCreditsApi.cashEntries(store.api, context, dateRange ?? {}, signal), enabled: withInvoices && !invalidDates, retry: false });
   const accounts = useAccountPayments(
     {
       ...(accountCode ? { method: accountCode } : {}),
@@ -105,22 +106,25 @@ export function ReceivedPayments({
         : [],
     [withAccounts, accounts.data, organization.currency],
   );
+  const creditRows = useMemo(() => withInvoices ? (advances.data?.data ?? []).map(creditReceivedRow).filter((row) => method === ALL_METHODS || row.method === method) : [], [withInvoices, advances.data, method]);
   const hasMore = withAccounts && accounts.hasNextPage === true;
   const rows = useMemo(
-    () => mergeReceived(invoiceRows, accountRows, hasMore),
-    [invoiceRows, accountRows, hasMore],
+    () => mergeReceived([...invoiceRows, ...creditRows], accountRows, hasMore),
+    [invoiceRows, creditRows, accountRows, hasMore],
   );
   const knownTotal =
-    invoiceRows.length + (accounts.data?.pages[0]?.total ?? accountRows.length);
+    invoiceRows.length + creditRows.length + (accounts.data?.pages[0]?.total ?? accountRows.length);
 
   const pending =
-    (withInvoices && invoices.isPending) || (withAccounts && accounts.isPending);
+    (withInvoices && (invoices.isPending || advances.isPending)) || (withAccounts && accounts.isPending);
   const invoiceFailed = withInvoices && invoices.isError;
+  const creditFailed = withInvoices && advances.isError;
   const accountFailed = withAccounts && accounts.isError;
   // Every source that was asked for failed (a source that was not asked for neither succeeds nor fails).
   const allFailed =
     (withInvoices || withAccounts) &&
     (invoiceFailed || !withInvoices) &&
+    (creditFailed || !withInvoices) &&
     (accountFailed || !withAccounts);
   const totals = useMemo(() => receivedTotals(rows), [rows]);
 
@@ -131,7 +135,7 @@ export function ReceivedPayments({
           id: "source",
           enableHiding: false,
           header: "Source",
-          accessorFn: (r) => (r.source === "invoice" ? r.invoiceRef : "Customer account"),
+          accessorFn: (r) => (r.source === "invoice" ? r.invoiceRef : r.source === "credit" ? (r.entryType === "refund" ? "Customer credit refund" : "Customer advance") : "Customer account"),
           cell: ({ row }) => {
             const r = row.original;
             return r.source === "invoice" ? (
@@ -141,6 +145,8 @@ export function ReceivedPayments({
               >
                 {`Invoice ${r.invoiceRef}`}
               </Link>
+            ) : r.source === "credit" ? (
+              <Link to={`/org/${context.orgId}/clients/${r.clientId}`} className="font-semibold text-brand hover:underline">{r.entryType === "refund" ? "Credit refund" : "Customer advance"}</Link>
             ) : (
               <span className="flex flex-col">
                 <Link
@@ -218,13 +224,13 @@ export function ReceivedPayments({
   const filtered = method !== ALL_METHODS;
   const bothFailedMessage = [
     invoiceFailed ? safeMessage(invoices.error) : null,
+    creditFailed ? safeMessage(advances.error) : null,
     accountFailed ? safeMessage(accounts.error) : null,
   ].find(Boolean);
   return (
     <>
-      {withInvoices && advances.data?.data.some((entry) => entry.total_minor > 0) && <InlineAlert tone="warning">Advance receipts are managed separately and are not included in this combined list or its totals. Open Customer advances to review them.</InlineAlert>}
-      {withInvoices && advances.isError && <InlineAlert tone="warning">Advance receipt totals could not be loaded; this list may be incomplete.</InlineAlert>}
-      {withInvoices && invoices.data?.some((payment) => (payment.unapplied_minor ?? 0) !== 0) && <InlineAlert tone="warning">Older invoice payments include unapplied amounts that are not included in the totals here. Select invoice payments to review them.</InlineAlert>}
+      {creditFailed && !allFailed && <InlineAlert tone="warning">Customer credit receipts and refunds could not be loaded. <Button type="button" variant="secondary" size="sm" onClick={() => void advances.refetch()}>Retry</Button></InlineAlert>}
+      {withInvoices && invoices.data?.some((payment) => (payment.unapplied_minor ?? 0) !== 0 && !payment.legacy_credit_id) && <InlineAlert tone="warning">Older invoice payments include unapplied amounts that are not included in the totals here. Select invoice payments to review them.</InlineAlert>}
       {report && !allFailed && <ReceivedSummary totals={totals} pending={pending} hasMore={hasMore} />}
       {invoiceFailed && !allFailed && (
         <InlineAlert
@@ -264,6 +270,7 @@ export function ReceivedPayments({
         error={allFailed ? (bothFailedMessage ?? "Could not load payments") : undefined}
         onRetry={() => {
           if (invoiceFailed) void invoices.refetch();
+          if (creditFailed) void advances.refetch();
           if (accountFailed) void accounts.refetch();
         }}
         isFiltered={filtered}

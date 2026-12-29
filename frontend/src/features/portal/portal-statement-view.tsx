@@ -348,7 +348,7 @@ export function PortalStatementView({
           summarized separately per currency below.
         </InlineAlert>
       )}
-      {advanceTotals && advanceTotals.length > 0 && <InlineAlert tone="info">Available customer advance: {advanceTotals.map((entry, index) => <span key={entry.currency}>{index > 0 && ", "}<CurrencyAmount currency={entry.currency} minor={entry.available_minor} /></span>)}. This has not yet been applied to an invoice.</InlineAlert>}
+      {advanceTotals && advanceTotals.length > 0 && <InlineAlert tone="info">Available customer credit: {advanceTotals.map((entry, index) => <span key={entry.currency}>{index > 0 && ", "}<CurrencyAmount currency={entry.currency} minor={entry.available_minor} /></span>)}. This has not yet been applied to an invoice.</InlineAlert>}
 
       {effectiveCurrencyTotals.map((totals) => (
         <SummaryStrip

@@ -1768,7 +1768,7 @@ pub async fn export_invoice_payments(
 ) -> Result<ExportResult, AppError> {
     let (currency, stamp) = org_currency_and_stamp(conn, org_id).await?;
     let mut sql = "SELECT p.id, p.invoice_id, p.amount_minor, COALESCE(p.unapplied_minor, 0) AS unapplied_minor, \
-        p.payment_group_id, p.payment_date, p.method, p.notes, \
+        p.payment_group_id, p.payment_date, p.method, p.notes, (SELECT r.id FROM customer_credit_receipts r WHERE r.org_id = p.org_id AND r.legacy_payment_id = p.id AND r.reversed_at IS NULL) AS legacy_credit_id, \
         d.reference AS invoice_ref, d.recipient AS client_name, d.currency \
         FROM invoice_payments p JOIN documents d ON d.id = p.invoice_id WHERE p.org_id = ?"
         .to_string();
@@ -1790,6 +1790,7 @@ pub async fn export_invoice_payments(
         "Currency",
         "Amount Allocated",
         "Unapplied Credit",
+        "Transferred Credit ID",
         "Method",
         "Payment Group",
         "Notes",
@@ -1831,6 +1832,10 @@ pub async fn export_invoice_payments(
                         .unwrap_or(0),
                     Some(cur),
                 ),
+                true,
+            ),
+            sanitize_cell(
+                &j.get("legacy_credit_id").and_then(|v| v.as_i64()).map(|v| v.to_string()).unwrap_or_default(),
                 true,
             ),
             sanitize_cell(
@@ -2007,10 +2012,11 @@ async fn load_b2b_for_accounting(
     date_to: Option<&str>,
 ) -> Result<Vec<serde_json::Value>, AppError> {
     let mut sql =
-        "SELECT id, client_id, kind, reference, recipient, client_email, client_address, \
+        "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, client_address, \
         status, issue_date, due_date, currency, items_json, tax_percent, tax_amount_minor, \
         subtotal_minor, discount_amount_minor, total_minor, payment_terms, notes, \
-        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id \
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id, \
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.source_invoice_reference') ELSE NULL END AS source_invoice_reference \
         FROM documents WHERE org_id = ? AND kind IN ('invoice', 'credit_note') \
         AND archived_at IS NULL AND status NOT IN ('draft', 'open', 'pending_approval', 'void')"
             .to_string();
@@ -2036,6 +2042,16 @@ async fn load_b2b_for_accounting(
         list.push(crate::db::row::row_to_json(&r)?);
     }
     Ok(list)
+}
+
+fn ensure_accounting_tax_supported(is_uae: bool, category: &str, rate: f64) -> Result<(), AppError> {
+    if !rate.is_finite() || !(0.0..=100.0).contains(&rate) {
+        return Err(AppError::UnprocessableEntity("Review the document tax rate before exporting.".into()));
+    }
+    if is_uae && category == "standard" && rate > 0.0 && (rate - 5.0).abs() > 0.000_001 {
+        return Err(AppError::UnprocessableEntity("This accounting export only maps the UAE standard rate of 5%. Review the tax mapping before exporting.".into()));
+    }
+    Ok(())
 }
 
 pub async fn export_xero_invoices(
@@ -2108,6 +2124,9 @@ pub async fn export_xero_invoices(
             .and_then(|v| v.as_str())
             .unwrap_or("");
         let inv_no = doc.get("reference").and_then(|v| v.as_str()).unwrap_or("");
+        let export_reference = if doc.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() {
+            format!("Debit note for {}", doc.get("source_invoice_reference").and_then(|v| v.as_str()).unwrap_or("original invoice"))
+        } else { inv_no.to_string() };
         let inv_date = doc.get("issue_date").and_then(|v| v.as_str()).unwrap_or("");
         let due_date = doc
             .get("due_date")
@@ -2131,6 +2150,7 @@ pub async fn export_xero_invoices(
         };
 
         if items.is_empty() {
+            ensure_accounting_tax_supported(is_uae, "standard", doc_tax_pct)?;
             let subtotal_minor = doc
                 .get("subtotal_minor")
                 .and_then(|v| v.as_i64())
@@ -2144,7 +2164,7 @@ pub async fn export_xero_invoices(
                 sanitize_cell(email, false),
                 sanitize_cell(addr, false),
                 sanitize_cell(inv_no, false),
-                sanitize_cell(inv_no, false),
+                sanitize_cell(&export_reference, false),
                 sanitize_cell(inv_date, false),
                 sanitize_cell(due_date, false),
                 sanitize_cell(&minor_to_decimal(signed_total, Some(cur)), true),
@@ -2187,6 +2207,7 @@ pub async fn export_xero_invoices(
                     .get("taxRate")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(doc_tax_pct);
+                ensure_accounting_tax_supported(is_uae, cat, rate)?;
                 let line_tax_str = if idx == 0 {
                     minor_to_decimal(signed_tax, Some(cur))
                 } else {
@@ -2197,7 +2218,7 @@ pub async fn export_xero_invoices(
                     sanitize_cell(email, false),
                     sanitize_cell(addr, false),
                     sanitize_cell(inv_no, false),
-                    sanitize_cell(inv_no, false),
+                    sanitize_cell(&export_reference, false),
                     sanitize_cell(inv_date, false),
                     sanitize_cell(due_date, false),
                     sanitize_cell(&minor_to_decimal(signed_total, Some(cur)), true),
@@ -2283,7 +2304,10 @@ pub async fn export_quickbooks_invoices(
             .get("payment_terms")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        let memo = doc.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+        let original_memo = doc.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+        let memo = if doc.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() {
+            format!("Debit note for {}. {}", doc.get("source_invoice_reference").and_then(|v| v.as_str()).unwrap_or("original invoice"), original_memo)
+        } else { original_memo.to_string() };
 
         let items = doc
             .get("items_json")
@@ -2311,6 +2335,7 @@ pub async fn export_quickbooks_invoices(
         };
 
         if items.is_empty() {
+            ensure_accounting_tax_supported(is_uae, "standard", doc_tax_pct)?;
             let subtotal_minor = doc
                 .get("subtotal_minor")
                 .and_then(|v| v.as_i64())
@@ -2330,7 +2355,7 @@ pub async fn export_quickbooks_invoices(
                 sanitize_cell(inv_date, false),
                 sanitize_cell(due_date, false),
                 sanitize_cell(terms, false),
-                sanitize_cell(memo, false),
+                sanitize_cell(&memo, false),
                 sanitize_cell("Services", false),
                 sanitize_cell(inv_no, false),
                 sanitize_cell(if is_cn { "-1" } else { "1" }, true),
@@ -2371,6 +2396,7 @@ pub async fn export_quickbooks_invoices(
                     .get("taxRate")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(doc_tax_pct);
+                ensure_accounting_tax_supported(is_uae, cat, tax_rate)?;
                 let line_tax_str = if idx == 0 {
                     minor_to_decimal(signed_tax, Some(cur))
                 } else {
@@ -2382,7 +2408,7 @@ pub async fn export_quickbooks_invoices(
                     sanitize_cell(inv_date, false),
                     sanitize_cell(due_date, false),
                     sanitize_cell(terms, false),
-                    sanitize_cell(memo, false),
+                    sanitize_cell(&memo, false),
                     sanitize_cell(&desc, false),
                     sanitize_cell(&desc, false),
                     sanitize_cell(&format!("{:.3}", export_qty), true),
@@ -2429,7 +2455,7 @@ pub async fn export_b2b_tally(
                     .unwrap_or(0);
             serde_json::json!({
                 "id": d.get("id"),
-                "kind": d.get("kind"),
+                "kind": if d.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() { "debit_note" } else { d.get("kind").and_then(|v| v.as_str()).unwrap_or("") },
                 "status": d.get("status"),
                 "entry_date": d.get("issue_date"),
                 "reference_no": d.get("reference"),

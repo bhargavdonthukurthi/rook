@@ -304,6 +304,8 @@ export const documentsApi = {
         taxCategory?: string;
         taxRate?: number;
       }>;
+      surplus_client_id?: number;
+      surplus_client_confirmed?: boolean;
     },
     idempotencyKey?: string,
   ) =>

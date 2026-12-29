@@ -5426,6 +5426,20 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Preserve the origin of customer credit and record refunds independently.
+    if !versions.contains(&124) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE customer_credit_receipts ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'cash'").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE customer_credit_receipts ADD COLUMN source_document_id INTEGER").await?;
+        execute_ignore_dup(&tx, "ALTER TABLE customer_credit_receipts ADD COLUMN legacy_payment_id INTEGER").await?;
+        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_note_receipt ON customer_credit_receipts(org_id, source_document_id) WHERE source_kind = 'credit_note' AND source_document_id IS NOT NULL", ()).await?;
+        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_credit_legacy_payment ON customer_credit_receipts(org_id, legacy_payment_id) WHERE legacy_payment_id IS NOT NULL", ()).await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS customer_credit_refunds (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, credit_id INTEGER NOT NULL, amount_minor INTEGER NOT NULL CHECK(amount_minor > 0), refund_date TEXT NOT NULL, method TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', created_by_user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), reversed_at TEXT, reversed_by_user_id INTEGER)", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_credit_refunds_credit ON customer_credit_refunds(org_id, credit_id, reversed_at)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (124)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

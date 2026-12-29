@@ -138,6 +138,7 @@ export const paymentRowSchema = z.object({
   amount: rowNumber,
   amount_minor: minorSchema,
   unapplied_minor: minorSchema.optional(),
+  legacy_credit_id: idSchema.nullish(),
   payment_group_id: z.string().nullish(),
   payment_date: z.string(),
   method: rowText,

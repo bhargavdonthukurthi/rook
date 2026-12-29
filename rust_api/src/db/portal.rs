@@ -1756,7 +1756,7 @@ pub async fn get_public_portal(
             let mut pay_rows = conn
                 .query(
                     "SELECT id, amount_minor, payment_date, method, notes FROM invoice_payments WHERE org_id = ?1 AND invoice_id = ?2 \
-                     UNION ALL SELECT -id, amount_minor, substr(created_at, 1, 10), 'Customer advance', '' FROM customer_credit_applications WHERE org_id = ?1 AND invoice_id = ?2 AND reversed_at IS NULL ORDER BY payment_date DESC, id DESC LIMIT 50",
+                     UNION ALL SELECT -id, amount_minor, substr(created_at, 1, 10), 'Customer credit', '' FROM customer_credit_applications WHERE org_id = ?1 AND invoice_id = ?2 AND reversed_at IS NULL ORDER BY payment_date DESC, id DESC LIMIT 50",
                     [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
                 )
                 .await?;
@@ -1845,7 +1845,7 @@ pub async fn get_public_portal(
              FROM invoice_payments ip \
              JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
              WHERE ip.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') \
-             UNION ALL SELECT -a.id, a.invoice_id, d.reference, a.amount_minor, substr(a.created_at, 1, 10), 'Customer advance', '', COALESCE(NULLIF(d.currency, ''), ?1) \
+             UNION ALL SELECT -a.id, a.invoice_id, d.reference, a.amount_minor, substr(a.created_at, 1, 10), 'Customer credit', '', COALESCE(NULLIF(d.currency, ''), ?1) \
              FROM customer_credit_applications a JOIN documents d ON d.id = a.invoice_id AND d.org_id = a.org_id \
              WHERE a.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') AND a.reversed_at IS NULL \
              ORDER BY payment_date DESC, id DESC LIMIT 100",
@@ -1863,7 +1863,7 @@ pub async fn get_public_portal(
 
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let currency_totals = compute_statement_currency_totals(&documents, &org_currency, &today);
-    let mut advance_rows = conn.query("SELECT r.currency, SUM(r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0)) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.client_id = ? AND r.reversed_at IS NULL GROUP BY r.currency HAVING available_minor > 0 ORDER BY r.currency", [target.org_id, target.entity_id]).await?;
+    let mut advance_rows = conn.query("SELECT r.currency, SUM(r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0) - COALESCE((SELECT SUM(f.amount_minor) FROM customer_credit_refunds f WHERE f.org_id = r.org_id AND f.credit_id = r.id AND f.reversed_at IS NULL), 0)) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.client_id = ? AND r.reversed_at IS NULL GROUP BY r.currency HAVING available_minor > 0 ORDER BY r.currency", [target.org_id, target.entity_id]).await?;
     let mut advance_totals = Vec::new();
     while let Some(row) = advance_rows.next().await? { advance_totals.push(row_to_json(&row)?); }
 

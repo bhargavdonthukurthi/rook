@@ -1131,7 +1131,7 @@ export default function DocumentsPage() {
                       {
                         id: "tally",
                         label: "Accounting Voucher XML",
-                        description: "B2B XML vouchers; debit notes export as sales vouchers. Review tax mapping.",
+                        description: "B2B XML vouchers, including debit notes. Review tax mapping before import.",
                         spec: {
                           route: "exports/accounting/tally",
                           name: "accounting-b2b-vouchers",

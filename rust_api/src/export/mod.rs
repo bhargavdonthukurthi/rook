@@ -320,6 +320,8 @@ pub fn build_tally_sales_xml_for_regime(
         let sale_id = r.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
         let vch_type = if is_credit_note {
             "Credit Note"
+        } else if r.get("kind").and_then(|s| s.as_str()) == Some("debit_note") {
+            "Debit Note"
         } else {
             "Sales"
         };

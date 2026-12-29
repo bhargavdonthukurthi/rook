@@ -842,7 +842,8 @@ async fn build_action_center(
                  CASE WHEN ip.amount_minor > 0 THEN ip.amount_minor ELSE CAST(ROUND(ip.amount * 100) AS INTEGER) END AS amount_minor \
                  FROM invoice_payments ip JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
                  WHERE ip.org_id = ?1 AND strftime('%Y-%m', substr(ip.payment_date, 1, 10)) = strftime('%Y-%m', 'now') \
-                 UNION ALL SELECT currency AS cur, amount_minor FROM customer_credit_receipts WHERE org_id = ?1 AND reversed_at IS NULL AND strftime('%Y-%m', received_date) = strftime('%Y-%m', 'now')) GROUP BY cur ORDER BY cur",
+                 UNION ALL SELECT currency AS cur, amount_minor FROM customer_credit_receipts WHERE org_id = ?1 AND reversed_at IS NULL AND source_kind IN ('cash','legacy') AND strftime('%Y-%m', received_date) = strftime('%Y-%m', 'now') \
+                 UNION ALL SELECT r.currency AS cur, -f.amount_minor FROM customer_credit_refunds f JOIN customer_credit_receipts r ON r.org_id = f.org_id AND r.id = f.credit_id WHERE f.org_id = ?1 AND f.reversed_at IS NULL AND strftime('%Y-%m', f.refund_date) = strftime('%Y-%m', 'now')) GROUP BY cur ORDER BY cur",
                 [LibsqlValue::Integer(org_id), LibsqlValue::Text(fallback_currency.clone())],
             )
             .await?;

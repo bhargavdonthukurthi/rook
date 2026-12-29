@@ -554,11 +554,15 @@ pub fn create_router(state: AppState) -> Router {
         .route("/api/v1/organizations/{org_id}/customer-credits", get(customer_credits::list).post(customer_credits::create))
         .route("/api/v1/organizations/{org_id}/customer-credits/summary", get(customer_credits::summary))
         .route("/api/v1/organizations/{org_id}/customer-credits/export", get(customer_credits::export))
+        .route("/api/v1/organizations/{org_id}/customer-credits/cash-entries", get(customer_credits::cash_entries))
         .route("/api/v1/organizations/{org_id}/invoices/{invoice_id}/credit-applications", get(customer_credits::invoice_applications))
         .route("/api/v1/organizations/{org_id}/invoices/{invoice_id}/debit-notes", get(debit_notes::list).post(debit_notes::create))
         .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/applications", get(customer_credits::applications).post(customer_credits::apply))
         .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/applications/{application_id}/reverse", post(customer_credits::reverse_application))
         .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/reverse", post(customer_credits::reverse_receipt))
+        .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/refunds", get(customer_credits::refunds).post(customer_credits::refund))
+        .route("/api/v1/organizations/{org_id}/customer-credits/{credit_id}/refunds/{refund_id}/reverse", post(customer_credits::reverse_refund))
+        .route("/api/v1/organizations/{org_id}/payments/{payment_id}/import-credit", post(customer_credits::import_legacy))
         .route(
             "/api/v1/organizations/{org_id}/payments/{payment_id}/allocations",
             get(payments::get_payment_allocations),

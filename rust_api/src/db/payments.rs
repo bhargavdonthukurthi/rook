@@ -167,7 +167,7 @@ pub async fn list_payments(
             return Err(AppError::ResourceNotFound);
         }
         let stmt = db
-            .prepare("SELECT * FROM invoice_payments WHERE org_id = ? AND invoice_id = ? AND archived_at IS NULL ORDER BY payment_date DESC, id DESC")
+            .prepare("SELECT p.*, (SELECT r.id FROM customer_credit_receipts r WHERE r.org_id = p.org_id AND r.legacy_payment_id = p.id AND r.reversed_at IS NULL) AS legacy_credit_id FROM invoice_payments p WHERE p.org_id = ? AND p.invoice_id = ? AND p.archived_at IS NULL ORDER BY p.payment_date DESC, p.id DESC")
             .await?;
         let mut rows = stmt
             .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(iid)])
@@ -180,7 +180,7 @@ pub async fn list_payments(
     } else {
         let cols = get_payment_columns(db).await?;
         let extra_cols = if cols.contains("unapplied_minor") && cols.contains("payment_group_id") {
-            ", p.unapplied_minor, p.payment_group_id"
+            ", p.unapplied_minor, p.payment_group_id, (SELECT r.id FROM customer_credit_receipts r WHERE r.org_id = p.org_id AND r.legacy_payment_id = p.id AND r.reversed_at IS NULL) AS legacy_credit_id"
         } else {
             ""
         };
@@ -501,6 +501,10 @@ pub async fn reverse_payment_with_audit(
         .get("invoice_id")
         .and_then(|v| v.as_i64())
         .ok_or(AppError::ResourceNotFound)?;
+
+    if crate::db::documents::has_credit_note_surplus(&tx, org_id, invoice_id).await? {
+        return Err(AppError::Conflict("Void the credit note and resolve its customer credit before reversing this payment.".into()));
+    }
 
     let invoice = match find_by_id(&tx, org_id, invoice_id).await? {
         Some(doc) => doc,
@@ -1253,11 +1257,16 @@ pub async fn reverse_payment_group_with_audit(
     for payment in payments {
         let id = payment.get("id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
         let invoice_id = payment.get("invoice_id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
+        if crate::db::documents::has_credit_note_surplus(&tx, org_id, invoice_id).await? {
+            return Err(AppError::Conflict("Void the credit note and resolve its customer credit before reversing this payment.".into()));
+        }
         if payment.get("archived_at").is_none_or(Value::is_null) {
             return Err(AppError::Conflict("Archive every entry in this split payment before reversing the group.".into()));
         }
         if payment.get("unapplied_minor").and_then(Value::as_i64).unwrap_or(0) != 0 {
-            return Err(AppError::Conflict("A split payment with an unapplied balance cannot be reversed here.".into()));
+            let mut linked = tx.query("SELECT 1 FROM customer_credit_receipts WHERE org_id = ? AND legacy_payment_id = ? AND reversed_at IS NOT NULL", [org_id, id]).await?;
+            if linked.next().await?.is_none() { return Err(AppError::Conflict("Transfer and reverse the unapplied credit before reversing this split payment.".into())); }
+            while linked.next().await?.is_some() {} drop(linked);
         }
         if catalog.has_references(&tx, org_id, id, &["payment_id"], &["payment_allocations", "payment_reversals"]).await? {
             return Err(AppError::Conflict("This split payment has protected linked records.".into()));

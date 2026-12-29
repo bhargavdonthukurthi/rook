@@ -1491,6 +1491,7 @@ async fn load_revenue_summaries_map(
         while pay_rows.next().await?.is_some() {}
         let credit_sql = format!(
             "SELECT d.project_id, COALESCE(SUM(a.amount_minor), 0) FROM customer_credit_applications a \
+             JOIN customer_credit_receipts r ON r.org_id = a.org_id AND r.id = a.credit_id AND r.source_kind IN ('cash','legacy') \
              JOIN documents d ON d.org_id = a.org_id AND d.id = a.invoice_id \
              WHERE d.org_id = ?{d_pid} AND d.kind = 'invoice' AND d.currency = ? \
              AND d.status NOT IN ('draft', 'void') AND a.reversed_at IS NULL{doc_arch} GROUP BY d.project_id"

@@ -1,4 +1,5 @@
 import type { AccountPayment } from "../../api/account-payments";
+import type { CreditCashEntry } from "../../api/customer-credits";
 import { normalizeCurrency, sumMinor } from "../../domain/money";
 import { paymentMethods, savedMinor, type PaymentRow } from "./model";
 
@@ -49,6 +50,7 @@ type Common = {
 };
 export type ReceivedRow =
   | (Common & { source: "invoice"; id: number; invoiceId: number; invoiceRef: string })
+  | (Common & { source: "credit"; id: number; clientId: number; entryType: "receipt" | "refund" })
   | (Common & {
       source: "account";
       id: number;
@@ -59,6 +61,10 @@ export type ReceivedRow =
     });
 
 const day = (value: string) => value.slice(0, 10);
+
+export function creditReceivedRow(row: CreditCashEntry): ReceivedRow {
+  return { source: "credit", key: `credit-${row.entry_type}-${row.id}`, id: row.id, clientId: row.client_id, entryType: row.entry_type, date: day(row.entry_date), customer: row.client_name || "Unknown customer", method: row.method, currency: normalizeCurrency(row.currency), amountMinor: row.amount_minor, note: row.notes };
+}
 
 export function invoiceReceivedRow(row: PaymentRow, fallbackCurrency: string): ReceivedRow {
   const currency = normalizeCurrency(row.currency || fallbackCurrency);
@@ -98,7 +104,8 @@ export function accountReceivedRow(row: AccountPayment, fallbackCurrency: string
 /** Newest first; on the same day customer-account payments come first (the server's own order inside each source is kept by id). */
 export function compareReceived(a: ReceivedRow, b: ReceivedRow): number {
   if (a.date !== b.date) return a.date < b.date ? 1 : -1;
-  if (a.source !== b.source) return a.source === "account" ? -1 : 1;
+  if (a.source !== b.source) return (a.source === "account" ? 0 : a.source === "invoice" ? 1 : 2) - (b.source === "account" ? 0 : b.source === "invoice" ? 1 : 2);
+  if (a.source === "credit" && b.source === "credit" && a.entryType !== b.entryType) return a.entryType.localeCompare(b.entryType);
   return b.id - a.id;
 }
 

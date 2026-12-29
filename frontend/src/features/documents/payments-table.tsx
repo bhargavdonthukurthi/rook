@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Trash2 } from "lucide-react";
@@ -29,7 +29,8 @@ import { useWorkspace } from "../../app/workspace-context";
 import { canManage } from "../../auth/permissions";
 import { useResourceAction } from "../../api/resource-hooks";
 import { paymentsApi } from "../../api/documents";
-import { customerCreditsApi } from "../../api/customer-credits";
+import { customerCreditsApi, type CreditCashEntry } from "../../api/customer-credits";
+import { useWriteKey } from "../../api/idempotency";
 import { queryKey } from "../../auth/session";
 import { safeMessage } from "../../api/errors";
 import { usePayments, useInvalidateDocuments } from "./hooks";
@@ -91,7 +92,7 @@ export function PaymentSummary() {
   }
   return (
     <>
-      {query.data.some((payment) => (payment.unapplied_minor ?? 0) !== 0) && <InlineAlert tone="warning">These totals exclude older unapplied split-payment amounts. Review those amounts in the invoice payment list.</InlineAlert>}
+      {query.data.some((payment) => (payment.unapplied_minor ?? 0) !== 0 && !payment.legacy_credit_id) && <InlineAlert tone="warning">These totals exclude older unapplied split-payment amounts until transferred to customer credit. Review them in the invoice payment list.</InlineAlert>}
       {groups.map((group) => (
         <section
           key={group.currency}
@@ -138,6 +139,7 @@ export function PaymentsTable({
 }) {
   const { store } = useAuth();
   const { context, organization, role, modules } = useWorkspace();
+  const cache = useQueryClient();
   const listMode = invoiceId === undefined;
   const query = usePayments(
     invoiceId,
@@ -153,9 +155,12 @@ export function PaymentsTable({
   });
   const invalidate = useInvalidateDocuments();
   const [removal, setRemoval] = useState<PaymentRow | null>(null);
+  const [legacy, setLegacy] = useState<PaymentRow | null>(null);
+  const legacyWrite = useWriteKey(`legacy-credit:${context.userId}:${context.orgId}:${legacy?.id ?? "none"}`);
   const filtered =
     listMode && (method !== ALL_METHODS || dateFrom !== "" || dateTo !== "");
   const hasUnapplied = (query.data ?? []).some((payment) => (payment.unapplied_minor ?? 0) !== 0);
+  const hasPending = (query.data ?? []).some((payment) => (payment.unapplied_minor ?? 0) !== 0 && !payment.legacy_credit_id);
   const columns = useMemo<ColumnDef<PaymentRow>[]>(
     () => [
       tableTokenColumn(
@@ -226,7 +231,7 @@ export function PaymentsTable({
           const amount = row.original.unapplied_minor ?? 0;
           if (amount === 0) return <span className="text-muted-foreground">—</span>;
           const c = normalizeCurrency(row.original.currency || currency || organization.currency);
-          return c ? <CurrencyAmount currency={c} minor={amount} /> : <span className="text-muted-foreground text-xs">Review currency</span>;
+          return c ? <span><CurrencyAmount currency={c} minor={amount} />{row.original.legacy_credit_id && <span className="block text-xs text-muted-foreground">Transferred to credit</span>}</span> : <span className="text-muted-foreground text-xs">Review currency</span>;
         },
       })] : []),
       tableTextColumn({
@@ -252,6 +257,7 @@ export function PaymentsTable({
                   <RowActions
                     subject={`${row.original.invoice_ref || `Invoice ${row.original.invoice_id}`} payment dated ${row.original.payment_date}`}
                     items={[
+                      ...((row.original.unapplied_minor ?? 0) > 0 && !row.original.legacy_credit_id ? [{ label: "Transfer unapplied to customer credit", onSelect: () => setLegacy(row.original) }] : []),
                       {
                         label: "Archive payment",
                         icon: <Trash2 />,
@@ -271,7 +277,7 @@ export function PaymentsTable({
   );
   return (
     <>
-      {hasUnapplied && <InlineAlert tone="warning">Some older split payments have unapplied amounts. These amounts need review and cannot yet be reused as customer credit. The payment amount shown is the amount allocated to the invoice.</InlineAlert>}
+      {hasPending && <InlineAlert tone="warning">Some older split payments have unapplied amounts. Review each payment and transfer its balance to customer credit. The original payment remains unchanged.</InlineAlert>}
       <DataTable
         operational={invoiceId === undefined ? { userId: context.userId, orgId: context.orgId, tableId: "payments.invoices" } : undefined}
         label="Payments"
@@ -342,7 +348,9 @@ export function PaymentsTable({
           ) : undefined
         }
       />
+      {listMode && !invalidDates && <CreditCashEntries dateFrom={dateFrom} dateTo={dateTo} method={method} />}
       {invoiceId !== undefined && <InvoiceCreditApplications invoiceId={invoiceId} />}
+      {legacy && <ConfirmDialog open title="Transfer unapplied balance to credit?" description="The original payment remains unchanged. The balance will become reusable credit for the same customer and currency. Confirm this amount has not already been recorded separately." confirmLabel="Transfer to credit" onOpenChange={(open) => { if (!open) setLegacy(null); }} onConfirm={async () => { const result = await legacyWrite.once(() => customerCreditsApi.importLegacy(store.api, context, legacy.id, legacyWrite.key(), legacy.unapplied_minor ?? 0)); if (!result || !store.isCurrent(context)) return; legacyWrite.renew(); setLegacy(null); void Promise.all([invalidate(context), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-summary") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-cash-entries") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credits") }), cache.invalidateQueries({ queryKey: queryKey(context, "dashboard") })]).catch(() => undefined); }} />}
       {removal && (
         <ConfirmDialog
           open
@@ -375,6 +383,25 @@ export function PaymentsTable({
   );
 }
 
+function CreditCashEntries({ dateFrom, dateTo, method }: { dateFrom: string; dateTo: string; method: string }) {
+  const { store } = useAuth(); const { context } = useWorkspace();
+  const range = { date_from: dateFrom || undefined, date_to: dateTo || undefined };
+  const query = useQuery({ queryKey: queryKey(context, "customer-credit-cash-entries", range), queryFn: ({ signal }) => customerCreditsApi.cashEntries(store.api, context, range, signal), retry: false });
+  const columns = useMemo<ColumnDef<CreditCashEntry>[]>(() => [
+    tableTextColumn({ accessorKey: "client_name", header: "Customer", cell: ({ row }) => <Link className="underline" to={`/org/${context.orgId}/clients/${row.original.client_id}`}>{row.original.client_name}</Link> }),
+    tableTokenColumn({ accessorKey: "entry_date", header: "Date", cell: ({ row }) => <DateText value={row.original.entry_date} /> }),
+    tableTokenColumn({ accessorKey: "entry_type", header: "Type", cell: ({ row }) => row.original.entry_type === "refund" ? "Refund" : "Advance receipt" }),
+    tableTokenColumn({ accessorKey: "method", header: "Method" }),
+    tableAmountColumn({ accessorKey: "amount_minor", header: "Amount", cell: ({ row }) => <CurrencyAmount currency={row.original.currency} minor={row.original.amount_minor} /> }),
+    tableTextColumn({ accessorKey: "notes", header: "Notes" }),
+  ], [context.orgId]);
+  if (query.isPending) return <p className="text-sm">Loading credit receipts and refunds…</p>;
+  if (query.isError) return <InlineAlert tone="error">{safeMessage(query.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button></InlineAlert>;
+  const rows = query.data.data.filter((row) => method === ALL_METHODS || row.method === method);
+  if (!rows.length) return null;
+  return <section className="space-y-2"><h3 className="font-semibold">Customer credit receipts and refunds</h3><p className="text-sm text-muted-foreground">Refunds are shown as negative amounts. Applying credit to an invoice is not another cash receipt.</p><DataTable label="Customer credit receipts and refunds" mode="client" variant="embedded" data={rows} columns={columns} getRowId={(row) => `${row.entry_type}-${row.id}`} /></section>;
+}
+
 function InvoiceCreditApplications({ invoiceId }: { invoiceId: number }) {
   const { store } = useAuth();
   const { context } = useWorkspace();
@@ -382,5 +409,5 @@ function InvoiceCreditApplications({ invoiceId }: { invoiceId: number }) {
   if (query.isPending) return <p className="text-sm">Loading customer advance applications…</p>;
   if (query.isError) return <InlineAlert tone="error">{safeMessage(query.error)} <Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button></InlineAlert>;
   if (!query.data.data.length) return null;
-  return <section className="space-y-2"><h3 className="font-semibold">Customer advance applications</h3><p className="text-sm text-muted-foreground">These reduce the invoice balance; they are not new receipts.</p><ul className="space-y-2">{query.data.data.map((row) => <li key={row.id} className="flex flex-wrap justify-between gap-2 border border-border p-3"><span><CurrencyAmount currency={row.currency} minor={row.amount_minor} /> · Applied <DateText value={row.created_at} />{row.reversed_at && " · Reversed"}</span><span className="text-sm text-muted-foreground">Advance received <DateText value={row.received_date} /></span></li>)}</ul></section>;
+  return <section className="space-y-2"><h3 className="font-semibold">Customer credit applications</h3><p className="text-sm text-muted-foreground">These reduce the invoice balance; they are not new receipts.</p><ul className="space-y-2">{query.data.data.map((row) => <li key={row.id} className="flex flex-wrap justify-between gap-2 border border-border p-3"><span><CurrencyAmount currency={row.currency} minor={row.amount_minor} /> · Applied <DateText value={row.created_at} />{row.reversed_at && " · Reversed"}</span><span className="text-sm text-muted-foreground">Credit date <DateText value={row.received_date} /></span></li>)}</ul></section>;
 }

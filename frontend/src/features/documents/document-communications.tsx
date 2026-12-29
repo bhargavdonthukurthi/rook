@@ -6,6 +6,7 @@ import {
   Button,
   buttonVariants,
   Checkbox,
+  Combobox,
   ConfirmDialog,
   DateText,
   DetailPanel,
@@ -26,6 +27,7 @@ import { communicationsApi } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
 import { safeMessage } from "../../api/errors";
 import { useWriteKey } from "../../api/idempotency";
+import { useClientSearch } from "../../api/record-search";
 import { issueCreditNoteWithPdf } from "./issue-credit-note";
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import { formatQuoteRevision } from "../../domain/quote-revision";
@@ -901,6 +903,9 @@ export function IssueCreditNoteDialog({
   const [partialAmount, setPartialAmount] = useState("");
   const [partialDesc, setPartialDesc] = useState(`Adjustment credit for ${invoice.reference}`);
   const [notes, setNotes] = useState(`Credit note against ${invoice.reference}`);
+  const [surplusClient, setSurplusClient] = useState("");
+  const [confirmSurplusClient, setConfirmSurplusClient] = useState(false);
+  const clients = useClientSearch(open && !invoice.client_id, Number(surplusClient) || undefined);
   const [issueImmediately, setIssueImmediately] = useState(manage);
   const [busy, setBusy] = useState(false);
   const [savedDraft, setSavedDraft] = useState<AnyDocumentRow | null>(null);
@@ -910,6 +915,7 @@ export function IssueCreditNoteDialog({
     e.preventDefault();
     if (inFlight.current) return;
     setError(null);
+    if (!invoice.client_id && surplusClient && !confirmSurplusClient) { setError("Confirm the customer before creating the credit note."); return; }
     let items:
       | Array<{ description: string; quantity: number; unitPrice: number }>
       | undefined;
@@ -946,6 +952,7 @@ export function IssueCreditNoteDialog({
           notes: notes.trim(),
           status: "draft",
           items,
+          ...(!invoice.client_id && surplusClient ? { surplus_client_id: Number(surplusClient), surplus_client_confirmed: confirmSurplusClient } : {}),
         }, write.key());
         write.renew();
         if (!store.isCurrent(context)) return;
@@ -971,12 +978,13 @@ export function IssueCreditNoteDialog({
       open={open}
       onOpenChange={(next) => { if (!busy) onOpenChange(next); }}
       title={`Issue Credit Note for ${invoice.reference}`}
-      description="Create a partial or full credit note against the unpaid invoice amount. A credit note does not create an advance or refund."
+      description="Create a partial or full credit note. Any amount beyond the unpaid balance becomes reusable customer credit; a saved customer and the payments module are required for surplus."
     >
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         {error && !savedDraft && <InlineAlert tone="warning">If the result is uncertain, retry unchanged or check the invoice's credit-note history. <Button type="button" variant="secondary" size="sm" disabled={busy || Boolean(savedDraft)} onClick={() => { write.renew(); setError(null); }}>I checked; start a new credit note</Button></InlineAlert>}
         {savedDraft && <InlineAlert tone="info">Draft credit note {savedDraft.reference || `#${savedDraft.id}`} is saved. Retry issuing it or open the saved draft. <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { onOpenChange(false); onCreated(savedDraft.id); }}>Open saved draft</Button></InlineAlert>}
+        {!invoice.client_id && <div className="space-y-2"><FormField label="Customer for any reusable surplus" hint="Optional unless the credit exceeds the unpaid balance. This does not change the original invoice."><Combobox aria-label="Customer for reusable credit" value={surplusClient || null} onValueChange={(value) => { setSurplusClient(value ?? ""); setConfirmSurplusClient(false); }} options={clients.data.map((client) => ({ value: String(client.id), label: client.name }))} onQueryChange={clients.setQuery} filterOptions={false} loading={clients.isPending || clients.isFetching} emptyText={clients.isError ? "Customers could not be loaded." : "No matching customers"} placeholder="Search saved customers" disabled={busy || Boolean(savedDraft)} /></FormField>{clients.isError && <Button type="button" variant="secondary" size="sm" onClick={() => void clients.refetch()}>Retry customers</Button>}{surplusClient && <Checkbox checked={confirmSurplusClient} onCheckedChange={(value) => setConfirmSurplusClient(value === true)} label="I confirm this saved customer should receive any surplus credit" disabled={busy || Boolean(savedDraft)} />}</div>}
         <div className="border border-border bg-surface-subtle/50 p-3 space-y-2 text-sm">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
@@ -1019,7 +1027,7 @@ export function IssueCreditNoteDialog({
           </div>
           <p className="text-xs text-muted-foreground border-t border-border pt-2">
             {issueImmediately && manage
-              ? "When issued, the server calculates final tax and updates the invoice balance."
+              ? "When issued, the server calculates tax, updates the invoice balance and records any surplus as customer credit. Refunds are recorded separately."
               : "Saving as a draft does not change the invoice balance until the credit note is issued."}
           </p>
         </div>
@@ -1066,7 +1074,7 @@ export function IssueCreditNoteDialog({
           <Checkbox
             checked={issueImmediately}
             onCheckedChange={(v) => setIssueImmediately(v === true)}
-            label="Approve and apply credit note immediately to invoice balance"
+            label="Issue and apply this credit note immediately"
             disabled={busy || Boolean(savedDraft)}
           />
         )}

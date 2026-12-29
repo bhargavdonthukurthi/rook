@@ -1323,6 +1323,12 @@ pub async fn get_credited_minor(
     invoice_aggregate(db, "SELECT COALESCE(SUM(total_minor), 0) FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? AND status = 'approved'", vec![LibsqlValue::Integer(org_id), LibsqlValue::Integer(invoice_id)]).await
 }
 
+/// A payment cannot be reversed while a related credit-note surplus is outstanding.
+pub async fn has_credit_note_surplus(db: &Connection, org_id: i64, invoice_id: i64) -> Result<bool, AppError> {
+    let mut rows = db.query("SELECT 1 FROM customer_credit_receipts r JOIN documents n ON n.org_id = r.org_id AND n.id = r.source_document_id WHERE r.org_id = ? AND r.source_kind = 'credit_note' AND r.reversed_at IS NULL AND n.credited_document_id = ? LIMIT 1", [org_id, invoice_id]).await?;
+    let found = rows.next().await?.is_some(); while rows.next().await?.is_some() {} Ok(found)
+}
+
 pub async fn get_total_active_credit_minor(
     db: &Connection,
     org_id: i64,
@@ -2833,8 +2839,12 @@ pub async fn save_document_with_modules(
         if orig.get("retention_status").and_then(Value::as_str) == Some("released") && has_active_retention_claim(db, org_id, orig_id).await? {
             return Err(AppError::Conflict("Credit the retention release invoice rather than the original invoice after retention is released.".into()));
         }
-        if orig.get("client_id").and_then(Value::as_i64) != payload.client_id {
-            return Err(AppError::UnprocessableEntity("The credit note must use the invoice's customer.".to_string()));
+        let original_client = orig.get("client_id").and_then(Value::as_i64);
+        if original_client != payload.client_id {
+            let metadata = payload.meta_json.as_object();
+            if original_client.is_some() || payload.client_id.is_none() || metadata.and_then(|m| m.get("surplus_client_id")).and_then(Value::as_i64) != payload.client_id || metadata.and_then(|m| m.get("surplus_client_confirmed")).and_then(Value::as_bool) != Some(true) {
+                return Err(AppError::UnprocessableEntity("The credit note must use the invoice customer or an explicitly confirmed customer for a one-time invoice.".to_string()));
+            }
         }
         if orig_kind != "invoice"
             || PRE_ISSUE_STATUSES.contains(&orig_status)
@@ -2851,6 +2861,9 @@ pub async fn save_document_with_modules(
     } else {
         None
     };
+    if payload.kind == "credit_note" && previous.as_ref().is_some_and(|row| row.get("client_id").and_then(Value::as_i64) != payload.client_id) {
+        return Err(AppError::Conflict("A credit note cannot change its associated customer.".into()));
+    }
     if previous.as_ref().and_then(|row| row.get("archived_at")).is_some_and(|value| !value.is_null()) {
         return Err(AppError::Conflict("Restore this document before editing it.".into()));
     }
@@ -3608,15 +3621,14 @@ pub async fn save_document_with_modules(
                 });
             let active_credits =
                 get_total_active_credit_minor(db, org_id, orig_id, document_id).await?;
-            let paid_minor = get_paid_minor(db, org_id, orig_id).await?;
-            let max_credit = orig_total_minor.saturating_sub(paid_minor).max(0);
+            let max_credit = orig_total_minor.max(0);
             if status != "void"
                 && active_credits.checked_add(b.total).ok_or_else(|| {
                     AppError::UnprocessableEntity("Credit total exceeds the maximum allowed limit".into())
                 })? > max_credit
             {
                 return Err(AppError::UnprocessableEntity(
-                    "This credit exceeds the unpaid invoice amount. Credit-note surplus and refunds are not supported.".to_string(),
+                    "This credit exceeds the original invoice amount after existing credit notes.".to_string(),
                 ));
             }
         }
@@ -4593,9 +4605,15 @@ pub async fn create_credit_note_for_invoice(
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let status = get_str("status").unwrap_or_else(|| "draft".to_string());
 
+    let original_client = orig.get("client_id").and_then(Value::as_i64);
+    let selected_client = obj.as_ref().and_then(|m| m.get("surplus_client_id")).and_then(Value::as_i64);
+    let confirmed_client = obj.as_ref().and_then(|m| m.get("surplus_client_confirmed")).and_then(Value::as_bool).unwrap_or(false);
+    if selected_client.is_some() && (original_client.is_some() || !confirmed_client) {
+        return Err(AppError::UnprocessableEntity("Confirm the customer for this one-time invoice before creating the credit note.".into()));
+    }
     let payload = DocumentPayload {
         kind: "credit_note".to_string(),
-        client_id: orig.get("client_id").and_then(|v| v.as_i64()),
+        client_id: original_client.or(selected_client),
         project_id: orig.get("project_id").and_then(|v| v.as_i64()),
         reference: get_str("reference"),
         recipient: get_str("recipient").or_else(|| {
@@ -4677,6 +4695,8 @@ pub async fn create_credit_note_for_invoice(
             "credited_invoice_reference": orig.get("reference"),
             "document_title": "CREDIT NOTE",
             "document_type": "credit_note",
+            "surplus_client_id": selected_client,
+            "surplus_client_confirmed": confirmed_client,
             "client_tax_id": orig.get("meta_json").and_then(|meta| meta.get("client_tax_id")).and_then(Value::as_str).unwrap_or(""),
             "client_display_name": orig.get("meta_json").and_then(|meta| meta.get("client_display_name")).and_then(Value::as_str).unwrap_or(""),
             "salutation": orig.get("meta_json").and_then(|meta| meta.get("salutation")).and_then(Value::as_str).unwrap_or(""),
@@ -4809,6 +4829,7 @@ pub async fn set_document_status(
         return Err(AppError::Conflict("Void the invoice's active credit notes before voiding the invoice.".to_string()));
     }
 
+    let mut credit_surplus: Option<(i64, String, i64)> = None;
     if kind == "credit_note" && target == "approved" {
         let original_id = document.get("credited_document_id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
         let original = find_by_id(db, org_id, original_id).await?.ok_or(AppError::ResourceNotFound)?;
@@ -4832,8 +4853,45 @@ pub async fn set_document_status(
             let exponent = currency_exponent(original.get("currency").and_then(Value::as_str));
             to_minor(document.get("total").and_then(Value::as_f64).unwrap_or(0.0), exponent)
         });
-        if amount <= 0 || others.checked_add(amount).is_none_or(|total| total > original_total.saturating_sub(paid).max(0)) {
-            return Err(AppError::Conflict("The unpaid invoice amount changed. This credit note cannot create an advance or refund.".to_string()));
+        if amount <= 0 || others.checked_add(amount).is_none_or(|total| total > original_total.max(0)) {
+            return Err(AppError::Conflict("The credit exceeds the original invoice amount after existing credit notes.".to_string()));
+        }
+        if PRE_ISSUE_STATUSES.contains(&current) {
+            let issued_credits = get_credited_minor(db, org_id, original_id).await?;
+            let previous = paid.checked_add(issued_credits).ok_or_else(|| AppError::Conflict("Invoice settlement requires review.".into()))?;
+            let after = previous.checked_add(amount).ok_or_else(|| AppError::Conflict("Invoice settlement requires review.".into()))?;
+            let surplus = after.saturating_sub(original_total).max(0) - previous.saturating_sub(original_total).max(0);
+            if surplus > 0 {
+                let client = document.get("client_id").and_then(Value::as_i64).ok_or_else(|| AppError::Conflict("Select a saved customer before issuing a credit note with surplus.".into()))?;
+                let currency = normalize_currency(original.get("currency").and_then(Value::as_str)).ok_or_else(|| AppError::Conflict("Invoice currency requires review.".into()))?;
+                let client_row = crate::db::clients::find_by_id(db, org_id, client).await?.ok_or(AppError::ResourceNotFound)?;
+                if client_row.get("archived_at").is_some_and(|value| !value.is_null()) { return Err(AppError::Conflict("Restore the customer before creating reusable credit.".into())); }
+                let modules = crate::auth::active_modules_for_org(db, org_id).await?;
+                if !modules.contains("payments") { return Err(AppError::ModuleNotEnabled("payments".into())); }
+                if !modules.contains("clients") { return Err(AppError::ModuleNotEnabled("clients".into())); }
+                credit_surplus = Some((client, currency, surplus));
+            }
+        }
+    }
+
+    if kind == "credit_note" && target == "void" {
+        if current == "approved" {
+            let original_id = document.get("credited_document_id").and_then(Value::as_i64).ok_or(AppError::ResourceNotFound)?;
+            let mut latest = db.query("SELECT r.source_document_id FROM customer_credit_receipts r JOIN documents n ON n.org_id = r.org_id AND n.id = r.source_document_id WHERE r.org_id = ? AND r.source_kind = 'credit_note' AND r.reversed_at IS NULL AND n.credited_document_id = ? ORDER BY r.id DESC LIMIT 1", [org_id, original_id]).await?;
+            let latest_note = if let Some(row) = latest.next().await? { Some(row.get::<i64>(0)?) } else { None };
+            while latest.next().await?.is_some() {} drop(latest);
+            if latest_note.is_some_and(|id| id != document_id) { return Err(AppError::Conflict("Void newer credit notes with reusable surplus first.".into())); }
+        }
+        let mut rows = db.query("SELECT r.id, EXISTS(SELECT 1 FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL) OR EXISTS(SELECT 1 FROM customer_credit_refunds f WHERE f.org_id = r.org_id AND f.credit_id = r.id AND f.reversed_at IS NULL), r.client_id FROM customer_credit_receipts r WHERE r.org_id = ? AND r.source_kind = 'credit_note' AND r.source_document_id = ? AND r.reversed_at IS NULL", [org_id, document_id]).await?;
+        let source = if let Some(row) = rows.next().await? { Some((row.get::<i64>(0)?, row.get::<i64>(1)? != 0, row.get::<i64>(2)?)) } else { None };
+        while rows.next().await?.is_some() {} drop(rows);
+        if let Some((credit_id, used, client_id)) = source {
+            if used { return Err(AppError::Conflict("Reverse the credit note's applications and refunds before voiding it.".into())); }
+            let mut holds = db.query("SELECT 1 FROM legal_holds WHERE org_id = ?1 AND status = 'active' AND (scope = 'organization' OR (resource_type = 'customer_credit_receipts' AND (resource_id IS NULL OR resource_id = ?2)) OR (resource_type = 'documents' AND (resource_id IS NULL OR resource_id = ?3)) OR (resource_type IN ('client','clients') AND (resource_id IS NULL OR resource_id = ?4))) LIMIT 1", [org_id, credit_id, document_id, client_id]).await?;
+            if holds.next().await?.is_some() { return Err(AppError::Conflict("This credit note is under a legal hold.".into())); }
+            drop(holds);
+            db.execute("UPDATE customer_credit_receipts SET reversed_at = datetime('now'), reversed_by_user_id = ? WHERE org_id = ? AND id = ? AND reversed_at IS NULL", [user_id, org_id, credit_id]).await?;
+            emit_event(db, org_id, "customer_credit.source_voided", "customer_credit_receipts", credit_id, Some(&json!({"credit_note_id":document_id})), Some(user_id)).await?;
         }
     }
 
@@ -4857,6 +4915,12 @@ pub async fn set_document_status(
             return Err(AppError::Conflict("Generate and save the credit note PDF before issuing it.".to_string()));
         }
         db.execute("UPDATE documents SET issued_pdf_storage_key = ? WHERE org_id = ? AND id = ?", [LibsqlValue::Text(key.unwrap_or_default().to_string()), LibsqlValue::Integer(org_id), LibsqlValue::Integer(document_id)]).await?;
+        if let Some((client_id, currency, amount)) = credit_surplus {
+            let today = crate::db::customer_accounts::org_today(db, org_id).await?;
+            db.execute("INSERT INTO customer_credit_receipts (org_id, client_id, currency, amount_minor, received_date, method, notes, created_by_user_id, source_kind, source_document_id) VALUES (?, ?, ?, ?, ?, 'Credit note', '', ?, 'credit_note', ?)", [LibsqlValue::Integer(org_id), LibsqlValue::Integer(client_id), LibsqlValue::Text(currency), LibsqlValue::Integer(amount), LibsqlValue::Text(today), LibsqlValue::Integer(user_id), LibsqlValue::Integer(document_id)]).await?;
+            let credit_id = db.last_insert_rowid();
+            emit_event(db, org_id, "customer_credit.created_from_note", "customer_credit_receipts", credit_id, Some(&json!({"credit_note_id":document_id,"amount_minor":amount})), Some(user_id)).await?;
+        }
     }
 
     if issuing_document_invoice {
