@@ -950,7 +950,7 @@ function DocumentDetail({
           {kind === "quote" && (
             <details className="record-disclosure">
               <summary>Commercial details & follow-up{row.next_follow_up_at ? ` · ${row.next_follow_up_at.slice(0, 10)}` : ""}</summary>
-              <QuoteCommercialPanel quote={row} canEdit={canEdit} onDirtyChange={setCommercialDirty} />
+              <QuoteCommercialPanel key={row.id} quote={row} canEdit={canEdit} onDirtyChange={setCommercialDirty} />
             </details>
           )}
         </TabsContent>

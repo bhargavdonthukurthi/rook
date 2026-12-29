@@ -20,6 +20,7 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "Commercial details changed elsewhere. Reload the latest details before saving.",
   "The saved proforma no longer calculates to the same total. Review the source document before converting.",
   "The saved proforma financial breakdown changed. Review the source document before converting.",
   "This proforma is for a retention release. Review its source invoice and create the release through the retention workflow.",

@@ -6960,6 +6960,16 @@ pub struct QuoteCommercialPayload {
     pub clear_assigned_user: Option<bool>,
     pub next_follow_up_at: Option<String>,
     pub internal_notes: Option<String>,
+    pub expected: Option<QuoteCommercialSnapshot>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct QuoteCommercialSnapshot {
+    pub commercial_stage: Option<String>,
+    pub assigned_user_id: Option<i64>,
+    pub next_follow_up_at: Option<String>,
+    pub follow_up_revision: i64,
+    pub internal_notes: Option<String>,
 }
 
 pub async fn update_quote_commercial(
@@ -6981,6 +6991,21 @@ pub async fn update_quote_commercial(
 
     if doc.get("archived_at").is_some_and(|value| !value.is_null()) {
         return Err(AppError::Conflict("Restore this quotation before changing commercial details.".into()));
+    }
+
+    if let Some(expected) = &payload.expected {
+        let conflict = (payload.commercial_stage.is_some()
+            && doc.get("commercial_stage").and_then(Value::as_str) != expected.commercial_stage.as_deref())
+            || ((payload.assigned_user_id.is_some() || payload.clear_assigned_user == Some(true))
+                && doc.get("assigned_user_id").and_then(Value::as_i64) != expected.assigned_user_id)
+            || (payload.next_follow_up_at.is_some()
+                && (doc.get("next_follow_up_at").and_then(Value::as_str) != expected.next_follow_up_at.as_deref()
+                    || doc.get("follow_up_revision").and_then(Value::as_i64).unwrap_or(0) != expected.follow_up_revision))
+            || (payload.internal_notes.is_some()
+                && doc.get("internal_notes").and_then(Value::as_str) != expected.internal_notes.as_deref());
+        if conflict {
+            return Err(AppError::Conflict("Commercial details changed elsewhere. Reload the latest details before saving.".into()));
+        }
     }
 
     let mut stage = doc

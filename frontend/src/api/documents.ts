@@ -612,6 +612,13 @@ export const documentsApi = {
       clear_assigned_user?: boolean;
       next_follow_up_at?: string;
       internal_notes?: string;
+      expected?: {
+        commercial_stage: string | null;
+        assigned_user_id: number | null;
+        next_follow_up_at: string | null;
+        follow_up_revision: number;
+        internal_notes: string | null;
+      };
     },
   ) =>
     api.request(`${orgPath(context)}/quotes/${quoteId}/commercial`, {

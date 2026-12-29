@@ -10,6 +10,7 @@ import {
   Select,
 } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
+import { dateOnlySchema } from "../../domain/dates";
 import { useOptionalWorkspaceCapabilities } from "../../app/capabilities";
 import { addDays, suggestedTerms } from "./model";
 import type { DocumentForm } from "./schemas";
@@ -146,7 +147,7 @@ export function InvoiceExtras({
       const current = Number(form.getValues("retentionPercent"));
       const next = current > 0 ? current : 10;
       form.setValue("retentionPercent", String(next), { shouldDirty: true });
-      if (!form.getValues("retentionReleaseDate") && issueDate) {
+      if (!form.getValues("retentionReleaseDate") && dateOnlySchema.safeParse(issueDate).success) {
         form.setValue("retentionReleaseDate", addDays(issueDate, 365), {
           shouldDirty: true,
         });
@@ -286,13 +287,13 @@ export function InvoiceExtras({
                       percent > 0 &&
                       !form.getValues("retentionReleaseDate")
                     ) {
-                      const baseDate =
-                        issueDate || new Date().toISOString().slice(0, 10);
-                      form.setValue(
-                        "retentionReleaseDate",
-                        addDays(baseDate, 365),
-                        { shouldDirty: true },
-                      );
+                      if (dateOnlySchema.safeParse(issueDate).success) {
+                        form.setValue(
+                          "retentionReleaseDate",
+                          addDays(issueDate, 365),
+                          { shouldDirty: true },
+                        );
+                      }
                     }
                     if (kind === "invoice" && diffDays !== null) {
                       updateSuggestedTerms(form, diffDays, Number(retentionValue) || 0, diffDays, percent);

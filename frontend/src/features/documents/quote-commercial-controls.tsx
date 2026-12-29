@@ -54,6 +54,20 @@ export function isFollowUpOverdue(row: AnyDocumentRow, timeZone?: string | null)
   return row.next_follow_up_at.slice(0, 10) < today;
 }
 
+function commercialSnapshot(row: AnyDocumentRow) {
+  return {
+    commercial_stage: row.commercial_stage ?? null,
+    assigned_user_id: row.assigned_user_id ?? null,
+    next_follow_up_at: row.next_follow_up_at ?? null,
+    follow_up_revision: row.follow_up_revision,
+    internal_notes: row.internal_notes ?? null,
+  };
+}
+
+function commercialValues(row: AnyDocumentRow): [string, string, string, string] {
+  return [deriveCommercialStage(row), row.assigned_user_id ? String(row.assigned_user_id) : "", row.next_follow_up_at?.slice(0, 10) ?? "", row.internal_notes ?? ""];
+}
+
 export function QuoteCommercialPanel({
   quote,
   canEdit,
@@ -78,6 +92,8 @@ export function QuoteCommercialPanel({
   const [notes, setNotes] = useState(quote.internal_notes ?? "");
   const signature = JSON.stringify([stage, assignedUserId, nextFollowUp, notes]);
   const [savedSignature, setSavedSignature] = useState(signature);
+  const [snapshot, setSnapshot] = useState(() => commercialSnapshot(quote));
+  const [conflict, setConflict] = useState(false);
   const dirty = canEdit && signature !== savedSignature;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -89,6 +105,33 @@ export function QuoteCommercialPanel({
     queryFn: ({ signal }) => teamApi.list(store.api, context, signal),
     enabled: context.orgId !== null,
   });
+
+  function adoptCommercial(row: AnyDocumentRow) {
+    const [newStage, newOwner, newFollowUp, newNotes] = commercialValues(row);
+    setStage(newStage);
+    setAssignedUserId(newOwner);
+    setNextFollowUp(newFollowUp);
+    setNotes(newNotes);
+    setSavedSignature(JSON.stringify([newStage, newOwner, newFollowUp, newNotes]));
+    setSnapshot(commercialSnapshot(row));
+    setConflict(false);
+    setError("");
+  }
+
+  async function reloadCommercial() {
+    if (saving || !store.isCurrent(context)) return;
+    setSaving(true);
+    try {
+      const latest = await documentsApi.get(store.api, context, quote.id);
+      if (!store.isCurrent(context)) return;
+      adoptCommercial(latest);
+      queryClient.setQueryData(queryKey(context, "document", quote.id), latest);
+    } catch (err) {
+      if (store.isCurrent(context)) setError(safeMessage(err));
+    } finally {
+      if (store.isCurrent(context)) setSaving(false);
+    }
+  }
 
   const overdue = isFollowUpOverdue({ ...quote, next_follow_up_at: nextFollowUp }, organization.timezone);
 
@@ -105,20 +148,23 @@ export function QuoteCommercialPanel({
     setError("");
     try {
       const [savedStage, savedOwner, savedFollowUp, savedNotes] = JSON.parse(savedSignature) as [string, string, string, string];
-      await documentsApi.updateCommercial(store.api, context, quote.id, {
+      const updated = await documentsApi.updateCommercial(store.api, context, quote.id, {
+        expected: snapshot,
         ...(stage !== savedStage ? { commercial_stage: stage as "new" | "under_negotiation" | "on_hold" | "won" | "closed_lost" } : {}),
         ...(assignedUserId !== savedOwner ? { assigned_user_id: assignedUserId ? Number(assignedUserId) : undefined, clear_assigned_user: !assignedUserId } : {}),
         ...(nextFollowUp !== savedFollowUp ? { next_follow_up_at: nextFollowUp } : {}),
         ...(notes !== savedNotes ? { internal_notes: notes } : {}),
       });
       if (!store.isCurrent(context)) return;
-      setSavedSignature(signature);
+      adoptCommercial(updated);
+      queryClient.setQueryData(queryKey(context, "document", quote.id), updated);
       void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
       notify({ tone: "success", title: "Commercial details updated." });
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
-        await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
-        setError(`${safeMessage(err)} This quote has been refreshed with the latest status.`);
+        void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
+        setConflict(err.status === 409);
+        setError(err.status === 409 ? `${safeMessage(err)} Your unsaved edits are still here.` : safeMessage(err));
       } else {
         setError(safeMessage(err));
       }
@@ -137,6 +183,7 @@ export function QuoteCommercialPanel({
           </InlineAlert>
         )}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {conflict && <div className="space-y-2"><p className="text-sm text-muted-foreground">Reloading replaces your unsaved commercial edits with the latest saved values.</p><Button type="button" variant="secondary" size="sm" pending={saving} onClick={() => void reloadCommercial()}>Reload commercial details</Button></div>}
         {membersQuery.isError && <InlineAlert tone="warning">Team owners could not be loaded. The current assignment is retained.</InlineAlert>}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <FormField label="Commercial stage">
@@ -208,7 +255,7 @@ export function QuoteCommercialPanel({
               type="button"
               variant="secondary"
               pending={saving}
-              disabled={!dirty}
+              disabled={!dirty || conflict}
               onClick={() => void saveCommercial()}
             >
               Save commercial details
@@ -247,17 +294,23 @@ export function ManualDecisionDialog({
   const [reason, setReason] = useState("");
   const [evidenceId, setEvidenceId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
 
   async function submit() {
+    if (busy || uncertain || !store.isCurrent(context)) return;
     if (!responderName.trim()) {
       setError("Customer contact name is required.");
+      return;
+    }
+    const parsedEvidence = evidenceId.trim() ? Number(evidenceId.trim()) : undefined;
+    if (parsedEvidence !== undefined && (!Number.isSafeInteger(parsedEvidence) || parsedEvidence <= 0)) {
+      setError("Enter a valid evidence attachment ID.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const parsedEvidence = evidenceId.trim() ? Number(evidenceId.trim()) : undefined;
       await documentsApi.recordManualDecision(store.api, context, quoteId, {
         decision,
         decision_source: source,
@@ -267,21 +320,26 @@ export function ManualDecisionDialog({
         evidence_attachment_id:
           parsedEvidence && Number.isFinite(parsedEvidence) ? parsedEvidence : undefined,
       });
-      await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
+      if (!store.isCurrent(context)) return;
+      void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
       notify({
         tone: "success",
         title: "Manual customer decision recorded.",
       });
       onOpenChange(false);
     } catch (err) {
+      if (!store.isCurrent(context)) return;
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
-        await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
-        setError(`${safeMessage(err)} This quote has been refreshed with the latest status.`);
+        void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
+        setError(safeMessage(err));
+      } else if (!(err instanceof ApiError) || err.status === 0 || err.status >= 500) {
+        setUncertain(true);
+        setError(`${safeMessage(err)} The decision may have been recorded. Check the quotation history before trying again.`);
       } else {
         setError(safeMessage(err));
       }
     } finally {
-      setBusy(false);
+      if (store.isCurrent(context)) setBusy(false);
     }
   }
 
@@ -296,7 +354,7 @@ export function ManualDecisionDialog({
           <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button pending={busy} onClick={() => void submit()}>
+          <Button pending={busy} disabled={uncertain} onClick={() => void submit()}>
             <CheckSquare aria-hidden="true" />
             Record decision
           </Button>
@@ -305,6 +363,7 @@ export function ManualDecisionDialog({
     >
       <div className="space-y-3 py-2">
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
+        {uncertain && <Button type="button" variant="secondary" size="sm" onClick={() => { setUncertain(false); setError(""); }}>I checked the history; try again</Button>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <FormField label="Decision" required>
             <Select
