@@ -5941,6 +5941,12 @@ async fn phase1_to_5_financial_and_security_regression() {
     assert_eq!(s, StatusCode::OK);
 
     // Assign schedule to emp1 with ONE_TIME bonus + optimistic concurrency check
+    conn.execute(
+        "DELETE FROM employee_compensation WHERE employee_id = ?1",
+        [emp1],
+    )
+    .await
+    .unwrap();
     let (s, comp_created) = ts_call(
         &app,
         "POST",

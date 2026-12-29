@@ -774,6 +774,10 @@ pub fn create_router(state: AppState) -> Router {
             post(timesheets::safe_bulk_approve_timesheets_handler),
         )
         .route(
+            "/api/v1/organizations/{org_id}/timesheets/bulk-log",
+            post(timesheets::bulk_log_timesheets_handler),
+        )
+        .route(
             "/api/v1/organizations/{org_id}/timesheets/week",
             post(timesheets::save_timesheet_week_handler),
         )

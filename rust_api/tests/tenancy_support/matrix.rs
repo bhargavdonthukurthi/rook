@@ -1278,6 +1278,12 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     ),
     (
         "POST",
+        "/timesheets/bulk-log",
+        Some(r#"{"entries":[]}"#),
+        &["member", "viewer", "cashier"],
+    ),
+    (
+        "POST",
         "/workforce-policies/backfill",
         Some(r#"{}"#),
         &["member", "viewer", "cashier"],
