@@ -12,6 +12,7 @@ pub struct RecordSearch {
     pub id: Option<i64>,
     pub ids: Option<String>,
     pub client_id: Option<i64>,
+    pub include_unassigned_projects: Option<bool>,
     pub archived: Option<bool>,
     pub include_archived: Option<bool>,
     pub exclude_walk_in: Option<bool>,
@@ -144,7 +145,11 @@ pub async fn page(
     if kind == "projects"
         && let Some(id) = params.client_id
     {
-        where_sql.push_str(" AND client_id = ?");
+        if params.include_unassigned_projects.unwrap_or(false) {
+            where_sql.push_str(" AND (client_id = ? OR client_id IS NULL)");
+        } else {
+            where_sql.push_str(" AND client_id = ?");
+        }
         args.push(SqlValue::Integer(id));
     }
     if kind == "clients"

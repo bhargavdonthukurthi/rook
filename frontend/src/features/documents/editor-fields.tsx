@@ -121,7 +121,7 @@ export function EditorFields({
   const selectedClientId = documentClientId || initialClientId;
   const selectedProjectId = Number(useWatch({ control: form.control, name: "projectId" })) || undefined;
   const clients = useClientSearch(hasClients, selectedClientId);
-  const projects = useProjectSearch(hasProjects, selectedProjectId);
+  const projects = useProjectSearch(hasProjects, selectedProjectId, documentClientId);
 
   const items = useFieldArray({ control: form.control, name: "items" });
   const quickItemIndex = quickItemRow === null ? -1 : items.fields.findIndex((item) => item.id === quickItemRow);

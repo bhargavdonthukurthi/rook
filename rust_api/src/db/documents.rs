@@ -3000,6 +3000,18 @@ pub async fn save_document_with_modules(
         .as_ref()
         .and_then(|p| p.get("project_id"))
         .and_then(|v| v.as_i64());
+    if let (Some(pid), Some(cid)) = (payload.project_id, payload.client_id)
+        && (Some(pid) != prev_project_id || Some(cid) != prev_client_id)
+    {
+        let project = crate::db::projects::find_by_id(db, org_id, pid)
+            .await?
+            .ok_or(AppError::ResourceNotFound)?;
+        if project.get("client_id").and_then(Value::as_i64).is_some_and(|owner| owner != cid) {
+            return Err(AppError::UnprocessableEntity(
+                "The selected project belongs to another customer. Choose a matching project or remove the link.".into(),
+            ));
+        }
+    }
     if let Some(pid) = payload.project_id
         && Some(pid) != prev_project_id
     {

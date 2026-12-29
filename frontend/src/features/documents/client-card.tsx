@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   IconButton,
+  InlineAlert,
   RHFCombobox,
   RHFField,
   RHFTextarea,
@@ -127,6 +128,8 @@ export function ClientCard({
   }
 
   const currentProjectId = form.watch("projectId");
+  const linkedProject = projects.find((project) => String(project.id) === currentProjectId);
+  const projectMismatch = Boolean(currentClientId && linkedProject?.client_id && String(linkedProject.client_id) !== currentClientId);
   const [showProjectPicker, setShowProjectPicker] = useState(
     () => !!currentProjectId || !!form.watch("project"),
   );
@@ -395,6 +398,8 @@ export function ClientCard({
             </IconButton>
           </div>
         )}
+
+        {projectMismatch && <InlineAlert tone="warning">The linked project belongs to a different customer. Choose a matching project or remove the link before changing either association.</InlineAlert>}
 
         {/* Subject Line Field */}
         {showSubject && (

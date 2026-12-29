@@ -30,11 +30,11 @@ export function useClientSearch(enabled: boolean, selectedId?: number) {
   return { data, error: page.error ?? selected.error, isPending: (page.isPending && search.term === "") || (enabled && !!selectedId && selected.isPending && !page.data?.data.some((row) => row.id === selectedId)), isError: page.isError || selected.isError, isFetching: page.isFetching || selected.isFetching || search.input.trim() !== search.term, refetch: () => Promise.all([page.refetch(), ...(enabled && selectedId ? [selected.refetch()] : [])]), setQuery: search.setInput };
 }
 
-export function useProjectSearch(enabled: boolean, selectedId?: number) {
+export function useProjectSearch(enabled: boolean, selectedId?: number, clientId?: number) {
   const { context } = useWorkspace();
   const { store } = useAuth();
   const search = useSearchTerm();
-  const page = useQuery({ queryKey: queryKey(context, "projects", "search", search.term), queryFn: ({ signal }) => projectsApi.search(store.api, context, { q: search.term, limit: 50 }, signal), enabled, retry: false });
+  const page = useQuery({ queryKey: queryKey(context, "projects", "search", search.term, clientId), queryFn: ({ signal }) => projectsApi.search(store.api, context, { q: search.term, client_id: clientId, include_unassigned_projects: Boolean(clientId), limit: 50 }, signal), enabled, retry: false });
   const selected = useQuery({ queryKey: queryKey(context, "projects", "search-selected", selectedId), queryFn: ({ signal }) => projectsApi.search(store.api, context, { id: selectedId, limit: 1, include_archived: true }, signal), enabled: enabled && !!selectedId, retry: false });
   const data = useMemo(() => {
     const rows = search.input.trim() === search.term ? (page.data?.data ?? []) : [];

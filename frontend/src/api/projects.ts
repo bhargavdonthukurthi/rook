@@ -164,7 +164,7 @@ export const affectedContractInvoiceSchema = z.object({
   issues: z.array(z.string()),
 });
 export const projectsApi = {
-  search: (api: ApiClient, context: RequestContext, query: { q?: string; id?: number; ids?: string; limit?: number; offset?: number; client_id?: number; archived?: boolean; include_archived?: boolean; status?: string; sort?: string; desc?: boolean; customFilters?: Readonly<Record<string, readonly string[]>>; customRanges?: Readonly<Record<string, string>> }, signal?: AbortSignal) => {
+  search: (api: ApiClient, context: RequestContext, query: { q?: string; id?: number; ids?: string; limit?: number; offset?: number; client_id?: number; include_unassigned_projects?: boolean; archived?: boolean; include_archived?: boolean; status?: string; sort?: string; desc?: boolean; customFilters?: Readonly<Record<string, readonly string[]>>; customRanges?: Readonly<Record<string, string>> }, signal?: AbortSignal) => {
     const { customFilters, customRanges, ...rest } = query;
     const wireQuery: Record<string, string | number | boolean | readonly string[] | undefined> = { ...rest };
     if (customFilters) {
