@@ -216,6 +216,7 @@ export function ReceivedPayments({
   ].find(Boolean);
   return (
     <>
+      {withInvoices && invoices.data?.some((payment) => (payment.unapplied_minor ?? 0) !== 0) && <InlineAlert tone="warning">Older invoice payments include unapplied amounts that are not included in the totals here. Select invoice payments to review them.</InlineAlert>}
       {report && !allFailed && <ReceivedSummary totals={totals} pending={pending} hasMore={hasMore} />}
       {invoiceFailed && !allFailed && (
         <InlineAlert

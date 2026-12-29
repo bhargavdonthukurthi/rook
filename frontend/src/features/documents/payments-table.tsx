@@ -75,6 +75,7 @@ export function PaymentSummary() {
   }
   return (
     <>
+      {query.data.some((payment) => (payment.unapplied_minor ?? 0) !== 0) && <InlineAlert tone="warning">These totals exclude older unapplied split-payment amounts. Review those amounts in the invoice payment list.</InlineAlert>}
       {groups.map((group) => (
         <section
           key={group.currency}
@@ -138,6 +139,7 @@ export function PaymentsTable({
   const [removal, setRemoval] = useState<PaymentRow | null>(null);
   const filtered =
     listMode && (method !== ALL_METHODS || dateFrom !== "" || dateTo !== "");
+  const hasUnapplied = (query.data ?? []).some((payment) => (payment.unapplied_minor ?? 0) !== 0);
   const columns = useMemo<ColumnDef<PaymentRow>[]>(
     () => [
       tableTokenColumn(
@@ -200,6 +202,17 @@ export function PaymentsTable({
           );
         },
       }),
+      ...(hasUnapplied ? [tableAmountColumn<PaymentRow>({
+        id: "unapplied_minor",
+        header: "Unapplied (review)",
+        accessorFn: (payment) => payment.unapplied_minor ?? 0,
+        cell: ({ row }) => {
+          const amount = row.original.unapplied_minor ?? 0;
+          if (amount === 0) return <span className="text-muted-foreground">—</span>;
+          const c = normalizeCurrency(row.original.currency || currency || organization.currency);
+          return c ? <CurrencyAmount currency={c} minor={amount} /> : <span className="text-muted-foreground text-xs">Review currency</span>;
+        },
+      })] : []),
       tableTextColumn({
         accessorKey: "notes",
         header: "Notes",
@@ -238,10 +251,11 @@ export function PaymentsTable({
           ]
         : []),
     ],
-    [context.orgId, currency, organization.currency, role],
+    [context.orgId, currency, hasUnapplied, organization.currency, role],
   );
   return (
     <>
+      {hasUnapplied && <InlineAlert tone="warning">Some older split payments have unapplied amounts. These amounts need review and cannot yet be reused as customer credit. The payment amount shown is the amount allocated to the invoice.</InlineAlert>}
       <DataTable
         operational={invoiceId === undefined ? { userId: context.userId, orgId: context.orgId, tableId: "payments.invoices" } : undefined}
         label="Payments"
