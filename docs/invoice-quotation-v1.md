@@ -134,6 +134,8 @@ These are code observations, not end-to-end validation:
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
 
+- [x] Keep item suggestions matched to the current search text while the server search is debounced; show a search error rather than presenting an old result. Unverified.
+
 ## Important remaining risks
 
 - Invoice and quotation issuance now require a saved PDF and retain its object key; issued PDFs are protected against replacement in the normal upload route. Migration 96 adds a monotonic content revision that changes on document content edits and invalidates a stale draft PDF; uploads must match that revision before and after storage upload. This is unverified and relies on object storage retaining the file. Existing issued documents without a snapshot may need recovery. Review issuance, upload, download, concurrent edits and retry behavior before relying on the guarantee.

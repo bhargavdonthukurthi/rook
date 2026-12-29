@@ -312,13 +312,15 @@ function PriceBookPicker({
   const results = useMemo(() => {
     if (text === "") return [];
     if (fresh && search.isSuccess) return serverResults;
-    if (localResults.length > 0) return localResults;
-    return serverResults;
+    // While the debounced query catches up, old server results belong to a
+    // different search term and must never be presented as a match.
+    return localResults;
   }, [fresh, localResults, search.isSuccess, serverResults, text]);
 
   const isSearching =
     open && text !== "" && results.length === 0 && (search.isPending || !fresh);
   const showList = open && text !== "" && results.length > 0;
+  const searchFailed = open && text !== "" && fresh && search.isError && localResults.length === 0;
   const noMatch =
     open &&
     text !== "" &&
@@ -602,7 +604,7 @@ function PriceBookPicker({
       <div className="sr-only" role="status" aria-live="polite">
         {isSearching
           ? "Searching items..."
-          : notice ||
+          : searchFailed ? "Item search is unavailable." : notice ||
             (noMatch
               ? isCodeMode
                 ? `No item matches code ${text}.`
@@ -612,6 +614,7 @@ function PriceBookPicker({
               ? `${results.length} ${results.length === 1 ? "item" : "items"} found`
               : "")}
       </div>
+      {searchFailed && <p className="field-hint">Item search is unavailable. You can enter a description or try searching again.</p>}
       {(notice || (noMatch && !isCodeMode)) && (
         <p className="field-hint">
           {notice || "No match, will be added as typed"}
