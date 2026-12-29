@@ -135,6 +135,9 @@ export function paymentApplicationSpec(
     customCols: PaymentApplicationCustomColumn[],
   ): string[][] =>
     tableLines.map((line, index) => {
+      if (line.unit_of_measure === "HEADING") {
+        return ["", line.description, ...Array(9 + customCols.length).fill("")];
+      }
       const sn = line.item_number || String(index + 1);
       const qty =
         line.quantity !== undefined && line.quantity !== null

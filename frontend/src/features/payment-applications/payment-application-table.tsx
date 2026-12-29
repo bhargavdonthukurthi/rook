@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Plus, Trash2, TriangleAlert } from "lucide-react";
-import { Button, ButtonGroup, IconButton, MoneyInput } from "../../design-system";
+import { ArrowDown, ArrowUp, Copy, Heading, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Button, ButtonGroup, IconButton, MoneyInput, RowActions } from "../../design-system";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import {
@@ -118,19 +118,21 @@ export function PaymentApplicationTable({
     }
   };
 
+  const nextItemNumber = (list: PaymentApplicationLine[]) =>
+    String(
+      list.reduce((max, line) => {
+        const n = Number(line.item_number);
+        return Number.isFinite(n) && n > max ? n : max;
+      }, 0) + 1,
+    );
+
   const handleAdd = () => {
     if (onAddLine) {
       onAddLine();
       return;
     }
     if (onChange) {
-      const nextNumber = String(
-        lines.reduce((max, line) => {
-          const n = Number(line.item_number);
-          return Number.isFinite(n) && n > max ? n : max;
-        }, 0) + 1,
-      );
-      onChange([...lines, newPaymentApplicationLine(nextNumber)]);
+      onChange([...lines, newPaymentApplicationLine(nextItemNumber(lines))]);
       if (onCustomColumnsChange && customColumns.length > 0) {
         onCustomColumnsChange(
           customColumns.map((col) => ({
@@ -141,6 +143,152 @@ export function PaymentApplicationTable({
       }
     }
   };
+
+  const handleAddHeading = () => {
+    if (!editable) return;
+    const heading: PaymentApplicationLine = {
+      ...newPaymentApplicationLine(nextItemNumber(lines)),
+      description: "Section Heading",
+      quantity: 0,
+      unit_of_measure: "HEADING",
+      unit_price_minor: 0,
+      total_amount_minor: 0,
+      previous_progress_percent: 0,
+      current_progress_percent: 0,
+      overall_progress_percent: 0,
+      previous_amount_minor: 0,
+      current_amount_minor: 0,
+      cumulative_amount_minor: 0,
+    };
+    onChange?.([...lines, heading]);
+    if (onCustomColumnsChange && customColumns.length > 0) {
+      onCustomColumnsChange(
+        customColumns.map((col) => ({ ...col, values: [...col.values, ""] })),
+      );
+    }
+  };
+
+  const handleInsertAbove = (index: number) => {
+    if (!editable) return;
+    const inserted = newPaymentApplicationLine(nextItemNumber(lines));
+    const next = [...lines];
+    next.splice(index, 0, inserted);
+    onChange?.(next);
+    if (onCustomColumnsChange && customColumns.length > 0) {
+      onCustomColumnsChange(
+        customColumns.map((col) => {
+          const vals = lines.map((_, i) => col.values[i] ?? "");
+          vals.splice(index, 0, "");
+          return { ...col, values: vals };
+        }),
+      );
+    }
+  };
+
+  const handleDuplicateRow = (index: number) => {
+    if (!editable) return;
+    const src = lines[index];
+    if (!src) return;
+    const copy: PaymentApplicationLine = {
+      ...src,
+      contract_item_id: null,
+      item_number: nextItemNumber(lines),
+    };
+    const next = [...lines];
+    next.splice(index + 1, 0, copy);
+    onChange?.(next);
+    if (onCustomColumnsChange && customColumns.length > 0) {
+      onCustomColumnsChange(
+        customColumns.map((col) => {
+          const vals = lines.map((_, i) => col.values[i] ?? "");
+          vals.splice(index + 1, 0, vals[index] ?? "");
+          return { ...col, values: vals };
+        }),
+      );
+    }
+  };
+
+  const handleMoveRow = (from: number, to: number) => {
+    if (!editable || to < 0 || to >= lines.length || from === to) return;
+    const next = [...lines];
+    const [moved] = next.splice(from, 1);
+    if (!moved) return;
+    next.splice(to, 0, moved);
+    onChange?.(next);
+    if (onCustomColumnsChange && customColumns.length > 0) {
+      onCustomColumnsChange(
+        customColumns.map((col) => {
+          const vals = lines.map((_, i) => col.values[i] ?? "");
+          const [movedVal] = vals.splice(from, 1);
+          vals.splice(to, 0, movedVal ?? "");
+          return { ...col, values: vals };
+        }),
+      );
+    }
+  };
+
+  const handleToggleHeading = (index: number) => {
+    if (!editable) return;
+    const src = lines[index];
+    if (!src) return;
+    const isHeading = src.unit_of_measure === "HEADING";
+    const next: PaymentApplicationLine = isHeading
+      ? {
+          ...src,
+          unit_of_measure: "NOS",
+          quantity: 1,
+        }
+      : {
+          ...src,
+          unit_of_measure: "HEADING",
+          quantity: 0,
+          unit_price_minor: 0,
+          total_amount_minor: 0,
+          previous_progress_percent: 0,
+          current_progress_percent: 0,
+          overall_progress_percent: 0,
+          previous_amount_minor: 0,
+          current_amount_minor: 0,
+          cumulative_amount_minor: 0,
+        };
+    replaceLine(index, next);
+  };
+
+  const rowMenuItems = (idx: number, sn: string, isHeading: boolean) => [
+    {
+      label: `Insert above row ${sn}`,
+      icon: <Plus aria-hidden="true" />,
+      onSelect: () => handleInsertAbove(idx),
+    },
+    {
+      label: `Duplicate row ${sn}`,
+      icon: <Copy aria-hidden="true" />,
+      onSelect: () => handleDuplicateRow(idx),
+    },
+    {
+      label: "Move row up",
+      icon: <ArrowUp aria-hidden="true" />,
+      disabled: idx === 0,
+      onSelect: () => handleMoveRow(idx, idx - 1),
+    },
+    {
+      label: "Move row down",
+      icon: <ArrowDown aria-hidden="true" />,
+      disabled: idx === lines.length - 1,
+      onSelect: () => handleMoveRow(idx, idx + 1),
+    },
+    {
+      label: isHeading ? "Convert to line item" : "Convert to heading",
+      icon: <Heading aria-hidden="true" />,
+      onSelect: () => handleToggleHeading(idx),
+    },
+    {
+      label: `Delete row ${sn}`,
+      icon: <Trash2 aria-hidden="true" />,
+      destructive: true,
+      onSelect: () => handleRemoveLine(idx),
+    },
+  ];
 
   const handleAddColumn = () => {
     if (!canEditColumns) return;
@@ -321,7 +469,8 @@ export function PaymentApplicationTable({
               </tr>
             ) : (
               lines.map((line, idx) => {
-                const isOver = line.overall_progress_percent > 100;
+                const isHeading = line.unit_of_measure === "HEADING";
+                const isOver = !isHeading && line.overall_progress_percent > 100;
                 const sn = line.item_number || String(idx + 1);
                 const lineQty = quantityAsNumber(line);
                 const rowMode = getRowMode(line);
@@ -331,6 +480,41 @@ export function PaymentApplicationTable({
                       ? `${line.quantity} ${line.unit_of_measure}`
                       : String(line.quantity)
                     : "-";
+
+                if (isHeading) {
+                  return (
+                    <tr key={lineKey(line)} className="payment-apps-tfoot-row">
+                      <td className="text-center payment-apps-col-sn" />
+                      <td
+                        colSpan={10 + customColumns.length}
+                        className="payment-apps-col-desc"
+                      >
+                        {editable ? (
+                          <CellTextareaInput
+                            aria-label={`Heading for row ${sn}`}
+                            className="font-semibold"
+                            value={line.description}
+                            onCommit={(description) =>
+                              replaceLine(idx, { ...line, description })
+                            }
+                          />
+                        ) : (
+                          <span className="font-semibold whitespace-pre-wrap">
+                            {line.description}
+                          </span>
+                        )}
+                      </td>
+                      {editable && (
+                        <td className="text-center">
+                          <RowActions
+                            subject={`Row ${sn}`}
+                            items={rowMenuItems(idx, sn, true)}
+                          />
+                        </td>
+                      )}
+                    </tr>
+                  );
+                }
 
                 return (
                   <tr key={lineKey(line)} className={isOver ? "payment-apps-row-over" : undefined}>
@@ -516,14 +700,10 @@ export function PaymentApplicationTable({
                     </td>
                     {editable && (
                       <td className="text-center">
-                        <IconButton
-                          label={`Remove line ${sn}`}
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleRemoveLine(idx)}
-                        >
-                          <Trash2 size={14} aria-hidden="true" />
-                        </IconButton>
+                        <RowActions
+                          subject={`Row ${sn}`}
+                          items={rowMenuItems(idx, sn, false)}
+                        />
                       </td>
                     )}
                   </tr>
@@ -560,11 +740,17 @@ export function PaymentApplicationTable({
       </div>
 
       {canAdd && (
-        <div className="payment-apps-add-row">
+        <div className="payment-apps-add-row flex flex-wrap gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={handleAdd}>
             <Plus size={14} aria-hidden="true" />
             <span>Add Line Item</span>
           </Button>
+          {editable && (
+            <Button type="button" variant="secondary" size="sm" onClick={handleAddHeading}>
+              <Heading size={14} aria-hidden="true" />
+              <span>Add heading row</span>
+            </Button>
+          )}
         </div>
       )}
     </div>
