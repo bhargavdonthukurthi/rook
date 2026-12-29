@@ -62,6 +62,7 @@ export const paymentApplicationSchema = z.object({
   lines: z.array(paymentApplicationLineSchema),
   payment_terms: z.string().optional(),
   bank_details: z.string().optional(),
+  meta_json: z.record(z.string(), z.unknown()).optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });
