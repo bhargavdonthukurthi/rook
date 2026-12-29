@@ -719,7 +719,7 @@ pub async fn draft_for_event(
     if event_type == "invoice.overdue" {
         let mut doc_rows = conn
             .query(
-                "SELECT reference, balance_due_minor, currency, recipient, client_email, status FROM documents WHERE id = ? AND org_id = ?",
+                "SELECT reference, balance_due_minor, currency, recipient, client_email, status, due_date FROM documents WHERE id = ? AND org_id = ?",
                 [LibsqlValue::Integer(entity_id), LibsqlValue::Integer(org_id)],
             )
             .await?;
@@ -751,6 +751,8 @@ pub async fn draft_for_event(
                 .as_text()
                 .map(|s| s.to_string())
                 .unwrap_or_default();
+
+            let current_due_date = r.get::<Option<String>>(6)?.unwrap_or_default();
 
             if status == "void" || status == "draft" || bal_m <= 0 {
                 return Ok(None);
@@ -786,6 +788,10 @@ pub async fn draft_for_event(
                 .and_then(|v| v.as_i64())
                 .unwrap_or(0);
             let due_date = facts.get("due_date").and_then(|v| v.as_str()).unwrap_or("");
+            // A changed due date makes the event's overdue age and text stale.
+            if current_due_date.get(..10).unwrap_or(&current_due_date) != due_date {
+                return Ok(None);
+            }
 
             let title = format!(
                 "Payment reminder: invoice {} is {} days overdue",
@@ -808,7 +814,8 @@ pub async fn draft_for_event(
                 "channel": "email",
                 "title": title,
                 "body": body,
-                "meta": { "event_type": event_type }
+                "meta": { "event_type": event_type, "balance_minor": bal_m,
+                          "currency": cur, "reference": ref_no, "due_date": current_due_date }
             })));
         }
     } else if event_type == "retention.due" {

@@ -377,11 +377,11 @@ pub async fn approve_notification_draft(
         // Claim the pending draft before contacting the provider. A crash or
         // uncertain provider response leaves a durable lock for human review.
         let claimed = conn.execute(
-            "UPDATE notification_drafts SET send_state = 'sending', send_attempted_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'pending' AND send_state IS NULL AND (kind != 'invoice_reminder' OR EXISTS (SELECT 1 FROM documents d WHERE d.org_id = notification_drafts.org_id AND d.id = notification_drafts.entity_id AND d.kind = 'invoice' AND d.archived_at IS NULL AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid_retention') AND COALESCE(d.balance_due_minor, 0) > 0))",
+            "UPDATE notification_drafts SET send_state = 'sending', send_attempted_at = datetime('now') WHERE org_id = ? AND id = ? AND status = 'pending' AND send_state IS NULL AND (kind != 'invoice_reminder' OR EXISTS (SELECT 1 FROM documents d WHERE d.org_id = notification_drafts.org_id AND d.id = notification_drafts.entity_id AND d.kind = 'invoice' AND d.archived_at IS NULL AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid_retention') AND COALESCE(d.balance_due_minor, 0) > 0 AND CASE WHEN json_valid(notification_drafts.meta_json) THEN (json_extract(notification_drafts.meta_json, '$.balance_minor') = d.balance_due_minor AND json_extract(notification_drafts.meta_json, '$.currency') = COALESCE(d.currency, '') AND json_extract(notification_drafts.meta_json, '$.reference') = COALESCE(d.reference, '') AND json_extract(notification_drafts.meta_json, '$.due_date') = COALESCE(d.due_date, '')) ELSE 0 END))",
             [ctx.org_id, draft_id],
         ).await?;
         if claimed != 1 {
-            return Err(AppError::Conflict("This reminder was decided, its invoice is no longer payable, or a delivery attempt needs review.".into()));
+            return Err(AppError::Conflict("The reminder was decided, its invoice details changed, or a delivery attempt needs review. Review the invoice and use the email composer if this draft is outdated.".into()));
         }
         let result = crate::email::send_org_email(
                 &conn,

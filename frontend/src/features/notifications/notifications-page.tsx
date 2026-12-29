@@ -90,6 +90,16 @@ function resolvedRecipient(draft: NotificationDraft): {
   return { email: snapshot, updatedFromSnapshot: false };
 }
 
+function reminderNeedsReview(draft: NotificationDraft): boolean {
+  if (draft.kind !== "invoice_reminder") return false;
+  const snapshot = draft.meta_json;
+  return typeof snapshot.balance_minor !== "number"
+    || snapshot.balance_minor !== draft.current_balance_due_minor
+    || snapshot.currency !== (draft.current_currency ?? "")
+    || snapshot.reference !== (draft.current_reference ?? "")
+    || snapshot.due_date !== (draft.current_due_date ?? "");
+}
+
 function groupKeyForDraft(draft: NotificationDraft): string | null {
   if (!draft.entity_type || !draft.entity_id) return null;
   return `${draft.entity_type}:${draft.entity_id}`;
@@ -178,6 +188,7 @@ export default function NotificationsPage() {
               <span className="font-medium">{row.original.title}</span>
             )}
             {row.original.send_state && row.original.status === "pending" && <Badge tone="warning">{row.original.send_recovery_available ? "Check delivery" : "Sending"}</Badge>}
+            {row.original.status === "pending" && reminderNeedsReview(row.original) && <Badge tone="warning">Review invoice changes</Badge>}
             {status === "pending" && group && group.count > 1 && (
               <Badge tone={row.original.id === group.latestId ? "info" : "neutral"}>
                 {row.original.id === group.latestId ? "Latest" : "Earlier"}
@@ -190,7 +201,7 @@ export default function NotificationsPage() {
     tableTextColumn({
       accessorKey: "body",
       header: "Message",
-      cell: ({ row }) => <span>{row.original.body}</span>,
+      cell: ({ row }) => <div><span>{row.original.body}</span>{row.original.status === "pending" && reminderNeedsReview(row.original) && <p className="text-secondary">Invoice details have changed or this is an older draft. Review the invoice and edit the message in the email composer before sending.</p>}</div>,
     }),
     tableTextColumn({
       accessorKey: "recipient",
@@ -280,6 +291,7 @@ export default function NotificationsPage() {
           const canSendEmail =
             reviewable &&
             draft.channel === "email" &&
+            !reminderNeedsReview(draft) &&
             Boolean(resolvedRecipient(draft).email);
           const items: RowActionItem[] = [
             ...(canResolve ? [

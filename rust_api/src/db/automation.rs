@@ -23,7 +23,7 @@ pub async fn list_drafts(
     params.push(LibsqlValue::Integer(lim as i64));
 
     let sql = format!(
-        "SELECT nd.*, CASE WHEN nd.send_state = 'uncertain' OR (nd.send_state = 'sending' AND nd.send_attempted_at <= datetime('now', '-5 minutes')) THEN 1 ELSE 0 END AS send_recovery_available, d.kind AS document_kind, \
+        "SELECT nd.*, CASE WHEN nd.send_state = 'uncertain' OR (nd.send_state = 'sending' AND nd.send_attempted_at <= datetime('now', '-5 minutes')) THEN 1 ELSE 0 END AS send_recovery_available, d.kind AS document_kind, d.balance_due_minor AS current_balance_due_minor, d.currency AS current_currency, d.reference AS current_reference, d.due_date AS current_due_date, \
                 CASE WHEN nd.channel = 'email' \
                      THEN COALESCE(NULLIF(TRIM(d.client_email), ''), '') \
                      ELSE '' END AS current_recipient \
@@ -51,7 +51,7 @@ pub async fn get_draft(
 ) -> Result<JsonValue, AppError> {
     let mut rows = conn
         .query(
-            "SELECT nd.*, CASE WHEN nd.send_state = 'uncertain' OR (nd.send_state = 'sending' AND nd.send_attempted_at <= datetime('now', '-5 minutes')) THEN 1 ELSE 0 END AS send_recovery_available, d.kind AS document_kind, \
+            "SELECT nd.*, CASE WHEN nd.send_state = 'uncertain' OR (nd.send_state = 'sending' AND nd.send_attempted_at <= datetime('now', '-5 minutes')) THEN 1 ELSE 0 END AS send_recovery_available, d.kind AS document_kind, d.balance_due_minor AS current_balance_due_minor, d.currency AS current_currency, d.reference AS current_reference, d.due_date AS current_due_date, \
                     CASE WHEN nd.channel = 'email' \
                          THEN COALESCE(NULLIF(TRIM(d.client_email), ''), '') \
                          ELSE '' END AS current_recipient \
