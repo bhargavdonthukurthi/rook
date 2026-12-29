@@ -748,8 +748,8 @@ pub async fn get_payroll_runs_summary(
             &year_agg_query,
             [
                 libsql::Value::Integer(org_id),
-                libsql::Value::Text(year_start),
-                libsql::Value::Text(year_end),
+                libsql::Value::Text(year_start.clone()),
+                libsql::Value::Text(year_end.clone()),
             ],
         )
         .await?;

@@ -41,6 +41,7 @@ import {
 } from "../../api/workforce-policy";
 import { localCalendarDate } from "../../domain/dates";
 import {
+  organizationPayload,
   WORK_WEEK_PRESETS,
   workforceDefaults,
   workforceSchema,
@@ -375,13 +376,17 @@ export function WorkforceSettingsSection() {
               defaults.enable_advanced_pay_models ||
             v.enable_statutory_payroll !== defaults.enable_statutory_payroll
           ) {
-            await settingsApi.saveOrganization(store.api, context, {
-              meta_json: {
-                ...(organization.meta_json ?? {}),
-                enable_advanced_pay_models: v.enable_advanced_pay_models,
-                enable_statutory_payroll: v.enable_statutory_payroll,
-              },
-            });
+            await settingsApi.saveOrganization(
+              store.api,
+              context,
+              organizationPayload(organization, {
+                meta_json: {
+                  ...(organization.meta_json ?? {}),
+                  enable_advanced_pay_models: v.enable_advanced_pay_models,
+                  enable_statutory_payroll: v.enable_statutory_payroll,
+                },
+              }),
+            );
           }
           savedWarnings = (created.warnings ?? []).map((w) => w.message);
           await queryClient.invalidateQueries({
