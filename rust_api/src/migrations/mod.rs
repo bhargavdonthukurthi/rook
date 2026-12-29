@@ -5386,6 +5386,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // A proforma may be linked to its unchanged source draft exactly once.
+    if !versions.contains(&120) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE proforma_drafts ADD COLUMN converted_invoice_id INTEGER").await?;
+        tx.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_proforma_converted_invoice ON proforma_drafts(org_id, converted_invoice_id) WHERE converted_invoice_id IS NOT NULL", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (120)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

@@ -13,6 +13,7 @@ const proformaSchema = z.object({
   created_at: z.string(),
   archived_at: z.string().nullish(),
   issued_at: z.string().nullish(),
+  converted_invoice_id: z.number().int().positive().nullish(),
 });
 export type ProformaDraft = z.infer<typeof proformaSchema>;
 const snapshotSchema = proformaSchema.extend({ snapshot_json: documentRowSchema });
@@ -31,6 +32,8 @@ export const proformasApi = {
     body.append("file", pdf, "proforma.pdf");
     return api.request(`${orgPath(context)}/proforma-drafts/${id}/issue`, { context, method: "POST", body, schema: z.object({ id: z.number().int(), issued: z.boolean() }) });
   },
+  convert: (api: ApiClient, context: RequestContext, id: number) =>
+    api.request(`${orgPath(context)}/proforma-drafts/${id}/convert`, { context, method: "POST", schema: z.object({ invoice_id: z.number().int().positive() }) }),
   pdf: (api: ApiClient, context: RequestContext, id: number, signal?: AbortSignal) =>
     api.request(`${orgPath(context)}/proforma-drafts/${id}/pdf`, { context, signal, response: "blob" }),
   archive: (api: ApiClient, context: RequestContext, id: number, archived: boolean) =>

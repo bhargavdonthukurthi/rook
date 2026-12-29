@@ -22,7 +22,7 @@ pub async fn list(
     ctx.require_read()?;
     let invoice = find_by_id(&conn, ctx.org_id, invoice_id).await?.ok_or(AppError::ResourceNotFound)?;
     if invoice.get("kind").and_then(Value::as_str) != Some("invoice") { return Err(AppError::ResourceNotFound); }
-    let mut rows = conn.query("SELECT id, source_invoice_id, reference, currency, total_minor, source_revision, created_at, archived_at, issued_at FROM proforma_drafts WHERE org_id = ? AND source_invoice_id = ? AND (archived_at IS NOT NULL) = ? ORDER BY id DESC LIMIT 100", [ctx.org_id, invoice_id, query.archived.unwrap_or(false) as i64]).await?;
+    let mut rows = conn.query("SELECT id, source_invoice_id, reference, currency, total_minor, source_revision, created_at, archived_at, issued_at, converted_invoice_id FROM proforma_drafts WHERE org_id = ? AND source_invoice_id = ? AND (archived_at IS NOT NULL) = ? ORDER BY id DESC LIMIT 100", [ctx.org_id, invoice_id, query.archived.unwrap_or(false) as i64]).await?;
     let mut data = Vec::new();
     while let Some(row) = rows.next().await? { data.push(row_to_json(&row)?); }
     Ok(Json(json!({"data": data})))
@@ -127,6 +127,48 @@ async fn set_archive(state: AppState, ctx: OrgContext, id: i64, archive: bool) -
 }
 pub async fn archive(State(state): State<AppState>, ctx: OrgContext, Path((_org, id)): Path<(i64, i64)>) -> Result<StatusCode, AppError> { set_archive(state, ctx, id, true).await }
 pub async fn restore(State(state): State<AppState>, ctx: OrgContext, Path((_org, id)): Path<(i64, i64)>) -> Result<StatusCode, AppError> { set_archive(state, ctx, id, false).await }
+
+/// Connect the unchanged source draft without creating or issuing a second invoice.
+pub async fn convert(State(state): State<AppState>, ctx: OrgContext, Path((_org, id)): Path<(i64, i64)>) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_module(&conn, "invoices").await?;
+    ctx.require_edit()?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let mut rows = tx.query("SELECT source_invoice_id, source_revision, issued_at, archived_at, converted_invoice_id FROM proforma_drafts WHERE org_id = ? AND id = ?", [ctx.org_id, id]).await?;
+    let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+    let source_id = row.get::<i64>(0)?;
+    let source_revision = row.get::<i64>(1)?;
+    let issued_at = row.get::<Option<String>>(2)?;
+    let archived_at = row.get::<Option<String>>(3)?;
+    let converted = row.get::<Option<i64>>(4)?;
+    while rows.next().await?.is_some() {}
+    drop(rows);
+    if let Some(invoice_id) = converted {
+        tx.commit().await?;
+        return Ok(Json(json!({"invoice_id": invoice_id})));
+    }
+    if issued_at.is_none() || archived_at.is_some() {
+        return Err(AppError::Conflict("Issue and restore the proforma before linking its invoice.".into()));
+    }
+    let invoice = find_by_id(&tx, ctx.org_id, source_id).await?.ok_or(AppError::ResourceNotFound)?;
+    if invoice.get("kind").and_then(Value::as_str) != Some("invoice")
+        || invoice.get("archived_at").is_some_and(|value| !value.is_null())
+        || !PRE_ISSUE_STATUSES.contains(&invoice.get("status").and_then(Value::as_str).unwrap_or(""))
+        || invoice.get("content_revision").and_then(Value::as_i64) != Some(source_revision)
+    {
+        return Err(AppError::Conflict("The source invoice changed, was issued, or was archived since this proforma was saved. Review it manually; it cannot be linked as an unchanged invoice.".into()));
+    }
+    let mut linked = tx.query("SELECT id FROM proforma_drafts WHERE org_id = ? AND converted_invoice_id = ? LIMIT 1", [ctx.org_id, source_id]).await?;
+    let already_linked = linked.next().await?.is_some();
+    while linked.next().await?.is_some() {}
+    drop(linked);
+    if already_linked { return Err(AppError::Conflict("This invoice is already linked to another proforma.".into())); }
+    let updated = tx.execute("UPDATE proforma_drafts SET converted_invoice_id = ? WHERE org_id = ? AND id = ? AND converted_invoice_id IS NULL AND issued_at IS NOT NULL AND archived_at IS NULL", [source_id, ctx.org_id, id]).await?;
+    if updated != 1 { return Err(AppError::Conflict("The proforma changed. Reload and try again.".into())); }
+    emit_event(&tx, ctx.org_id, "proforma.invoice_linked", "proforma_drafts", id, Some(&json!({"invoice_id": source_id})), Some(ctx.user_id)).await?;
+    tx.commit().await?;
+    Ok(Json(json!({"invoice_id": source_id})))
+}
 pub async fn delete(State(state): State<AppState>, ctx: OrgContext, Path((_org, id)): Path<(i64, i64)>) -> Result<StatusCode, AppError> {
     let conn = state.conn()?;
     ctx.require_module(&conn, "invoices").await?;

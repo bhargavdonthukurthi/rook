@@ -23,7 +23,7 @@ These are code observations, not end-to-end validation:
 | Quote revisions, acceptance and conversion | Implemented in code; workflow unverified | Issuing now uses the dedicated endpoint, customer decisions use the portal/manual decision workflow, and invoice detail links ordinary and rates-only source quotes. |
 | Recurring invoices and reminders | Implemented in code; workflow unverified | Recurring page, API and worker exist; verify configuration and delivery. |
 | Templates, branding and PDF | Implemented in code; unverified | Issuance requires a stored PDF and retains its object key. The PDF captures branding, and issued copies are protected against replacement; legacy recovery and object storage behavior need review. |
-| Proforma, debit notes, reusable customer credits | Partially implemented | Numbered proforma snapshots can be issued with a retained PDF; sending, conversion and debit notes are not implemented. Multi-invoice payments recorded unapplied amounts, but a reusable customer-credit workflow was not found; new allocations now require the full amount to be applied. Existing amounts are untouched. |
+| Proforma, debit notes, reusable customer credits | Partially implemented | Issued proformas can be downloaded or shared through supported device apps and linked to an unchanged source invoice draft. Server email, conversion when the source changed, and debit notes are not implemented. Multi-invoice payments recorded unapplied amounts, but a reusable customer-credit workflow was not found; new allocations now require the full amount to be applied. Existing amounts are untouched. |
 | Refrens / Zoho comparison | Blocked | Public competitor websites returned proxy HTTP 403. Do not claim parity without sources. |
 
 ### Capability checklist
@@ -46,7 +46,7 @@ These are code observations, not end-to-end validation:
 | Lists, search, filters, sort, export and archive | Code exists; mobile, pagination, bulk operations and performance unverified. Summary responses now include quote revision/issue fields, and issued quotes no longer advertise direct editing. |
 | Recurring invoice drafts and reminder worker | Code exists; settings, scheduling, duplicates, delivery and consent unverified. |
 | Templates, tax defaults, branding, bank details | Code exists; defaults, snapshots and lifecycle behavior unverified. |
-| Proforma invoices and debit notes | Separate numbered drafts, PDF issuance and retention are implemented; delivery, conversion and debit notes remain missing. |
+| Proforma invoices and debit notes | Separate numbered drafts, PDF issuance, device sharing and linking to an unchanged source draft are implemented; server email, changed-source conversion and debit notes remain missing. |
 | Customer advances and reusable credits | Incomplete. The allocation API stored an unapplied amount but no reuse workflow was found. New allocations require full application; existing amounts remain intact. Credit notes against invoices are separate. |
 
 ## Progress and next steps
@@ -172,7 +172,8 @@ These are code observations, not end-to-end validation:
 
 - [x] Save numbered, tenant-scoped proforma draft snapshots from an unchanged unissued invoice draft (migration 118), view them from the invoice or its saved editor, and archive, restore or delete archived drafts from the record or Cleanup. Snapshots do not create receivables; conversion is not implemented. Unverified.
 
-- [x] Issue a saved proforma with a separately stored PDF, verify the stored bytes on issue and download, prevent permanent deletion after issue, and track attempted uploads. This does not issue an invoice or create a receivable. Unverified; proforma sending and conversion remain missing.
+- [x] Issue a saved proforma with a separately stored PDF, verify the stored bytes on issue and download, prevent permanent deletion after issue, and track attempted uploads. This does not issue an invoice or create a receivable. Unverified.
+- [x] Prepare the retained issued PDF for download or device-native sharing, and link an issued proforma to its unchanged, unissued source invoice draft (migration 120). The link is transactional, tenant-scoped and one-to-one; linking does not issue an invoice or create another receivable. Unverified. Device sharing depends on browser support; it does not record delivery. If the source has changed, been issued or archived, linking is refused and the user must review it manually. Automated email and creating a new invoice from the snapshot remain pending.
 
 ## Important remaining risks
 
@@ -201,7 +202,7 @@ Verification: PENDING (to be executed by developer). No `.verification/runs/late
 
 1. Review the unverified retention claims (migration 114), split-payment reversal, immutable PDFs, payment retries, recurring scheduling and approval/portal lifecycle.
 2. Review the editor and financial changes in the current working tree, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
-3. Review payment replay and currency selection, especially ambiguous failures across dialog close/reload and concurrent requests. Proforma drafts and issued PDFs exist but sharing and conversion remain unimplemented. Debit notes and reusable customer advances remain unimplemented; do not present them as available.
+3. Review payment replay and currency selection, especially ambiguous failures across dialog close/reload and concurrent requests. Phase 1 remains incomplete: implement secure server-side proforma email and safe conversion from the snapshot when the source draft changed, including duplicate-billing safeguards. Device-native sharing and linking an unchanged source draft are unverified. Debit notes and reusable customer advances remain unimplemented; do not present them as available.
 4. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 110–111 and unavailable storage together.
 5. Finish the remaining P0 editor/mobile work, review paged-list parity and other unpaged consumers, then address the remaining P1 lifecycle gaps identified by the audit.
 6. Complete the verified Refrens/Zoho comparison when the environment can reach their documentation. Update this document, rather than opening a separate handoff file. Another request on 2026-12-27 returned proxy HTTP 403.
