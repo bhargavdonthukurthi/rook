@@ -1269,13 +1269,13 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     ),
     (
         "PUT",
-        "/org-schedules/1",
+        "/org-schedules/{schedule_id}",
         Some(r#"{"name":"Test"}"#),
         &["member", "viewer", "cashier"],
     ),
     (
         "DELETE",
-        "/org-schedules/1",
+        "/org-schedules/{schedule_id}",
         None,
         &["member", "viewer", "cashier"],
     ),
