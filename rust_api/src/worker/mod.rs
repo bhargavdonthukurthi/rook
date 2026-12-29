@@ -1459,9 +1459,8 @@ pub async fn run_once_with_storage(
     let _ = detect_quote_followups_and_expiry(conn, now).await;
     let drafts_created = run_consumer(conn, 200).await?;
     let drafts_expired = expire_stale_drafts(conn, now).await?;
-    let today_str = today.format("%Y-%m-%d").to_string();
     let recurring_generated =
-        crate::db::recurring::process_due_recurring_schedules(conn, &today_str).await?;
+        crate::db::recurring::process_due_recurring_schedules(conn, now).await?;
     let orgs_purged = purge_expired_orgs_with_storage(conn, storage, now, 30).await?;
     let storage_reconciled = if let Some(s) = storage {
         if s.configured() {

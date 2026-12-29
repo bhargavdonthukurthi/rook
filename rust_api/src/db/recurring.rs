@@ -5,7 +5,7 @@ use crate::db::{
     emit_event, row_to_json,
 };
 use crate::error::AppError;
-use chrono::{Datelike, NaiveDate};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use libsql::{Connection, Value as LibsqlValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -564,51 +564,60 @@ pub async fn update_recurring(
 
 pub async fn process_due_recurring_schedules(
     db: &Connection,
-    today_str: &str,
+    now: DateTime<Utc>,
 ) -> Result<usize, AppError> {
-    let mut rows = db
-        .query(
+    // An organization can be one calendar day ahead of UTC. Scan candidates
+    // in pages so schedules not yet due locally cannot hide other due work.
+    let latest_date = (now.date_naive() + Duration::days(1)).format("%Y-%m-%d").to_string();
+    let mut after_date = String::new();
+    let mut after_id = 0_i64;
+    let mut due = Vec::new();
+    loop {
+        let mut rows = db.query(
             r#"SELECT r.id, r.org_id,
-                      COALESCE(
-                          r.created_by_user_id,
+                      COALESCE(r.created_by_user_id,
                           (SELECT user_id FROM org_members WHERE org_id = r.org_id ORDER BY id ASC LIMIT 1),
-                          1
-                      ) AS uid, r.next_run_date
+                          1) AS uid, r.next_run_date, o.timezone
                FROM recurring_schedules r
                JOIN orgs o ON o.id = r.org_id AND o.status = 'active'
                JOIN org_modules m ON m.org_id = r.org_id AND m.module_id = 'invoices' AND m.enabled = 1
-               WHERE r.active = 1 AND r.archived_at IS NULL AND substr(r.next_run_date, 1, 10) <= ?
-               ORDER BY r.next_run_date ASC, r.id ASC
-               LIMIT 200"#,
-            [LibsqlValue::Text(today_str.to_string())],
-        )
-        .await?;
-
-    let mut due = Vec::new();
-    while let Some(r) = rows.next().await? {
-        let id = r.get_value(0)?.as_integer().copied().unwrap_or(0);
-        let org_id = r.get_value(1)?.as_integer().copied().unwrap_or(0);
-        let uid = r.get_value(2)?.as_integer().copied().unwrap_or(1);
-        let run_date = r.get::<String>(3).unwrap_or_default();
-        if id > 0 && org_id > 0 && !run_date.is_empty() {
-            due.push((id, org_id, uid, run_date));
+               WHERE r.active = 1 AND r.archived_at IS NULL
+                 AND substr(r.next_run_date, 1, 10) <= ?
+                 AND (r.next_run_date > ? OR (r.next_run_date = ? AND r.id > ?))
+               ORDER BY r.next_run_date ASC, r.id ASC LIMIT 200"#,
+            [LibsqlValue::Text(latest_date.clone()), LibsqlValue::Text(after_date.clone()),
+             LibsqlValue::Text(after_date.clone()), LibsqlValue::Integer(after_id)],
+        ).await?;
+        let mut count = 0;
+        while let Some(row) = rows.next().await? {
+            count += 1;
+            let id = row.get_value(0)?.as_integer().copied().unwrap_or(0);
+            let org_id = row.get_value(1)?.as_integer().copied().unwrap_or(0);
+            let uid = row.get_value(2)?.as_integer().copied().unwrap_or(1);
+            let run_date = row.get::<String>(3).unwrap_or_default();
+            let timezone = row.get::<String>(4).unwrap_or_default();
+            after_date = run_date.clone();
+            after_id = id;
+            let local_today = timezone.trim().parse::<chrono_tz::Tz>()
+                .map(|tz| now.with_timezone(&tz).date_naive())
+                .unwrap_or_else(|_| now.date_naive())
+                .format("%Y-%m-%d").to_string();
+            if id > 0 && org_id > 0 && !run_date.is_empty() && run_date.as_str() <= local_today.as_str() {
+                due.push((id, org_id, uid, run_date, local_today));
+                if due.len() == 200 { break; }
+            }
         }
+        drop(rows);
+        if count < 200 || due.len() == 200 { break; }
     }
 
     let mut generated = 0_usize;
-    drop(rows);
-    for (id, org_id, uid, run_date) in due {
-        match generate_invoice(db, org_id, uid, id, None, None, Some((&run_date, today_str))).await {
+    for (id, org_id, uid, run_date, local_today) in due {
+        match generate_invoice(db, org_id, uid, id, None, None, Some((&run_date, &local_today))).await {
             Ok(Some(_)) => generated += 1,
             Ok(None) => (),
-            Err(err) => {
-                tracing::warn!(
-                    org_id,
-                    schedule_id = id,
-                    error = ?err,
-                    "Failed to auto-generate due recurring invoice schedule"
-                );
-            }
+            Err(err) => tracing::warn!(org_id, schedule_id = id, error = ?err,
+                "Failed to auto-generate due recurring invoice schedule"),
         }
     }
     Ok(generated)
