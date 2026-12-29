@@ -3200,6 +3200,18 @@ pub async fn save_document_with_modules(
                 "Selected contract does not belong to this project.".to_string(),
             ));
         }
+        if let (Some(project_id), Some(client_id)) = (contract_proj_id, payload.client_id)
+            && (Some(cid) != prev_contract_id || Some(client_id) != prev_client_id || payload.project_id != prev_project_id)
+        {
+            let project = crate::db::projects::find_by_id(db, org_id, project_id)
+                .await?
+                .ok_or(AppError::ResourceNotFound)?;
+            if project.get("client_id").and_then(Value::as_i64).is_some_and(|owner| owner != client_id) {
+                return Err(AppError::UnprocessableEntity(
+                    "The selected contract's project belongs to another customer. Choose a matching contract or customer.".into(),
+                ));
+            }
+        }
         if payload.kind == "invoice" && status != "void" {
             let (contract, _project, billing_category) =
                 crate::db::contracts::validate_contract_for_invoice(

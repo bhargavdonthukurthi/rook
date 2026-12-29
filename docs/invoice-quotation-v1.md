@@ -146,7 +146,7 @@ These are code observations, not end-to-end validation:
 - [x] Propagate reminder draft storage failures instead of advancing the event cursor and silently losing the notification. Unverified.
 - [x] Format reminder and retention amounts using the document currency exponent and integer arithmetic; correct the accounting export description so it does not imply reusable credits exist. Unverified.
 
-- [x] Scope project suggestions to the selected customer plus unassigned projects, preserve the currently linked project, and reject changed customer/project pairs that conflict. Existing unchanged links and one-time customers remain intact. Unverified.
+- [x] Scope project suggestions to the selected customer plus unassigned projects, preserve the currently linked project, and reject changed customer/project pairs that conflict, including a customer conflicting with the linked contract’s project. Existing unchanged links and one-time customers remain intact. Unverified.
 
 - [x] Keep typed line-item descriptions when Enter is pressed on an unhighlighted partial suggestion; only a unique exact match or a chosen suggestion is applied. Code mode no longer picks a partial result automatically and reports incomplete code checks when either lookup fails. Unverified.
 
