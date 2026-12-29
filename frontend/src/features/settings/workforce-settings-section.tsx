@@ -32,7 +32,7 @@ import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { mapFormError } from "../../auth/form-errors";
 import { employeesApi } from "../../api/employees";
-import { organizationsApi } from "../../api/organizations";
+import { settingsApi } from "../../api/settings";
 import { useResourceAction } from "../../api/resource-hooks";
 import {
   workforcePolicyApi,
@@ -375,7 +375,7 @@ export function WorkforceSettingsSection() {
               defaults.enable_advanced_pay_models ||
             v.enable_statutory_payroll !== defaults.enable_statutory_payroll
           ) {
-            await organizationsApi.update(store.api, context, {
+            await settingsApi.saveOrganization(store.api, context, {
               meta_json: {
                 ...(organization.meta_json ?? {}),
                 enable_advanced_pay_models: v.enable_advanced_pay_models,

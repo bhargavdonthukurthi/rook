@@ -868,8 +868,8 @@ pub async fn get_payroll_runs_summary(
                  FROM payslips p \
                  JOIN payroll_runs r ON r.id = p.payroll_run_id AND r.org_id = p.org_id \
                  WHERE r.org_id = ? AND r.status = 'PAID' \
-                   AND {eff_date_expr} IS NOT NULL \
-                   AND {eff_date_expr} >= ? AND {eff_date_expr} < ?"
+                   AND {valid_date_sql} = 1 \
+                   AND {eff_date_sql} >= ? AND {eff_date_sql} < ?"
             ),
             [
                 libsql::Value::Integer(org_id),
