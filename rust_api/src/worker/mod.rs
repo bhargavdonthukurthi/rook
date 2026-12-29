@@ -8,10 +8,12 @@ use crate::error::AppError;
 
 pub const LEASE_NAME: &str = "automation-worker";
 pub const CONSUMER: &str = "notification_drafts";
-pub const DETECTOR_EVENTS: [&str; 3] = [
+pub const DETECTOR_EVENTS: [&str; 5] = [
     "invoice.overdue",
     "retention.due",
     "budget.threshold_crossed",
+    "quote.follow_up_due",
+    "quote.expiring_soon",
 ];
 pub const OVERDUE_STATUSES: [&str; 3] = ["approved", "overdue", "partially_paid"];
 pub const ISSUED_STATUSES: [&str; 5] = [
@@ -818,6 +820,44 @@ pub async fn draft_for_event(
                           "currency": cur, "reference": ref_no, "due_date": current_due_date }
             })));
         }
+    } else if event_type == "quote.follow_up_due" || event_type == "quote.expiring_soon" {
+        let mut rows = conn.query(
+            "SELECT reference, status, archived_at, is_latest_revision, issued_at, next_follow_up_at, quote_expires_at FROM documents WHERE org_id = ? AND id = ? AND kind = 'quote'",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(entity_id)],
+        ).await?;
+        let Some(row) = rows.next().await? else { return Ok(None) };
+        let reference = row.get::<Option<String>>(0)?.unwrap_or_default();
+        let status = row.get::<String>(1)?;
+        let archived = row.get::<Option<String>>(2)?.is_some();
+        let latest = row.get::<i64>(3)? != 0;
+        let issued = row.get::<Option<String>>(4)?.is_some_and(|value| !value.trim().is_empty());
+        let next_follow_up = row.get::<Option<String>>(5)?.unwrap_or_default();
+        let expiry = row.get::<Option<String>>(6)?.unwrap_or_default();
+        drop(rows);
+        if archived || !latest || !matches!(status.as_str(), "open" | "pending_approval" | "changes_requested") {
+            return Ok(None);
+        }
+        let (kind, date_key, current_date, label) = if event_type == "quote.follow_up_due" {
+            ("quote_follow_up", "next_follow_up_at", next_follow_up, "Follow-up due")
+        } else {
+            if !issued { return Ok(None); }
+            ("quote_expiry", "quote_expires_at", expiry, "Quotation expiring")
+        };
+        let event_date = facts.get(date_key).and_then(JsonValue::as_str).unwrap_or("");
+        if current_date.is_empty() || current_date != event_date { return Ok(None); }
+        let name = if reference.trim().is_empty() { format!("quotation #{entity_id}") } else { format!("quotation {reference}") };
+        let title = format!("{label}: {name}");
+        let body = if event_type == "quote.follow_up_due" {
+            format!("The follow-up for {name} is scheduled for {}. Review the quotation and record the outcome.", current_date.get(..10).unwrap_or(&current_date))
+        } else {
+            format!("{name} is valid until {}. Review it and follow up with the customer if needed.", current_date.get(..10).unwrap_or(&current_date))
+        };
+        return Ok(Some(json!({
+            "org_id": org_id, "kind": kind, "entity_type": "documents", "entity_id": entity_id,
+            "source_event_id": event_id, "dedupe_key": dedupe_key,
+            "recipient": "", "channel": "internal", "title": title, "body": body,
+            "meta": { "event_type": event_type, "date": current_date }
+        })));
     } else if event_type == "retention.due" {
         let mut doc_rows = conn
             .query(

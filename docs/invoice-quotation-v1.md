@@ -164,6 +164,8 @@ These are code observations, not end-to-end validation:
 
 - [x] Evaluate quotation follow-up dates in the organization timezone, paginate past not-yet-due candidates, and recheck the saved date before emitting an event. Pipeline overdue counts use the same local-day rule. Unverified.
 
+- [x] Create internal owner notification drafts when quotation follow-ups become due or issued quotations approach expiry; check the current quotation and date before creating each draft. Unverified. Events already passed by the consumer cursor are not backfilled.
+
 ## Important remaining risks
 
 - Invoice and quotation issuance now require a saved PDF and retain its object key; issued PDFs are protected against replacement in the normal upload route. Migration 96 adds a monotonic content revision that changes on document content edits and invalidates a stale draft PDF; uploads must match that revision before and after storage upload. This is unverified and relies on object storage retaining the file. Existing issued documents without a snapshot may need recovery. Review issuance, upload, download, concurrent edits and retry behavior before relying on the guarantee.
