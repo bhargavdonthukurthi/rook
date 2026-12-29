@@ -3923,6 +3923,8 @@ pub async fn pay_payroll_run(
              JOIN payroll_runs other_run ON other_run.org_id = other.org_id AND other_run.id = other.payroll_run_id \
              JOIN payroll_runs current_run ON current_run.org_id = current_slip.org_id AND current_run.id = current_slip.payroll_run_id \
              WHERE current_slip.org_id = ? AND current_slip.payroll_run_id = ? \
+             AND COALESCE(current_run.run_type, 'REGULAR') != 'ADJUSTMENT' \
+             AND COALESCE(other_run.run_type, 'REGULAR') != 'ADJUSTMENT' \
              AND other_run.id != current_run.id AND other_run.status = 'PAID' \
              AND other_run.period_start <= current_run.period_end AND other_run.period_end >= current_run.period_start LIMIT 1",
             [libsql::Value::Integer(org_id), libsql::Value::Integer(run_id)],
