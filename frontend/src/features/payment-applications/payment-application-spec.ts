@@ -416,12 +416,16 @@ export function paymentApplicationSpec(
       type: "text" as const,
       text,
     })),
-    {
-      type: "text",
-      text: `Project: ${app.project_name}`,
-      bold: true,
-      keepWithNext: true,
-    },
+    ...(app.project_name?.trim()
+      ? [
+          {
+            type: "text" as const,
+            text: `Project: ${app.project_name.trim()}`,
+            bold: true,
+            keepWithNext: true,
+          },
+        ]
+      : []),
     {
       type: "text",
       text: `Subject: ${app.subject}`,

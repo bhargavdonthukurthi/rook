@@ -18,7 +18,7 @@ const percent = (label: string) =>
  */
 export const paymentApplicationFormSchema = z.object({
   clientId: z.string(),
-  projectId: z.string().trim().min(1, "Select a project"),
+  projectId: z.string(),
   contractId: z.string(),
   reference: requiredText.max(120, "Reference is too long"),
   applicationNumber: integer(1, 1_000_000),
@@ -27,7 +27,7 @@ export const paymentApplicationFormSchema = z.object({
   attention: z.string(),
   clientName: requiredText.max(200, "Client name is too long"),
   clientAddress: z.string(),
-  projectName: requiredText.max(200, "Project name is too long"),
+  projectName: z.string().max(200, "Project name is too long"),
   retentionPercent: percent("Retention %"),
   taxPercent: percent("VAT / Tax %"),
   currency: requiredText.refine(
@@ -70,7 +70,7 @@ const optionalText = (value: string) => {
   return trimmed === "" ? undefined : trimmed;
 };
 
-/** Parses validated form values into the API payload. `projectId` is guaranteed by the schema. */
+/** Parses validated form values into the API payload. */
 export function paymentApplicationPayload(
   values: PaymentApplicationFormValues,
   status: "draft" | "submitted",
@@ -78,7 +78,7 @@ export function paymentApplicationPayload(
   metaJson?: Record<string, unknown>,
 ): CreatePaymentApplicationPayload {
   return {
-    project_id: Number(values.projectId),
+    project_id: values.projectId.trim() ? Number(values.projectId) : null,
     contract_id: values.contractId ? Number(values.contractId) : null,
     application_number: Number(values.applicationNumber),
     reference: values.reference.trim(),

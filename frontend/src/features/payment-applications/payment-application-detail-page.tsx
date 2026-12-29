@@ -10,6 +10,7 @@ import {
   Edit3,
   Eye,
   FileText,
+  Plus,
 } from "lucide-react";
 import {
   Breadcrumbs,
@@ -371,6 +372,19 @@ export function PaymentApplicationDetailPage() {
                     Edit Claim
                   </Link>
                 )}
+
+                {canEdit &&
+                  (app.status === "submitted" ||
+                    app.status === "certified" ||
+                    app.status === "invoiced") && (
+                    <Link
+                      to={`${listPath}/new?fromApp=${app.id}`}
+                      className={buttonVariants({ variant: "secondary" })}
+                    >
+                      <Plus aria-hidden="true" />
+                      Create Next Claim
+                    </Link>
+                  )}
 
                 {canEdit && app.status === "draft" && (
                   <Button

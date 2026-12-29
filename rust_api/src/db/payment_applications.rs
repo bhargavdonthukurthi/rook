@@ -79,7 +79,8 @@ pub struct PaymentApplicationLineItem {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PaymentApplicationPayload {
-    pub project_id: i64,
+    #[serde(default)]
+    pub project_id: Option<i64>,
     #[serde(default)]
     pub contract_id: Option<i64>,
     pub application_number: i64,
@@ -92,6 +93,7 @@ pub struct PaymentApplicationPayload {
     pub client_name: String,
     #[serde(default)]
     pub client_address: String,
+    #[serde(default)]
     pub project_name: String,
     #[serde(default = "default_retention_percent")]
     pub retention_percent: f64,
@@ -777,18 +779,21 @@ async fn save_payment_application_in_transaction(
     user_id: i64,
     payload: PaymentApplicationPayload,
 ) -> Result<Value, AppError> {
-    // Verify project belongs to org_id
-    let p_stmt = db
-        .prepare("SELECT 1 FROM projects WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut p_rows = p_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(payload.project_id),
-        ])
-        .await?;
-    if p_rows.next().await?.is_none() {
-        return Err(AppError::ResourceNotFound);
+    // Verify project belongs to org_id when specified
+    let project_id = payload.project_id.filter(|&id| id > 0).unwrap_or(0);
+    if project_id > 0 {
+        let p_stmt = db
+            .prepare("SELECT 1 FROM projects WHERE org_id = ? AND id = ?")
+            .await?;
+        let mut p_rows = p_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(project_id),
+            ])
+            .await?;
+        if p_rows.next().await?.is_none() {
+            return Err(AppError::ResourceNotFound);
+        }
     }
 
     if let Some(cid) = payload.contract_id {
@@ -852,7 +857,7 @@ async fn save_payment_application_in_transaction(
         ins_sql,
         [
             LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(payload.project_id),
+            LibsqlValue::Integer(project_id),
             payload
                 .contract_id
                 .map(LibsqlValue::Integer)
@@ -913,7 +918,7 @@ async fn save_payment_application_in_transaction(
         "payment_applications",
         app_id,
         Some(&json!({
-            "project_id": payload.project_id,
+            "project_id": project_id,
             "contract_id": payload.contract_id,
             "application_number": payload.application_number,
             "reference": payload.reference,
@@ -968,18 +973,21 @@ async fn update_payment_application_in_transaction(
         ));
     }
 
-    // Verify project belongs to org_id
-    let p_stmt = db
-        .prepare("SELECT 1 FROM projects WHERE org_id = ? AND id = ?")
-        .await?;
-    let mut p_rows = p_stmt
-        .query([
-            LibsqlValue::Integer(org_id),
-            LibsqlValue::Integer(payload.project_id),
-        ])
-        .await?;
-    if p_rows.next().await?.is_none() {
-        return Err(AppError::ResourceNotFound);
+    // Verify project belongs to org_id when specified
+    let project_id = payload.project_id.filter(|&id| id > 0).unwrap_or(0);
+    if project_id > 0 {
+        let p_stmt = db
+            .prepare("SELECT 1 FROM projects WHERE org_id = ? AND id = ?")
+            .await?;
+        let mut p_rows = p_stmt
+            .query([
+                LibsqlValue::Integer(org_id),
+                LibsqlValue::Integer(project_id),
+            ])
+            .await?;
+        if p_rows.next().await?.is_none() {
+            return Err(AppError::ResourceNotFound);
+        }
     }
 
     if let Some(cid) = payload.contract_id {
@@ -1053,7 +1061,7 @@ async fn update_payment_application_in_transaction(
     db.execute(
         upd_sql,
         [
-            LibsqlValue::Integer(payload.project_id),
+            LibsqlValue::Integer(project_id),
             payload
                 .contract_id
                 .map(LibsqlValue::Integer)
@@ -1148,7 +1156,7 @@ async fn update_payment_application_in_transaction(
         "payment_applications",
         app_id,
         Some(&json!({
-            "project_id": payload.project_id,
+            "project_id": project_id,
             "contract_id": payload.contract_id,
             "application_number": payload.application_number,
             "reference": payload.reference,
@@ -1340,7 +1348,10 @@ pub async fn convert_payment_application_to_invoice(
         payload.contract_id = pay_app.get("contract_id").and_then(|v| v.as_i64());
     }
     if payload.project_id.is_none() {
-        payload.project_id = pay_app.get("project_id").and_then(|v| v.as_i64());
+        payload.project_id = pay_app
+            .get("project_id")
+            .and_then(|v| v.as_i64())
+            .filter(|&id| id > 0);
     }
 
     let mut meta = match payload.meta_json {

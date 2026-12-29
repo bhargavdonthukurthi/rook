@@ -86,7 +86,7 @@ export const paymentApplicationBaselineSchema = z.object({
 });
 
 export type CreatePaymentApplicationPayload = {
-  project_id: number;
+  project_id?: number | null;
   contract_id?: number | null;
   application_number: number;
   reference: string;

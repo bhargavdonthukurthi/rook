@@ -7,12 +7,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
   FormErrorSummary,
+  FormField,
   InlineAlert,
   Input,
   LoadingState,
   RHFSelect,
   RHFField,
   RHFTextarea,
+  Select,
   useOptionalToast,
 } from "../../design-system";
 import { FormPage, FormSection } from "../../layouts";
@@ -28,6 +30,7 @@ import {
 } from "../../api/payment-applications";
 import {
   computePaymentApplicationSummary,
+  createNextProgressClaim,
   extractWorkTables,
   newPaymentApplicationLine,
   type PaymentApplicationBaseline,
@@ -327,6 +330,13 @@ function PaymentApplicationFormContent({
     queryFn: ({ signal }) => billingApi.contracts(store.api, context, undefined, signal),
   });
 
+  const taxesQuery = useQuery({
+    queryKey: queryKey(context, "taxes"),
+    queryFn: ({ signal }) => billingApi.taxes(store.api, context, signal),
+  });
+
+  const [progressiveSourceRef, setProgressiveSourceRef] = useState<string>("");
+
   // Contract baseline applicator: one-shot per contract selection; latest selection wins if a slower request resolves late.
   const baselineSeqRef = useRef(0);
   const applyContractBaseline = useCallback(
@@ -364,6 +374,56 @@ function PaymentApplicationFormContent({
     appliedContractRef.current = qContractId;
     void applyContractBaseline(qContractId);
   }, [isEdit, qContractId, applyContractBaseline]);
+
+  // Progressive claim from ?fromApp=, carrying over cumulative work & table structure.
+  const qFromAppId = useMemo(() => {
+    const raw = searchParams.get("fromApp");
+    const parsed = Number(raw);
+    return raw && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [searchParams]);
+  const appliedFromAppRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (isEdit || qFromAppId === null) return;
+    if (appliedFromAppRef.current === qFromAppId) return;
+    appliedFromAppRef.current = qFromAppId;
+    void (async () => {
+      try {
+        setError("");
+        const prevApp = await paymentApplicationsApi.get(store.api, context, qFromAppId);
+        const nextClaim = createNextProgressClaim(prevApp, formToday);
+        form.reset({
+          clientId: "",
+          projectId: nextClaim.project_id ? String(nextClaim.project_id) : "",
+          contractId: nextClaim.contract_id ? String(nextClaim.contract_id) : "",
+          reference: nextClaim.reference,
+          applicationNumber: String(nextClaim.application_number),
+          issueDate: nextClaim.issue_date,
+          subject: nextClaim.subject,
+          attention: nextClaim.attention ?? "",
+          clientName: nextClaim.client_name,
+          clientAddress: nextClaim.client_address ?? "",
+          projectName: nextClaim.project_name ?? "",
+          retentionPercent: String(nextClaim.retention_percent),
+          taxPercent: String(nextClaim.tax_percent),
+          currency: normalizeCurrency(nextClaim.currency) || orgCurrency,
+          paymentTerms: nextClaim.payment_terms ?? orgPaymentTerms,
+          bankDetails: nextClaim.bank_details ?? "",
+        });
+        setTables(
+          extractWorkTables(nextClaim.lines, prevApp.meta_json).map((t, idx) => ({
+            id: `table-${idx + 1}`,
+            title: t.title,
+            lines: t.lines,
+            customColumns: t.customColumns,
+          })),
+        );
+        setProgressiveSourceRef(prevApp.reference);
+        setLinesDirty(true);
+      } catch (err) {
+        setError(safeMessage(err));
+      }
+    })();
+  }, [isEdit, qFromAppId, store.api, context, form, formToday, orgCurrency, orgPaymentTerms]);
 
   // Single-project orgs: preselect the only project instead of fabricating an id at save.
   const projectAutoFilled = useRef(false);
@@ -627,6 +687,12 @@ function PaymentApplicationFormContent({
           </InlineAlert>
         )}
 
+        {progressiveSourceRef && (
+          <InlineAlert tone="info">
+            Progressive claim based on <strong>{progressiveSourceRef}</strong>. Previous work is carried forward as baseline—enter only the new work completed in <strong>CURR WORK</strong> until items reach 100%.
+          </InlineAlert>
+        )}
+
         {hasOverClaim && (
           <InlineAlert tone="warning">
             One or more lines exceed 100% total progress. Subcontractor payment
@@ -649,7 +715,7 @@ function PaymentApplicationFormContent({
             title="Contract & Counterparty"
             description="Link to an active subcontract baseline to pull cumulative historical work automatically."
           >
-            <div className="payment-apps-form-grid">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
               <RHFSelect
                 control={form.control}
                 name="clientId"
@@ -660,14 +726,14 @@ function PaymentApplicationFormContent({
               <RHFSelect
                 control={form.control}
                 name="projectId"
-                label="Project"
+                label="Project (optional)"
                 options={projectOptions}
                 onValueChange={handleProjectPicked}
               />
               <RHFSelect
                 control={form.control}
                 name="contractId"
-                label="Contract"
+                label="Contract (optional)"
                 options={contractOptions}
                 onValueChange={handleContractPicked}
               />
@@ -691,12 +757,14 @@ function PaymentApplicationFormContent({
                 required
                 inputProps={{ type: "date" }}
               />
-              <RHFField
-                control={form.control}
-                name="subject"
-                label="Subject"
-                required
-              />
+              <div className="md:col-span-3">
+                <RHFField
+                  control={form.control}
+                  name="subject"
+                  label="Subject"
+                  required
+                />
+              </div>
             </div>
 
             {/* Client Card & Contact Info Autofill */}
@@ -752,12 +820,12 @@ function PaymentApplicationFormContent({
 
             <details
               className="rounded-md border border-border p-3"
-              open={!selectedClient || !form.watch("clientName")?.trim() || !form.watch("projectName")?.trim()}
+              open={!selectedClient || !form.watch("clientName")?.trim()}
             >
               <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
                 Customize printed client &amp; project details (optional)
               </summary>
-              <div className="payment-apps-form-grid mt-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-3">
                 <RHFField
                   control={form.control}
                   name="clientName"
@@ -768,8 +836,7 @@ function PaymentApplicationFormContent({
                 <RHFField
                   control={form.control}
                   name="projectName"
-                  label="Project Name"
-                  required
+                  label="Project Name (optional)"
                 />
                 <div className="payment-apps-field-wide">
                   <RHFTextarea
@@ -908,14 +975,42 @@ function PaymentApplicationFormContent({
                 <SlidersHorizontal className="h-4 w-4 text-brand" aria-hidden="true" />
                 <h3 className="payment-apps-section-title">Tax &amp; withholding</h3>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
-                <RHFField
-                  control={form.control}
-                  name="currency"
-                  label="Currency"
-                  required
-                  hint="ISO code, e.g. AED"
-                />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start pt-1">
+                {(() => {
+                  const currentTax = Number(form.watch("taxPercent") ?? 0);
+                  const taxList = taxesQuery.data ?? [];
+                  const matchedTax = taxList.find((t) => Number(t.rate) === currentTax);
+                  const selectVal =
+                    currentTax === 0
+                      ? "0"
+                      : matchedTax
+                        ? String(matchedTax.rate)
+                        : "custom";
+                  return (
+                    <FormField label="Tax">
+                      <Select
+                        aria-label="Tax"
+                        value={selectVal}
+                        disabled={locked}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v === "custom") return;
+                          form.setValue("taxPercent", v, { shouldDirty: true });
+                        }}
+                      >
+                        <option value="0">No tax</option>
+                        {taxList.map((t) => (
+                          <option key={t.id} value={String(t.rate)}>
+                            {t.name} ({t.rate}%)
+                          </option>
+                        ))}
+                        {selectVal === "custom" && (
+                          <option value="custom">Custom ({currentTax}%)</option>
+                        )}
+                      </Select>
+                    </FormField>
+                  );
+                })()}
                 <RHFField
                   control={form.control}
                   name="retentionPercent"
@@ -925,12 +1020,29 @@ function PaymentApplicationFormContent({
                 />
                 <RHFField
                   control={form.control}
-                  name="taxPercent"
-                  label="VAT / Tax %"
+                  name="currency"
+                  label="Currency"
                   required
-                  inputProps={{ inputMode: "decimal" }}
                 />
               </div>
+              {(() => {
+                const currentTax = Number(form.watch("taxPercent") ?? 0);
+                const taxList = taxesQuery.data ?? [];
+                const isPreset =
+                  currentTax === 0 || taxList.some((t) => Number(t.rate) === currentTax);
+                if (isPreset) return null;
+                return (
+                  <div className="max-w-xs">
+                    <RHFField
+                      control={form.control}
+                      name="taxPercent"
+                      label="Custom VAT / Tax %"
+                      required
+                      inputProps={{ inputMode: "decimal" }}
+                    />
+                  </div>
+                );
+              })()}
             </section>
 
             <section
