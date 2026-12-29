@@ -5908,24 +5908,6 @@ async fn phase1_to_5_financial_and_security_regression() {
     let owner_token = create_auth_token(1, &state.config.jwt_secret);
     let member_token = create_auth_token(3, &state.config.jwt_secret);
 
-    // Initialize org workforce policy so INHERIT_ORG agreements resolve schedules
-    rust_api::db::workforce_policy::save_org_workforce_policy_version(
-        &conn,
-        1,
-        serde_json::from_value(json!({
-            "effective_from": "2025-12-29",
-            "work_week_schedule": "mon_fri",
-            "week_start_day": 0,
-            "work_days_of_week": [0, 1, 2, 3, 4],
-            "standard_hours_per_day": 8.0,
-            "standard_hours_per_week": 40.0
-        }))
-        .unwrap(),
-        Some(1),
-    )
-    .await
-    .unwrap();
-
     // 1. Schedule Template Revision Safety & Archival Protection
     let (s, sched) = ts_call(
         &app,
