@@ -1415,6 +1415,8 @@ pub async fn calculate_payroll_run_with_access(
             "Payroll currency is invalid. Update the run before calculating.".to_string(),
         ));
     }
+    let (org_jurisdiction, org_statutory_meta) =
+        crate::db::statutory::load_org_statutory_context(db, org_id).await?;
 
     // Overrides
     let override_ids: HashSet<i64> = payload
@@ -2663,6 +2665,412 @@ pub async fn calculate_payroll_run_with_access(
                     "reference_id": Value::Null,
                 }));
             }
+        } else if pay_type == "piece_rate" {
+            let comp_meta: Value = comp
+                .and_then(|c| c.get("meta_json"))
+                .and_then(|v| match v {
+                    Value::Object(m) => Some(Value::Object(m.clone())),
+                    Value::String(s) => serde_json::from_str(s).ok(),
+                    _ => None,
+                })
+                .unwrap_or_else(|| json!({}));
+            let unit_rate_minor = comp_meta
+                .get("piece_rate_minor")
+                .and_then(Value::as_i64)
+                .unwrap_or(base_rate_minor);
+            let use_hours_as_units = comp_meta
+                .get("unit_source")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("hours"));
+            let mut total_units = 0.0_f64;
+            let mut src_ids: Vec<i64> = Vec::new();
+            for t in &payable_ts {
+                let t_meta: Value = t
+                    .get("meta_json")
+                    .and_then(|v| match v {
+                        Value::Object(m) => Some(Value::Object(m.clone())),
+                        Value::String(s) => serde_json::from_str(s).ok(),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| json!({}));
+                let units = t_meta
+                    .get("units_completed")
+                    .or_else(|| t_meta.get("pieces"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or_else(|| {
+                        if use_hours_as_units {
+                            t.get("total_hours").and_then(Value::as_f64).unwrap_or(0.0)
+                        } else {
+                            0.0
+                        }
+                    });
+                if units > 0.0 {
+                    total_units += units;
+                    if let Some(tid) = t.get("id").and_then(Value::as_i64) {
+                        src_ids.push(tid);
+                    }
+                }
+            }
+            basic_pay = ((total_units * (unit_rate_minor as f64)).round()) as i64;
+            if basic_pay > 0 || total_units > 0.0 {
+                line_items.push(json!({
+                    "category": "EARNING",
+                    "name": "Piece-Rate Wages",
+                    "amount_minor": basic_pay,
+                    "unit": "UNITS",
+                    "quantity": total_units,
+                    "base_rate_minor": unit_rate_minor,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": unit_rate_minor,
+                    "rate_source": "AGREEMENT",
+                    "rule_used": "Piece-Rate Units",
+                    "rate_provenance": {
+                        "source": "AGREEMENT",
+                        "pay_type": "piece_rate",
+                        "total_units": total_units,
+                        "unit_rate_minor": unit_rate_minor,
+                    },
+                    "source_type": "timesheet",
+                    "source_ids": src_ids,
+                    "work_dates": [],
+                    "reference_type": Value::Null,
+                    "reference_id": Value::Null,
+                }));
+            }
+        } else if pay_type == "project_fixed" {
+            let comp_meta: Value = comp
+                .and_then(|c| c.get("meta_json"))
+                .and_then(|v| match v {
+                    Value::Object(m) => Some(Value::Object(m.clone())),
+                    Value::String(s) => serde_json::from_str(s).ok(),
+                    _ => None,
+                })
+                .unwrap_or_else(|| json!({}));
+            let comp_eff_to = comp
+                .and_then(|c| c.get("effective_to"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let milestone_done = comp_meta
+                .get("milestone_completed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let installment_ratio = comp_meta
+                .get("installment_ratio")
+                .and_then(Value::as_f64)
+                .map(|r| r.clamp(0.0, 1.0));
+            let ends_in_period = !comp_eff_to.is_empty()
+                && comp_eff_to >= period_start
+                && comp_eff_to <= period_end;
+            let payable_ratio = if let Some(r) = installment_ratio {
+                r
+            } else if milestone_done || ends_in_period {
+                1.0
+            } else {
+                0.0
+            };
+            let comp_id_val = comp.and_then(|c| c.get("id").and_then(Value::as_i64));
+            let mut already_settled_full = false;
+            if installment_ratio.is_none()
+                && let Some(cid) = comp_id_val
+            {
+                let mut prev_rows = db
+                    .query(
+                        "SELECT 1 FROM payslips p \
+                         JOIN payroll_runs r ON r.id = p.payroll_run_id AND r.org_id = p.org_id \
+                         WHERE p.org_id = ? AND p.employee_id = ? AND p.payroll_run_id != ? \
+                           AND r.status IN ('APPROVED', 'PAID') \
+                           AND p.line_items_json LIKE ? LIMIT 1",
+                        [
+                            libsql::Value::Integer(org_id),
+                            libsql::Value::Integer(emp_id),
+                            libsql::Value::Integer(run_id),
+                            libsql::Value::Text(format!("%\"project_fixed_comp_id\":{cid}%")),
+                        ],
+                    )
+                    .await?;
+                already_settled_full = prev_rows.next().await?.is_some();
+                while prev_rows.next().await?.is_some() {}
+            }
+            basic_pay = if already_settled_full {
+                0
+            } else {
+                ((base_rate_minor as f64) * payable_ratio).round() as i64
+            };
+            if basic_pay > 0 {
+                line_items.push(json!({
+                    "category": "EARNING",
+                    "name": "Project Fixed Fee",
+                    "amount_minor": basic_pay,
+                    "unit": "PROJECT_FEE",
+                    "quantity": payable_ratio,
+                    "base_rate_minor": base_rate_minor,
+                    "multiplier": payable_ratio,
+                    "effective_rate_minor": basic_pay,
+                    "rate_source": "AGREEMENT",
+                    "rule_used": "Project Fixed Fee",
+                    "rate_provenance": {
+                        "source": "AGREEMENT",
+                        "pay_type": "project_fixed",
+                        "project_fixed_comp_id": comp_id_val,
+                        "payable_ratio": payable_ratio,
+                    },
+                    "source_type": "agreement",
+                    "source_ids": comp_id_val.map(|id| vec![id]).unwrap_or_default(),
+                    "work_dates": [],
+                    "reference_type": Value::Null,
+                    "reference_id": Value::Null,
+                }));
+            }
+        } else if pay_type == "commission" || pay_type == "hybrid" {
+            let comp_meta: Value = comp
+                .and_then(|c| c.get("meta_json"))
+                .and_then(|v| match v {
+                    Value::Object(m) => Some(Value::Object(m.clone())),
+                    Value::String(s) => serde_json::from_str(s).ok(),
+                    _ => None,
+                })
+                .unwrap_or_else(|| json!({}));
+            if pay_type == "hybrid" {
+                let scaled_base = ((base_rate_minor as f64) * pay_cycle_factor).round() as i64;
+                basic_pay = scaled_base;
+                if basic_pay > 0 {
+                    line_items.push(json!({
+                        "category": "EARNING",
+                        "name": "Basic Salary (Hybrid Base)",
+                        "amount_minor": basic_pay,
+                        "unit": "FIXED",
+                        "quantity": pay_cycle_factor,
+                        "base_rate_minor": base_rate_minor,
+                        "multiplier": pay_cycle_factor,
+                        "effective_rate_minor": basic_pay,
+                        "rate_source": "AGREEMENT",
+                        "rule_used": "Hybrid Base Salary",
+                        "rate_provenance": {
+                            "source": "AGREEMENT",
+                            "pay_type": "hybrid",
+                            "pay_cycle_frequency": pay_cycle_frequency,
+                            "pay_cycle_factor": pay_cycle_factor,
+                        },
+                        "source_type": "agreement",
+                        "source_ids": comp.and_then(|c| c.get("id").and_then(Value::as_i64)).map(|id| vec![id]).unwrap_or_default(),
+                        "work_dates": [],
+                        "reference_type": Value::Null,
+                        "reference_id": Value::Null,
+                    }));
+                }
+            }
+            let mut commission_minor: i64 = 0;
+            if let Some(events) = comp_meta.get("commission_events").and_then(Value::as_array) {
+                for ev in events {
+                    let amt = ev.get("amount_minor").and_then(Value::as_i64).unwrap_or(0);
+                    let reversed = ev.get("reversed").and_then(Value::as_bool).unwrap_or(false);
+                    if reversed {
+                        commission_minor -= amt.abs();
+                    } else {
+                        commission_minor += amt;
+                    }
+                }
+            } else if let Some(rate_bps) = comp_meta.get("commission_rate_bps").and_then(Value::as_i64)
+            {
+                let sales_base = comp_meta
+                    .get("commission_sales_minor")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                commission_minor =
+                    ((sales_base as f64) * (rate_bps as f64) / 10_000.0).round() as i64;
+            }
+            if commission_minor != 0 {
+                if pay_type == "commission" {
+                    basic_pay += commission_minor.max(0);
+                } else {
+                    ot_pay += commission_minor.max(0);
+                }
+                line_items.push(json!({
+                    "category": if commission_minor >= 0 { "EARNING" } else { "DEDUCTION" },
+                    "name": if commission_minor >= 0 { "Commission Earnings" } else { "Commission Clawback" },
+                    "amount_minor": commission_minor.abs(),
+                    "unit": "COMMISSION",
+                    "quantity": 1.0,
+                    "base_rate_minor": commission_minor.abs(),
+                    "multiplier": 1.0,
+                    "effective_rate_minor": commission_minor.abs(),
+                    "rate_source": "AGREEMENT",
+                    "rule_used": if pay_type == "hybrid" { "Hybrid Commission" } else { "Commission" },
+                    "rate_provenance": {
+                        "source": "AGREEMENT",
+                        "pay_type": pay_type,
+                        "net_commission_minor": commission_minor,
+                    },
+                    "source_type": "agreement",
+                    "source_ids": comp.and_then(|c| c.get("id").and_then(Value::as_i64)).map(|id| vec![id]).unwrap_or_default(),
+                    "work_dates": [],
+                    "reference_type": Value::Null,
+                    "reference_id": Value::Null,
+                }));
+            }
+        } else if pay_type == "shift" {
+            let comp_meta: Value = comp
+                .and_then(|c| c.get("meta_json"))
+                .and_then(|v| match v {
+                    Value::Object(m) => Some(Value::Object(m.clone())),
+                    Value::String(s) => serde_json::from_str(s).ok(),
+                    _ => None,
+                })
+                .unwrap_or_else(|| json!({}));
+            let night_diff_minor = comp_meta
+                .get("night_shift_differential_minor")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            let mut shift_count = 0.0_f64;
+            let mut night_shifts = 0.0_f64;
+            let mut emp_ot_h = 0.0_f64;
+            for t in &payable_ts {
+                let t_meta: Value = t
+                    .get("meta_json")
+                    .and_then(|v| match v {
+                        Value::Object(m) => Some(Value::Object(m.clone())),
+                        Value::String(s) => serde_json::from_str(s).ok(),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| json!({}));
+                let sc = t_meta
+                    .get("shift_count")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0)
+                    .max(0.0);
+                shift_count += sc;
+                if t_meta
+                    .get("shift_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("NIGHT"))
+                {
+                    night_shifts += sc;
+                }
+                total_reg_hours += t.get("regular_hours").and_then(Value::as_f64).unwrap_or(0.0);
+                let ot_h = t.get("overtime_hours").and_then(Value::as_f64).unwrap_or(0.0);
+                total_ot_hours += ot_h;
+                emp_ot_h += ot_h;
+            }
+            basic_pay = ((shift_count * (base_rate_minor as f64)).round()) as i64;
+            let night_pay = ((night_shifts * (night_diff_minor as f64)).round()) as i64;
+            basic_pay += night_pay;
+            if shift_count > 0.0 {
+                line_items.push(json!({
+                    "category": "EARNING",
+                    "name": "Shift Wages",
+                    "amount_minor": basic_pay,
+                    "unit": "SHIFTS",
+                    "quantity": shift_count,
+                    "base_rate_minor": base_rate_minor,
+                    "multiplier": 1.0,
+                    "effective_rate_minor": base_rate_minor,
+                    "rate_source": "AGREEMENT",
+                    "rule_used": "Per-Shift Wages",
+                    "rate_provenance": {
+                        "source": "AGREEMENT",
+                        "pay_type": "shift",
+                        "shift_count": shift_count,
+                        "night_shifts": night_shifts,
+                        "night_shift_differential_minor": night_diff_minor,
+                    },
+                    "source_type": "timesheet",
+                    "source_ids": payable_ts.iter().filter_map(|t| t.get("id").and_then(Value::as_i64)).collect::<Vec<i64>>(),
+                    "work_dates": [],
+                    "reference_type": Value::Null,
+                    "reference_id": Value::Null,
+                }));
+            }
+            if emp_ot_h > 0.0 {
+                let hourly_equiv = (base_rate_minor as f64) / std_hours_day.max(1.0);
+                let ot_eff_rate = if overtime_rate_minor > 0 {
+                    overtime_rate_minor
+                } else {
+                    (hourly_equiv * ot_mult_cfg).round() as i64
+                };
+                ot_pay = ((emp_ot_h * (ot_eff_rate as f64)).round()) as i64;
+                line_items.push(json!({
+                    "category": "EARNING",
+                    "name": "Shift Overtime Wages",
+                    "amount_minor": ot_pay,
+                    "unit": "HOURS",
+                    "quantity": emp_ot_h,
+                    "base_rate_minor": ot_eff_rate,
+                    "multiplier": ot_mult_cfg,
+                    "effective_rate_minor": ot_eff_rate,
+                    "rate_source": "AGREEMENT",
+                    "rule_used": "Shift Overtime",
+                    "source_type": "timesheet",
+                    "source_ids": [],
+                    "work_dates": [],
+                    "reference_type": Value::Null,
+                    "reference_id": Value::Null,
+                }));
+            }
+        } else if pay_type == "monthly_hourly_prorated" {
+            let scaled_base = ((base_rate_minor as f64) * pay_cycle_factor).round() as i64;
+            let expected_hours = ((period_workdays as f64) * std_hours_day).max(1.0);
+            let logged_reg: f64 = payable_ts
+                .iter()
+                .map(|t| t.get("regular_hours").and_then(Value::as_f64).unwrap_or(0.0))
+                .sum();
+            let emp_ot_h: f64 = payable_ts
+                .iter()
+                .map(|t| t.get("overtime_hours").and_then(Value::as_f64).unwrap_or(0.0))
+                .sum();
+            total_reg_hours = logged_reg;
+            total_ot_hours = emp_ot_h;
+            let ratio = (logged_reg / expected_hours).clamp(0.0, 1.0);
+            basic_pay = ((scaled_base as f64) * ratio).round() as i64;
+            line_items.push(json!({
+                "category": "EARNING",
+                "name": "Monthly Hourly-Prorated Salary",
+                "amount_minor": basic_pay,
+                "unit": "HOURS_PRORATED",
+                "quantity": ratio,
+                "base_rate_minor": scaled_base,
+                "multiplier": ratio,
+                "effective_rate_minor": basic_pay,
+                "rate_source": "AGREEMENT",
+                "rule_used": "Hourly Prorated Monthly Salary",
+                "rate_provenance": {
+                    "source": "AGREEMENT",
+                    "pay_type": "monthly_hourly_prorated",
+                    "logged_regular_hours": logged_reg,
+                    "expected_hours": expected_hours,
+                    "ratio": ratio,
+                },
+                "source_type": "timesheet",
+                "source_ids": [],
+                "work_dates": [],
+                "reference_type": Value::Null,
+                "reference_id": Value::Null,
+            }));
+            if emp_ot_h > 0.0 {
+                let hourly_equiv = (scaled_base as f64) / expected_hours;
+                let ot_eff_rate = if overtime_rate_minor > 0 {
+                    overtime_rate_minor
+                } else {
+                    (hourly_equiv * ot_mult_cfg).round() as i64
+                };
+                ot_pay = ((emp_ot_h * (ot_eff_rate as f64)).round()) as i64;
+                line_items.push(json!({
+                    "category": "EARNING",
+                    "name": "Overtime Wages",
+                    "amount_minor": ot_pay,
+                    "unit": "HOURS",
+                    "quantity": emp_ot_h,
+                    "base_rate_minor": ot_eff_rate,
+                    "multiplier": ot_mult_cfg,
+                    "effective_rate_minor": ot_eff_rate,
+                    "rate_source": "DEFAULT_RULE",
+                    "rule_used": "Overtime Multiplier",
+                    "source_type": "timesheet",
+                    "source_ids": [],
+                    "work_dates": [],
+                    "reference_type": Value::Null,
+                    "reference_id": Value::Null,
+                }));
+            }
         } else {
             return Err(AppError::BadRequest(format!(
                 "Unsupported pay type '{pay_type}' for payroll calculation."
@@ -2755,6 +3163,22 @@ pub async fn calculate_payroll_run_with_access(
                     "frequency": c.get("frequency").and_then(|v| v.as_str()).unwrap_or("RECURRING"),
                 }));
             }
+        }
+        if let (Ok(ps_d), Ok(pe_d)) = (
+            NaiveDate::parse_from_str(period_start, "%Y-%m-%d"),
+            NaiveDate::parse_from_str(period_end, "%Y-%m-%d"),
+        ) {
+            crate::db::statutory::append_statutory_items(
+                &org_jurisdiction,
+                &org_statutory_meta,
+                &emp,
+                comp,
+                basic_pay,
+                gross,
+                ps_d,
+                pe_d,
+                &mut line_items,
+            );
         }
 
         // Loss of Pay (LOP)

@@ -209,6 +209,12 @@ pub const SUPPORTED_NEW_PAY_TYPES: &[&str] = &[
     "annual_salary",
     "hourly",
     "daily",
+    "monthly_hourly_prorated",
+    "shift",
+    "piece_rate",
+    "project_fixed",
+    "commission",
+    "hybrid",
 ];
 
 pub const SUPPORTED_TIMESHEET_COST_PAY_TYPES: &[&str] = &[
