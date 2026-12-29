@@ -35,6 +35,7 @@ import {
   tableTokenColumn,
   useTabParam,
   type RowActionItem,
+  useOptionalToast,
   readTableState,
   writeTableState,
 } from "../../design-system";
@@ -372,6 +373,7 @@ function Timesheets({
   const status = TIMESHEET_STATUSES.find((value) => value === params.get("weekStatus")) ?? "";
   const setWeekFilter = (key: string, value: string) =>
     setParams((current) => patchParams(current, { [VIEW_PARAM]: "weekly", [key]: value || null, "table.page": null }), { replace: true });
+  const toast = useOptionalToast();
   const [notice, setNotice] = useState(""),
     [layout, setLayout] = useState<"worker" | "day">("worker"),
     [leaveEditor, setLeaveEditor] = useState<{ employee?: number }>(),
@@ -1217,11 +1219,16 @@ function Timesheets({
             close={() => setBulkLogOpen(false)}
             onLogged={async (createdCount, skipped) => {
               await query.refetch();
-              setNotice(
+              const summary =
                 skipped.length > 0
-                  ? `Logged ${createdCount} timesheet ${createdCount === 1 ? "entry" : "entries"} (${skipped.length} skipped).`
-                  : `Logged ${createdCount} timesheet ${createdCount === 1 ? "entry" : "entries"}.`,
-              );
+                  ? `Logged ${createdCount} ${createdCount === 1 ? "entry" : "entries"} (${skipped.length} skipped).`
+                  : `Logged ${createdCount} ${createdCount === 1 ? "entry" : "entries"}.`;
+              setNotice(summary);
+              toast?.notify({
+                tone: skipped.length > 0 ? "warning" : "success",
+                title: "Crew hours logged",
+                description: summary,
+              });
             }}
           />
         )}
