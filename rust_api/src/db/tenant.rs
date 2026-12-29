@@ -50,6 +50,7 @@ pub async fn export_org(
         "documents",
         "proforma_drafts",
         "proforma_pdf_uploads",
+        "proforma_email_attempts",
         "invoice_payments",
         "payment_reversals",
         "payment_applications",

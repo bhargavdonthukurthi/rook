@@ -14,6 +14,8 @@ const proformaSchema = z.object({
   archived_at: z.string().nullish(),
   issued_at: z.string().nullish(),
   converted_invoice_id: z.number().int().positive().nullish(),
+  email_status: z.enum(["pending", "sent", "uncertain"]).nullish(),
+  email_attempted_at: z.string().nullish(),
 });
 export type ProformaDraft = z.infer<typeof proformaSchema>;
 const snapshotSchema = proformaSchema.extend({ snapshot_json: documentRowSchema });
@@ -34,6 +36,10 @@ export const proformasApi = {
   },
   convert: (api: ApiClient, context: RequestContext, id: number) =>
     api.request(`${orgPath(context)}/proforma-drafts/${id}/convert`, { context, method: "POST", schema: z.object({ invoice_id: z.number().int().positive() }) }),
+  emailHistory: (api: ApiClient, context: RequestContext, id: number, signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/proforma-drafts/${id}/email`, { context, signal, schema: z.object({ data: z.array(z.object({ id: z.number(), recipient_email: z.string(), subject: z.string(), status: z.string(), created_at: z.string() })) }) }),
+  sendEmail: (api: ApiClient, context: RequestContext, id: number, idempotencyKey: string, body: { recipient_email: string; subject: string; message: string; acknowledge_uncertain: boolean }) =>
+    api.request(`${orgPath(context)}/proforma-drafts/${id}/email`, { context, method: "POST", idempotencyKey, body, schema: z.object({ sent: z.boolean() }) }),
   pdf: (api: ApiClient, context: RequestContext, id: number, signal?: AbortSignal) =>
     api.request(`${orgPath(context)}/proforma-drafts/${id}/pdf`, { context, signal, response: "blob" }),
   archive: (api: ApiClient, context: RequestContext, id: number, archived: boolean) =>

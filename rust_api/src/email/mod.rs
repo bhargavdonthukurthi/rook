@@ -3093,7 +3093,7 @@ pub async fn send_org_email(
     storage: &ObjectStorage,
     input: SendEmailInput,
 ) -> Result<JsonValue, AppError> {
-    send_org_email_inner(conn, config, storage, input, None, EmailCopies::default()).await
+    send_org_email_inner(conn, config, storage, input, None, EmailCopies::default(), None).await
 }
 
 pub async fn send_org_email_at_settings_version(
@@ -3110,6 +3110,7 @@ pub async fn send_org_email_at_settings_version(
         input,
         Some(expected_version),
         EmailCopies::default(),
+        None,
     )
     .await
 }
@@ -3122,7 +3123,15 @@ pub async fn send_org_email_with_copies_at_settings_version(
     expected_version: u64,
     copies: EmailCopies,
 ) -> Result<JsonValue, AppError> {
-    send_org_email_inner(conn, config, storage, input, Some(expected_version), copies).await
+    send_org_email_inner(conn, config, storage, input, Some(expected_version), copies, None).await
+}
+
+/// Send only if the actual attached bytes still match the retained document hash.
+pub async fn send_org_email_with_verified_attachment(
+    conn: &Connection, config: &Config, storage: &ObjectStorage,
+    input: SendEmailInput, expected_sha256: &str,
+) -> Result<JsonValue, AppError> {
+    send_org_email_inner(conn, config, storage, input, None, EmailCopies::default(), Some(expected_sha256)).await
 }
 
 async fn send_org_email_inner(
@@ -3132,6 +3141,7 @@ async fn send_org_email_inner(
     input: SendEmailInput,
     expected_settings_version: Option<u64>,
     copies: EmailCopies,
+    expected_attachment_sha256: Option<&str>,
 ) -> Result<JsonValue, AppError> {
     let limiters = email_rate_limiters(config)?;
     check_email_rate_limit(
@@ -3248,6 +3258,9 @@ async fn send_org_email_inner(
                 "The document PDF could not be loaded. No email was sent.".into(),
             )
         })?;
+        if expected_attachment_sha256.is_some_and(|expected| format!("{:x}", Sha256::digest(&bytes)) != expected) {
+            return Err(AppError::Conflict("The saved PDF failed its integrity check. No email was sent.".into()));
+        }
         attachment = Some((
             input
                 .attachment_filename
@@ -3255,6 +3268,9 @@ async fn send_org_email_inner(
                 .unwrap_or_else(|| "document.pdf".into()),
             bytes,
         ));
+    }
+    if expected_attachment_sha256.is_some() && attachment.is_none() {
+        return Err(AppError::Conflict("The saved PDF is unavailable. No email was sent.".into()));
     }
 
     let (provider_name, send_result) =

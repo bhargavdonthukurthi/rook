@@ -20,6 +20,15 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "The saved proforma no longer calculates to the same total. Review the source document before converting.",
+  "The saved proforma financial breakdown changed. Review the source document before converting.",
+  "This proforma is for a retention release. Review its source invoice and create the release through the retention workflow.",
+  "Issue and restore this proforma before emailing it.",
+  "The issued proforma PDF is unavailable.",
+  "An email attempt is still in progress. Check its status before trying again.",
+  "A previous email may have been sent. Check delivery activity and confirm before starting a new attempt.",
+  "This email may have been sent. Check delivery activity before starting a new attempt.",
+  "The email outcome is uncertain. Check delivery activity and your mail provider before sending again.",
   "PDF storage is unavailable; no PDF was saved. Try again when storage is configured",
   "The issued quotation PDF is locked. Create a quotation revision to change it.",
   "The document changed while its PDF was being prepared. Reload and try again.",

@@ -5395,6 +5395,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Reserve each proforma email attempt before contacting an external provider.
+    if !versions.contains(&121) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS proforma_email_attempts (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, proforma_id INTEGER NOT NULL, created_by_user_id INTEGER NOT NULL, request_key TEXT NOT NULL, request_hash TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('pending', 'sent', 'uncertain')), created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(org_id, request_key))", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_proforma_email_attempts_record ON proforma_email_attempts(org_id, proforma_id, id DESC)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (121)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

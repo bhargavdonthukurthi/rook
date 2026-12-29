@@ -32,6 +32,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "customer_account_summary",
     "customer_account_dirty",
     "projects",
+    "proforma_email_attempts",
     "proforma_pdf_uploads",
     "proforma_drafts",
     "documents",
@@ -1160,7 +1161,8 @@ pub async fn purge_expired_orgs_with_storage(
                 "UPDATE orgs SET purge_started_at = COALESCE(purge_started_at, datetime('now')) \
                  WHERE id = ?1 AND deletion_requested_at IS NOT NULL AND datetime(deletion_requested_at) <= ?2 \
                    AND NOT EXISTS (SELECT 1 FROM legal_holds WHERE org_id = ?1 AND status = 'active') \
-                   AND NOT EXISTS (SELECT 1 FROM proforma_pdf_uploads WHERE org_id = ?1 AND state = 'pending' AND datetime(created_at) >= ?3)",
+                   AND NOT EXISTS (SELECT 1 FROM proforma_pdf_uploads WHERE org_id = ?1 AND state = 'pending' AND datetime(created_at) >= ?3) \
+                   AND NOT EXISTS (SELECT 1 FROM proforma_email_attempts WHERE org_id = ?1 AND state = 'pending' AND datetime(created_at) >= ?3)",
                 [LibsqlValue::Integer(org_id), LibsqlValue::Text(cutoff.clone()), LibsqlValue::Text(recent_upload_cutoff.clone())],
             )
             .await?;
