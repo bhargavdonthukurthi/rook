@@ -545,6 +545,15 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("POST", "/audit-checkpoints"),
     ("GET", "/audit-checkpoints/{checkpoint_id}/verify"),
     ("POST", "/audit-checkpoints/{checkpoint_id}/retry-mirror"),
+    ("GET", "/employees/compensation-conflicts"),
+    ("POST", "/employees/compensation-conflicts/resolve"),
+    ("GET", "/payroll-runs/{run_id}/readiness"),
+    ("GET", "/org-schedules"),
+    ("POST", "/org-schedules"),
+    ("PUT", "/org-schedules/{schedule_id}"),
+    ("DELETE", "/org-schedules/{schedule_id}"),
+    ("POST", "/timesheets/bulk-approve"),
+    ("POST", "/timesheets/bulk-log"),
 ];
 
 /// Routes that are intentionally not `{org_id}`-scoped: `(METHOD, full path, auth, reason)`.
