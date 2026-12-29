@@ -44,6 +44,7 @@ pub mod retail_stock;
 pub mod row;
 pub mod sales;
 pub mod shifts;
+pub mod statutory;
 pub mod suppliers;
 pub mod tax_rates;
 pub mod template_archives;
