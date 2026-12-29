@@ -5888,6 +5888,20 @@ async fn integration_scheduled_activation_reader_consistency_and_policy_token() 
 async fn phase1_to_5_financial_and_security_regression() {
     let state = setup_domain5_test_db().await;
     let conn = state.conn().unwrap();
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
+        (),
+    )
+    .await
+    .unwrap();
+    for v in 1..=93 {
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
+            [v],
+        )
+        .await
+        .unwrap();
+    }
     rust_api::migrations::migrate(&conn).await.unwrap();
     let (emp1, emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
     let app = create_router(state.clone());
