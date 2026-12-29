@@ -5913,7 +5913,7 @@ async fn phase1_to_5_financial_and_security_regression() {
         &conn,
         1,
         serde_json::from_value(json!({
-            "effective_from": "2026-01-01",
+            "effective_from": "2025-12-29",
             "work_week_schedule": "mon_fri",
             "week_start_day": 0,
             "work_days_of_week": [0, 1, 2, 3, 4],
