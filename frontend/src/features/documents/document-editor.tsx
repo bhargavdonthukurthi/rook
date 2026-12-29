@@ -62,7 +62,7 @@ import {
 import { DocumentWorkflow, type SaveResult } from "./workflow";
 import { useWriteKey } from "../../api/idempotency";
 import { issueInvoiceWithPdf } from "./issue-invoice";
-import { createDocumentPdf } from "./pdf";
+import { createDocumentPdf, createProformaPreviewPdf } from "./pdf";
 import { useInvalidateDocuments, useTransitions } from "./hooks";
 import { mapDocumentError } from "./form-errors";
 import { EditorFields } from "./editor-fields";
@@ -188,6 +188,7 @@ export function DocumentEditor({
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
   const [preview, setPreview] = useState<string | null>(null);
+  const [previewKind, setPreviewKind] = useState<"document" | "proforma">("document");
   const [barInView, setBarInView] = useState(true);
   const commandBarRef = useRef<HTMLDivElement>(null);
   const urlRef = useRef<string | null>(null);
@@ -485,7 +486,7 @@ export function DocumentEditor({
     },
     [pending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables, navigate, context.orgId, saved, dirty],
   );
-  async function previewPdf() {
+  async function previewPdf(kind: "document" | "proforma" = "document") {
     if (pending) return;
     setPending(true);
     const owner = abort.current;
@@ -493,6 +494,9 @@ export function DocumentEditor({
     try {
       const issued = saved && (saved.kind === "quote" ? Boolean(saved.issued_at) : !preIssue(saved.status));
       let pdf: Blob;
+      if (kind === "proforma" && (base.kind !== "invoice" || issued || recordLocked)) {
+        throw new Error("A proforma preview is available only for an unissued invoice draft.");
+      }
       if (saved && issued) {
         // Issued documents must be previewed from the retained snapshot, never today's organization details.
         pdf = await documentsApi.downloadPdf(store.api, context, saved.id, owner.signal);
@@ -500,7 +504,8 @@ export function DocumentEditor({
         const invalidTable = form.getValues("isCustomTable") ? invalidTableMessage(tables) : null;
         if (invalidTable) throw new Error(invalidTable);
         const d = composed(form.getValues());
-        pdf = await createDocumentPdf(
+        const render = kind === "proforma" ? createProformaPreviewPdf : createDocumentPdf;
+        pdf = await render(
           organization,
           d,
           context,
@@ -517,6 +522,7 @@ export function DocumentEditor({
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       const url = URL.createObjectURL(pdf);
       urlRef.current = url;
+      setPreviewKind(kind);
       setPreview(url);
     } catch (e) {
       if (active())
@@ -743,7 +749,7 @@ export function DocumentEditor({
               <span>Preview PDF</span>
             </Button>
 
-            {((!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired) ||
+            {((pre && initial.kind === "invoice") || (!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired) ||
               (!draftSourceKey && !locked && !viewer) ||
               (saved &&
                 canManage(role) &&
@@ -760,6 +766,11 @@ export function DocumentEditor({
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
+                  {pre && initial.kind === "invoice" && (
+                    <DropdownMenuItem disabled={pending || initialClientPending} onSelect={() => { void form.handleSubmit(() => previewPdf("proforma"))(); }}>
+                      Preview proforma
+                    </DropdownMenuItem>
+                  )}
                   {!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired && (
                     <DropdownMenuItem disabled={pending || unfinished || initialClientPending} onSelect={() => { void form.handleSubmit((v) => save(v, "share"))(); }}>
                       Issue and share link
@@ -1259,8 +1270,8 @@ export function DocumentEditor({
       {/* PDF Preview Modal */}
       <Dialog
         open={!!preview}
-        title="Document PDF preview"
-        description="Preview of the current document."
+        title={previewKind === "proforma" ? "Proforma preview" : "Document PDF preview"}
+        description={previewKind === "proforma" ? "Preview from the current entries, using the standard layout. Save the draft to keep your changes. This does not create a separate proforma or issue an invoice." : "Preview of the current document."}
         onOpenChange={(open) => {
           if (!open) {
             setPreview(null);
@@ -1274,7 +1285,7 @@ export function DocumentEditor({
             <div className="flex justify-end">
               <a
                 href={preview}
-                download={`${saved?.reference || base.kind}.pdf`}
+                download={`${previewKind === "proforma" ? "proforma-preview" : (saved?.reference || base.kind)}.pdf`}
                 className={buttonVariants({ variant: "primary", size: "sm" })}
               >
                 <Check aria-hidden="true" />

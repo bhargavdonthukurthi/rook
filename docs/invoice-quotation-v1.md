@@ -23,7 +23,7 @@ These are code observations, not end-to-end validation:
 | Quote revisions, acceptance and conversion | Implemented in code; workflow unverified | Issuing now uses the dedicated endpoint, customer decisions use the portal/manual decision workflow, and invoice detail links ordinary and rates-only source quotes. |
 | Recurring invoices and reminders | Implemented in code; workflow unverified | Recurring page, API and worker exist; verify configuration and delivery. |
 | Templates, branding and PDF | Implemented in code; unverified | Issuance requires a stored PDF and retains its object key. The PDF captures branding, and issued copies are protected against replacement; legacy recovery and object storage behavior need review. |
-| Proforma, debit notes, reusable customer credits | Missing or incomplete | No proforma/debit-note implementation was found in the invoice/quote source search. Multi-invoice payments recorded unapplied amounts, but a reusable customer-credit workflow was not found; new allocations now require the full amount to be applied. Existing amounts are untouched. |
+| Proforma, debit notes, reusable customer credits | Missing or incomplete | A temporary proforma PDF preview is available from an unissued invoice draft; separate proforma records and debit notes are not implemented. Multi-invoice payments recorded unapplied amounts, but a reusable customer-credit workflow was not found; new allocations now require the full amount to be applied. Existing amounts are untouched. |
 | Refrens / Zoho comparison | Blocked | Public competitor websites returned proxy HTTP 403. Do not claim parity without sources. |
 
 ### Capability checklist
@@ -46,7 +46,7 @@ These are code observations, not end-to-end validation:
 | Lists, search, filters, sort, export and archive | Code exists; mobile, pagination, bulk operations and performance unverified. Summary responses now include quote revision/issue fields, and issued quotes no longer advertise direct editing. |
 | Recurring invoice drafts and reminder worker | Code exists; settings, scheduling, duplicates, delivery and consent unverified. |
 | Templates, tax defaults, branding, bank details | Code exists; defaults, snapshots and lifecycle behavior unverified. |
-| Proforma invoices and debit notes | Missing in the inspected application source; do not infer support from metadata alone. |
+| Proforma invoices and debit notes | Temporary proforma PDF preview only; separate records, lifecycle and debit notes are missing. |
 | Customer advances and reusable credits | Incomplete. The allocation API stored an unapplied amount but no reuse workflow was found. New allocations require full application; existing amounts remain intact. Credit notes against invoices are separate. |
 
 ## Progress and next steps
@@ -167,6 +167,8 @@ These are code observations, not end-to-end validation:
 - [x] Create internal owner notification drafts when quotation follow-ups become due or issued quotations approach expiry; check that the organization and Quotes module are active and that the quotation and date still match before creating each draft, and link the notification to that quotation. Unverified. Events already passed by the consumer cursor are not backfilled.
 
 - [x] Track quotation follow-up cycles with additive migration 117, allowing a reminder to recur on the same date after completion or rescheduling. Old reminder drafts expire when the follow-up is changed; old event records remain intact. New follow-up events respect inactive organizations and disabled Quotes modules. Unverified.
+
+- [x] Offer a clearly marked, temporary proforma PDF preview from a valid unissued invoice draft. It uses the standard layout, does not save a separate proforma or issue an invoice, and cannot replace the stored invoice PDF. Unverified; a full proforma lifecycle remains missing.
 
 ## Important remaining risks
 

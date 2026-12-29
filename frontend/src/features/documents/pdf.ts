@@ -17,7 +17,7 @@ import {
   tableBlocks,
   totalsGate,
 } from "./pdf-parts";
-import { readLayoutSnapshot } from "./templates/document-design";
+import { LAYOUT_SNAPSHOT_KEY, readLayoutSnapshot } from "./templates/document-design";
 import { CLASSIC_MARGIN_PT, DEFAULT_MARGIN_MM } from "./templates/page-settings";
 import { wantsLetterhead } from "./templates/letterhead-rules";
 import { schemaToPdfBlocks, type TemplateRuntimeData } from "./templates/schema-to-pdf";
@@ -471,6 +471,27 @@ export async function createDocumentPdf(...args: DocumentPdfArgs): Promise<Blob>
   const { spec, isCurrent, signal } = await prepareDocumentPdf(...args);
   return renderDocumentPdf(spec, isCurrent, signal);
 }
+/** A transient proforma preview from an invoice draft. It is never uploaded or issued. */
+export async function createProformaPreviewPdf(...args: DocumentPdfArgs): Promise<Blob> {
+  const [org, draft, context, current, signal, , , onBrandingWarning] = args;
+  if (draft.kind !== "invoice") throw new Error("A proforma preview requires an invoice draft.");
+  // A canvas can contain a hard-coded tax-invoice heading. Use the standard
+  // layout so the temporary preview cannot inherit that heading.
+  const meta = { ...draft.metaJson };
+  delete meta[LAYOUT_SNAPSHOT_KEY];
+  delete meta.template_customization;
+  delete meta.document_title;
+  const preview = { ...draft, metaJson: meta };
+  const { spec, isCurrent } = await prepareDocumentPdf(
+    org, preview, context, current, signal, undefined, undefined, onBrandingWarning,
+  );
+  spec.title = "PROFORMA PREVIEW";
+  spec.reference = draft.reference ? `Draft reference: ${draft.reference}` : "Unnumbered preview";
+  spec.blocks.unshift({ type: "text", text: "Proforma preview only — not an issued invoice.", bold: true });
+  spec.page = { ...spec.page, watermark: { text: "PROFORMA", opacity: 0.08 } };
+  return renderDocumentPdf(spec, isCurrent, signal);
+}
+
 /**
  * `createDocumentPdf` (same arguments, same PDF) and where the engine put every design block, row, table row, header,
  * title strip and footer on the pages (`document-engine/layout-report.ts`): the "page" editor lays its clickable regions
