@@ -5671,6 +5671,13 @@ async fn issue_quote_revision_in_transaction(
     if let Some(date) = valid_until {
         let expiry = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
             .map_err(|_| AppError::UnprocessableEntity("Enter a valid quotation validity date.".to_string()))?;
+        let issued_on = chrono::NaiveDate::parse_from_str(issue_date, "%Y-%m-%d")
+            .map_err(|_| AppError::UnprocessableEntity("Enter a valid issue date.".to_string()))?;
+        if expiry < issued_on {
+            return Err(AppError::UnprocessableEntity(
+                "The quotation validity date cannot be before its issue date. Update it and regenerate the PDF before issuing.".to_string(),
+            ));
+        }
         if expiry < chrono::Utc::now().date_naive() {
             return Err(AppError::UnprocessableEntity(
                 "The quotation validity date has passed. Update it and regenerate the PDF before issuing.".to_string(),
