@@ -853,7 +853,7 @@ pub async fn draft_for_event(
             format!("{name} is valid until {}. Review it and follow up with the customer if needed.", current_date.get(..10).unwrap_or(&current_date))
         };
         return Ok(Some(json!({
-            "org_id": org_id, "kind": kind, "entity_type": "documents", "entity_id": entity_id,
+            "org_id": org_id, "kind": kind, "entity_type": "quote", "entity_id": entity_id,
             "source_event_id": event_id, "dedupe_key": dedupe_key,
             "recipient": "", "channel": "internal", "title": title, "body": body,
             "meta": { "event_type": event_type, "date": current_date }
