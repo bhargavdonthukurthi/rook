@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { cn } from "../../design-system/utils";
 
 export type CellNumberInputProps = Omit<
@@ -94,6 +94,46 @@ export function CellTextInput({
       type="text"
       disabled={disabled}
       className={cn("input payment-apps-cell-input", className)}
+      value={value}
+      onChange={(event) => onCommit(event.target.value)}
+    />
+  );
+}
+
+export type CellTextareaInputProps = Omit<
+  ComponentProps<"textarea">,
+  "value" | "onChange" | "defaultValue"
+> & {
+  value: string;
+  onCommit: (next: string) => void;
+};
+
+/** Auto-expanding multi-line description cell (mirrors the invoice table editor). */
+export function CellTextareaInput({
+  value,
+  onCommit,
+  disabled,
+  className,
+  ...textareaProps
+}: CellTextareaInputProps) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, 28)}px`;
+  }, [value]);
+
+  return (
+    // design-standard §7 exemption: compact schedule-of-values spreadsheet cell textarea
+    // eslint-disable-next-line local/feature-policy
+    <textarea
+      {...textareaProps}
+      ref={ref}
+      rows={1}
+      disabled={disabled}
+      className={cn("input payment-apps-cell-input payment-apps-desc-textarea", className)}
       value={value}
       onChange={(event) => onCommit(event.target.value)}
     />

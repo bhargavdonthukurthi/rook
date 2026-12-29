@@ -10,7 +10,12 @@ import {
   updateLineScheduledTotal,
   type PaymentApplicationLine,
 } from "../../domain/payment-application";
-import { CellNumberInput, CellTextInput, ProgressCellInput } from "./cell-inputs";
+import {
+  CellNumberInput,
+  CellTextInput,
+  CellTextareaInput,
+  ProgressCellInput,
+} from "./cell-inputs";
 import "./payment-applications.css";
 
 export interface PaymentApplicationTableProps {
@@ -227,13 +232,15 @@ export function PaymentApplicationTable({
                     </td>
                     <td className="payment-apps-col-desc">
                       {editable ? (
-                        <CellTextInput
+                        <CellTextareaInput
                           aria-label={`Description for line ${sn}`}
                           value={line.description}
                           onCommit={(description) => replaceLine(idx, { ...line, description })}
                         />
                       ) : (
-                        <span style={{ fontWeight: 500 }}>{line.description}</span>
+                        <span className="whitespace-pre-wrap" style={{ fontWeight: 500 }}>
+                          {line.description}
+                        </span>
                       )}
                     </td>
                     <td className="text-center">
