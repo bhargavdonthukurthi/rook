@@ -44,7 +44,11 @@ import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { paymentApplicationsApi } from "../../api/payment-applications";
-import type { PaymentApplicationRecord } from "../../domain/payment-application";
+import {
+  extractCustomFields,
+  extractWorkTables,
+  type PaymentApplicationRecord,
+} from "../../domain/payment-application";
 import { parseBankDetails } from "../../domain/bank-details";
 import { maskSecret } from "../employees/public";
 import { paymentApplicationSpec } from "./payment-application-spec";
@@ -275,6 +279,12 @@ export function PaymentApplicationDetailPage() {
     ...(app.payment_terms
       ? [{ label: "Payment Terms", value: app.payment_terms }]
       : []),
+    ...extractCustomFields(app.meta_json)
+      .filter((f) => f.label.trim() || f.value.trim())
+      .map((f) => ({
+        label: f.label.trim() || "Field",
+        value: f.value.trim() || "-",
+      })),
   ];
 
   const explicitBankText = app.bank_details?.trim() ?? "";
@@ -495,11 +505,41 @@ export function PaymentApplicationDetailPage() {
             title="Progress valuation schedule (11-column)"
             count={app.lines.length}
           >
-            <PaymentApplicationTable
-              lines={app.lines}
-              currency={currency}
-              readOnly
-            />
+            {(() => {
+              const workTables = extractWorkTables(app.lines, app.meta_json);
+              if (workTables.length <= 1) {
+                return (
+                  <div className="space-y-2">
+                    {workTables[0]?.title.trim() && (
+                      <p className="text-sm font-semibold text-foreground">
+                        {workTables[0].title.trim()}
+                      </p>
+                    )}
+                    <PaymentApplicationTable
+                      lines={app.lines}
+                      currency={currency}
+                      readOnly
+                    />
+                  </div>
+                );
+              }
+              return (
+                <div className="space-y-6">
+                  {workTables.map((wt, idx) => (
+                    <div key={idx} className="space-y-2">
+                      <p className="text-sm font-semibold text-foreground">
+                        {wt.title.trim() || `Table ${idx + 1}`}
+                      </p>
+                      <PaymentApplicationTable
+                        lines={wt.lines}
+                        currency={currency}
+                        readOnly
+                      />
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
           </DetailPanel>
 
           <DetailPanel title="Calculations & withholding">

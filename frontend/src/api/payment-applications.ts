@@ -102,6 +102,7 @@ export type CreatePaymentApplicationPayload = {
   lines: PaymentApplicationLine[];
   payment_terms?: string;
   bank_details?: string;
+  meta_json?: Record<string, unknown>;
 };
 
 export const convertToInvoiceResponseSchema = z.object({

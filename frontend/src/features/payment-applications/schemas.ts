@@ -75,6 +75,7 @@ export function paymentApplicationPayload(
   values: PaymentApplicationFormValues,
   status: "draft" | "submitted",
   lines: PaymentApplicationLine[],
+  metaJson?: Record<string, unknown>,
 ): CreatePaymentApplicationPayload {
   return {
     project_id: Number(values.projectId),
@@ -94,5 +95,6 @@ export function paymentApplicationPayload(
     lines,
     payment_terms: optionalText(values.paymentTerms),
     bank_details: optionalText(values.bankDetails),
+    ...(metaJson ? { meta_json: metaJson } : {}),
   };
 }

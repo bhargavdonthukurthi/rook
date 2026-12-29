@@ -5,7 +5,12 @@ import { customTable } from "../../domain/custom-table";
 import { parseBankDetails } from "../../domain/bank-details";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
-import type { PaymentApplicationRecord } from "../../domain/payment-application";
+import {
+  extractCustomFields,
+  extractWorkTables,
+  type PaymentApplicationLine,
+  type PaymentApplicationRecord,
+} from "../../domain/payment-application";
 import type { CreatePaymentApplicationPayload } from "../../api/payment-applications";
 import { orgBrandHex } from "../../api/org-pdf-branding";
 import { classicContactLine, formatLongDate } from "../documents/public";
@@ -121,166 +126,227 @@ export function paymentApplicationSpec(
     `CUMULATIVE\n(${currency})`,
   ];
 
-  const rows: string[][] = [];
+  const customFields = extractCustomFields(app.meta_json);
+  const workTables = extractWorkTables(app.lines, app.meta_json);
 
-  // Line items
-  app.lines.forEach((line, index) => {
-    const sn = line.item_number || String(index + 1);
-    const qty =
-      line.quantity !== undefined && line.quantity !== null
-        ? String(line.quantity)
-        : "";
-    const unitPrice = formatNum(line.unit_price_minor, currency);
-    const totalAmount = formatNum(line.total_amount_minor, currency);
-    const prevPct = `${line.previous_progress_percent}%`;
-    const currPct = `${line.current_progress_percent}%`;
-    const ovrPct = `${line.overall_progress_percent}%`;
-    const prevAmt = formatNum(line.previous_amount_minor, currency);
-    const currAmt = formatNum(line.current_amount_minor, currency);
-    const cumAmt = formatNum(line.cumulative_amount_minor, currency);
+  const buildLineRows = (tableLines: PaymentApplicationLine[]): string[][] =>
+    tableLines.map((line, index) => {
+      const sn = line.item_number || String(index + 1);
+      const qty =
+        line.quantity !== undefined && line.quantity !== null
+          ? String(line.quantity)
+          : "";
+      return [
+        sn,
+        line.description,
+        qty,
+        formatNum(line.unit_price_minor, currency),
+        formatNum(line.total_amount_minor, currency),
+        `${line.previous_progress_percent}%`,
+        `${line.current_progress_percent}%`,
+        `${line.overall_progress_percent}%`,
+        formatNum(line.previous_amount_minor, currency),
+        formatNum(line.current_amount_minor, currency),
+        formatNum(line.cumulative_amount_minor, currency),
+      ];
+    });
 
-    rows.push([
-      sn,
-      line.description,
-      qty,
-      unitPrice,
-      totalAmount,
-      prevPct,
-      currPct,
-      ovrPct,
-      prevAmt,
-      currAmt,
-      cumAmt,
-    ]);
+  const buildSummaryRows = (): string[][] => [
+    [
+      "TOTAL AMOUNT",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(contractTotalMinor, currency),
+      "<<",
+      "<<",
+      "<<",
+      formatNum(previousWorkMinor, currency),
+      formatNum(currentWorkMinor, currency),
+      formatNum(cumulativeWorkMinor, currency),
+    ],
+    [
+      "A",
+      "PREVIOUS WORK DONE AMOUNT",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(previousWorkMinor, currency),
+    ],
+    [
+      "B",
+      "CURRENT WORK DONE AMOUNT",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(currentWorkMinor, currency),
+    ],
+    [
+      "C",
+      "CUMULATIVE WORK DONE AMOUNT",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(cumulativeWorkMinor, currency),
+    ],
+    [
+      "SUB TOTAL OF CURRENT MONTH",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(currentWorkMinor, currency),
+    ],
+    [
+      `RETENTION ${app.retention_percent}%`,
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(retentionMinor, currency),
+    ],
+    [
+      "OVERALL AMOUNT OF CURRENT MONTH",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(overallCurrentMinor, currency),
+    ],
+    [
+      `VAT ${app.tax_percent}%`,
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(taxMinor, currency),
+    ],
+    [
+      "TOTAL",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(totalClaimMinor, currency),
+    ],
+  ];
+
+  const makeTableBlock = (tableRows: string[][]): PdfBlock => ({
+    type: "table",
+    currency,
+    columnAlign: [
+      "center",
+      "left",
+      "center",
+      "right",
+      "right",
+      "center",
+      "center",
+      "center",
+      "right",
+      "right",
+      "right",
+    ],
+    table: customTable({
+      headers,
+      rows: tableRows,
+      columnWidths: [22, 118, 28, 42, 52, 34, 34, 35, 54, 56, 60],
+      fontSize: 7,
+      cellPadding: 2.5,
+      showSubtotal: false,
+      showTotal: false,
+    }),
   });
 
-  // Total line row: "TOTAL AMOUNT", "<<", "<<", "<<", contractTotal, "<<", "<<", "<<", prevTotal, currTotal, cumTotal
-  rows.push([
-    "TOTAL AMOUNT",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(contractTotalMinor, currency),
-    "<<",
-    "<<",
-    "<<",
-    formatNum(previousWorkMinor, currency),
-    formatNum(currentWorkMinor, currency),
-    formatNum(cumulativeWorkMinor, currency),
-  ]);
-
-  // Valuation breakdown rows inside the 11-column grid: A / B / C + certificate lines
-  rows.push([
-    "A",
-    "PREVIOUS WORK DONE AMOUNT",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(previousWorkMinor, currency),
-  ]);
-
-  rows.push([
-    "B",
-    "CURRENT WORK DONE AMOUNT",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(currentWorkMinor, currency),
-  ]);
-
-  rows.push([
-    "C",
-    "CUMULATIVE WORK DONE AMOUNT",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(cumulativeWorkMinor, currency),
-  ]);
-
-  rows.push([
-    "SUB TOTAL OF CURRENT MONTH",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(currentWorkMinor, currency),
-  ]);
-
-  rows.push([
-    `RETENTION ${app.retention_percent}%`,
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(retentionMinor, currency),
-  ]);
-
-  rows.push([
-    "OVERALL AMOUNT OF CURRENT MONTH",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(overallCurrentMinor, currency),
-  ]);
-
-  rows.push([
-    `VAT ${app.tax_percent}%`,
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(taxMinor, currency),
-  ]);
-
-  rows.push([
-    "TOTAL",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    "<<",
-    formatNum(totalClaimMinor, currency),
-  ]);
+  const tableBlocks: PdfBlock[] = [];
+  if (workTables.length <= 1) {
+    const onlyTable = workTables[0];
+    if (onlyTable?.title.trim()) {
+      tableBlocks.push({
+        type: "text",
+        text: onlyTable.title.trim(),
+        bold: true,
+        keepWithNext: true,
+      });
+    }
+    tableBlocks.push(
+      makeTableBlock([...buildLineRows(app.lines), ...buildSummaryRows()]),
+    );
+  } else {
+    workTables.forEach((wt, idx) => {
+      const titleText = wt.title.trim() || `Table ${idx + 1}`;
+      tableBlocks.push({
+        type: "text",
+        text: titleText,
+        bold: true,
+        keepWithNext: true,
+      });
+      const tContract = wt.lines.reduce((s, l) => s + (l.total_amount_minor || 0), 0);
+      const tPrev = wt.lines.reduce((s, l) => s + (l.previous_amount_minor || 0), 0);
+      const tCurr = wt.lines.reduce((s, l) => s + (l.current_amount_minor || 0), 0);
+      const tCum = wt.lines.reduce((s, l) => s + (l.cumulative_amount_minor || 0), 0);
+      const tRows: string[][] = [
+        ...buildLineRows(wt.lines),
+        [
+          `${titleText.toUpperCase()} SUBTOTAL`,
+          "<<",
+          "<<",
+          "<<",
+          formatNum(tContract, currency),
+          "<<",
+          "<<",
+          "<<",
+          formatNum(tPrev, currency),
+          formatNum(tCurr, currency),
+          formatNum(tCum, currency),
+        ],
+      ];
+      if (idx === workTables.length - 1) {
+        tRows.push(...buildSummaryRows());
+      }
+      tableBlocks.push(makeTableBlock(tRows));
+    });
+  }
 
   // A payment application never prints payment terms (owner decision): `app.payment_terms` is kept on the record only.
   const blocks: PdfBlock[] = [
@@ -310,32 +376,15 @@ export function paymentApplicationSpec(
       bold: true,
       keepWithNext: true,
     },
-    {
-      type: "table",
-      currency,
-      columnAlign: [
-        "center",
-        "left",
-        "center",
-        "right",
-        "right",
-        "center",
-        "center",
-        "center",
-        "right",
-        "right",
-        "right",
-      ],
-      table: customTable({
-        headers,
-        rows,
-        columnWidths: [22, 118, 28, 42, 52, 34, 34, 35, 54, 56, 60],
-        fontSize: 7,
-        cellPadding: 2.5,
-        showSubtotal: false,
-        showTotal: false,
-      }),
-    },
+    ...customFields
+      .filter((f) => f.label.trim() || f.value.trim())
+      .map((f) => ({
+        type: "text" as const,
+        text: f.label.trim() ? `${f.label.trim()}: ${f.value.trim()}` : f.value.trim(),
+        bold: true,
+        keepWithNext: true,
+      })),
+    ...tableBlocks,
     {
       type: "money",
       label: "Subtotal of Current Month",

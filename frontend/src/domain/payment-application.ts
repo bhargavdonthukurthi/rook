@@ -359,3 +359,56 @@ export function createNextApplicationDraft(
     subject: previous.subject,
   };
 }
+
+export interface PaymentApplicationCustomField {
+  label: string;
+  value: string;
+}
+
+export interface PaymentApplicationWorkTable {
+  title: string;
+  count: number;
+}
+
+export function extractCustomFields(
+  metaJson?: Record<string, unknown> | null,
+): PaymentApplicationCustomField[] {
+  const raw = metaJson?.custom_fields;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => ({
+      label: typeof item.label === "string" ? item.label : "",
+      value: typeof item.value === "string" ? item.value : "",
+    }));
+}
+
+export function extractWorkTables(
+  lines: PaymentApplicationLine[],
+  metaJson?: Record<string, unknown> | null,
+): Array<{ title: string; lines: PaymentApplicationLine[] }> {
+  const raw = metaJson?.work_tables;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [{ title: "", lines }];
+  }
+  const tables: Array<{ title: string; lines: PaymentApplicationLine[] }> = [];
+  let offset = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const title = typeof rec.title === "string" ? rec.title : "";
+    const count = Math.max(0, Math.floor(Number(rec.count) || 0));
+    const slice = lines.slice(offset, offset + count);
+    offset += count;
+    tables.push({ title, lines: slice });
+  }
+  if (tables.length === 0) {
+    return [{ title: "", lines }];
+  }
+  if (offset < lines.length) {
+    const last = tables[tables.length - 1]!;
+    last.lines = [...last.lines, ...lines.slice(offset)];
+  }
+  return tables;
+}
+

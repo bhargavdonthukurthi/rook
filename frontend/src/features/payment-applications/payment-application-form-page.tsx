@@ -7,7 +7,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
   FormErrorSummary,
+  IconButton,
   InlineAlert,
+  Input,
   LoadingState,
   RHFSelect,
   RHFField,
@@ -27,7 +29,11 @@ import {
 } from "../../api/payment-applications";
 import {
   computePaymentApplicationSummary,
+  extractCustomFields,
+  extractWorkTables,
+  newPaymentApplicationLine,
   type PaymentApplicationBaseline,
+  type PaymentApplicationCustomField,
   type PaymentApplicationLine,
   type PaymentApplicationRecord,
 } from "../../domain/payment-application";
@@ -40,12 +46,13 @@ import {
 import { today as shopToday } from "../../domain/dates";
 import { paymentApplicationSpec } from "./payment-application-spec";
 import { parseBankDetails } from "../../domain/bank-details";
+import { formatMoney } from "../../domain/money";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
 import { PaymentApplicationSummaryCard } from "./payment-application-summary-card";
 import { safeMessage } from "../../api/errors";
 import type { PdfDocumentSpec } from "../../document-engine";
-import { Eye, Building2, User, Mail, Phone, MapPin } from "lucide-react";
+import { Eye, Building2, User, Mail, Phone, MapPin, Plus, Trash2 } from "lucide-react";
 import "./payment-applications.css";
 
 /** Terminal states the UI must not allow editing back into a draft or claim. */
@@ -173,8 +180,18 @@ function PaymentApplicationFormContent({
   const [saveMode, setSaveMode] = useState<"draft" | "submitted" | null>(null);
   const [error, setError] = useState<string>("");
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
-  const [lines, setLines] = useState<PaymentApplicationLine[]>(
-    () => initial?.lines ?? [],
+  const [tables, setTables] = useState<
+    Array<{ id: string; title: string; lines: PaymentApplicationLine[] }>
+  >(() =>
+    extractWorkTables(initial?.lines ?? [], initial?.meta_json).map((t, idx) => ({
+      id: `table-${idx + 1}`,
+      title: t.title,
+      lines: t.lines,
+    })),
+  );
+  const lines = useMemo(() => tables.flatMap((t) => t.lines), [tables]);
+  const [customFields, setCustomFields] = useState<PaymentApplicationCustomField[]>(() =>
+    extractCustomFields(initial?.meta_json),
   );
   const [linesDirty, setLinesDirty] = useState(false);
   const [editingBankOverride, setEditingBankOverride] = useState(
@@ -232,8 +249,57 @@ function PaymentApplicationFormContent({
     }),
   });
 
-  const handleLinesChange = (next: PaymentApplicationLine[]) => {
-    setLines(next);
+  const handleTableLinesChange = (tableIndex: number, nextLines: PaymentApplicationLine[]) => {
+    setTables((prev) =>
+      prev.map((t, i) => (i === tableIndex ? { ...t, lines: nextLines } : t)),
+    );
+    setLinesDirty(true);
+  };
+
+  const handleTableTitleChange = (tableIndex: number, title: string) => {
+    setTables((prev) =>
+      prev.map((t, i) => (i === tableIndex ? { ...t, title } : t)),
+    );
+    setLinesDirty(true);
+  };
+
+  const handleAddTable = () => {
+    setTables((prev) => [
+      ...prev,
+      {
+        id: `table-${Date.now()}-${prev.length + 1}`,
+        title: `Table ${prev.length + 1}`,
+        lines: [newPaymentApplicationLine("1")],
+      },
+    ]);
+    setLinesDirty(true);
+  };
+
+  const handleRemoveTable = (tableIndex: number) => {
+    setTables((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((_, i) => i !== tableIndex);
+    });
+    setLinesDirty(true);
+  };
+
+  const handleAddCustomField = () => {
+    setCustomFields((prev) => [...prev, { label: "", value: "" }]);
+    setLinesDirty(true);
+  };
+
+  const handleUpdateCustomField = (
+    index: number,
+    patch: Partial<PaymentApplicationCustomField>,
+  ) => {
+    setCustomFields((prev) =>
+      prev.map((f, i) => (i === index ? { ...f, ...patch } : f)),
+    );
+    setLinesDirty(true);
+  };
+
+  const handleRemoveCustomField = (index: number) => {
+    setCustomFields((prev) => prev.filter((_, i) => i !== index));
     setLinesDirty(true);
   };
 
@@ -269,7 +335,7 @@ function PaymentApplicationFormContent({
         );
         if (seq !== baselineSeqRef.current) return;
         form.reset(baselineValues(baseline, formToday));
-        setLines(baseline.lines);
+        setTables([{ id: "table-1", title: "", lines: baseline.lines }]);
         setLinesDirty(true);
       } catch (err) {
         if (seq !== baselineSeqRef.current) return;
@@ -371,6 +437,21 @@ function PaymentApplicationFormContent({
     return lines.some((l) => l.overall_progress_percent > 100);
   }, [lines]);
 
+  const buildMetaJson = (): Record<string, unknown> => {
+    const cleanedFields = customFields
+      .map((f) => ({ label: f.label.trim(), value: f.value.trim() }))
+      .filter((f) => f.label || f.value);
+    const workTablesMeta =
+      tables.length > 1 || tables[0]?.title.trim()
+        ? tables.map((t) => ({ title: t.title.trim(), count: t.lines.length }))
+        : [];
+    return {
+      ...(initial?.meta_json ?? {}),
+      custom_fields: cleanedFields,
+      work_tables: workTablesMeta,
+    };
+  };
+
   const listPath = `/org/${context.orgId}/payment-applications`;
 
   const handleSave = (status: "draft" | "submitted") =>
@@ -384,7 +465,7 @@ function PaymentApplicationFormContent({
         setSaving(true);
         setSaveMode(status);
         setError("");
-        const payload = paymentApplicationPayload(values, status, lines);
+        const payload = paymentApplicationPayload(values, status, lines, buildMetaJson());
         if (isEdit && initial) {
           await paymentApplicationsApi.update(store.api, context, initial.id, payload);
         } else {
@@ -430,7 +511,7 @@ function PaymentApplicationFormContent({
       setError("Fix the highlighted fields before previewing the document.");
       return;
     }
-    const payload = paymentApplicationPayload(parsed.data, "draft", lines);
+    const payload = paymentApplicationPayload(parsed.data, "draft", lines, buildMetaJson());
     setPreviewSpec(paymentApplicationSpec(organization, payload));
     setError("");
   };
@@ -696,19 +777,175 @@ function PaymentApplicationFormContent({
                 </div>
               </div>
             </details>
+
+            {/* Left-section custom fields (printed below Subject on PDF) */}
+            <div className="space-y-2 rounded-md border border-border p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    Additional Left-Section Fields
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Optional custom fields (e.g. PO No., Location, Building) shown in the left header section.
+                  </p>
+                </div>
+                {!locked && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleAddCustomField}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    Add Field
+                  </Button>
+                )}
+              </div>
+              {customFields.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {customFields.map((field, fIdx) => (
+                    <div
+                      key={fIdx}
+                      className="grid grid-cols-1 md:grid-cols-[1fr_1.5fr_auto] gap-2 items-center"
+                    >
+                      <Input
+                        aria-label={`Custom field ${fIdx + 1} label`}
+                        placeholder="Field label (e.g. PO No.)"
+                        value={field.label}
+                        disabled={locked}
+                        onChange={(e) =>
+                          handleUpdateCustomField(fIdx, { label: e.target.value })
+                        }
+                      />
+                      <Input
+                        aria-label={`Custom field ${fIdx + 1} value`}
+                        placeholder="Value (e.g. PO-2026-01)"
+                        value={field.value}
+                        disabled={locked}
+                        onChange={(e) =>
+                          handleUpdateCustomField(fIdx, { value: e.target.value })
+                        }
+                      />
+                      {!locked && (
+                        <IconButton
+                          label={`Remove custom field ${fIdx + 1}`}
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRemoveCustomField(fIdx)}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                        </IconButton>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </FormSection>
 
-          {/* Section 2: Progress Spreadsheet */}
+          {/* Section 2: Progress Spreadsheet (supports single or multiple tables) */}
           <FormSection
             title="Work progress"
-            description="Detailed schedule of values, completed previous work, and current progress percentages."
+            description="Detailed schedule of values, completed previous work, and current progress."
           >
-            <PaymentApplicationTable
-              lines={lines}
-              onChange={locked ? undefined : handleLinesChange}
-              currency={form.watch("currency") || "USD"}
-              readOnly={locked}
-            />
+            <div className="space-y-6">
+              {tables.map((table, tIdx) => (
+                <div key={table.id} className="space-y-2">
+                  {(tables.length > 1 || table.title.trim() !== "") && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex-1 min-w-48 max-w-md">
+                        <Input
+                          aria-label={`Table ${tIdx + 1} title`}
+                          placeholder={`Table ${tIdx + 1} title (e.g. Electrical Works)`}
+                          value={table.title}
+                          disabled={locked}
+                          onChange={(e) => handleTableTitleChange(tIdx, e.target.value)}
+                        />
+                      </div>
+                      {!locked && tables.length > 1 && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleRemoveTable(tIdx)}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          Remove Table
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  <PaymentApplicationTable
+                    lines={table.lines}
+                    onChange={
+                      locked ? undefined : (next) => handleTableLinesChange(tIdx, next)
+                    }
+                    currency={form.watch("currency") || "USD"}
+                    readOnly={locked}
+                  />
+                </div>
+              ))}
+
+              {tables.length > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface-subtle px-4 py-2 text-xs">
+                  <span className="font-semibold text-foreground">
+                    Combined Total ({tables.length} tables, {lines.length} items)
+                  </span>
+                  <div className="flex flex-wrap gap-4 tabular-nums">
+                    <span>
+                      Contract:{" "}
+                      <strong>
+                        {formatMoney(
+                          summary.contract_total_minor,
+                          form.watch("currency") || "USD",
+                        )}
+                      </strong>
+                    </span>
+                    <span>
+                      Prev:{" "}
+                      <strong>
+                        {formatMoney(
+                          summary.previous_work_minor,
+                          form.watch("currency") || "USD",
+                        )}
+                      </strong>
+                    </span>
+                    <span>
+                      Curr:{" "}
+                      <strong>
+                        {formatMoney(
+                          summary.current_work_minor,
+                          form.watch("currency") || "USD",
+                        )}
+                      </strong>
+                    </span>
+                    <span>
+                      Cumulative:{" "}
+                      <strong>
+                        {formatMoney(
+                          summary.cumulative_work_minor,
+                          form.watch("currency") || "USD",
+                        )}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {!locked && (
+                <div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={handleAddTable}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    Add Table
+                  </Button>
+                </div>
+              )}
+            </div>
           </FormSection>
 
           {/* Section 3: Commercial Terms & Calculations */}
