@@ -6164,16 +6164,17 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
         by_currency.push(row_to_json(&cr)?);
     }
 
+    let follow_up_today = crate::db::customer_accounts::org_today(db, org_id).await?;
     let mut pipe_rows = db.query(
         "SELECT \
             COALESCE(SUM(CASE WHEN status = 'withdrawn' THEN 1 ELSE 0 END), 0), \
             COALESCE(SUM(CASE WHEN COALESCE(commercial_stage, '') = 'under_negotiation' THEN 1 ELSE 0 END), 0), \
             COALESCE(SUM(CASE WHEN COALESCE(commercial_stage, '') = 'on_hold' THEN 1 ELSE 0 END), 0), \
             COALESCE(SUM(CASE WHEN COALESCE(commercial_stage, '') = 'closed_lost' OR status IN ('rejected', 'withdrawn') THEN 1 ELSE 0 END), 0), \
-            COALESCE(SUM(CASE WHEN status IN ('open', 'pending_approval', 'changes_requested') AND next_follow_up_at IS NOT NULL AND next_follow_up_at != '' AND next_follow_up_at < datetime('now') THEN 1 ELSE 0 END), 0), \
+            COALESCE(SUM(CASE WHEN status IN ('open', 'pending_approval', 'changes_requested') AND next_follow_up_at IS NOT NULL AND next_follow_up_at != '' AND substr(next_follow_up_at, 1, 10) < ? THEN 1 ELSE 0 END), 0), \
             COALESCE(SUM(CASE WHEN status IN ('open', 'changes_requested') AND issued_at IS NOT NULL AND trim(issued_at) != '' AND quote_expires_at IS NOT NULL AND quote_expires_at != '' AND date(substr(quote_expires_at, 1, 10)) BETWEEN date('now') AND date('now', '+3 days') THEN 1 ELSE 0 END), 0) \
          FROM documents WHERE org_id = ? AND kind = 'quote' AND is_latest_revision = 1 AND archived_at IS NULL",
-        [LibsqlValue::Integer(org_id)],
+        [LibsqlValue::Text(follow_up_today), LibsqlValue::Integer(org_id)],
     ).await?;
     let pipeline = pipe_rows.next().await?.ok_or_else(|| AppError::Internal("Quotation pipeline analytics returned no row".into()))?;
     let withdrawn_count = pipeline.get::<i64>(0)?;

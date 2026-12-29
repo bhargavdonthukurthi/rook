@@ -1352,57 +1352,68 @@ pub async fn detect_quote_followups_and_expiry(
     }
 
     let mut followup_count = 0usize;
-    let mut fu_rows = conn
-        .query(
-            "SELECT id, org_id, reference, next_follow_up_at \
-             FROM documents d \
+    // Scan candidates through tomorrow UTC: organizations may already have
+    // reached that date. Page past candidates that are not yet due locally.
+    let latest_candidate = (now + chrono::Duration::days(1)).to_rfc3339();
+    let mut after_id = 0_i64;
+    let mut due_followups = Vec::new();
+    loop {
+        let mut rows = conn.query(
+            "SELECT d.id, d.org_id, d.reference, d.next_follow_up_at, o.timezone \
+             FROM documents d JOIN orgs o ON o.id = d.org_id \
              WHERE d.kind = 'quote' AND d.archived_at IS NULL AND d.is_latest_revision = 1 \
                AND d.status IN ('open', 'pending_approval', 'changes_requested') \
                AND d.next_follow_up_at IS NOT NULL AND d.next_follow_up_at != '' \
-               AND d.next_follow_up_at <= ? \
-               AND NOT EXISTS ( \
-                   SELECT 1 FROM events e \
-                   WHERE e.org_id = d.org_id AND e.event_type = 'quote.follow_up_due' \
-                     AND e.entity_id = d.id AND e.payload_json LIKE '%' || d.next_follow_up_at || '%' \
-               ) \
-             LIMIT 100",
-            [LibsqlValue::Text(now_iso.clone())],
-        )
-        .await?;
-    while let Some(r) = fu_rows.next().await? {
-        let id = r.get::<i64>(0).unwrap_or(0);
-        let org_id = r.get::<i64>(1).unwrap_or(0);
-        let reference = r.get::<String>(2).unwrap_or_default();
-        let due_at = r.get::<String>(3).unwrap_or_default();
-        let tx = conn
-            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-            .await?;
-        let mut seen = tx
-            .query(
-                "SELECT 1 FROM events WHERE org_id = ? AND event_type = 'quote.follow_up_due' AND entity_id = ? AND payload_json LIKE ? LIMIT 1",
-                [
-                    LibsqlValue::Integer(org_id),
-                    LibsqlValue::Integer(id),
-                    LibsqlValue::Text(format!("%{due_at}%")),
-                ],
-            )
-            .await?;
-        if seen.next().await?.is_none() {
-            crate::db::events::emit_event(
-                &tx,
-                org_id,
-                "quote.follow_up_due",
-                "documents",
-                id,
-                Some(&json!({ "reference": reference, "next_follow_up_at": due_at })),
-                None,
-            )
-            .await?;
+               AND d.next_follow_up_at <= ? AND d.id > ? \
+               AND NOT EXISTS (SELECT 1 FROM events e WHERE e.org_id = d.org_id \
+                   AND e.event_type = 'quote.follow_up_due' AND e.entity_id = d.id \
+                   AND e.payload_json LIKE '%' || d.next_follow_up_at || '%') \
+             ORDER BY d.id LIMIT 200",
+            [LibsqlValue::Text(latest_candidate.clone()), LibsqlValue::Integer(after_id)],
+        ).await?;
+        let mut count = 0;
+        while let Some(row) = rows.next().await? {
+            count += 1;
+            let id = row.get::<i64>(0)?;
+            let org_id = row.get::<i64>(1)?;
+            let reference = row.get::<Option<String>>(2)?.unwrap_or_default();
+            let due_at = row.get::<String>(3)?;
+            let timezone = row.get::<Option<String>>(4)?.unwrap_or_default();
+            after_id = id;
+            let trimmed = due_at.trim();
+            let due = if let Ok(day) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+                let local_today = timezone.trim().parse::<chrono_tz::Tz>()
+                    .map(|tz| now.with_timezone(&tz).date_naive())
+                    .unwrap_or_else(|_| now.date_naive());
+                day <= local_today
+            } else if let Ok(instant) = DateTime::parse_from_rfc3339(trimmed) {
+                instant <= now
+            } else if let Ok(instant) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S") {
+                instant <= now.naive_utc()
+            } else { false };
+            if due {
+                due_followups.push((id, org_id, reference, due_at));
+                if due_followups.len() == 100 { break; }
+            }
+        }
+        drop(rows);
+        if count < 200 || due_followups.len() == 100 { break; }
+    }
+    for (id, org_id, reference, due_at) in due_followups {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        let mut current = tx.query(
+            "SELECT 1 FROM documents WHERE org_id = ? AND id = ? AND kind = 'quote' AND archived_at IS NULL AND is_latest_revision = 1 AND status IN ('open', 'pending_approval', 'changes_requested') AND next_follow_up_at = ? AND NOT EXISTS (SELECT 1 FROM events e WHERE e.org_id = ? AND e.event_type = 'quote.follow_up_due' AND e.entity_id = ? AND e.payload_json LIKE ?)",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(id), LibsqlValue::Text(due_at.clone()), LibsqlValue::Integer(org_id), LibsqlValue::Integer(id), LibsqlValue::Text(format!("%{due_at}%"))],
+        ).await?;
+        let eligible = current.next().await?.is_some();
+        while current.next().await?.is_some() {}
+        drop(current);
+        if eligible {
+            crate::db::events::emit_event(&tx, org_id, "quote.follow_up_due", "documents", id,
+                Some(&json!({ "reference": reference, "next_follow_up_at": due_at })), None).await?;
             tx.commit().await?;
             followup_count += 1;
-        } else {
-            tx.rollback().await?;
-        }
+        } else { tx.rollback().await?; }
     }
 
     let mut soon_count = 0usize;
