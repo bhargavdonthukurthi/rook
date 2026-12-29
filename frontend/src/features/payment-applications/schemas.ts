@@ -90,7 +90,7 @@ export function paymentApplicationPayload(
     project_name: values.projectName.trim(),
     retention_percent: Number(values.retentionPercent),
     tax_percent: Number(values.taxPercent),
-    currency: normalizeCurrency(values.currency) ?? "USD",
+    currency: normalizeCurrency(values.currency) ?? "AED",
     status,
     lines,
     payment_terms: optionalText(values.paymentTerms),

@@ -44,7 +44,7 @@ import {
 import { today as shopToday } from "../../domain/dates";
 import { paymentApplicationSpec } from "./payment-application-spec";
 import { parseBankDetails } from "../../domain/bank-details";
-import { formatMoney } from "../../domain/money";
+import { formatMoney, normalizeCurrency } from "../../domain/money";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
 import { PaymentApplicationSummaryCard } from "./payment-application-summary-card";
@@ -139,6 +139,7 @@ function defaultValues(options: {
 function baselineValues(
   baseline: PaymentApplicationBaseline,
   today: string,
+  orgCurrency: string,
 ): PaymentApplicationFormValues {
   return {
     clientId: "",
@@ -154,7 +155,7 @@ function baselineValues(
     projectName: baseline.project_name,
     retentionPercent: String(baseline.retention_percent),
     taxPercent: String(baseline.tax_percent),
-    currency: baseline.currency,
+    currency: normalizeCurrency(baseline.currency) || orgCurrency,
     paymentTerms: baseline.payment_terms ?? "",
     bankDetails: baseline.bank_details ?? "",
   };
@@ -239,13 +240,14 @@ function PaymentApplicationFormContent({
     return "";
   }, [organization]);
 
+  const orgCurrency = normalizeCurrency(organization.currency) || "AED";
   const formToday = shopToday(organization);
   const form = useForm<PaymentApplicationFormValues>({
     resolver: zodResolver(paymentApplicationFormSchema),
     defaultValues: defaultValues({
       initial,
       orgPaymentTerms,
-      orgCurrency: organization.currency ?? "USD",
+      orgCurrency,
       today: formToday,
     }),
   });
@@ -326,7 +328,7 @@ function PaymentApplicationFormContent({
           cId,
         );
         if (seq !== baselineSeqRef.current) return;
-        form.reset(baselineValues(baseline, formToday));
+        form.reset(baselineValues(baseline, formToday, orgCurrency));
         setTables([{ id: "table-1", title: "", lines: baseline.lines, customColumns: [] }]);
         setLinesDirty(true);
       } catch (err) {
@@ -334,7 +336,7 @@ function PaymentApplicationFormContent({
         setError(safeMessage(err));
       }
     },
-    [store.api, context, form, formToday],
+    [store.api, context, form, formToday, orgCurrency],
   );
 
   // Initial baseline from ?contractId=, applied exactly once per contract id.
@@ -816,7 +818,7 @@ function PaymentApplicationFormContent({
                         ? undefined
                         : (cols) => handleTableCustomColumnsChange(tIdx, cols)
                     }
-                    currency={form.watch("currency") || "USD"}
+                    currency={form.watch("currency") || orgCurrency}
                     readOnly={locked}
                   />
                 </div>
@@ -833,7 +835,7 @@ function PaymentApplicationFormContent({
                       <strong>
                         {formatMoney(
                           summary.contract_total_minor,
-                          form.watch("currency") || "USD",
+                          form.watch("currency") || orgCurrency,
                         )}
                       </strong>
                     </span>
@@ -842,7 +844,7 @@ function PaymentApplicationFormContent({
                       <strong>
                         {formatMoney(
                           summary.previous_work_minor,
-                          form.watch("currency") || "USD",
+                          form.watch("currency") || orgCurrency,
                         )}
                       </strong>
                     </span>
@@ -851,7 +853,7 @@ function PaymentApplicationFormContent({
                       <strong>
                         {formatMoney(
                           summary.current_work_minor,
-                          form.watch("currency") || "USD",
+                          form.watch("currency") || orgCurrency,
                         )}
                       </strong>
                     </span>
@@ -860,7 +862,7 @@ function PaymentApplicationFormContent({
                       <strong>
                         {formatMoney(
                           summary.cumulative_work_minor,
-                          form.watch("currency") || "USD",
+                          form.watch("currency") || orgCurrency,
                         )}
                       </strong>
                     </span>
@@ -917,7 +919,7 @@ function PaymentApplicationFormContent({
               <div>
                 <PaymentApplicationSummaryCard
                   summary={summary}
-                  currency={form.watch("currency") || "USD"}
+                  currency={form.watch("currency") || orgCurrency}
                   retentionPercent={retentionPercent}
                   taxPercent={taxPercent}
                 />
