@@ -602,6 +602,12 @@ function PaymentApplicationFormContent({
                 required
                 inputProps={{ type: "date" }}
               />
+              <RHFField
+                control={form.control}
+                name="subject"
+                label="Subject"
+                required
+              />
             </div>
 
             {/* Client Card & Contact Info Autofill */}
@@ -655,39 +661,41 @@ function PaymentApplicationFormContent({
               </div>
             )}
 
-            <div className="payment-apps-form-grid">
-              <RHFField
-                control={form.control}
-                name="clientName"
-                label="Client Name"
-                required
-              />
-              <RHFField control={form.control} name="attention" label="Attention" />
-              <RHFField
-                control={form.control}
-                name="projectName"
-                label="Project Name"
-                required
-              />
-              <RHFField
-                control={form.control}
-                name="subject"
-                label="Subject"
-                required
-              />
-              <div className="payment-apps-field-wide">
-                <RHFTextarea
+            <details
+              className="rounded-md border border-border p-3"
+              open={!selectedClient || !form.watch("clientName")?.trim() || !form.watch("projectName")?.trim()}
+            >
+              <summary className="cursor-pointer text-xs font-medium text-muted-foreground">
+                Customize printed client &amp; project details (optional)
+              </summary>
+              <div className="payment-apps-form-grid mt-3">
+                <RHFField
                   control={form.control}
-                  name="clientAddress"
-                  label="Client Address"
-                  inputProps={{
-                    rows: 3,
-                    autoComplete: "street-address",
-                    placeholder: "Building, street\nCity, Country",
-                  }}
+                  name="clientName"
+                  label="Client Name"
+                  required
                 />
+                <RHFField control={form.control} name="attention" label="Attention" />
+                <RHFField
+                  control={form.control}
+                  name="projectName"
+                  label="Project Name"
+                  required
+                />
+                <div className="payment-apps-field-wide">
+                  <RHFTextarea
+                    control={form.control}
+                    name="clientAddress"
+                    label="Client Address"
+                    inputProps={{
+                      rows: 3,
+                      autoComplete: "street-address",
+                      placeholder: "Building, street\nCity, Country",
+                    }}
+                  />
+                </div>
               </div>
-            </div>
+            </details>
           </FormSection>
 
           {/* Section 2: Progress Spreadsheet */}
@@ -794,12 +802,18 @@ function PaymentApplicationFormContent({
                           )}
                         </div>
                         <div className="border border-border bg-surface-subtle p-3 space-y-1 text-xs">
-                          {sharedFields.map((field, idx) => (
-                            <div key={idx} className="flex justify-between gap-3">
-                              <span className="text-muted-foreground">{field.label}</span>
-                              <span className="font-mono text-foreground">{field.value}</span>
-                            </div>
-                          ))}
+                          {sharedFields.length > 0 ? (
+                            sharedFields.map((field, idx) => (
+                              <div key={idx} className="flex justify-between gap-3">
+                                <span className="text-muted-foreground">{field.label}</span>
+                                <span className="font-mono text-foreground">{field.value}</span>
+                              </div>
+                            ))
+                          ) : (
+                            <pre className="whitespace-pre-wrap font-mono text-xs text-foreground">
+                              {orgBankDetails}
+                            </pre>
+                          )}
                         </div>
                       </div>
                     );
