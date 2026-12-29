@@ -32,6 +32,7 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "customer_account_summary",
     "customer_account_dirty",
     "projects",
+    "proforma_drafts",
     "documents",
     "invoice_payments",
     "payment_reversals",

@@ -822,10 +822,16 @@ pub async fn execute_dsar_erasure(
                         ],
                     )
                     .await?;
-                    if has_issued {
+                    let mut draft_rows = tx.query(
+                        "SELECT EXISTS(SELECT 1 FROM proforma_drafts WHERE org_id = ? AND client_id = ?)",
+                        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(subject_id)],
+                    ).await?;
+                    let has_proformas = draft_rows.next().await?.ok_or_else(|| AppError::Internal("Could not inspect proforma snapshots.".into()))?.get::<i64>(0)? != 0;
+                    drop(draft_rows);
+                    if has_issued || has_proformas {
                         (
                             "partially_completed",
-                            "Client contact fields anonymized; issued invoices retained for financial/tax integrity.",
+                            "Client contact fields anonymized; invoice or proforma snapshots remain and require review.",
                         )
                     } else {
                         ("completed", "Client personal fields anonymized.")

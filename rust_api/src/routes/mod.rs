@@ -36,6 +36,7 @@ pub mod portal;
 pub mod price_lists;
 pub mod project_archives;
 pub mod projects;
+pub mod proformas;
 pub mod recurring;
 pub mod reports;
 pub mod retail_items;
@@ -529,6 +530,17 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/organizations/{org_id}/invoices/{invoice_id}/credit-notes",
             post(documents::create_credit_note),
         )
+        .route(
+            "/api/v1/organizations/{org_id}/invoices/{invoice_id}/proforma-drafts",
+            get(proformas::list).post(proformas::create),
+        )
+        .route("/api/v1/organizations/{org_id}/proforma-drafts/archived", get(proformas::archived))
+        .route(
+            "/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}",
+            get(proformas::get).delete(proformas::delete),
+        )
+        .route("/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}/archive", post(proformas::archive))
+        .route("/api/v1/organizations/{org_id}/proforma-drafts/{proforma_id}/restore", post(proformas::restore))
         .route(
             "/api/v1/organizations/{org_id}/payments/allocate",
             post(payments::allocate_payment),

@@ -48,6 +48,7 @@ pub async fn export_org(
         "contracts",
         "contract_trade_rates",
         "documents",
+        "proforma_drafts",
         "invoice_payments",
         "payment_reversals",
         "payment_applications",

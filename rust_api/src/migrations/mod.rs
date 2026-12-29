@@ -5364,6 +5364,16 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Proforma drafts are snapshots, never receivables or posted invoices.
+    if !versions.contains(&118) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE orgs ADD COLUMN next_proforma_number INTEGER NOT NULL DEFAULT 1").await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS proforma_drafts (id INTEGER PRIMARY KEY AUTOINCREMENT, org_id INTEGER NOT NULL, source_invoice_id INTEGER NOT NULL, client_id INTEGER, reference TEXT NOT NULL, currency TEXT NOT NULL, total_minor INTEGER NOT NULL, source_revision INTEGER NOT NULL, snapshot_json TEXT NOT NULL, created_by_user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), archived_at TEXT, UNIQUE(org_id, reference))", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_proforma_drafts_source ON proforma_drafts(org_id, source_invoice_id, id DESC)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (118)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

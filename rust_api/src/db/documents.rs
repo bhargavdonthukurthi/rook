@@ -5216,6 +5216,11 @@ pub async fn delete_document(
     {
         return Err(AppError::Conflict("Only an unlinked draft without a saved PDF can be deleted. Keep this document archived to preserve its history.".into()));
     }
+    let mut proformas = tx.query("SELECT 1 FROM proforma_drafts WHERE org_id = ? AND source_invoice_id = ? LIMIT 1", [org_id, document_id]).await?;
+    if proformas.next().await?.is_some() {
+        return Err(AppError::Conflict("This invoice has proforma drafts. Keep the invoice archived or delete the archived proforma drafts first.".into()));
+    }
+    drop(proformas);
     if crate::db::references::has_references(
         &tx,
         org_id,
