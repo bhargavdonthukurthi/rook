@@ -759,7 +759,20 @@ fn single_custom_table_subtotal_minor(
         let amount = if let (Some(q), Some(r)) = (qty_col, rate_col)
             && q != r
         {
-            parse_table_number(cell(q)) * parse_table_number(cell(r))
+            let qty_raw = cell(q).trim();
+            let qty = if qty_raw.is_empty()
+                || qty_raw == "-"
+                || qty_raw == "—"
+                || qty_raw == "<<"
+                || qty_raw == "^^"
+            {
+                0.0
+            } else if qty_raw.chars().any(|c| c.is_ascii_digit()) {
+                parse_table_number(qty_raw)
+            } else {
+                1.0
+            };
+            qty * parse_table_number(cell(r))
         } else {
             parse_table_number(cell(amt_idx))
         };

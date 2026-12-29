@@ -145,10 +145,17 @@ function numericCell(t: CustomTable, r: number, c: number | null): number {
   const value = Number(normalized);
   return Number.isFinite(value) ? value : 0;
 }
+function quantityCell(t: CustomTable, r: number, c: number | null): number {
+  if (c === null || c < 0 || c >= t.headers.length) return 0;
+  const raw = (t.rows[r]?.[c] ?? "").trim();
+  if (!raw || raw === "-" || raw === "—" || raw === "<<" || raw === "^^") return 0;
+  if (/\d/.test(raw)) return numericCell(t, r, c);
+  return 1;
+}
 export function computedAmountForRow(t: CustomTable, r: number): number {
   if (isHeaderRow(t, r)) return 0;
   return hasAutoAmount(t)
-    ? numericCell(t, r, t.quantityColumnIndex) *
+    ? quantityCell(t, r, t.quantityColumnIndex) *
         numericCell(t, r, t.rateColumnIndex)
     : numericCell(t, r, t.amountColumnIndex);
 }

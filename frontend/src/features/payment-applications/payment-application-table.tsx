@@ -49,8 +49,16 @@ function lineKey(line: PaymentApplicationLine): string {
 }
 
 function quantityAsNumber(line: PaymentApplicationLine): number {
-  const qty = Number(line.quantity);
-  return Number.isFinite(qty) ? qty : 0;
+  if (typeof line.quantity === "number") {
+    return Number.isFinite(line.quantity) ? line.quantity : 0;
+  }
+  const raw = String(line.quantity ?? "").trim();
+  if (!raw || raw === "-" || raw === "—" || raw === "<<" || raw === "^^") return 0;
+  if (/\d/.test(raw)) {
+    const qty = Number(raw);
+    return Number.isFinite(qty) ? qty : 0;
+  }
+  return 1;
 }
 
 export function PaymentApplicationTable({
