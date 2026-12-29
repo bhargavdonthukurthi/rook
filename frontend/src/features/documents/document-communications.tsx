@@ -29,6 +29,7 @@ import { useWriteKey } from "../../api/idempotency";
 import { issueCreditNoteWithPdf } from "./issue-credit-note";
 import { exponentForCurrency, toMinor } from "../../domain/money";
 import { formatQuoteRevision } from "../../domain/quote-revision";
+import { dateOnlySchema, orgCalendarDate } from "../../domain/dates";
 import { savedMinor, type AnyDocumentRow } from "./model";
 import { useInvalidateDocuments } from "./hooks";
 import { Copy, Link2, Mail, MessageSquarePlus, Send, Trash2 } from "lucide-react";
@@ -1093,16 +1094,22 @@ export function DocumentActivityTimelinePanel({
   documentId,
   documentKind,
   canEdit,
+  nextFollowUpAt = "",
 }: {
   documentId: number;
   documentKind: "quote" | "invoice" | "credit_note";
   canEdit: boolean;
+  nextFollowUpAt?: string;
 }) {
   const { store } = useAuth();
-  const { context, role } = useWorkspace();
+  const { context, role, organization } = useWorkspace();
   const queryClient = useQueryClient();
   const [channel, setChannel] = useState("note");
   const [note, setNote] = useState("");
+  const [followUpAction, setFollowUpAction] = useState<"keep" | "complete" | "schedule">("keep");
+  const [nextDate, setNextDate] = useState("");
+  const followUpWrite = useWriteKey(`follow-up:${context.userId}:${context.orgId}:${documentId}`);
+  const [uncertainFollowUp, setUncertainFollowUp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const section = documentKind === "quote" ? "quotes" : documentKind === "credit_note" ? "credit-notes" : "invoices";
@@ -1115,23 +1122,47 @@ export function DocumentActivityTimelinePanel({
 
   async function addFollowUp(e: FormEvent) {
     e.preventDefault();
-    if (!note.trim()) return;
+    if (!note.trim() || saving) return;
+    if (followUpAction === "schedule" && !dateOnlySchema.safeParse(nextDate).success) {
+      setError("Choose a valid next follow-up date.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await communicationsApi.addFollowUp(store.api, context, documentId, {
+      const result = await followUpWrite.once(() => communicationsApi.addFollowUp(store.api, context, documentId, {
         channel,
         note: note.trim(),
-      });
+        ...(documentKind === "quote" && followUpAction !== "keep" ? {
+          next_follow_up_at: followUpAction === "complete" ? "" : nextDate,
+          expected_next_follow_up_at: nextFollowUpAt,
+        } : {}),
+      }, followUpWrite.key()));
+      if (!result || !store.isCurrent(context)) return;
+      followUpWrite.renew();
+      setUncertainFollowUp(false);
       setNote("");
-      await queryClient.invalidateQueries({
-        queryKey: queryKey(context, "doc-timeline", String(documentId)),
-      });
+      setFollowUpAction("keep");
+      setNextDate("");
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKey(context, "doc-timeline", String(documentId)) }),
+        queryClient.invalidateQueries({ queryKey: queryKey(context, "documents") }),
+        queryClient.invalidateQueries({ queryKey: queryKey(context, "document", documentId) }),
+      ]).catch(() => undefined);
     } catch (err) {
+      if (!store.isCurrent(context)) return;
       setError(safeMessage(err));
+      setUncertainFollowUp(true);
     } finally {
-      setSaving(false);
+      if (store.isCurrent(context)) setSaving(false);
     }
+  }
+
+  function setFollowUpAfter(days: number) {
+    const today = orgCalendarDate(organization.timezone).date;
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    setNextDate(date.toISOString().slice(0, 10));
   }
 
   const deliveries = timeline.data?.deliveries ?? [];
@@ -1253,6 +1284,21 @@ export function DocumentActivityTimelinePanel({
         {canEdit && (
           <form onSubmit={(e) => void addFollowUp(e)} className="pt-2 border-t border-border space-y-2">
             {error && <InlineAlert tone="error">{error}</InlineAlert>}
+            {uncertainFollowUp && <InlineAlert tone="warning">If the result is uncertain, retry the same details or check the activity history before starting another entry. <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => { followUpWrite.renew(); setUncertainFollowUp(false); setError(null); }}>I checked; start a new entry</Button></InlineAlert>}
+            {documentKind === "quote" && <div className="space-y-2">
+              <FormField label="Next follow-up">
+                <Select aria-label="Next follow-up action" value={followUpAction} disabled={saving} onChange={(event) => setFollowUpAction(event.target.value as "keep" | "complete" | "schedule")}>
+                  <option value="keep">Keep current date{nextFollowUpAt ? ` (${nextFollowUpAt.slice(0, 10)})` : ""}</option>
+                  <option value="complete">Mark follow-up complete</option>
+                  <option value="schedule">Schedule another follow-up</option>
+                </Select>
+              </FormField>
+              {followUpAction === "schedule" && <div className="flex flex-wrap items-end gap-2">
+                <FormField label="Follow-up date"><Input type="date" aria-label="Follow-up date" value={nextDate} onChange={(event) => setNextDate(event.target.value)} disabled={saving} /></FormField>
+                <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => setFollowUpAfter(1)}>Tomorrow</Button>
+                <Button type="button" variant="secondary" size="sm" disabled={saving} onClick={() => setFollowUpAfter(7)}>In 7 days</Button>
+              </div>}
+            </div>}
             <div className="flex flex-col sm:flex-row gap-2">
               <div className="sm:w-36">
                 <Select

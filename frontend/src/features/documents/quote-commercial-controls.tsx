@@ -19,6 +19,7 @@ import { queryKey, queryScopeKey } from "../../auth/session";
 import { documentsApi } from "../../api/documents";
 import { teamApi } from "../../api/team";
 import { ApiError, safeMessage } from "../../api/errors";
+import { orgCalendarDate } from "../../domain/dates";
 import type { AnyDocumentRow } from "./model";
 
 const COMMERCIAL_STAGES = [
@@ -44,12 +45,12 @@ export function deriveCommercialStage(row: AnyDocumentRow): string {
   }
 }
 
-export function isFollowUpOverdue(row: AnyDocumentRow): boolean {
+export function isFollowUpOverdue(row: AnyDocumentRow, timeZone?: string | null): boolean {
   if (!row.next_follow_up_at) return false;
   if (!["open", "pending_approval", "changes_requested"].includes(row.status)) {
     return false;
   }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = orgCalendarDate(timeZone).date;
   return row.next_follow_up_at.slice(0, 10) < today;
 }
 
@@ -63,7 +64,7 @@ export function QuoteCommercialPanel({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { store } = useAuth();
-  const { context } = useWorkspace();
+  const { context, organization } = useWorkspace();
   const { notify } = useToast();
   const queryClient = useQueryClient();
 
@@ -89,28 +90,30 @@ export function QuoteCommercialPanel({
     enabled: context.orgId !== null,
   });
 
-  const overdue = isFollowUpOverdue(quote);
+  const overdue = isFollowUpOverdue({ ...quote, next_follow_up_at: nextFollowUp }, organization.timezone);
+
+  function setFollowUpAfter(days: number) {
+    const today = orgCalendarDate(organization.timezone).date;
+    const date = new Date(`${today}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    setNextFollowUp(date.toISOString().slice(0, 10));
+  }
 
   async function saveCommercial() {
     if (saving || !canEdit || !store.isCurrent(context)) return;
     setSaving(true);
     setError("");
     try {
+      const [savedStage, savedOwner, savedFollowUp, savedNotes] = JSON.parse(savedSignature) as [string, string, string, string];
       await documentsApi.updateCommercial(store.api, context, quote.id, {
-        commercial_stage: stage as
-          | "new"
-          | "under_negotiation"
-          | "on_hold"
-          | "won"
-          | "closed_lost",
-        assigned_user_id: assignedUserId ? Number(assignedUserId) : undefined,
-        clear_assigned_user: !assignedUserId,
-        next_follow_up_at: nextFollowUp,
-        internal_notes: notes,
+        ...(stage !== savedStage ? { commercial_stage: stage as "new" | "under_negotiation" | "on_hold" | "won" | "closed_lost" } : {}),
+        ...(assignedUserId !== savedOwner ? { assigned_user_id: assignedUserId ? Number(assignedUserId) : undefined, clear_assigned_user: !assignedUserId } : {}),
+        ...(nextFollowUp !== savedFollowUp ? { next_follow_up_at: nextFollowUp } : {}),
+        ...(notes !== savedNotes ? { internal_notes: notes } : {}),
       });
       if (!store.isCurrent(context)) return;
       setSavedSignature(signature);
-      await queryClient.invalidateQueries({ queryKey: queryScopeKey(context) });
+      void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
       notify({ tone: "success", title: "Commercial details updated." });
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
@@ -130,7 +133,7 @@ export function QuoteCommercialPanel({
         {overdue && (
           <InlineAlert tone="warning">
             <AlertTriangle className="h-4 w-4 inline mr-1.5" aria-hidden="true" />
-            Follow-up overdue (scheduled for {quote.next_follow_up_at?.slice(0, 10)}).
+            Follow-up overdue (scheduled for {nextFollowUp.slice(0, 10)}).
           </InlineAlert>
         )}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
@@ -178,6 +181,12 @@ export function QuoteCommercialPanel({
               onChange={(e) => setNextFollowUp(e.target.value)}
               disabled={!canEdit || saving}
             />
+            {canEdit && <div className="flex flex-wrap gap-1 mt-2">
+              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setFollowUpAfter(0)}>Today</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setFollowUpAfter(1)}>Tomorrow</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setFollowUpAfter(7)}>In 7 days</Button>
+              {nextFollowUp && <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setNextFollowUp("")}>Clear</Button>}
+            </div>}
           </FormField>
         </div>
         <FormField label="Internal negotiation notes">

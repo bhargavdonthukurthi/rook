@@ -123,7 +123,7 @@ export function QuoteKanbanBoard({
               ) : (
                 <div className="space-y-2">
                   {cards.map((row) => {
-                    const overdue = isFollowUpOverdue(row);
+                    const overdue = isFollowUpOverdue(row, organization.timezone);
                     const pending = busyId === row.id;
                     return (
                       <article
@@ -148,10 +148,10 @@ export function QuoteKanbanBoard({
                         </p>
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium tabular-nums text-foreground">
-                            {isRatesOnly("quote", row.meta_json) ? "Rates only" : <MoneyText
+                            {isRatesOnly("quote", row.meta_json) ? "Rates only" : typeof row.total_minor === "number" && Number.isSafeInteger(row.total_minor) ? <MoneyText
                               currency={row.currency}
-                              minor={row.total_minor ?? 0}
-                            />}
+                              minor={row.total_minor}
+                            /> : "Amount unavailable"}
                           </span>
                           <StatusBadge domain="quote" value={row.status} />
                         </div>

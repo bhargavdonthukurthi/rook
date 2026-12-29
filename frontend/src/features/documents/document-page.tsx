@@ -919,7 +919,7 @@ function DocumentDetail({
           )}
         </TabsContent>
         <TabsContent value="follow_ups" className="page-content document-record">
-          <DocumentActivityTimelinePanel documentId={id} documentKind={kind} canEdit={canEdit} />
+          <DocumentActivityTimelinePanel documentId={id} documentKind={kind} canEdit={canEdit} nextFollowUpAt={row.next_follow_up_at ?? ""} />
         </TabsContent>
         <TabsContent value="related" className="page-content">
           {kind === "invoice" &&

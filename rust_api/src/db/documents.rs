@@ -6866,13 +6866,18 @@ pub async fn update_quote_commercial(
     quote_id: i64,
     payload: QuoteCommercialPayload,
 ) -> Result<Value, AppError> {
-    let doc = find_by_id(db, org_id, quote_id)
+    let tx = db.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let doc = find_by_id(&tx, org_id, quote_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
     if doc.get("kind").and_then(|v| v.as_str()) != Some("quote") {
         return Err(AppError::UnprocessableEntity(
             "Commercial fields apply only to quotations".to_string(),
         ));
+    }
+
+    if doc.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict("Restore this quotation before changing commercial details.".into()));
     }
 
     let mut stage = doc
@@ -6897,7 +6902,7 @@ pub async fn update_quote_commercial(
     if payload.clear_assigned_user == Some(true) {
         assigned = None;
     } else if let Some(uid) = payload.assigned_user_id {
-        let mut m_rows = db
+        let mut m_rows = tx
             .query(
                 "SELECT 1 FROM org_members WHERE org_id = ? AND user_id = ? LIMIT 1",
                 [LibsqlValue::Integer(org_id), LibsqlValue::Integer(uid)],
@@ -6917,6 +6922,12 @@ pub async fn update_quote_commercial(
             if t.is_empty() {
                 None
             } else {
+                let valid = chrono::NaiveDate::parse_from_str(t, "%Y-%m-%d").is_ok()
+                    || chrono::DateTime::parse_from_rfc3339(t).is_ok()
+                    || chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S").is_ok();
+                if !valid {
+                    return Err(AppError::UnprocessableEntity("Enter a valid follow-up date.".into()));
+                }
                 Some(t.to_string())
             }
         }
@@ -6934,7 +6945,7 @@ pub async fn update_quote_commercial(
             .map(String::from),
     };
 
-    db.execute(
+    tx.execute(
         "UPDATE documents \
          SET commercial_stage = ?, assigned_user_id = ?, next_follow_up_at = ?, internal_notes = ?, \
              updated_at = datetime('now') \
@@ -6965,8 +6976,8 @@ pub async fn update_quote_commercial(
             .and_then(|v| v.as_str())
             .unwrap_or("none");
         if prev_stage != new_stage {
-            let _ = record_quote_transition(
-                db,
+            record_quote_transition(
+                &tx,
                 org_id,
                 quote_id,
                 prev_stage,
@@ -6976,13 +6987,15 @@ pub async fn update_quote_commercial(
                 "",
                 "",
             )
-            .await;
+            .await?;
         }
     }
 
-    find_by_id_with_client(db, org_id, quote_id)
+    let result = find_by_id_with_client(&tx, org_id, quote_id)
         .await?
-        .ok_or(AppError::ResourceNotFound)
+        .ok_or(AppError::ResourceNotFound)?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 #[cfg(test)]

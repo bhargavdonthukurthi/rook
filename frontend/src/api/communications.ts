@@ -634,11 +634,13 @@ export const communicationsApi = {
     api: ApiClient,
     context: RequestContext,
     documentId: number,
-    body: { channel: string; note: string },
+    body: { channel: string; note: string; next_follow_up_at?: string; expected_next_follow_up_at?: string },
+    idempotencyKey?: string,
   ) =>
     api.request(`${orgPath(context)}/documents/${documentId}/follow-ups`, {
       context,
       method: "POST",
+      idempotencyKey,
       body,
       schema: followUpSchema,
     }),

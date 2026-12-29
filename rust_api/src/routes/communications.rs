@@ -3,7 +3,7 @@ use axum::{
     extract::{Path, Query, State},
     http::HeaderMap,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 
 use crate::{
@@ -70,11 +70,15 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct AddFollowUpPayload {
     #[serde(default = "default_channel")]
     pub channel: String,
     pub note: String,
+    #[serde(default)]
+    pub next_follow_up_at: Option<String>,
+    #[serde(default)]
+    pub expected_next_follow_up_at: Option<String>,
 }
 
 fn default_channel() -> String {
@@ -850,29 +854,45 @@ pub async fn add_follow_up(
     State(state): State<AppState>,
     ctx: OrgContext,
     Path((_org_id, document_id)): Path<(i64, i64)>,
+    headers: HeaderMap,
     Json(payload): Json<AddFollowUpPayload>,
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     let doc = find_by_id(&conn, ctx.org_id, document_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    let kind = doc
-        .get("kind")
-        .and_then(|v| v.as_str())
-        .unwrap_or("invoice");
+    let kind = doc.get("kind").and_then(|v| v.as_str()).unwrap_or("invoice");
     ctx.require_module(&conn, document_module(kind)).await?;
     ctx.require_role(&["owner", "admin", "member"])?;
-
-    let row = add_document_follow_up(
-        &conn,
-        ctx.org_id,
-        Some(ctx.user_id),
-        document_id,
-        &payload.channel,
-        &payload.note,
-    )
-    .await?;
-
+    let key = super::idempotency::write_key(&headers, ctx.user_id,
+        format!("/organizations/{}/documents/{document_id}/follow-ups", ctx.org_id), &payload)?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    if let Some(row) = super::idempotency::replay(&tx, ctx.org_id, key.as_ref()).await? {
+        tx.commit().await?;
+        return Ok(Json(row));
+    }
+    if let Some(next) = payload.next_follow_up_at.as_deref() {
+        if kind != "quote" {
+            return Err(AppError::UnprocessableEntity("A next follow-up date is available for quotations only.".into()));
+        }
+        let next = next.trim();
+        if !next.is_empty() && chrono::NaiveDate::parse_from_str(next, "%Y-%m-%d").is_err() {
+            return Err(AppError::UnprocessableEntity("Enter a valid next follow-up date.".into()));
+        }
+        let expected = payload.expected_next_follow_up_at.as_deref()
+            .ok_or_else(|| AppError::UnprocessableEntity("Reload the quotation before changing its follow-up date.".into()))?;
+        let changed = tx.execute(
+            "UPDATE documents SET next_follow_up_at = NULLIF(?, ''), updated_at = datetime('now') WHERE org_id = ? AND id = ? AND kind = 'quote' AND archived_at IS NULL AND COALESCE(next_follow_up_at, '') = ?",
+            [libsql::Value::Text(next.to_string()), libsql::Value::Integer(ctx.org_id), libsql::Value::Integer(document_id), libsql::Value::Text(expected.to_string())],
+        ).await?;
+        if changed != 1 {
+            return Err(AppError::Conflict("The follow-up date changed or the quotation was archived. Reload it before recording this activity.".into()));
+        }
+    }
+    let row = add_document_follow_up(&tx, ctx.org_id, Some(ctx.user_id), document_id,
+        &payload.channel, &payload.note).await?;
+    super::idempotency::remember(&tx, ctx.org_id, key.as_ref(), &row).await?;
+    tx.commit().await?;
     Ok(Json(row))
 }
 
