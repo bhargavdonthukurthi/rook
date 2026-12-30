@@ -215,6 +215,7 @@ function PaymentApplicationFormContent({
   );
   const lines = useMemo(() => tables.flatMap((t) => t.lines), [tables]);
   const [linesDirty, setLinesDirty] = useState(false);
+  const [showRetentionInput, setShowRetentionInput] = useState(false);
   const [editingBankOverride, setEditingBankOverride] = useState(
     Boolean(initial?.bank_details?.trim()),
   );
@@ -990,13 +991,13 @@ function PaymentApplicationFormContent({
           <div className="payment-apps-financial-grid">
             <section
               className="payment-apps-section"
-              aria-label="Tax & withholding"
+              aria-label="Tax & adjustments"
             >
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="h-4 w-4 text-brand" aria-hidden="true" />
-                <h3 className="payment-apps-section-title">Tax &amp; withholding</h3>
+                <h3 className="payment-apps-section-title">Tax &amp; adjustments</h3>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start pt-1">
+              <div className="space-y-4 pt-1 text-xs">
                 {(() => {
                   const currentTax = Number(form.watch("taxPercent") ?? 0);
                   const taxList = taxesQuery.data ?? [];
@@ -1008,62 +1009,127 @@ function PaymentApplicationFormContent({
                         ? String(matchedTax.percent)
                         : "custom";
                   return (
-                    <FormField label="Tax">
-                      <Select
-                        aria-label="Tax"
-                        value={selectVal}
-                        disabled={locked}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          if (v === "custom") return;
-                          form.setValue("taxPercent", v, { shouldDirty: true });
-                        }}
-                      >
-                        <option value="0">No tax</option>
-                        {taxList.map((t) => (
-                          <option key={t.id} value={String(t.percent)}>
-                            {t.name} ({t.percent}%)
-                          </option>
-                        ))}
-                        {selectVal === "custom" && (
-                          <option value="custom">Custom ({currentTax}%)</option>
-                        )}
-                      </Select>
-                    </FormField>
+                    <div className="space-y-3">
+                      <div className="max-w-xs">
+                        <FormField
+                          label="Tax"
+                          hint={currentTax > 0 ? `Rate: ${currentTax}%` : undefined}
+                        >
+                          <Select
+                            aria-label="Tax"
+                            value={selectVal}
+                            disabled={locked}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v === "custom") return;
+                              form.setValue("taxPercent", v, { shouldDirty: true });
+                            }}
+                          >
+                            <option value="0">No tax</option>
+                            {taxList.map((t) => (
+                              <option key={t.id} value={String(t.percent)}>
+                                {t.name} ({t.percent}%)
+                              </option>
+                            ))}
+                            {selectVal === "custom" && (
+                              <option value="custom">Custom ({currentTax}%)</option>
+                            )}
+                          </Select>
+                        </FormField>
+                      </div>
+                      {selectVal === "custom" && (
+                        <div className="max-w-xs">
+                          <RHFField
+                            control={form.control}
+                            name="taxPercent"
+                            label="Custom VAT / Tax %"
+                            required
+                            inputProps={{ inputMode: "decimal" }}
+                          />
+                        </div>
+                      )}
+                    </div>
                   );
                 })()}
-                <RHFField
-                  control={form.control}
-                  name="retentionPercent"
-                  label="Retention %"
-                  required
-                  inputProps={{ inputMode: "decimal" }}
-                />
-                <RHFField
-                  control={form.control}
-                  name="currency"
-                  label="Currency"
-                  required
-                />
-              </div>
-              {(() => {
-                const currentTax = Number(form.watch("taxPercent") ?? 0);
-                const taxList = taxesQuery.data ?? [];
-                const isPreset =
-                  currentTax === 0 || taxList.some((t) => Number(t.percent) === currentTax);
-                if (isPreset) return null;
-                return (
-                  <div className="max-w-xs">
+
+                <div className="pt-3 border-t border-border/60 space-y-3">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    More adjustments
+                  </p>
+                  {retentionPercent > 0 || showRetentionInput ? (
+                    <div className="rounded-md border border-border bg-surface-subtle p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground text-xs">
+                          Retention Withholding
+                        </span>
+                        {!locked && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label="Remove retention"
+                            onClick={() => {
+                              setShowRetentionInput(false);
+                              form.setValue("retentionPercent", "0", {
+                                shouldDirty: true,
+                              });
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                      </div>
+                      <div className="max-w-xs">
+                        <RHFField
+                          control={form.control}
+                          name="retentionPercent"
+                          label="Retention %"
+                          inputProps={{
+                            type: "number",
+                            step: "any",
+                            min: "0",
+                            max: "100",
+                            "aria-label": "Retention %",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    !locked && (
+                      <div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            setShowRetentionInput(true);
+                            form.setValue("retentionPercent", "10", {
+                              shouldDirty: true,
+                            });
+                          }}
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                          <span>Add retention</span>
+                        </Button>
+                      </div>
+                    )
+                  )}
+                </div>
+
+                <details className="pt-2 border-t border-border/60">
+                  <summary className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer">
+                    Currency ({form.watch("currency") || orgCurrency})
+                  </summary>
+                  <div className="pt-3 max-w-xs">
                     <RHFField
                       control={form.control}
-                      name="taxPercent"
-                      label="Custom VAT / Tax %"
+                      name="currency"
+                      label="Currency"
                       required
-                      inputProps={{ inputMode: "decimal" }}
                     />
                   </div>
-                );
-              })()}
+                </details>
+              </div>
             </section>
 
             <section
