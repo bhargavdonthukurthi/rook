@@ -334,8 +334,9 @@ export function ManualDecisionDialog({
       if (!store.isCurrent(context)) return;
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
         void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
-        if (err.status === 409) setUncertain(true);
-        setError(err.status === 409 ? `${safeMessage(err)} Review the quotation history before starting a different decision.` : safeMessage(err));
+        const needsReview = err.status === 409 || err.message === "This request may already have been saved. Check the record before changing it or starting again.";
+        if (needsReview) setUncertain(true);
+        setError(needsReview ? `${safeMessage(err)} Review the quotation history before starting a different decision.` : safeMessage(err));
       } else if (!(err instanceof ApiError) || err.status === 0 || err.status >= 500) {
         setUncertain(true);
         setError(`${safeMessage(err)} You can retry the same decision safely. Check the quotation history before starting a different one.`);
