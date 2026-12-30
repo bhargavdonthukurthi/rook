@@ -43,13 +43,15 @@ import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
-import { canEditNonRetail } from "../../auth/permissions";
+import { canEditNonRetail, canManage } from "../../auth/permissions";
 import { paymentApplicationsApi } from "../../api/payment-applications";
 import {
   extractCustomFields,
   extractWorkTables,
   type PaymentApplicationRecord,
 } from "../../domain/payment-application";
+import { parseBankDetails } from "../../domain/bank-details";
+import { maskSecret } from "../employees/public";
 import { paymentApplicationSpec } from "./payment-application-spec";
 import { PaymentApplicationPreviewDialog } from "./payment-application-preview";
 import { PaymentApplicationTable } from "./payment-application-table";
@@ -118,6 +120,7 @@ export function PaymentApplicationDetailPage() {
   const [voidOpen, setVoidOpen] = useState(false);
   const [certifying, setCertifying] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [bankRevealed, setBankRevealed] = useState(false);
   const [previewSpec, setPreviewSpec] = useState<PdfDocumentSpec | null>(null);
 
   const query = useQuery({
@@ -284,6 +287,34 @@ export function PaymentApplicationDetailPage() {
         value: f.value.trim() || "-",
       })),
   ];
+
+  const explicitBankText = app.bank_details?.trim() ?? "";
+  const orgBankText =
+    typeof organization.bank_details === "string"
+      ? organization.bank_details.trim()
+      : "";
+  const inheritedFromOrg = !explicitBankText && Boolean(orgBankText);
+  const effectiveBankText = explicitBankText || orgBankText;
+  const bankFields = parseBankDetails(effectiveBankText);
+  const mayRevealBank = canManage(role);
+  const hasSensitiveBank = bankFields.some((f) => f.sensitive);
+  const bankItems: DetailGridItem[] = bankFields.map((field) => {
+    if (!field.sensitive) {
+      return { label: field.label, value: field.value };
+    }
+    return {
+      label: field.label,
+      kind: "masked",
+      mask: maskSecret(field.value),
+      revealedValue: bankRevealed ? (
+        field.mono ? (
+          <span className="detail-field-mono">{field.value}</span>
+        ) : (
+          field.value
+        )
+      ) : undefined,
+    };
+  });
 
   const linkedItems: { label: string; to: string }[] = [];
   if (isInvoiced || linkedInvoiceId) {
@@ -533,6 +564,36 @@ export function PaymentApplicationDetailPage() {
               currency={currency}
             />
           </DetailPanel>
+
+          {bankItems.length > 0 && (
+            <DetailPanel
+              title="Bank details"
+              actions={
+                hasSensitiveBank && mayRevealBank ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    aria-pressed={bankRevealed}
+                    onClick={() => setBankRevealed((prev) => !prev)}
+                  >
+                    {bankRevealed ? "Hide bank details" : "Reveal bank details"}
+                  </Button>
+                ) : undefined
+              }
+            >
+              <DetailGrid aria-label="Bank details" items={bankItems} />
+              {inheritedFromOrg && (
+                <p className="payment-apps-text-muted">
+                  Inherited dynamically from Organization Settings → Settlement account.
+                </p>
+              )}
+              {hasSensitiveBank && !mayRevealBank && (
+                <p className="payment-apps-text-muted">
+                  Bank account details are masked. Only owners and admins can reveal them.
+                </p>
+              )}
+            </DetailPanel>
+          )}
         </TabsContent>
 
         <TabsContent value="related" className="page-content">

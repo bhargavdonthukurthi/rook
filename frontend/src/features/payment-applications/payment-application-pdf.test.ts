@@ -222,12 +222,18 @@ test("generates complete 11-column payment application PDF spec with classic inv
     ruled: "final",
   });
 
-  // Bank wire details and payment terms are excluded from payment application PDFs.
-  expect(spec.blocks.find((b) => b.type === "box")).toBeUndefined();
+  // Verify classic framed bank box; the payment terms never print (owner decision).
+  const bankBox = spec.blocks.find((b) => b.type === "box");
+  expect(bankBox).toBeDefined();
+  const bankContent =
+    bankBox && bankBox.type === "box"
+      ? `${bankBox.intro ?? ""}\n${bankBox.rows.map((r) => `${r.label ?? ""}: ${r.value}`).join("\n")}`
+      : "";
+  expect(bankContent).toContain("AE62 0030 0144 6221 4920 001");
   expect(textBlocks.some((t) => /payment terms/i.test(t))).toBe(false);
   expect(textBlocks.some((t) => t.includes("90% Payment is due within 30 days"))).toBe(false);
   expect(textBlocks.some((t) => t.includes("Retention upon final inspection"))).toBe(false);
-  expect(textBlocks.some((t) => t.includes("AE62 0030 0144 6221 4920 001"))).toBe(false);
+  expect(bankContent).not.toMatch(/payment terms|90% Payment is due/i);
 });
 
 test("a payment application with no terms of its own prints no default terms either", () => {

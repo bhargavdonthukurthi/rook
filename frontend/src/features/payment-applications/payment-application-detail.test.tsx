@@ -371,15 +371,38 @@ describe("PaymentApplicationDetailPage", () => {
     await user.click(downloadBtn);
   });
 
-  test("omits bank details panel and switches to Related tab", async () => {
+  test("masks sensitive bank details by default and allows owner reveal", async () => {
+    const { user } = await renderWithProviders(<PaymentApplicationDetailPage />, {
+      route: "/payment-applications/1",
+      role: "owner",
+      app: {
+        ...mockApp,
+        bank_details:
+          "Account Name : NIKITH NOVA LLC Account No: 144622145200011 IBAN: AE620030014462214920001 Bank Name : ADCB",
+      },
+    });
+
+    await screen.findByRole("heading", { name: /PAYMENT APPLICATION #1/i });
+    expect(screen.getByText("NIKITH NOVA LLC")).toBeInTheDocument();
+    expect(screen.getByText("ADCB")).toBeInTheDocument();
+    expect(screen.queryByText("144622145200011")).not.toBeInTheDocument();
+    expect(screen.queryByText("AE620030014462214920001")).not.toBeInTheDocument();
+
+    const revealBtn = screen.getByRole("button", { name: /Reveal bank details/i });
+    await user.click(revealBtn);
+
+    expect(screen.getByText("144622145200011")).toBeInTheDocument();
+    expect(screen.getByText("AE620030014462214920001")).toBeInTheDocument();
+  });
+
+  test("hides reveal button from non-manager roles and switches to Related tab", async () => {
     const { user } = await renderWithProviders(<PaymentApplicationDetailPage />, {
       route: "/payment-applications/2",
-      role: "owner",
+      role: "member",
     });
 
     await screen.findByRole("heading", { name: /PAYMENT APPLICATION #2/i });
     expect(screen.queryByRole("button", { name: /Reveal bank details/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/^Bank details$/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: /Related/i }));
     expect(await screen.findByText(/Tax Invoice INV-/i)).toBeInTheDocument();
