@@ -24,7 +24,7 @@ import {
   type EmailTemplatePreview,
 } from "../../api/communications";
 import { documentsApi } from "../../api/documents";
-import { safeMessage } from "../../api/errors";
+import { ApiError, safeMessage } from "../../api/errors";
 import { issueQuoteWithPdf } from "./issue-quote";
 import { useAnyDocument, useInvalidateDocuments } from "./hooks";
 import { effectiveCurrency, savedMinor, type AnyDocumentRow } from "./model";
@@ -33,6 +33,12 @@ import { queryKey } from "../../auth/session";
 import { isRatesOnly } from "../../domain/quote-pricing";
 import { formatQuoteRevision } from "../../domain/quote-revision";
 import { parseEmailCopies } from "../../domain/email-recipients";
+
+const LOCAL_SEND_MESSAGES = new Set([
+  "Sending is already in progress.",
+  "Workspace changed. Open the composer again.",
+  "The document changed. Reopen the email to load its current details before sending.",
+]);
 
 function supportsDocumentType(instance: EmailTemplateInstance, documentType: string): boolean {
   const compatibleTypes = Array.isArray(instance.compatible_document_types_json)
@@ -193,6 +199,11 @@ function Composer({
   const [messageEdited, setMessageEdited] = useState(false);
   const [dirty, setDirty] = useState(false);
   const sendLock = useRef(false);
+  const dispatchStarted = useRef(false);
+  const uncertainKey = `rook:email-uncertain:${context.userId}:${context.orgId}:${id}`;
+  const [sendUncertain, setSendUncertain] = useState(() => {
+    try { return sessionStorage.getItem(uncertainKey) === "1"; } catch { return false; }
+  });
   const sendAttempt = useRef(crypto.randomUUID());
   const issuedDuringSend = useRef(false);
   const [issuedForDispatch, setIssuedForDispatch] = useState(false);
@@ -240,12 +251,13 @@ function Composer({
     else chooseTemplate(key);
   }
 
-  const canSend = !staleTemplate && !templateMutation.isPending;
+  const canSend = !staleTemplate && !templateMutation.isPending && !sendUncertain;
 
   const sendMutation = useMutation({
     mutationFn: async () => {
       if (sendLock.current) throw new Error("Sending is already in progress.");
       const copies = parseEmailCopies(cc, bcc);
+      dispatchStarted.current = false;
       sendLock.current = true;
       if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the composer again.");
       const latest = await documentsApi.getAny(store.api, context, id);
@@ -262,6 +274,10 @@ function Composer({
       }
       if (!store.isCurrent(context)) throw new Error("Workspace changed. Open the composer again.");
       documentVersion.current = current.updated_at;
+      dispatchStarted.current = true;
+      // Mark the attempt before dispatch so navigating away while it is in flight
+      // cannot silently turn an unknown outcome into a new send in this tab.
+      try { sessionStorage.setItem(uncertainKey, "1"); } catch { /* The current page can still warn on failure. */ }
       return communicationsApi.sendDocumentEmail(
         store.api,
         context,
@@ -285,6 +301,7 @@ function Composer({
     },
     retry: false,
     onSuccess: () => {
+      try { sessionStorage.removeItem(uncertainKey); } catch { /* Storage is optional. */ }
       if (store.isCurrent(context)) {
         // A refresh failure must not turn a successfully queued email into a failed send.
         void Promise.allSettled([
@@ -295,10 +312,18 @@ function Composer({
       }
     },
     onError: (err) => {
-      if (store.isCurrent(context))
+      const uncertain = dispatchStarted.current && (!(err instanceof ApiError) || err.status === 0 || err.status >= 500);
+      if (uncertain) {
+        try { sessionStorage.setItem(uncertainKey, "1"); } catch { /* The on-screen warning remains available. */ }
+      } else if (dispatchStarted.current) {
+        try { sessionStorage.removeItem(uncertainKey); } catch { /* Storage is optional. */ }
+      }
+      if (store.isCurrent(context)) {
+        if (uncertain) setSendUncertain(true);
         setError(
-          `${issuedDuringSend.current ? "The quotation was issued, but email sending did not finish. Your message is preserved; retry sending this revision. " : ""}${err instanceof Error ? err.message : String(err)}`,
+          `${issuedDuringSend.current ? "The quotation was issued, but email sending did not finish. Your message is preserved. " : ""}${err instanceof Error && LOCAL_SEND_MESSAGES.has(err.message) ? err.message : safeMessage(err)}`,
         );
+      }
     },
     onSettled: () => {
       sendLock.current = false;
@@ -388,6 +413,18 @@ function Composer({
         </div>
         {willIssueQuote && (
           <p className="text-xs text-secondary">Sending will issue this quotation first. Internal approval requirements still apply.</p>
+        )}
+
+        {sendUncertain && (
+          <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => {
+            try { sessionStorage.removeItem(uncertainKey); } catch { /* The current page can still continue. */ }
+            sendAttempt.current = crypto.randomUUID();
+            setSendUncertain(false);
+            setError(null);
+          }}>I checked the history and provider</Button>}>
+            The previous email may have been sent. Review this document’s delivery history and your email provider before sending again. The warning stays in this browser tab when available.{" "}
+            <a className="underline" href={`${backPath}?tab=follow_ups`} target="_blank" rel="noopener noreferrer">Open delivery history</a>
+          </InlineAlert>
         )}
 
         {staleTemplate && (
