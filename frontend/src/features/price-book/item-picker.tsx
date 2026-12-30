@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -337,10 +338,10 @@ function PriceBookPicker({
   const placement = usePopupPlacement(wrapperRef, showList);
 
   // What an answer that arrives later must still match: the same row, the same typed text, the picker still on screen.
-  const latest = useRef({ onPick, rowKey, text });
-  useEffect(() => {
-    latest.current = { onPick, rowKey, text };
-  });
+  const latest = useRef({ onPick, rowKey, text, priceListId, clientId });
+  useLayoutEffect(() => {
+    latest.current = { onPick, rowKey, text, priceListId, clientId };
+  }, [onPick, rowKey, text, priceListId, clientId]);
   const lookup = useRef<AbortController | null>(null);
   useEffect(() => () => lookup.current?.abort(), []);
 
@@ -360,7 +361,9 @@ function PriceBookPicker({
       !controller.signal.aborted &&
       store.isCurrent(context) &&
       latest.current.rowKey === key &&
-      latest.current.text === code;
+      latest.current.text === code &&
+      latest.current.priceListId === priceListId &&
+      latest.current.clientId === clientId;
     try {
       const page = await itemsApi.exact(
         store.api,
@@ -390,7 +393,9 @@ function PriceBookPicker({
       !controller.signal.aborted &&
       store.isCurrent(context) &&
       latest.current.rowKey === key &&
-      latest.current.text === code;
+      latest.current.text === code &&
+      latest.current.priceListId === priceListId &&
+      latest.current.clientId === clientId;
     try {
       // Rust combines `sku` and `barcode` with AND, so run separate exact lookups.
       const [barcodeRes, skuRes] = await Promise.allSettled([

@@ -1,5 +1,5 @@
 import type { DocumentDraft, MoneyBreakdown } from "../../domain/document";
-import { discountedLineMinor, documentBreakdown } from "../../domain/document";
+import { discountedLineMinor, documentBreakdown, linePricingNotes } from "../../domain/document";
 import { customTable, visibleCustomTable, type CustomTable } from "../../domain/custom-table";
 import { ratesOnlyTable } from "../../domain/quote-pricing";
 import {
@@ -95,7 +95,7 @@ export function documentTables(
             rows: filteredItems.map((i, n) =>
               standardSpec.map((c) => {
                 if (c.key === "sn") return String(n + 1);
-                if (c.key === "description") return i.type !== "descriptionOnly" && i.discountPercent ? `${i.description}\nDiscount: ${i.discountPercent}%` : i.description;
+                if (c.key === "description") return [i.description, ...linePricingNotes(i)].join("\n");
                 if (c.key === "quantity")
                   return i.type === "descriptionOnly"
                     ? ""

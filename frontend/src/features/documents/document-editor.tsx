@@ -119,6 +119,7 @@ const ITEM_FIELD_LABELS: Readonly<Record<string, string>> = {
   unitPrice: "rate",
   type: "type",
   discountPercent: "discount",
+  taxRate: "tax rate",
 };
 
 function invalidTableMessage(tables: CustomTable[]): string | null {
@@ -909,6 +910,10 @@ export function DocumentEditor({
         <FormErrorSummary
           errors={form.formState.errors}
           getLabel={(path) => errorLabel(path, base.kind)}
+          getFieldId={(path) => {
+            const itemOption = /^items\.(\d+)\.(discountPercent|taxRate)$/.exec(path);
+            return itemOption ? `item-${itemOption[2] === "taxRate" ? "tax" : "discount"}-trigger-${itemOption[1]}` : path;
+          }}
         />
 
         {/* Save outcome and recovery banners sit under the command bar, not at the end of a long page. */}
@@ -1092,7 +1097,7 @@ export function DocumentEditor({
               locked={fieldsLocked}
               taxes={taxes}
               kind={initial.kind}
-              initialClientId={initialClientId}
+              initialClientId={loadInitialClient ? initialClientId : undefined}
               tables={tables}
               hasSavedCustomTables={base.isCustomTable || (typeof base.metaJson.rook_editor_alternate_content === "object" && base.metaJson.rook_editor_alternate_content !== null && "kind" in base.metaJson.rook_editor_alternate_content && base.metaJson.rook_editor_alternate_content.kind === "tables")}
               canRestoreOriginalBoq={base.isCustomTable}

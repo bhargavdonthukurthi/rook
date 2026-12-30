@@ -65,7 +65,7 @@ export const documentFormSchema = z.object({
       type: z.enum(["standard", "flatFee", "descriptionOnly"]),
       itemId: z.number().int().positive().safe().optional(),
       taxCategory: z.enum(["standard", "zero_rated", "exempt", "reverse_charge"]).optional(),
-      taxRate: positive.optional(),
+      taxRate: z.union([percent, z.literal("")]).optional(),
       discountPercent: z.union([itemDiscount, z.literal("")]).optional(),
     }),
   ),

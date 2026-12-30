@@ -27,6 +27,7 @@ export type PortalLine = {
   unitPriceMinor: number;
   type: string;
   taxCategory?: string;
+  taxRate?: number;
   discountPercent?: number;
   amountMinor: number;
 };
@@ -308,7 +309,11 @@ export function parsePortalLineTables(
     const qty = Number(obj.quantity ?? obj.qty ?? 1) || 0;
     const rate = Number(obj.unitPrice ?? obj.unit_price ?? obj.rate ?? 0) || 0;
     const type = String(obj.type ?? "standard");
-    const cat = typeof obj.taxCategory === "string" ? obj.taxCategory : undefined;
+    const category = obj.taxCategory ?? obj.tax_category;
+    const cat = typeof category === "string" ? category : undefined;
+    const rawTaxRate = obj.taxRate ?? obj.tax_rate;
+    const parsedTaxRate = rawTaxRate == null || rawTaxRate === "" ? undefined : Number(rawTaxRate);
+    const taxRate = parsedTaxRate !== undefined && Number.isFinite(parsedTaxRate) && parsedTaxRate >= 0 && parsedTaxRate <= 100 ? parsedTaxRate : undefined;
     const rawDiscount = Number(obj.discountPercent ?? obj.discount_percent ?? 0);
     const discountPercent = Number.isFinite(rawDiscount) && rawDiscount >= 0 && rawDiscount <= 100 ? rawDiscount : 0;
     const amountMinor = discountedLineMinor({ type: type === "flatFee" || type === "descriptionOnly" ? type : "standard", quantity: qty, unitPrice: rate, discountPercent }, exp);
@@ -320,6 +325,7 @@ export function parsePortalLineTables(
       unitPriceMinor: Math.round(rate * scale),
       type,
       taxCategory: cat,
+      taxRate,
       discountPercent,
       amountMinor,
     };

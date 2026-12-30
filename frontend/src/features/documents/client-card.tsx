@@ -137,7 +137,8 @@ export function ClientCard({
   // Preload initial client from route query params if specified
   useEffect(() => {
     if (initialClientApplied.current) return;
-    if (form.getValues("clientId")) {
+    const snapshotFields = ["clientName", "clientDisplayName", "clientEmail", "clientAddress", "clientTaxId", "salutation"] as const;
+    if (form.getValues("clientId") || oneTimeEditing || snapshotFields.some((field) => form.getValues(field).trim() !== "" || form.getFieldState(field).isDirty)) {
       initialClientApplied.current = true;
       return;
     }
@@ -160,7 +161,7 @@ export function ClientCard({
         form.setValue("clientTaxId", c.tax_id ?? "");
       }
     }
-  }, [clients, initialClientId, form]);
+  }, [clients, initialClientId, form, oneTimeEditing]);
 
   return (
     <div className="space-y-4 min-w-0 max-w-full">
@@ -272,7 +273,7 @@ export function ClientCard({
         {!currentClientId && !oneTimeComplete && !oneTimeEditing && hasClientsModule && !recipientHasErrors && (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">Select a saved customer above, or enter details for this document only.</p>
-            <Button type="button" variant="secondary" size="sm" onClick={() => setOneTimeEditing(true)}>Enter one-time customer</Button>
+            <Button type="button" variant="secondary" size="sm" onClick={() => { initialClientApplied.current = true; setOneTimeEditing(true); }}>Enter one-time customer</Button>
           </div>
         )}
 

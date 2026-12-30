@@ -1,3 +1,4 @@
+import { linePricingNotes } from "../../domain/document";
 import {
   formatQuoteRevision,
   formatQuoteRevisionLong,
@@ -42,7 +43,6 @@ import {
   extractDocumentMetadata,
   extractTaxSlabs,
   formatDueUrgency,
-  formatVatCategory,
   mapDocumentStatusForBadge,
   numVal,
   parsePortalLineTables,
@@ -219,12 +219,7 @@ export function PortalDocumentView({
             <p className="font-medium text-foreground whitespace-pre-line">
               {row.original.description}
             </p>
-            {row.original.taxCategory && (
-              <p className="text-xs text-muted-foreground">
-                Tax: {formatVatCategory(row.original.taxCategory)}
-              </p>
-            )}
-            {row.original.type !== "descriptionOnly" && Boolean(row.original.discountPercent) && <p className="text-xs text-muted-foreground">Discount: {row.original.discountPercent}%</p>}
+            {linePricingNotes(row.original).map((note) => <p key={note} className="text-xs text-muted-foreground">{note}</p>)}
           </div>
         ),
       }),

@@ -158,6 +158,7 @@ export function EditorFields({
   const [formatError, setFormatError] = useState("");
   const [tableOptionsOpen, setTableOptionsOpen] = useState(false);
   const [openTaxRowKey, setOpenTaxRowKey] = useState<string | null>(null);
+  const [openDiscountRowKey, setOpenDiscountRowKey] = useState<string | null>(null);
   const [removed, setRemoved] = useState<{
     key: number;
     index: number;
@@ -596,6 +597,7 @@ export function EditorFields({
                           {hasPriceBook ? (
                             <><ItemPicker
                               multiline
+                              rowKey={item.id}
                               clientId={documentClientId ?? null}
                               label={`Item ${number} description`}
                               value={row?.description ?? ""}
@@ -616,6 +618,7 @@ export function EditorFields({
                               }}
                               onPick={(picked) => pickItem(index, picked)}
                               inputProps={{
+                                name: `items.${index}.description`,
                                 "data-line-cell": "description",
                                 "data-line-row": index,
                                 "aria-invalid": invalid("description"),
@@ -770,7 +773,9 @@ export function EditorFields({
                             {itemType !== "descriptionOnly" && (!ratesOnly || discountText !== "") && (
                               <Popover
                                 label={`Item ${number} discount`}
-                                trigger={<Button type="button" variant="ghost" size="sm" disabled={locked} aria-label={`Item ${number} discount${discount > 0 ? `, ${discount}%` : ""}`}><Percent aria-hidden="true" />{discount > 0 ? `${discount}%` : "Discount"}</Button>}
+                                open={openDiscountRowKey === item.id}
+                                onOpenChange={(next) => setOpenDiscountRowKey(next ? item.id : null)}
+                                trigger={<Button id={`item-discount-trigger-${index}`} type="button" variant="ghost" size="sm" disabled={locked} aria-expanded={openDiscountRowKey === item.id} onClick={() => setOpenDiscountRowKey((current) => current === item.id ? null : item.id)} aria-label={`Item ${number} discount${discount > 0 ? `, ${discount}%` : ""}`}><Percent aria-hidden="true" />{discount > 0 ? `${discount}%` : "Discount"}</Button>}
                               >
                                 <div className="p-3 space-y-2 min-w-48">
                                   <FormField label={`Item ${number} discount (%)`}>
@@ -791,11 +796,12 @@ export function EditorFields({
                                 label={`Item ${number} tax options`}
                                 trigger={
                                   <Button
+                                    id={`item-tax-trigger-${index}`}
                                     type="button"
                                     variant="ghost"
                                     size="sm"
                                     disabled={locked}
-                                    aria-label={`Item ${number} tax category`}
+                                    aria-label={`Item ${number} tax options`}
                                     aria-expanded={openTaxRowKey === item.id}
                                     onClick={() =>
                                       setOpenTaxRowKey((cur) =>
@@ -804,7 +810,7 @@ export function EditorFields({
                                     }
                                     className="px-1.5 text-xs"
                                   >
-                                    Tax
+                                    Tax{row?.taxCategory && row.taxCategory !== "standard" ? ` · ${TAX_CATEGORY_LABELS[row.taxCategory]}` : row?.taxRate !== undefined && row.taxRate !== "" ? ` · ${row.taxRate}%` : ""}
                                   </Button>
                                 }
                               >
@@ -831,9 +837,23 @@ export function EditorFields({
                                       )}
                                     />
                                   </FormField>
+                                  <FormField label="Tax rate override (%)">
+                                    <Input
+                                      {...form.register(`items.${index}.taxRate`)}
+                                      inputMode="decimal"
+                                      aria-label={`Item ${number} tax rate override`}
+                                      aria-invalid={invalid("taxRate")}
+                                      aria-describedby={describedBy("taxRate")}
+                                      disabled={locked}
+                                      placeholder="Document rate"
+                                    />
+                                  </FormField>
+                                  <CellError id={errorId("taxRate")} message={rowErrors?.taxRate?.message} />
+                                  <p className="text-muted-foreground">Leave blank to use the document rate. Zero-rated, exempt and reverse-charge items use 0% regardless of this value.</p>
                                 </div>
                               </Popover>
                             )}
+                            {rowErrors?.taxRate?.message && <span className="text-xs text-destructive">Check the item tax rate.</span>}
                             <IconButton
                               type="button"
                               variant="ghost"

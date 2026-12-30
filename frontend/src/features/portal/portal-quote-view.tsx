@@ -1,3 +1,4 @@
+import { linePricingNotes } from "../../domain/document";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Calendar,
@@ -362,6 +363,7 @@ export function PortalQuoteView({
                   >
                     <span role="cell" className="text-foreground font-medium whitespace-pre-line">
                       {line.description}
+                      {linePricingNotes(line).map((note) => <span key={note} className="block text-xs font-normal text-muted-foreground">{note}</span>)}
                     </span>
                     {showQty && (
                       <span role="cell" className="text-right text-muted-foreground portal-tabular whitespace-nowrap">

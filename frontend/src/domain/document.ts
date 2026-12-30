@@ -36,6 +36,19 @@ export const lineItemSchema = z.object({
   discountPercent: z.number().finite().min(0).max(100).refine((value) => Math.abs(value * 1000 - Math.round(value * 1000)) < 1e-7).optional(),
 });
 export type LineItem = z.infer<typeof lineItemSchema>;
+/** Short explanations for line prices, shared by document output and customer views. */
+export function linePricingNotes(item: { type?: string; taxCategory?: string; taxRate?: number; discountPercent?: number }): string[] {
+  if (item.type === "descriptionOnly") return [];
+  const notes: string[] = [];
+  if (item.discountPercent && Number.isFinite(item.discountPercent) && item.discountPercent > 0 && item.discountPercent <= 100)
+    notes.push(`Discount: ${item.discountPercent}%`);
+  const labels: Record<string, string> = { zero_rated: "Zero-rated", exempt: "Exempt", reverse_charge: "Reverse charge" };
+  if (item.taxCategory && labels[item.taxCategory]) notes.push(`Tax: ${labels[item.taxCategory]}`);
+  else if ((!item.taxCategory || item.taxCategory === "standard") && item.taxRate !== undefined && Number.isFinite(item.taxRate) && item.taxRate >= 0 && item.taxRate <= 100)
+    notes.push(`Tax: ${item.taxRate}%`);
+  return notes;
+}
+
 /** The item discount is applied to the rounded line amount before document-wide discounts and tax. */
 export function discountedLineMinor(item: Pick<LineItem, "type" | "quantity" | "unitPrice" | "discountPercent">, exponent: number): number {
   const gross = lineTotalMinor(item.type, item.quantity, item.unitPrice, exponent);

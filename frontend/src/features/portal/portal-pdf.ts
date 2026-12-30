@@ -2,6 +2,7 @@ import { loadDocumentFonts } from "../../api/document-fonts";
 import { saveBlob } from "../../api/exports";
 import { renderPdf, type PdfBlock, type PdfDocumentSpec } from "../../document-engine";
 import { customTable } from "../../domain/custom-table";
+import { linePricingNotes } from "../../domain/document";
 import { formatMoney } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import {
@@ -99,7 +100,7 @@ export async function downloadPortalDocumentPdf({
         headers: ["#", "Description", "Qty", "Unit Price", "Amount"],
         rows: parsed.standardLines.map((line, i) => [
           String(i + 1),
-          line.type !== "descriptionOnly" && line.discountPercent ? `${line.description}\nDiscount: ${line.discountPercent}%` : line.description,
+          [line.description, ...linePricingNotes(line)].join("\n"),
           formatNumber(line.quantity, { maximumFractionDigits: 3 }),
           formatMoney(line.unitPriceMinor, currency),
           formatMoney(line.amountMinor, currency),
