@@ -2,7 +2,6 @@ import type { PdfBlock, PdfDocumentSpec } from "../../document-engine/types";
 import { CLASSIC_PAGE } from "../../document-engine/classic-chrome";
 import { splitAddressLines } from "../../domain/address";
 import { customTable } from "../../domain/custom-table";
-import { parseBankDetails } from "../../domain/bank-details";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import {
@@ -54,29 +53,6 @@ function formatNum(minor: number, currency: string): string {
     minimumFractionDigits: exp,
     maximumFractionDigits: exp,
   });
-}
-
-function buildBankBoxRows(
-  orgName: string,
-  rawBankDetails: string | null | undefined,
-): { label?: string; value: string }[] {
-  const trimmed = rawBankDetails?.trim();
-  if (!trimmed) {
-    return [
-      { label: "Account Name", value: orgName },
-      { label: "Bank Name", value: "[Bank Name]" },
-      { label: "Account / IBAN No", value: "[Account / IBAN Number]" },
-    ];
-  }
-  const parsed = parseBankDetails(trimmed);
-  if (parsed.length === 1 && parsed[0]!.label === "Bank details") {
-    return parsed[0]!.value
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((value) => ({ value }));
-  }
-  return parsed.map((field) => ({ label: field.label, value: field.value }));
 }
 
 export function paymentApplicationSpec(
@@ -502,15 +478,6 @@ export function paymentApplicationSpec(
       minor: totalClaimMinor,
       currency,
       ruled: "final",
-    },
-    {
-      type: "box",
-      intro:
-        "Direct Transfer of funds can also be made to our account which is furnished below.",
-      rows: buildBankBoxRows(
-        org.name,
-        app.bank_details?.trim() || org.bank_details?.trim(),
-      ),
     },
   ];
 
