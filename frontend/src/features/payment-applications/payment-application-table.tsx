@@ -1,6 +1,14 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Heading, Plus, Trash2, TriangleAlert } from "lucide-react";
-import { Button, ButtonGroup, IconButton, MoneyInput, RowActions } from "../../design-system";
+import { ArrowDown, ArrowUp, Columns3, Copy, Heading, Plus, Trash2, TriangleAlert } from "lucide-react";
+import {
+  Button,
+  ButtonGroup,
+  Checkbox,
+  IconButton,
+  MoneyInput,
+  Popover,
+  RowActions,
+} from "../../design-system";
 import { exponentForCurrency, fromMinor } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import {
@@ -79,6 +87,7 @@ export function PaymentApplicationTable({
   const canEditColumns = editable && Boolean(onCustomColumnsChange);
   const [defaultMode, setDefaultMode] = useState<"percent" | "qty">("percent");
   const [rowModes, setRowModes] = useState<Record<string, "percent" | "qty">>({});
+  const [tableOptionsOpen, setTableOptionsOpen] = useState(false);
 
   const getRowMode = (line: PaymentApplicationLine): "percent" | "qty" => {
     if (quantityAsNumber(line) <= 0) return "percent";
@@ -364,46 +373,90 @@ export function PaymentApplicationTable({
                 : "Entering work in % (click % on any row to switch it to No.s / Qty)."}
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            {onHideTotalInPdfChange && (
-              <Button
-                type="button"
-                size="sm"
-                variant={hideTotalInPdf ? "primary" : "secondary"}
-                aria-pressed={hideTotalInPdf}
-                onClick={() => onHideTotalInPdfChange(!hideTotalInPdf)}
-              >
-                {hideTotalInPdf ? "Contract Total: Hidden" : "Hide Contract Total"}
-              </Button>
-            )}
-            {canEditColumns && (
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={handleAddColumn}
-              >
-                <Plus size={14} aria-hidden="true" />
-                Add Column
-              </Button>
-            )}
-            <ButtonGroup label="Work progress entry mode">
-              <Button
-                type="button"
-                size="sm"
-                variant={tableModeSummary === "percent" ? "primary" : "secondary"}
-                onClick={() => setAllRowsMode("percent")}
-              >
-                Work in %
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={tableModeSummary === "qty" ? "primary" : "secondary"}
-                onClick={() => setAllRowsMode("qty")}
-              >
-                Work in No.s (Qty)
-              </Button>
-            </ButtonGroup>
+            <Popover
+              open={tableOptionsOpen}
+              onOpenChange={setTableOptionsOpen}
+              label="Table options"
+              trigger={
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-expanded={tableOptionsOpen}
+                  onClick={() => setTableOptionsOpen((v) => !v)}
+                >
+                  <Columns3 size={14} aria-hidden="true" />
+                  <span>
+                    Table options
+                    {(() => {
+                      const tags: string[] = [];
+                      if (tableModeSummary === "qty") tags.push("No.s");
+                      else if (tableModeSummary === "mixed") tags.push("Mixed");
+                      if (customColumns.length > 0)
+                        tags.push(`+${customColumns.length} col`);
+                      if (hideTotalInPdf) tags.push("Contract total hidden");
+                      return tags.length > 0 ? ` (${tags.join(", ")})` : "";
+                    })()}
+                  </span>
+                </Button>
+              }
+            >
+              <div className="p-3 space-y-3 min-w-60 text-xs">
+                <div className="space-y-1.5">
+                  <p className="font-semibold text-foreground">
+                    Work progress entry mode
+                  </p>
+                  <ButtonGroup label="Work progress entry mode">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={tableModeSummary === "percent" ? "primary" : "secondary"}
+                      onClick={() => setAllRowsMode("percent")}
+                    >
+                      Work in %
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={tableModeSummary === "qty" ? "primary" : "secondary"}
+                      onClick={() => setAllRowsMode("qty")}
+                    >
+                      Work in No.s (Qty)
+                    </Button>
+                  </ButtonGroup>
+                </div>
+
+                {(canEditColumns || onHideTotalInPdfChange) && (
+                  <div className="space-y-2 border-t border-border/60 pt-2">
+                    <p className="font-semibold text-foreground">
+                      Columns &amp; PDF options
+                    </p>
+                    {canEditColumns && (
+                      <div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={handleAddColumn}
+                        >
+                          <Plus size={14} aria-hidden="true" />
+                          <span>Add Column</span>
+                        </Button>
+                      </div>
+                    )}
+                    {onHideTotalInPdfChange && (
+                      <Checkbox
+                        checked={hideTotalInPdf}
+                        onCheckedChange={(checked) =>
+                          onHideTotalInPdfChange(checked === true)
+                        }
+                        label="Hide contract total in PDF"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            </Popover>
           </div>
         </div>
       )}
