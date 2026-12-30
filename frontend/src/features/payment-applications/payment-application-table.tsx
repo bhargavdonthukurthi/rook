@@ -119,6 +119,54 @@ export function PaymentApplicationTable({
     onColumnLabelsChange(next);
   };
 
+  const getCellMergeKey = (colKey: string, rowIdx: number): string => {
+    const l = lines[rowIdx];
+    if (!l || l.unit_of_measure === "HEADING") return "";
+    if (colKey === "sn") return String(l.item_number || rowIdx + 1);
+    if (colKey === "description") return l.description;
+    if (colKey === "quantity") {
+      return l.quantity !== undefined && l.quantity !== null
+        ? String(l.quantity)
+        : "";
+    }
+    if (colKey === "unit_price") return String(l.unit_price_minor ?? 0);
+    if (colKey === "total") return String(l.total_amount_minor ?? 0);
+    const col = customColumns.find((c) => c.id === colKey);
+    return col ? (col.values[rowIdx] ?? "") : "";
+  };
+
+  const getMergeSpan = (
+    colKey: string,
+    rowIdx: number,
+  ): { skip: boolean; rowSpan: number } => {
+    if (!autoMergeColumns.includes(colKey)) return { skip: false, rowSpan: 1 };
+    const val = getCellMergeKey(colKey, rowIdx);
+    if (!val.trim()) return { skip: false, rowSpan: 1 };
+    if (rowIdx > 0 && getCellMergeKey(colKey, rowIdx - 1) === val) {
+      return { skip: true, rowSpan: 1 };
+    }
+    let span = 1;
+    while (
+      rowIdx + span < lines.length &&
+      getCellMergeKey(colKey, rowIdx + span) === val
+    ) {
+      span += 1;
+    }
+    return { skip: false, rowSpan: span };
+  };
+
+  const replaceSpan = (
+    startIdx: number,
+    span: number,
+    updater: (l: PaymentApplicationLine) => PaymentApplicationLine,
+  ) => {
+    if (!onChange) return;
+    const endIdx = startIdx + Math.max(1, span);
+    onChange(
+      lines.map((l, i) => (i >= startIdx && i < endIdx ? updater(l) : l)),
+    );
+  };
+
   const getRowMode = (line: PaymentApplicationLine): "percent" | "qty" => {
     if (quantityAsNumber(line) <= 0) return "percent";
     return rowModes[lineKey(line)] ?? defaultMode;
@@ -366,13 +414,19 @@ export function PaymentApplicationTable({
     onCustomColumnsChange?.(customColumns.filter((_, i) => i !== colIdx));
   };
 
-  const handleColumnCellChange = (colIdx: number, rowIdx: number, value: string) => {
+  const handleColumnCellChange = (
+    colIdx: number,
+    rowIdx: number,
+    value: string,
+    span = 1,
+  ) => {
     if (!canEditColumns) return;
+    const endIdx = rowIdx + Math.max(1, span);
     onCustomColumnsChange?.(
       customColumns.map((col, i) => {
         if (i !== colIdx) return col;
         const nextValues = lines.map((_, r) =>
-          r === rowIdx ? value : (col.values[r] ?? ""),
+          r >= rowIdx && r < endIdx ? value : (col.values[r] ?? ""),
         );
         return { ...col, values: nextValues };
       }),
@@ -492,18 +546,40 @@ export function PaymentApplicationTable({
                   <div className="space-y-2 border-t border-border/60 pt-2">
                     <div className="flex items-center justify-between gap-2">
                       <p className="font-semibold text-foreground">
-                        Auto-merge equal cells (PDF)
+                        Auto-merge equal cells
                       </p>
-                      {autoMergeColumns.length > 0 && (
+                      <div className="flex items-center gap-1">
                         <Button
                           type="button"
                           size="sm"
                           variant="ghost"
-                          onClick={() => onAutoMergeColumnsChange([])}
+                          onClick={() =>
+                            onAutoMergeColumnsChange(
+                              Array.from(
+                                new Set([
+                                  ...autoMergeColumns,
+                                  "sn",
+                                  "description",
+                                  "quantity",
+                                  "unit_price",
+                                ]),
+                              ),
+                            )
+                          }
                         >
-                          Clear
+                          Merge left
                         </Button>
-                      )}
+                        {autoMergeColumns.length > 0 && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onAutoMergeColumnsChange([])}
+                          >
+                            Clear
+                          </Button>
+                        )}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       {(
@@ -720,105 +796,156 @@ export function PaymentApplicationTable({
                   );
                 }
 
+                const snSpan = getMergeSpan("sn", idx);
+                const descSpan = getMergeSpan("description", idx);
+                const qtySpan = getMergeSpan("quantity", idx);
+                const unitPriceSpan = getMergeSpan("unit_price", idx);
+                const totalSpan = getMergeSpan("total", idx);
+
                 return (
                   <tr key={lineKey(line)} className={isOver ? "payment-apps-row-over" : undefined}>
-                    <td className="text-center payment-apps-col-sn" style={{ fontWeight: 500 }}>
-                      {sn}
-                    </td>
-                    <td className="payment-apps-col-desc">
-                      {editable ? (
-                        <CellTextareaInput
-                          aria-label={`Description for line ${sn}`}
-                          value={line.description}
-                          onCommit={(description) => replaceLine(idx, { ...line, description })}
-                        />
-                      ) : (
-                        <span className="whitespace-pre-wrap" style={{ fontWeight: 500 }}>
-                          {line.description}
-                        </span>
-                      )}
-                    </td>
-                    {customColumns.map((col, cIdx) => (
-                      <td key={col.id}>
-                        {canEditColumns ? (
+                    {!snSpan.skip && (
+                      <td
+                        rowSpan={snSpan.rowSpan > 1 ? snSpan.rowSpan : undefined}
+                        className={`text-center payment-apps-col-sn${snSpan.rowSpan > 1 ? " align-middle" : ""}`}
+                        style={{ fontWeight: 500 }}
+                      >
+                        {sn}
+                      </td>
+                    )}
+                    {!descSpan.skip && (
+                      <td
+                        rowSpan={descSpan.rowSpan > 1 ? descSpan.rowSpan : undefined}
+                        className={`payment-apps-col-desc${descSpan.rowSpan > 1 ? " align-middle" : ""}`}
+                      >
+                        {editable ? (
                           <CellTextareaInput
-                            aria-label={`${col.title || `Column ${cIdx + 1}`} for line ${sn}`}
-                            value={col.values[idx] ?? ""}
-                            onCommit={(val) => handleColumnCellChange(cIdx, idx, val)}
+                            aria-label={`Description for line ${sn}`}
+                            value={line.description}
+                            onCommit={(description) =>
+                              replaceSpan(idx, descSpan.rowSpan, (l) => ({
+                                ...l,
+                                description,
+                              }))
+                            }
                           />
                         ) : (
-                          <span className="whitespace-pre-wrap">
-                            {col.values[idx] ?? ""}
+                          <span className="whitespace-pre-wrap" style={{ fontWeight: 500 }}>
+                            {line.description}
                           </span>
                         )}
                       </td>
-                    ))}
-                    <td className="text-center">
-                      {editable ? (
-                        <span className="payment-apps-qty-cell">
-                          <CellNumberInput
-                            aria-label={`Quantity for line ${sn}`}
-                            className="payment-apps-qty-input"
-                            value={quantityAsNumber(line)}
-                            onCommit={(quantity) =>
-                              replaceLine(
-                                idx,
-                                updateLineQuantityPrice(line, quantity, line.unit_price_minor),
+                    )}
+                    {customColumns.map((col, cIdx) => {
+                      const colSpanInfo = getMergeSpan(col.id, idx);
+                      if (colSpanInfo.skip) return null;
+                      return (
+                        <td
+                          key={col.id}
+                          rowSpan={colSpanInfo.rowSpan > 1 ? colSpanInfo.rowSpan : undefined}
+                          className={colSpanInfo.rowSpan > 1 ? "align-middle" : undefined}
+                        >
+                          {canEditColumns ? (
+                            <CellTextareaInput
+                              aria-label={`${col.title || `Column ${cIdx + 1}`} for line ${sn}`}
+                              value={col.values[idx] ?? ""}
+                              onCommit={(val) =>
+                                handleColumnCellChange(cIdx, idx, val, colSpanInfo.rowSpan)
+                              }
+                            />
+                          ) : (
+                            <span className="whitespace-pre-wrap">
+                              {col.values[idx] ?? ""}
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    {!qtySpan.skip && (
+                      <td
+                        rowSpan={qtySpan.rowSpan > 1 ? qtySpan.rowSpan : undefined}
+                        className={`text-center${qtySpan.rowSpan > 1 ? " align-middle" : ""}`}
+                      >
+                        {editable ? (
+                          <span className="payment-apps-qty-cell">
+                            <CellNumberInput
+                              aria-label={`Quantity for line ${sn}`}
+                              className="payment-apps-qty-input"
+                              value={quantityAsNumber(line)}
+                              onCommit={(quantity) =>
+                                replaceSpan(idx, qtySpan.rowSpan, (l) =>
+                                  updateLineQuantityPrice(l, quantity, l.unit_price_minor),
+                                )
+                              }
+                            />
+                            <CellTextInput
+                              aria-label={`Unit of measure for line ${sn}`}
+                              className="payment-apps-uom-input"
+                              value={line.unit_of_measure}
+                              onCommit={(unit_of_measure) =>
+                                replaceSpan(idx, qtySpan.rowSpan, (l) => ({
+                                  ...l,
+                                  unit_of_measure,
+                                }))
+                              }
+                            />
+                          </span>
+                        ) : (
+                          qtyDisplay
+                        )}
+                      </td>
+                    )}
+                    {!unitPriceSpan.skip && (
+                      <td
+                        rowSpan={unitPriceSpan.rowSpan > 1 ? unitPriceSpan.rowSpan : undefined}
+                        className={`text-right${unitPriceSpan.rowSpan > 1 ? " align-middle" : ""}`}
+                      >
+                        {editable ? (
+                          <MoneyInput
+                            aria-label={`Unit price for line ${sn}`}
+                            className="payment-apps-money-cell"
+                            currency={currency}
+                            currencyPosition="none"
+                            value={line.unit_price_minor}
+                            onChange={(unitPriceMinor) =>
+                              replaceSpan(idx, unitPriceSpan.rowSpan, (l) =>
+                                updateLineQuantityPrice(
+                                  l,
+                                  quantityAsNumber(l),
+                                  unitPriceMinor ?? 0,
+                                ),
                               )
                             }
                           />
-                          <CellTextInput
-                            aria-label={`Unit of measure for line ${sn}`}
-                            className="payment-apps-uom-input"
-                            value={line.unit_of_measure}
-                            onCommit={(unit_of_measure) =>
-                              replaceLine(idx, { ...line, unit_of_measure })
+                        ) : (
+                          formatCellAmount(line.unit_price_minor, currency)
+                        )}
+                      </td>
+                    )}
+                    {!totalSpan.skip && (
+                      <td
+                        rowSpan={totalSpan.rowSpan > 1 ? totalSpan.rowSpan : undefined}
+                        className={`text-right${totalSpan.rowSpan > 1 ? " align-middle" : ""}`}
+                        style={{ fontWeight: 500 }}
+                      >
+                        {editable ? (
+                          <MoneyInput
+                            aria-label={`Total amount for line ${sn}`}
+                            className="payment-apps-money-cell"
+                            currency={currency}
+                            currencyPosition="none"
+                            value={line.total_amount_minor}
+                            onChange={(totalMinor) =>
+                              replaceSpan(idx, totalSpan.rowSpan, (l) =>
+                                updateLineScheduledTotal(l, totalMinor ?? 0),
+                              )
                             }
                           />
-                        </span>
-                      ) : (
-                        qtyDisplay
-                      )}
-                    </td>
-                    <td className="text-right">
-                      {editable ? (
-                        <MoneyInput
-                          aria-label={`Unit price for line ${sn}`}
-                          className="payment-apps-money-cell"
-                          currency={currency}
-                          currencyPosition="none"
-                          value={line.unit_price_minor}
-                          onChange={(unitPriceMinor) =>
-                            replaceLine(
-                              idx,
-                              updateLineQuantityPrice(
-                                line,
-                                quantityAsNumber(line),
-                                unitPriceMinor ?? 0,
-                              ),
-                            )
-                          }
-                        />
-                      ) : (
-                        formatCellAmount(line.unit_price_minor, currency)
-                      )}
-                    </td>
-                    <td className="text-right" style={{ fontWeight: 500 }}>
-                      {editable ? (
-                        <MoneyInput
-                          aria-label={`Total amount for line ${sn}`}
-                          className="payment-apps-money-cell"
-                          currency={currency}
-                          currencyPosition="none"
-                          value={line.total_amount_minor}
-                          onChange={(totalMinor) =>
-                            replaceLine(idx, updateLineScheduledTotal(line, totalMinor ?? 0))
-                          }
-                        />
-                      ) : (
-                        formatCellAmount(line.total_amount_minor, currency)
-                      )}
-                    </td>
+                        ) : (
+                          formatCellAmount(line.total_amount_minor, currency)
+                        )}
+                      </td>
+                    )}
                     <td className="text-right col-prev">
                       {editable ? (
                         <div className="payment-apps-progress-cell">
