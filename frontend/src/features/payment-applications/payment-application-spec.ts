@@ -166,24 +166,23 @@ export function paymentApplicationSpec(
 
   const buildSummaryRows = (
     extraCols: number,
-    includeTableTotal = true,
+    includeContractTotal = true,
   ): string[][] => {
-    const rows: string[][] = [];
-    if (includeTableTotal) {
-      rows.push([
+    const rows: string[][] = [
+      [
         "TOTAL AMOUNT",
         "<<",
         "<<",
         "<<",
-        formatNum(contractTotalMinor, currency),
+        includeContractTotal ? formatNum(contractTotalMinor, currency) : "",
         "<<",
         "<<",
         "<<",
         formatNum(previousWorkMinor, currency),
         formatNum(currentWorkMinor, currency),
         formatNum(cumulativeWorkMinor, currency),
-      ]);
-    }
+      ],
+    ];
     rows.push(
       [
         "A",
@@ -391,29 +390,32 @@ export function paymentApplicationSpec(
       const tPrev = wt.lines.reduce((s, l) => s + (l.previous_amount_minor || 0), 0);
       const tCurr = wt.lines.reduce((s, l) => s + (l.current_amount_minor || 0), 0);
       const tCum = wt.lines.reduce((s, l) => s + (l.cumulative_amount_minor || 0), 0);
-      const tRows: string[][] = [...buildLineRows(wt.lines, customCols)];
-      if (!wt.hideTotalInPdf) {
+      const tRows: string[][] = [
+        ...buildLineRows(wt.lines, customCols),
+        padSpan(
+          [
+            `${titleText.toUpperCase()} SUBTOTAL`,
+            "<<",
+            "<<",
+            "<<",
+            wt.hideTotalInPdf ? "" : formatNum(tContract, currency),
+            "<<",
+            "<<",
+            "<<",
+            formatNum(tPrev, currency),
+            formatNum(tCurr, currency),
+            formatNum(tCum, currency),
+          ],
+          customCols.length,
+        ),
+      ];
+      if (idx === workTables.length - 1) {
         tRows.push(
-          padSpan(
-            [
-              `${titleText.toUpperCase()} SUBTOTAL`,
-              "<<",
-              "<<",
-              "<<",
-              formatNum(tContract, currency),
-              "<<",
-              "<<",
-              "<<",
-              formatNum(tPrev, currency),
-              formatNum(tCurr, currency),
-              formatNum(tCum, currency),
-            ],
+          ...buildSummaryRows(
             customCols.length,
+            !workTables.some((t) => t.hideTotalInPdf),
           ),
         );
-      }
-      if (idx === workTables.length - 1) {
-        tRows.push(...buildSummaryRows(customCols.length, !wt.hideTotalInPdf));
       }
       tableBlocks.push(makeTableBlock(tRows, customCols));
     });

@@ -372,7 +372,7 @@ export function PaymentApplicationTable({
                 aria-pressed={hideTotalInPdf}
                 onClick={() => onHideTotalInPdfChange(!hideTotalInPdf)}
               >
-                {hideTotalInPdf ? "PDF Total: Hidden" : "Hide PDF Total"}
+                {hideTotalInPdf ? "Contract Total: Hidden" : "Hide Contract Total"}
               </Button>
             )}
             {canEditColumns && (
