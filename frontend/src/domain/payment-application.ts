@@ -371,11 +371,24 @@ export interface PaymentApplicationCustomColumn {
   values: string[];
 }
 
+export type PaymentApplicationColumnKey =
+  | "sn"
+  | "description"
+  | "quantity"
+  | "unit_price"
+  | "total";
+
+export type PaymentApplicationColumnLabels = Partial<
+  Record<PaymentApplicationColumnKey, string>
+>;
+
 export interface PaymentApplicationWorkTable {
   title: string;
   count: number;
   custom_columns?: PaymentApplicationCustomColumn[];
   hide_total_in_pdf?: boolean;
+  column_labels?: PaymentApplicationColumnLabels;
+  auto_merge_columns?: string[];
 }
 
 function parseCustomColumns(raw: unknown): PaymentApplicationCustomColumn[] {
@@ -389,6 +402,30 @@ function parseCustomColumns(raw: unknown): PaymentApplicationCustomColumn[] {
         ? item.values.map((v) => (typeof v === "string" ? v : v == null ? "" : String(v)))
         : [],
     }));
+}
+
+function parseColumnLabels(raw: unknown): PaymentApplicationColumnLabels {
+  if (!raw || typeof raw !== "object") return {};
+  const rec = raw as Record<string, unknown>;
+  const out: PaymentApplicationColumnLabels = {};
+  const keys: PaymentApplicationColumnKey[] = [
+    "sn",
+    "description",
+    "quantity",
+    "unit_price",
+    "total",
+  ];
+  for (const key of keys) {
+    if (typeof rec[key] === "string" && rec[key].trim()) {
+      out[key] = rec[key].trim();
+    }
+  }
+  return out;
+}
+
+function parseAutoMergeColumns(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
 }
 
 export function extractCustomFields(
@@ -412,18 +449,33 @@ export function extractWorkTables(
   lines: PaymentApplicationLine[];
   customColumns: PaymentApplicationCustomColumn[];
   hideTotalInPdf: boolean;
+  columnLabels: PaymentApplicationColumnLabels;
+  autoMergeColumns: string[];
 }> {
   const topCols = parseCustomColumns(metaJson?.custom_columns);
   const topHideTotal = Boolean(metaJson?.hide_table_totals_pdf);
+  const topLabels = parseColumnLabels(metaJson?.column_labels);
+  const topAutoMerge = parseAutoMergeColumns(metaJson?.auto_merge_columns);
   const raw = metaJson?.work_tables;
   if (!Array.isArray(raw) || raw.length === 0) {
-    return [{ title: "", lines, customColumns: topCols, hideTotalInPdf: topHideTotal }];
+    return [
+      {
+        title: "",
+        lines,
+        customColumns: topCols,
+        hideTotalInPdf: topHideTotal,
+        columnLabels: topLabels,
+        autoMergeColumns: topAutoMerge,
+      },
+    ];
   }
   const tables: Array<{
     title: string;
     lines: PaymentApplicationLine[];
     customColumns: PaymentApplicationCustomColumn[];
     hideTotalInPdf: boolean;
+    columnLabels: PaymentApplicationColumnLabels;
+    autoMergeColumns: string[];
   }> = [];
   let offset = 0;
   for (const item of raw) {
@@ -439,10 +491,21 @@ export function extractWorkTables(
       lines: slice,
       customColumns: cols,
       hideTotalInPdf: Boolean(rec.hide_total_in_pdf),
+      columnLabels: parseColumnLabels(rec.column_labels),
+      autoMergeColumns: parseAutoMergeColumns(rec.auto_merge_columns),
     });
   }
   if (tables.length === 0) {
-    return [{ title: "", lines, customColumns: topCols, hideTotalInPdf: topHideTotal }];
+    return [
+      {
+        title: "",
+        lines,
+        customColumns: topCols,
+        hideTotalInPdf: topHideTotal,
+        columnLabels: topLabels,
+        autoMergeColumns: topAutoMerge,
+      },
+    ];
   }
   if (offset < lines.length) {
     const last = tables[tables.length - 1]!;

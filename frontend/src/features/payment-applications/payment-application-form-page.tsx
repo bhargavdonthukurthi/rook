@@ -36,6 +36,7 @@ import {
   extractWorkTables,
   newPaymentApplicationLine,
   type PaymentApplicationBaseline,
+  type PaymentApplicationColumnLabels,
   type PaymentApplicationCustomColumn,
   type PaymentApplicationLine,
   type PaymentApplicationRecord,
@@ -203,6 +204,8 @@ function PaymentApplicationFormContent({
       lines: PaymentApplicationLine[];
       customColumns: PaymentApplicationCustomColumn[];
       hideTotalInPdf: boolean;
+      columnLabels: PaymentApplicationColumnLabels;
+      autoMergeColumns: string[];
     }>
   >(() =>
     extractWorkTables(initial?.lines ?? [], initial?.meta_json).map((t, idx) => ({
@@ -211,6 +214,8 @@ function PaymentApplicationFormContent({
       lines: t.lines,
       customColumns: t.customColumns,
       hideTotalInPdf: t.hideTotalInPdf,
+      columnLabels: t.columnLabels,
+      autoMergeColumns: t.autoMergeColumns,
     })),
   );
   const lines = useMemo(() => tables.flatMap((t) => t.lines), [tables]);
@@ -303,6 +308,26 @@ function PaymentApplicationFormContent({
     setLinesDirty(true);
   };
 
+  const handleTableColumnLabelsChange = (
+    tableIndex: number,
+    columnLabels: PaymentApplicationColumnLabels,
+  ) => {
+    setTables((prev) =>
+      prev.map((t, i) => (i === tableIndex ? { ...t, columnLabels } : t)),
+    );
+    setLinesDirty(true);
+  };
+
+  const handleTableAutoMergeChange = (
+    tableIndex: number,
+    autoMergeColumns: string[],
+  ) => {
+    setTables((prev) =>
+      prev.map((t, i) => (i === tableIndex ? { ...t, autoMergeColumns } : t)),
+    );
+    setLinesDirty(true);
+  };
+
   const handleAddTable = () => {
     setTables((prev) => [
       ...prev,
@@ -312,6 +337,8 @@ function PaymentApplicationFormContent({
         lines: [newPaymentApplicationLine("1")],
         customColumns: [],
         hideTotalInPdf: false,
+        columnLabels: {},
+        autoMergeColumns: [],
       },
     ]);
     setLinesDirty(true);
@@ -362,7 +389,15 @@ function PaymentApplicationFormContent({
         if (seq !== baselineSeqRef.current) return;
         form.reset(baselineValues(baseline, formToday, orgCurrency));
         setTables([
-          { id: "table-1", title: "", lines: baseline.lines, customColumns: [], hideTotalInPdf: false },
+          {
+            id: "table-1",
+            title: "",
+            lines: baseline.lines,
+            customColumns: [],
+            hideTotalInPdf: false,
+            columnLabels: {},
+            autoMergeColumns: [],
+          },
         ]);
         setLinesDirty(true);
       } catch (err) {
@@ -428,6 +463,8 @@ function PaymentApplicationFormContent({
             lines: t.lines,
             customColumns: t.customColumns,
             hideTotalInPdf: t.hideTotalInPdf,
+            columnLabels: t.columnLabels,
+            autoMergeColumns: t.autoMergeColumns,
           })),
         );
         setProgressiveSourceRef(prevApp.reference);
@@ -519,19 +556,32 @@ function PaymentApplicationFormContent({
   const buildMetaJson = (): Record<string, unknown> => {
     const hasCustomCols = tables.some((t) => t.customColumns.length > 0);
     const hasHiddenTotal = tables.some((t) => t.hideTotalInPdf);
+    const hasColumnLabels = tables.some(
+      (t) => Object.keys(t.columnLabels).length > 0,
+    );
+    const hasAutoMerge = tables.some((t) => t.autoMergeColumns.length > 0);
     const workTablesMeta =
-      tables.length > 1 || tables[0]?.title.trim() || hasCustomCols || hasHiddenTotal
+      tables.length > 1 ||
+      tables[0]?.title.trim() ||
+      hasCustomCols ||
+      hasHiddenTotal ||
+      hasColumnLabels ||
+      hasAutoMerge
         ? tables.map((t) => ({
             title: t.title.trim(),
             count: t.lines.length,
             custom_columns: t.customColumns,
             hide_total_in_pdf: t.hideTotalInPdf,
+            column_labels: t.columnLabels,
+            auto_merge_columns: t.autoMergeColumns,
           }))
         : [];
     return {
       ...(initial?.meta_json ?? {}),
       custom_columns: tables[0]?.customColumns ?? [],
       hide_table_totals_pdf: Boolean(tables[0]?.hideTotalInPdf),
+      column_labels: tables[0]?.columnLabels ?? {},
+      auto_merge_columns: tables[0]?.autoMergeColumns ?? [],
       work_tables: workTablesMeta,
     };
   };
@@ -918,6 +968,18 @@ function PaymentApplicationFormContent({
                       locked
                         ? undefined
                         : (hide) => handleTableHideTotalChange(tIdx, hide)
+                    }
+                    columnLabels={table.columnLabels}
+                    onColumnLabelsChange={
+                      locked
+                        ? undefined
+                        : (labels) => handleTableColumnLabelsChange(tIdx, labels)
+                    }
+                    autoMergeColumns={table.autoMergeColumns}
+                    onAutoMergeColumnsChange={
+                      locked
+                        ? undefined
+                        : (cols) => handleTableAutoMergeChange(tIdx, cols)
                     }
                     currency={form.watch("currency") || orgCurrency}
                     readOnly={locked}

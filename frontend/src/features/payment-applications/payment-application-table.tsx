@@ -5,6 +5,7 @@ import {
   ButtonGroup,
   Checkbox,
   IconButton,
+  Input,
   MoneyInput,
   Popover,
   RowActions,
@@ -17,6 +18,8 @@ import {
   updateLinePreviousPercent,
   updateLineQuantityPrice,
   updateLineScheduledTotal,
+  type PaymentApplicationColumnKey,
+  type PaymentApplicationColumnLabels,
   type PaymentApplicationCustomColumn,
   type PaymentApplicationLine,
 } from "../../domain/payment-application";
@@ -35,6 +38,10 @@ export interface PaymentApplicationTableProps {
   onCustomColumnsChange?: (columns: PaymentApplicationCustomColumn[]) => void;
   hideTotalInPdf?: boolean;
   onHideTotalInPdfChange?: (hide: boolean) => void;
+  columnLabels?: PaymentApplicationColumnLabels;
+  onColumnLabelsChange?: (labels: PaymentApplicationColumnLabels) => void;
+  autoMergeColumns?: string[];
+  onAutoMergeColumnsChange?: (columns: string[]) => void;
   currency: string;
   readOnly?: boolean;
   onAddLine?: () => void;
@@ -78,6 +85,10 @@ export function PaymentApplicationTable({
   onCustomColumnsChange,
   hideTotalInPdf = false,
   onHideTotalInPdfChange,
+  columnLabels = {},
+  onColumnLabelsChange,
+  autoMergeColumns = [],
+  onAutoMergeColumnsChange,
   currency,
   readOnly = false,
   onAddLine,
@@ -88,6 +99,25 @@ export function PaymentApplicationTable({
   const [defaultMode, setDefaultMode] = useState<"percent" | "qty">("percent");
   const [rowModes, setRowModes] = useState<Record<string, "percent" | "qty">>({});
   const [tableOptionsOpen, setTableOptionsOpen] = useState(false);
+
+  const toggleAutoMerge = (colKey: string, checked: boolean) => {
+    if (!onAutoMergeColumnsChange) return;
+    const next = checked
+      ? Array.from(new Set([...autoMergeColumns, colKey]))
+      : autoMergeColumns.filter((k) => k !== colKey);
+    onAutoMergeColumnsChange(next);
+  };
+
+  const updateColumnLabel = (key: PaymentApplicationColumnKey, value: string) => {
+    if (!onColumnLabelsChange) return;
+    const next: PaymentApplicationColumnLabels = { ...columnLabels };
+    if (value.trim()) {
+      next[key] = value;
+    } else {
+      delete next[key];
+    }
+    onColumnLabelsChange(next);
+  };
 
   const getRowMode = (line: PaymentApplicationLine): "percent" | "qty" => {
     if (quantityAsNumber(line) <= 0) return "percent";
@@ -394,6 +424,8 @@ export function PaymentApplicationTable({
                       else if (tableModeSummary === "mixed") tags.push("Mixed");
                       if (customColumns.length > 0)
                         tags.push(`+${customColumns.length} col`);
+                      if (autoMergeColumns.length > 0)
+                        tags.push(`${autoMergeColumns.length} auto-merge`);
                       if (hideTotalInPdf) tags.push("Contract total hidden");
                       return tags.length > 0 ? ` (${tags.join(", ")})` : "";
                     })()}
@@ -401,7 +433,7 @@ export function PaymentApplicationTable({
                 </Button>
               }
             >
-              <div className="p-3 space-y-3 min-w-60 text-xs">
+              <div className="p-3 space-y-3 min-w-72 max-w-80 text-xs">
                 <div className="space-y-1.5">
                   <p className="font-semibold text-foreground">
                     Work progress entry mode
@@ -455,6 +487,102 @@ export function PaymentApplicationTable({
                     )}
                   </div>
                 )}
+
+                {onAutoMergeColumnsChange && (
+                  <div className="space-y-2 border-t border-border/60 pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-foreground">
+                        Auto-merge equal cells (PDF)
+                      </p>
+                      {autoMergeColumns.length > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onAutoMergeColumnsChange([])}
+                        >
+                          Clear
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          ["sn", columnLabels.sn?.trim() || "SN"],
+                          ["description", columnLabels.description?.trim() || "DESCRIPTION"],
+                          ["quantity", columnLabels.quantity?.trim() || "QTY"],
+                          ["unit_price", columnLabels.unit_price?.trim() || "UNIT PRICE"],
+                          ["total", columnLabels.total?.trim() || `TOTAL (${currency})`],
+                          ...customColumns.map((col, idx) => [
+                            col.id,
+                            col.title.trim() || `Col ${idx + 1}`,
+                          ]),
+                        ] as Array<[string, string]>
+                      ).map(([key, label]) => (
+                        <Checkbox
+                          key={key}
+                          checked={autoMergeColumns.includes(key)}
+                          onCheckedChange={(checked) =>
+                            toggleAutoMerge(key, checked === true)
+                          }
+                          label={label}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {onColumnLabelsChange && (
+                  <div className="space-y-2 border-t border-border/60 pt-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-foreground">
+                        Rename columns (up to Total)
+                      </p>
+                      {Object.keys(columnLabels).length > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onColumnLabelsChange({})}
+                        >
+                          Reset
+                        </Button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Input
+                        aria-label="Rename SN column"
+                        placeholder="SN"
+                        value={columnLabels.sn ?? ""}
+                        onChange={(e) => updateColumnLabel("sn", e.target.value)}
+                      />
+                      <Input
+                        aria-label="Rename Description column"
+                        placeholder="DESCRIPTION"
+                        value={columnLabels.description ?? ""}
+                        onChange={(e) => updateColumnLabel("description", e.target.value)}
+                      />
+                      <Input
+                        aria-label="Rename Qty column"
+                        placeholder="QTY"
+                        value={columnLabels.quantity ?? ""}
+                        onChange={(e) => updateColumnLabel("quantity", e.target.value)}
+                      />
+                      <Input
+                        aria-label="Rename Unit Price column"
+                        placeholder="UNIT PRICE"
+                        value={columnLabels.unit_price ?? ""}
+                        onChange={(e) => updateColumnLabel("unit_price", e.target.value)}
+                      />
+                      <Input
+                        aria-label="Rename Total column"
+                        placeholder={`TOTAL (${currency})`}
+                        value={columnLabels.total ?? ""}
+                        onChange={(e) => updateColumnLabel("total", e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </Popover>
           </div>
@@ -467,10 +595,10 @@ export function PaymentApplicationTable({
           <thead>
             <tr>
               <th className="text-center payment-apps-col-sn" style={{ width: 45 }}>
-                SN
+                {columnLabels.sn?.trim() || "SN"}
               </th>
               <th className="payment-apps-col-desc" style={{ minWidth: 200 }}>
-                DESCRIPTION
+                {columnLabels.description?.trim() || "DESCRIPTION"}
               </th>
               {customColumns.map((col, cIdx) => (
                 <th key={col.id} style={{ minWidth: 130 }}>
@@ -497,13 +625,13 @@ export function PaymentApplicationTable({
                 </th>
               ))}
               <th className="text-center" style={{ width: 96 }}>
-                QTY
+                {columnLabels.quantity?.trim() || "QTY"}
               </th>
               <th className="text-right" style={{ width: 130 }}>
-                UNIT PRICE
+                {columnLabels.unit_price?.trim() || "UNIT PRICE"}
               </th>
               <th className="text-right" style={{ width: 130 }}>
-                TOTAL ({currency})
+                {columnLabels.total?.trim() || `TOTAL (${currency})`}
               </th>
               <th className="text-right col-prev" style={{ minWidth: 112 }}>
                 {tableModeSummary === "qty"

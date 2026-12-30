@@ -8,6 +8,7 @@ import { formatNumber } from "../../domain/number-format";
 import {
   extractCustomFields,
   extractWorkTables,
+  type PaymentApplicationColumnLabels,
   type PaymentApplicationCustomColumn,
   type PaymentApplicationLine,
   type PaymentApplicationRecord,
@@ -133,23 +134,47 @@ export function paymentApplicationSpec(
   const buildLineRows = (
     tableLines: PaymentApplicationLine[],
     customCols: PaymentApplicationCustomColumn[],
-  ): string[][] =>
-    tableLines.map((line, index) => {
+    autoMergeColumns: string[] = [],
+  ): string[][] => {
+    const mergeSet = new Set(autoMergeColumns);
+    let prevRaw: {
+      sn: string;
+      description: string;
+      quantity: string;
+      unit_price: string;
+      total: string;
+      custom: string[];
+    } | null = null;
+
+    return tableLines.map((line, index) => {
       if (line.unit_of_measure === "HEADING") {
+        prevRaw = null;
         return ["", line.description, ...Array(9 + customCols.length).fill("")];
       }
-      const sn = line.item_number || String(index + 1);
-      const qty =
+      const rawSn = String(line.item_number || index + 1);
+      const rawDesc = line.description;
+      const rawCustom = customCols.map((col) => col.values[index] ?? "");
+      const rawQty =
         line.quantity !== undefined && line.quantity !== null
           ? String(line.quantity)
           : "";
-      return [
-        sn,
-        line.description,
-        ...customCols.map((col) => col.values[index] ?? ""),
-        qty,
-        formatNum(line.unit_price_minor, currency),
-        formatNum(line.total_amount_minor, currency),
+      const rawUnitPrice = formatNum(line.unit_price_minor, currency);
+      const rawTotal = formatNum(line.total_amount_minor, currency);
+
+      const cellOrMerge = (key: string, val: string, prevVal?: string): string =>
+        mergeSet.has(key) && prevRaw !== null && val !== "" && val === prevVal
+          ? "^^"
+          : val;
+
+      const row = [
+        cellOrMerge("sn", rawSn, prevRaw?.sn),
+        cellOrMerge("description", rawDesc, prevRaw?.description),
+        ...customCols.map((col, cIdx) =>
+          cellOrMerge(col.id, rawCustom[cIdx] ?? "", prevRaw?.custom[cIdx]),
+        ),
+        cellOrMerge("quantity", rawQty, prevRaw?.quantity),
+        cellOrMerge("unit_price", rawUnitPrice, prevRaw?.unit_price),
+        cellOrMerge("total", rawTotal, prevRaw?.total),
         `${line.previous_progress_percent}%`,
         `${line.current_progress_percent}%`,
         `${line.overall_progress_percent}%`,
@@ -157,7 +182,18 @@ export function paymentApplicationSpec(
         formatNum(line.current_amount_minor, currency),
         formatNum(line.cumulative_amount_minor, currency),
       ];
+
+      prevRaw = {
+        sn: rawSn,
+        description: rawDesc,
+        quantity: rawQty,
+        unit_price: rawUnitPrice,
+        total: rawTotal,
+        custom: rawCustom,
+      };
+      return row;
     });
+  };
 
   const padSpan = (row: string[], extraCols: number): string[] =>
     extraCols > 0
@@ -301,15 +337,20 @@ export function paymentApplicationSpec(
   const makeTableBlock = (
     tableRows: string[][],
     customCols: PaymentApplicationCustomColumn[],
+    columnLabels: PaymentApplicationColumnLabels = {},
   ): PdfBlock => {
     const extraHeaders = customCols.map((c, i) => c.title.trim() || `Col ${i + 1}`);
     const extraCount = customCols.length;
     const descWidth = Math.max(58, 118 - extraCount * 28);
     const customWidth = extraCount > 0 ? Math.max(28, Math.floor((118 - descWidth) / extraCount)) : 0;
     const tableHeaders = [
-      ...headers.slice(0, 2),
+      columnLabels.sn?.trim() || headers[0]!,
+      columnLabels.description?.trim() || headers[1]!,
       ...extraHeaders,
-      ...headers.slice(2),
+      columnLabels.quantity?.trim() || headers[2]!,
+      columnLabels.unit_price?.trim() || headers[3]!,
+      columnLabels.total?.trim() || headers[4]!,
+      ...headers.slice(5),
     ];
     const columnAlign: Array<"left" | "center" | "right"> = [
       "center",
@@ -370,10 +411,11 @@ export function paymentApplicationSpec(
     tableBlocks.push(
       makeTableBlock(
         [
-          ...buildLineRows(app.lines, customCols),
+          ...buildLineRows(app.lines, customCols, onlyTable?.autoMergeColumns),
           ...buildSummaryRows(customCols.length, !onlyTable?.hideTotalInPdf),
         ],
         customCols,
+        onlyTable?.columnLabels,
       ),
     );
   } else {
@@ -391,7 +433,7 @@ export function paymentApplicationSpec(
       const tCurr = wt.lines.reduce((s, l) => s + (l.current_amount_minor || 0), 0);
       const tCum = wt.lines.reduce((s, l) => s + (l.cumulative_amount_minor || 0), 0);
       const tRows: string[][] = [
-        ...buildLineRows(wt.lines, customCols),
+        ...buildLineRows(wt.lines, customCols, wt.autoMergeColumns),
         padSpan(
           [
             `${titleText.toUpperCase()} SUBTOTAL`,
@@ -417,7 +459,7 @@ export function paymentApplicationSpec(
           ),
         );
       }
-      tableBlocks.push(makeTableBlock(tRows, customCols));
+      tableBlocks.push(makeTableBlock(tRows, customCols, wt.columnLabels));
     });
   }
 

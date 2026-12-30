@@ -532,6 +532,8 @@ export function PaymentApplicationDetailPage() {
                     <PaymentApplicationTable
                       lines={app.lines}
                       customColumns={workTables[0]?.customColumns}
+                      columnLabels={workTables[0]?.columnLabels}
+                      autoMergeColumns={workTables[0]?.autoMergeColumns}
                       currency={currency}
                       readOnly
                     />
@@ -548,6 +550,8 @@ export function PaymentApplicationDetailPage() {
                       <PaymentApplicationTable
                         lines={wt.lines}
                         customColumns={wt.customColumns}
+                        columnLabels={wt.columnLabels}
+                        autoMergeColumns={wt.autoMergeColumns}
                         currency={currency}
                         readOnly
                       />
