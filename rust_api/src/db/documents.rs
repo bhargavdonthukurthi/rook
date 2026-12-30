@@ -3277,56 +3277,19 @@ pub async fn save_document_with_modules(
         }
     }
 
-    let discount_value = if payload.discount_value != 0.0 {
-        payload.discount_value
-    } else {
-        meta_obj
-            .and_then(|m| m.get("discount_value"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0)
-    };
+    // Typed financial fields are authoritative, including explicit zero. Metadata can
+    // retain historical snapshots, but must never resurrect an amount the owner removed.
+    let discount_value = payload.discount_value;
     let discount_is_percent = payload.discount_is_percent;
-    let retention_percent = if payload.retention_percent != 0.0 {
-        payload.retention_percent
-    } else {
-        meta_obj
-            .and_then(|m| m.get("retention_percent"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0)
-    };
+    let retention_percent = payload.retention_percent;
     let retention_status = if !payload.retention_status.is_empty() {
         payload.retention_status.clone()
     } else {
-        meta_obj
-            .and_then(|m| m.get("retention_status"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("held")
-            .to_string()
+        "held".to_string()
     };
-    let shipping_charges = if payload.shipping_charges != 0.0 {
-        payload.shipping_charges
-    } else {
-        meta_obj
-            .and_then(|m| m.get("shipping_charges"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0)
-    };
-    let adjustment = if payload.adjustment != 0.0 {
-        payload.adjustment
-    } else {
-        meta_obj
-            .and_then(|m| m.get("adjustment"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0)
-    };
-    let round_off = if payload.round_off != 0.0 {
-        payload.round_off
-    } else {
-        meta_obj
-            .and_then(|m| m.get("round_off"))
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0)
-    };
+    let shipping_charges = payload.shipping_charges;
+    let adjustment = payload.adjustment;
+    let round_off = payload.round_off;
 
     // Validate all inputs before any integer conversion or arithmetic. A saturated
     // conversion would otherwise hide invalid data or overflow a later calculation.

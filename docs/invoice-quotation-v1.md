@@ -158,6 +158,7 @@ These are code observations, not end-to-end validation:
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
+- [x] Make typed discount, retention, shipping, adjustment and round-off values authoritative, including zero; old metadata can no longer restore cleared amounts. Direct typed backend callers must provide those fields; the HTTP adapter still copies legacy metadata when a top-level field is omitted. Unverified; review existing development fixtures and conversions.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
 
