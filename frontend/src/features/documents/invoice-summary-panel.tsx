@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import {
   Button,
@@ -50,6 +50,9 @@ export function DocumentMetadata({
   const [headerFieldOpen, setHeaderFieldOpen] = useState(
     () => documentTitle.trim() !== "",
   );
+  const hasDocumentTitle = documentTitle.trim() !== "";
+  const [headingOpen, setHeadingOpen] = useState(hasDocumentTitle);
+  useEffect(() => { if (hasDocumentTitle) setHeadingOpen(true); }, [hasDocumentTitle]);
   const isPaymentApplication =
     /payment\s+application/i.test(documentTitle) ||
     (headerFieldOpen && documentTitle.trim() === "");
@@ -62,7 +65,9 @@ export function DocumentMetadata({
 
   return (
     <section
-      className="document-editor-section document-editor-metadata"
+      id="document-details"
+      tabIndex={-1}
+      className="document-editor-section document-editor-metadata document-editor-jump-target"
       aria-label="Document details"
     >
       <div className="flex items-center gap-2">
@@ -120,7 +125,8 @@ export function DocumentMetadata({
         {kind === "invoice" && (capabilities?.progressiveBilling || documentTitle.trim() !== "") && (
           <details
             className="pt-2 border-t border-border space-y-2"
-            open={isPaymentApplication || documentTitle.trim() !== ""}
+            open={headingOpen}
+            onToggle={(event) => setHeadingOpen(event.currentTarget.open)}
           >
             <summary className="text-xs font-medium text-secondary cursor-pointer">
               Document heading
@@ -188,7 +194,9 @@ export function DocumentFinancials({
   if (kind === "quote" && values.quotePricingMode === "rates_only")
     return (
       <section
-        className="document-editor-section"
+        id="document-financials"
+        tabIndex={-1}
+        className="document-editor-section document-editor-jump-target"
         aria-label="Rates-only pricing"
       >
         <InlineAlert tone="warning">
@@ -207,7 +215,7 @@ export function DocumentFinancials({
     );
 
   return (
-    <div className="document-editor-financial-grid">
+    <div id="document-financials" tabIndex={-1} className="document-editor-financial-grid document-editor-jump-target">
       {/* Tax & Financial Adjustments */}
       <section
         className="document-editor-section"
@@ -270,10 +278,12 @@ export function DocumentTermsAndNotes({
   const hasShared = Boolean(sharedBankDetails.trim());
   const isOverridden = Boolean(bankDetails.trim());
   const [editingOverride, setEditingOverride] = useState(isOverridden);
+  const [bankOpen, setBankOpen] = useState(isOverridden);
+  useEffect(() => { if (isOverridden) setBankOpen(true); }, [isOverridden]);
   const sharedFields = hasShared ? parseBankDetails(sharedBankDetails) : [];
 
   return (
-    <div className="space-y-4">
+    <div id="document-terms" tabIndex={-1} className="space-y-4 document-editor-jump-target">
       {/* Customer Notes */}
       <section
         className="document-editor-section document-editor-notes"
@@ -321,7 +331,8 @@ export function DocumentTermsAndNotes({
         {kind === "invoice" && (
           <details
             className="document-editor-options mt-3 pt-3 border-t border-border/60"
-            open={isOverridden || editingOverride}
+            open={bankOpen}
+            onToggle={(event) => setBankOpen(event.currentTarget.open)}
           >
             <summary className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer">
               Bank details{" "}

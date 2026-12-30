@@ -183,6 +183,8 @@ export function DocumentEditor({
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState(initialNotice ?? "");
   const [failure, setFailure] = useState<SaveResult | null>(null);
+  const [editorIssue, setEditorIssue] = useState("");
+  const [previewError, setPreviewError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [importing, setImporting] = useState(false);
   const [draftWarning, setDraftWarning] = useState("");
@@ -450,9 +452,10 @@ export function DocumentEditor({
       if (pending || recordLocked || !canEditNonRetail(role) || !active()) return;
       const invalidTable = v.isCustomTable ? invalidTableMessage(tables) : null;
       if (invalidTable) {
-        setFailure({ step: "save", error: new Error(invalidTable) });
+        setEditorIssue(invalidTable);
         return;
       }
+      setEditorIssue("");
       // Do not rewrite an unchanged approved draft: saving invalidates its approval.
       if ((mode === "send" || mode === "share") && saved && !dirty) {
         void navigate(`/org/${context.orgId}/quotes/${saved.id}${mode === "send" ? "/compose-email" : ""}`, mode === "share" ? { state: { openShare: true } } : undefined);
@@ -492,11 +495,25 @@ export function DocumentEditor({
   );
   async function previewPdf(kind: "document" | "proforma" = "document") {
     if (pending) return;
+    setPreviewError("");
+    const issued = saved && (saved.kind === "quote" ? Boolean(saved.issued_at) : !preIssue(saved.status));
+    if (!issued) {
+      const invalidTable = form.getValues("isCustomTable") ? invalidTableMessage(tables) : null;
+      if (invalidTable) {
+        setPreviewError(invalidTable);
+        return;
+      }
+      if (!(await form.trigger(undefined, { shouldFocus: true }))) {
+        if (!active()) return;
+        setPreviewError("Fix the highlighted fields before previewing this document.");
+        return;
+      }
+    }
+    if (!active()) return;
     setPending(true);
     const owner = abort.current;
     setBrandingWarning("");
     try {
-      const issued = saved && (saved.kind === "quote" ? Boolean(saved.issued_at) : !preIssue(saved.status));
       let pdf: Blob;
       if (kind === "proforma" && (base.kind !== "invoice" || issued || recordLocked)) {
         throw new Error("A proforma preview is available only for an unissued invoice draft.");
@@ -505,8 +522,6 @@ export function DocumentEditor({
         // Issued documents must be previewed from the retained snapshot, never today's organization details.
         pdf = await documentsApi.downloadPdf(store.api, context, saved.id, owner.signal);
       } else {
-        const invalidTable = form.getValues("isCustomTable") ? invalidTableMessage(tables) : null;
-        if (invalidTable) throw new Error(invalidTable);
         const d = composed(form.getValues());
         const render = kind === "proforma" ? createProformaPreviewPdf : createDocumentPdf;
         pdf = await render(
@@ -529,12 +544,7 @@ export function DocumentEditor({
       setPreviewKind(kind);
       setPreview(url);
     } catch (e) {
-      if (active())
-        setFailure((previous) =>
-          previous && (previous.step === "status" || previous.step === "pdf")
-            ? { ...previous, error: e }
-            : { step: "save", error: e },
-        );
+      if (active()) setPreviewError(safeMessage(e));
     } finally {
       if (active()) setPending(false);
     }
@@ -918,6 +928,8 @@ export function DocumentEditor({
 
         {/* Save outcome and recovery banners sit under the command bar, not at the end of a long page. */}
         {notice && <InlineAlert tone="info">{notice}</InlineAlert>}
+        {editorIssue && <InlineAlert tone="error">{editorIssue}</InlineAlert>}
+        {previewError && <InlineAlert tone="error" title="Could not preview document">{previewError}</InlineAlert>}
         {draftWarning && (
           <InlineAlert tone="warning">{draftWarning}</InlineAlert>
         )}
@@ -1086,6 +1098,16 @@ export function DocumentEditor({
           </InlineAlert>
         )}
 
+        <nav aria-label="Document sections" className="document-editor-section-nav">
+          {([ ["document-customer", "Customer"], ["document-details", "Details"], ["document-items", "Items"], ["document-financials", "Totals"], ["document-terms", "Terms"], ["document-appearance", "Appearance"] ] as const).map(([id, label]) => (
+            <Button key={id} type="button" variant="ghost" size="sm" onClick={() => {
+              const section = document.getElementById(id);
+              section?.scrollIntoView({ block: "start" });
+              section?.focus({ preventScroll: true });
+            }}>{label}</Button>
+          ))}
+        </nav>
+
         {/* One full-width document flow; Customer & dates lead above Appearance. */}
         <div className="document-editor-workspace document-editor-linear">
           <fieldset
@@ -1136,7 +1158,7 @@ export function DocumentEditor({
               }
             />
           </fieldset>
-          <details className="document-editor-appearance">
+          <details id="document-appearance" tabIndex={-1} className="document-editor-appearance document-editor-jump-target">
             <summary className="cursor-pointer text-sm font-medium text-foreground">
               Appearance
               <span className="ml-2 text-xs font-normal text-muted-foreground">
@@ -1306,7 +1328,10 @@ export function DocumentEditor({
       >
         {preview && (
           <div className="space-y-3">
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <a href={preview} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "secondary", size: "sm" })}>
+                Open PDF
+              </a>
               <a
                 href={preview}
                 download={`${(previewKind === "saved-proforma" || previewKind === "issued-proforma") ? proformaReference : previewKind === "proforma" ? "proforma-preview" : (saved?.reference || base.kind)}.pdf`}
@@ -1316,6 +1341,7 @@ export function DocumentEditor({
                 <span>Download PDF</span>
               </a>
             </div>
+            <p className="field-hint">If the preview does not appear on your device, open or download the PDF.</p>
             <iframe
               className="document-editor-preview-frame"
               src={preview}

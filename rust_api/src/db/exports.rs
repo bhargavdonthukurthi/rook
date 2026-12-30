@@ -2013,7 +2013,7 @@ async fn load_b2b_for_accounting(
 ) -> Result<Vec<serde_json::Value>, AppError> {
     let mut sql =
         "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, client_address, \
-        status, issue_date, due_date, currency, items_json, tax_percent, tax_amount_minor, \
+        status, issue_date, due_date, currency, items_json, tax_percent, tax_amount_minor, prices_include_tax, \
         subtotal_minor, discount_amount_minor, total_minor, payment_terms, notes, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.source_invoice_reference') ELSE NULL END AS source_invoice_reference \
@@ -2054,6 +2054,59 @@ fn ensure_accounting_tax_supported(is_uae: bool, category: &str, rate: f64) -> R
     Ok(())
 }
 
+// These CSV formats cannot safely represent every Rook billing configuration. Refuse an
+// export rather than silently produce rows that do not reconcile to the saved document.
+fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_json::Value], currency: &str) -> Result<(), AppError> {
+    const REVIEW: &str = "This document needs accounting export review. Use the document CSV and reconcile it before importing.";
+    let reject = || AppError::UnprocessableEntity(REVIEW.to_string());
+    if doc.get("kind").and_then(|value| value.as_str()) == Some("credit_note")
+        || doc.get("prices_include_tax").is_some_and(|value| value.as_i64().is_some_and(|number| number != 0) || value.as_bool() == Some(true))
+    {
+        return Err(reject());
+    }
+    let stored_items = doc.get("items_json").ok_or_else(reject)?;
+    let parsed_items = match stored_items {
+        serde_json::Value::String(value) => serde_json::from_str::<serde_json::Value>(value).map_err(|_| reject())?,
+        value => value.clone(),
+    };
+    if !parsed_items.is_array() && !parsed_items.is_object() {
+        return Err(reject());
+    }
+    let subtotal = doc.get("subtotal_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
+    let discount = doc.get("discount_amount_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
+    let tax = doc.get("tax_amount_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
+    let total = doc.get("total_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
+    if discount != 0 || (tax != 0 && items.len() > 1) {
+        return Err(reject());
+    }
+    let mut line_sum = 0_i64;
+    for item in items {
+        let kind = item.get("type").and_then(|value| value.as_str()).unwrap_or("standard");
+        let qty = item.get("quantity").and_then(|value| value.as_f64()).ok_or_else(reject)?;
+        let rate = item.get("unitPrice").and_then(|value| value.as_f64()).ok_or_else(reject)?;
+        let discount = match item.get("discountPercent") {
+            None | Some(serde_json::Value::Null) => 0.0,
+            Some(value) => value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value)).ok_or_else(reject)?,
+        };
+        if !qty.is_finite() || !rate.is_finite() || !matches!(kind, "standard" | "flatFee" | "descriptionOnly")
+            || (kind == "flatFee" && qty != 1.0)
+            || (kind == "descriptionOnly" && rate != 0.0)
+            || (discount == 0.0 && ((qty * 1000.0 - (qty * 1000.0).round()).abs() > 1e-7 || (rate * 100.0 - (rate * 100.0).round()).abs() > 1e-7))
+        {
+            return Err(reject());
+        }
+        let gross = line_total_minor(kind, qty, rate, currency_exponent(Some(currency)));
+        let net = gross.checked_sub(percent_of(gross, discount)).ok_or_else(reject)?;
+        line_sum = line_sum.checked_add(net).ok_or_else(reject)?;
+    }
+    if (!items.is_empty() && line_sum != subtotal)
+        || subtotal.checked_add(tax) != Some(total)
+    {
+        return Err(reject());
+    }
+    Ok(())
+}
+
 pub async fn export_xero_invoices(
     conn: &Connection,
     org_id: i64,
@@ -2084,6 +2137,9 @@ pub async fn export_xero_invoices(
     let mut rows = Vec::new();
 
     for doc in &docs {
+        // These invoice CSVs have no verified credit-note type. Keep them out rather than
+        // importing a negative invoice as a native credit note.
+        if doc.get("kind").and_then(|value| value.as_str()) == Some("credit_note") { continue; }
         let cur = doc
             .get("currency")
             .and_then(|v| v.as_str())
@@ -2110,6 +2166,7 @@ pub async fn export_xero_invoices(
             })
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
+        ensure_accounting_document_supported(doc, &items, cur)?;
 
         let contact = doc
             .get("recipient")
@@ -2241,7 +2298,7 @@ pub async fn export_xero_invoices(
         content: build_csv(&header, &rows),
         is_xml: false,
         rows_count: count,
-        applied_filters: vec![],
+        applied_filters: vec!["credit notes excluded".to_string()],
     })
 }
 
@@ -2274,6 +2331,9 @@ pub async fn export_quickbooks_invoices(
     let mut rows = Vec::new();
 
     for doc in &docs {
+        // These invoice CSVs have no verified credit-note type. Keep them out rather than
+        // importing a negative invoice as a native credit note.
+        if doc.get("kind").and_then(|value| value.as_str()) == Some("credit_note") { continue; }
         let cur = doc
             .get("currency")
             .and_then(|v| v.as_str())
@@ -2317,6 +2377,7 @@ pub async fn export_quickbooks_invoices(
             })
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
+        ensure_accounting_document_supported(doc, &items, cur)?;
 
         let qb_tax = |cat: &str, rate: f64| -> &'static str {
             if is_uae {
@@ -2387,7 +2448,7 @@ pub async fn export_quickbooks_invoices(
                 let desc = if discount > 0.0 { format!("{} ({} × {}; discount {}%)", raw_desc, qty, rate, discount) } else { raw_desc.to_string() };
                 let export_qty = if discount > 0.0 { if is_cn { -1.0 } else { 1.0 } } else if is_cn { -qty.abs() } else { qty };
                 let export_rate = if discount > 0.0 { minor_to_decimal(net, Some(cur)) } else { format!("{:.2}", rate) };
-                let export_amount = if discount > 0.0 { minor_to_decimal(if is_cn { -net } else { net }, Some(cur)) } else { format!("{:.2}", if is_cn { -(qty * rate) } else { qty * rate }) };
+                let export_amount = minor_to_decimal(if is_cn { -net } else { net }, Some(cur));
                 let cat = item
                     .get("taxCategory")
                     .and_then(|v| v.as_str())
@@ -2429,7 +2490,7 @@ pub async fn export_quickbooks_invoices(
         content: build_csv(&header, &rows),
         is_xml: false,
         rows_count: count,
-        applied_filters: vec![],
+        applied_filters: vec!["credit notes excluded".to_string()],
     })
 }
 

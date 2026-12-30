@@ -287,7 +287,7 @@ export function EditorFields({
     <div className="document-editor-fields">
       <div className="document-editor-top">
         {/* 1. Recipient / Bill To Section comes first for customer-first entry */}
-        <section className="document-editor-recipient">
+        <section id="document-customer" tabIndex={-1} aria-label="Customer" className="document-editor-recipient document-editor-jump-target">
           <ClientCard
             form={form}
             locked={locked}
@@ -319,7 +319,9 @@ export function EditorFields({
 
       {/* 2. Line Items Section (Full Width Paper Canvas Table) */}
       <section
-        className="document-editor-items"
+        id="document-items"
+        tabIndex={-1}
+        className="document-editor-items document-editor-jump-target"
         aria-label="Line items and scope"
       >
         {/* Section Header with Segmented Mode Switcher */}

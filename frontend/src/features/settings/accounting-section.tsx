@@ -32,15 +32,15 @@ export function AccountingSection() {
           {
             title: "Xero Invoices CSV",
             desc: isUae
-              ? "Exact Xero import headers with UAE VAT 5% / Zero-rated / Exempt TaxTypes."
-              : "Exact Xero import headers with mapped invoice lines and tax types.",
+              ? "Invoices only; credit notes are excluded. Review UAE tax mappings and reconcile complex invoices."
+              : "Invoices only; credit notes are excluded. Review tax mappings and reconcile complex invoices.",
             route: "exports/accounting/xero",
             name: "xero-invoices",
             ext: "csv" as const,
           },
           {
             title: "QuickBooks Online CSV",
-            desc: "QuickBooks Online invoice and credit memo import format.",
+            desc: "Invoices only; credit notes are excluded. Review tax mappings and reconcile complex invoices.",
             route: "exports/accounting/quickbooks",
             name: "quickbooks-invoices",
             ext: "csv" as const,

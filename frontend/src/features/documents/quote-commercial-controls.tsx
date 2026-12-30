@@ -17,6 +17,7 @@ import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { queryKey, queryScopeKey } from "../../auth/session";
 import { documentsApi } from "../../api/documents";
+import { useWriteKey } from "../../api/idempotency";
 import { teamApi } from "../../api/team";
 import { ApiError, safeMessage } from "../../api/errors";
 import { orgCalendarDate } from "../../domain/dates";
@@ -296,9 +297,10 @@ export function ManualDecisionDialog({
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
+  const decisionWrite = useWriteKey(`manual-quote-decision:${context.userId}:${context.orgId}:${quoteId}`);
 
   async function submit() {
-    if (busy || uncertain || !store.isCurrent(context)) return;
+    if (busy || !store.isCurrent(context)) return;
     if (!responderName.trim()) {
       setError("Customer contact name is required.");
       return;
@@ -311,16 +313,17 @@ export function ManualDecisionDialog({
     setBusy(true);
     setError("");
     try {
-      await documentsApi.recordManualDecision(store.api, context, quoteId, {
+      const result = await decisionWrite.once(() => documentsApi.recordManualDecision(store.api, context, quoteId, {
         decision,
         decision_source: source,
         responder_name: responderName.trim(),
         responder_email: responderEmail.trim() || undefined,
         reason: reason.trim() || undefined,
-        evidence_attachment_id:
-          parsedEvidence && Number.isFinite(parsedEvidence) ? parsedEvidence : undefined,
-      });
-      if (!store.isCurrent(context)) return;
+        evidence_attachment_id: parsedEvidence,
+      }, decisionWrite.key()));
+      if (!result || !store.isCurrent(context)) return;
+      decisionWrite.renew();
+      setUncertain(false);
       void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
       notify({
         tone: "success",
@@ -331,10 +334,11 @@ export function ManualDecisionDialog({
       if (!store.isCurrent(context)) return;
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
         void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
-        setError(safeMessage(err));
+        if (err.status === 409) setUncertain(true);
+        setError(err.status === 409 ? `${safeMessage(err)} Review the quotation history before starting a different decision.` : safeMessage(err));
       } else if (!(err instanceof ApiError) || err.status === 0 || err.status >= 500) {
         setUncertain(true);
-        setError(`${safeMessage(err)} The decision may have been recorded. Check the quotation history before trying again.`);
+        setError(`${safeMessage(err)} You can retry the same decision safely. Check the quotation history before starting a different one.`);
       } else {
         setError(safeMessage(err));
       }
@@ -354,16 +358,16 @@ export function ManualDecisionDialog({
           <Button variant="secondary" onClick={() => onOpenChange(false)} disabled={busy}>
             Cancel
           </Button>
-          <Button pending={busy} disabled={uncertain} onClick={() => void submit()}>
+          <Button pending={busy} onClick={() => void submit()}>
             <CheckSquare aria-hidden="true" />
-            Record decision
+            {uncertain ? "Retry same decision" : "Record decision"}
           </Button>
         </>
       }
     >
       <div className="space-y-3 py-2">
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        {uncertain && <Button type="button" variant="secondary" size="sm" onClick={() => { setUncertain(false); setError(""); }}>I checked the history; try again</Button>}
+        {uncertain && <Button type="button" variant="secondary" size="sm" onClick={() => { decisionWrite.renew(); setUncertain(false); setError(""); }}>I checked the history; start a different decision</Button>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <FormField label="Decision" required>
             <Select
@@ -373,7 +377,7 @@ export function ManualDecisionDialog({
                   e.target.value as "accepted" | "rejected" | "changes_requested",
                 )
               }
-              disabled={busy}
+              disabled={busy || uncertain}
             >
               <option value="accepted">Customer approved</option>
               <option value="changes_requested">Changes requested</option>
@@ -394,7 +398,7 @@ export function ManualDecisionDialog({
                     | "in_person",
                 )
               }
-              disabled={busy}
+              disabled={busy || uncertain}
             >
               <option value="email">Email</option>
               <option value="whatsapp">WhatsApp</option>
@@ -411,7 +415,7 @@ export function ManualDecisionDialog({
               value={responderName}
               onChange={(e) => setResponderName(e.target.value)}
               placeholder="Tariq Al Mansoor"
-              disabled={busy}
+              disabled={busy || uncertain}
             />
           </FormField>
           <FormField label="Customer email (optional)">
@@ -420,7 +424,7 @@ export function ManualDecisionDialog({
               value={responderEmail}
               onChange={(e) => setResponderEmail(e.target.value)}
               placeholder="buyer@company.com"
-              disabled={busy}
+              disabled={busy || uncertain}
             />
           </FormField>
         </div>
@@ -430,7 +434,7 @@ export function ManualDecisionDialog({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             placeholder="e.g. Accepted via signed PO #PO-4012 on WhatsApp"
-            disabled={busy}
+            disabled={busy || uncertain}
           />
         </FormField>
         <FormField label="Evidence attachment ID (optional)">
@@ -438,7 +442,7 @@ export function ManualDecisionDialog({
             value={evidenceId}
             onChange={(e) => setEvidenceId(e.target.value)}
             placeholder="Attachment ID"
-            disabled={busy}
+            disabled={busy || uncertain}
           />
         </FormField>
       </div>

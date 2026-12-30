@@ -1152,3 +1152,18 @@
   border: 1px solid var(--border);
   background: var(--surface);
 }
+
+/* Compact section navigation keeps long documents usable at narrow widths. */
+.document-editor-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.document-editor-jump-target {
+  scroll-margin-block-start: calc(var(--header-height) + 7rem);
+}
+.document-editor-jump-target:focus { outline: none; }
+.document-editor-jump-target:focus-visible { outline: 2px solid var(--border-focus, currentColor); outline-offset: 2px; }

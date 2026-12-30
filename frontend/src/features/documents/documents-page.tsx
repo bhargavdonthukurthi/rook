@@ -1111,7 +1111,7 @@ export default function DocumentsPage() {
                       {
                         id: "xero",
                         label: "Xero Invoices CSV",
-                        description: "Line-item import; debit notes export as invoices. Review tax mapping.",
+                        description: "Invoices only; debit notes export as invoices. Credit notes are excluded; complex invoices require review.",
                         spec: {
                           route: "exports/accounting/xero",
                           name: "xero-invoices",
@@ -1121,7 +1121,7 @@ export default function DocumentsPage() {
                       {
                         id: "quickbooks",
                         label: "QuickBooks Online CSV",
-                        description: "Invoice & credit memo import; debit notes export as invoices. Review tax mapping.",
+                        description: "Invoices only; debit notes export as invoices. Credit notes are excluded; complex invoices require review.",
                         spec: {
                           route: "exports/accounting/quickbooks",
                           name: "quickbooks-invoices",

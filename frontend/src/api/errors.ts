@@ -20,6 +20,7 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "This document needs accounting export review. Use the document CSV and reconcile it before importing.",
   "Commercial details changed elsewhere. Reload the latest details before saving.",
   "The saved proforma no longer calculates to the same total. Review the source document before converting.",
   "The saved proforma financial breakdown changed. Review the source document before converting.",

@@ -145,8 +145,8 @@ export default function ExportDataPage() {
       scopeNote: "Leave dates blank to export all invoices across all dates. Accounting formats accept date range only.",
       formats: [
         { id: "standard", label: "Invoices (CSV)", description: "Standard invoice export" },
-        { id: "xero", label: "Xero Invoices CSV", description: "Line-item import format for Xero" },
-        { id: "quickbooks", label: "QuickBooks Online CSV", description: "Invoice & credit memo import format" },
+        { id: "xero", label: "Xero Invoices CSV", description: "Invoices only; credit notes excluded and complex invoices require reconciliation" },
+        { id: "quickbooks", label: "QuickBooks Online CSV", description: "Invoices only; credit notes excluded and complex invoices require reconciliation" },
         { id: "tally", label: "Accounting Voucher XML", description: "Tally Prime / B2B XML vouchers", extension: "xml" },
       ],
     },

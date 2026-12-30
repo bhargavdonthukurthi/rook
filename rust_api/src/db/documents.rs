@@ -6750,7 +6750,7 @@ pub async fn withdraw_quote(
         .ok_or(AppError::ResourceNotFound)
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ManualQuoteDecisionPayload {
     pub decision: String,
     pub decision_source: String,
@@ -6798,10 +6798,8 @@ pub async fn record_manual_quote_decision(
         ));
     }
 
-    let tx = db
-        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-        .await?;
-    let doc = find_by_id(&tx, org_id, quote_id)
+    // Caller owns the transaction so the decision and its replay record commit together.
+    let doc = find_by_id(db, org_id, quote_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
     if doc.get("kind").and_then(|v| v.as_str()) != Some("quote") {
@@ -6830,7 +6828,7 @@ pub async fn record_manual_quote_decision(
         ));
     }
     if let Some(att_id) = payload.evidence_attachment_id {
-        let mut att_rows = tx
+        let mut att_rows = db
             .query(
                 "SELECT id FROM attachments WHERE org_id = ? AND id = ? LIMIT 1",
                 [LibsqlValue::Integer(org_id), LibsqlValue::Integer(att_id)],
@@ -6841,6 +6839,7 @@ pub async fn record_manual_quote_decision(
                 "Evidence attachment was not found in this organization".to_string(),
             ));
         }
+        while att_rows.next().await?.is_some() {}
     }
 
     let rev_num = doc
@@ -6851,18 +6850,19 @@ pub async fn record_manual_quote_decision(
         .get("reference")
         .and_then(|v| v.as_str())
         .unwrap_or("QUOTE");
-    let mut round_rows = tx
+    let mut round_rows = db
         .query(
             "SELECT COUNT(*) FROM quote_responses WHERE org_id = ? AND document_id = ?",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(quote_id)],
         )
         .await?;
-    let approval_round = round_rows
-        .next()
-        .await?
-        .and_then(|r| r.get::<i64>(0).ok())
-        .unwrap_or(0)
-        + 1;
+    let approval_round = round_rows.next().await?
+        .ok_or_else(|| AppError::Internal("Could not count quotation responses.".into()))?
+        .get::<i64>(0)?
+        .checked_add(1)
+        .ok_or_else(|| AppError::Internal("Too many quotation responses.".into()))?;
+    while round_rows.next().await?.is_some() {}
+    drop(round_rows);
     let receipt_number = format!(
         "MAN-{}-R{}-{:03}",
         if reference.is_empty() {
@@ -6880,7 +6880,7 @@ pub async fn record_manual_quote_decision(
         _ => ("rejected", "closed_lost"),
     };
 
-    tx.execute(
+    db.execute(
         "INSERT INTO quote_responses \
          (org_id, document_id, decision, responder_name, responder_email, reason, \
           revision_number, approval_round, receipt_number, otp_verified, \
@@ -6906,7 +6906,7 @@ pub async fn record_manual_quote_decision(
     )
     .await?;
 
-    tx.execute(
+    db.execute(
         "UPDATE documents SET status = ?, commercial_stage = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
         [
             LibsqlValue::Text(new_status.to_string()),
@@ -6917,8 +6917,8 @@ pub async fn record_manual_quote_decision(
     )
     .await?;
 
-    let _ = record_quote_transition(
-        &tx,
+    record_quote_transition(
+        db,
         org_id,
         quote_id,
         current,
@@ -6928,10 +6928,10 @@ pub async fn record_manual_quote_decision(
         responder_name,
         &format!("{} ({})", receipt_number, source),
     )
-    .await;
+    .await?;
 
     emit_event(
-        &tx,
+        db,
         org_id,
         "quote.manual_decision_recorded",
         "documents",
@@ -6947,7 +6947,6 @@ pub async fn record_manual_quote_decision(
     )
     .await?;
 
-    tx.commit().await?;
     find_by_id_with_client(db, org_id, quote_id)
         .await?
         .ok_or(AppError::ResourceNotFound)

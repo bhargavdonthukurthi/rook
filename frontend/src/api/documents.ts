@@ -590,10 +590,12 @@ export const documentsApi = {
       reason?: string;
       evidence_attachment_id?: number;
     },
+    idempotencyKey?: string,
   ) =>
     api.request(`${orgPath(context)}/quotes/${quoteId}/manual-decision`, {
       context,
       method: "POST",
+      idempotencyKey,
       body,
       schema: anyDocumentRowSchema,
     }),
