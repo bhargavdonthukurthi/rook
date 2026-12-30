@@ -365,7 +365,7 @@ export function PaymentsTable({
             const ok = await action.run(
               async () => {
                 await paymentsApi.archive(store.api, context, removal.id);
-                await invalidate(context);
+                void invalidate(context).catch(() => undefined);
               },
               [],
               "Payment archived.",

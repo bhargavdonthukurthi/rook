@@ -422,7 +422,9 @@ export function DocumentEditor({
           previous.status === "unavailable" ? previous : { status: "missing" },
         );
         if (active()) onSaved?.(row, result.step === "complete");
-        await invalidate(context);
+        // Refresh is best-effort: the server write already succeeded and must not be
+        // reported as a failed save if a subsequent query cannot refresh.
+        void invalidate(context).catch(() => undefined);
       }
       if (!active()) return;
       if (result.step === "save") mapDocumentError(result.error, form.setError);
