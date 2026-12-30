@@ -140,6 +140,7 @@ These are code observations, not end-to-end validation:
 - [x] Expose the existing standard line-item tax-rate override in its contextual tax controls, show nonstandard categories, validate rates from 0–100%, repair the discount control so it opens, and make line description/tax/discount error-summary links focus a relevant control. Nonstandard categories calculate at 0% and retain any saved override for later editing. Custom BOQ tax parity remains unverified.
 - [x] Show item discounts and explicit tax categories/rate overrides beside standard line descriptions in customer views and newly generated PDFs. Previously issued PDF snapshots remain unchanged. Unverified; custom table tax presentation still requires review.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
+- [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.

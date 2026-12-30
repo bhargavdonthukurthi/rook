@@ -48,13 +48,15 @@ const COLUMNS: { id: KanbanColumnId; title: string }[] = [
 function columnForQuote(row: AnyDocumentRow): KanbanColumnId {
   if (row.status === "withdrawn") return "withdrawn";
   if (row.status === "approved") return "won";
+  if (row.status === "rejected" || row.status === "expired") return "closed_lost";
   if (row.status === "draft") return "draft";
   if (row.status === "pending_approval" && !row.issued_at) return "pending_approval";
   if (row.status === "changes_requested") return "changes_requested";
   const stage = deriveCommercialStage(row);
   if (stage === "on_hold") return "on_hold";
   if (stage === "under_negotiation") return "under_negotiation";
-  if (stage === "closed_lost" || row.status === "rejected" || row.status === "expired") {
+  if (stage === "won") return "won";
+  if (stage === "closed_lost") {
     return "closed_lost";
   }
   return "issued";
@@ -119,7 +121,7 @@ export function QuoteKanbanBoard({
                 <Badge tone="neutral">{cards.length} loaded</Badge>
               </header>
               {cards.length === 0 ? (
-                <p className="text-xs text-muted-foreground py-3">No quotations</p>
+                <p className="text-xs text-muted-foreground py-3">No loaded quotations</p>
               ) : (
                 <div className="space-y-2">
                   {cards.map((row) => {

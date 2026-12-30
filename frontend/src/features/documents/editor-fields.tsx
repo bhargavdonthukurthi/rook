@@ -770,7 +770,7 @@ export function EditorFields({
                         {/* Row actions: remove visible; tax details, reorder & duplicate in controls */}
                         <td data-mobile-cell="actions" className="py-1 px-1 border border-border/80 align-top">
                           <div className="document-editor-row-actions">
-                            {itemType !== "descriptionOnly" && (!ratesOnly || discountText !== "") && (
+                            {((itemType !== "descriptionOnly" && (!ratesOnly || discountText !== "")) || Boolean(rowErrors?.discountPercent?.message)) && (
                               <Popover
                                 label={`Item ${number} discount`}
                                 open={openDiscountRowKey === item.id}
@@ -787,7 +787,7 @@ export function EditorFields({
                               </Popover>
                             )}
                             {rowErrors?.discountPercent?.message && <span className="text-xs text-destructive">Check the item discount.</span>}
-                            {itemType !== "descriptionOnly" && (
+                            {(itemType !== "descriptionOnly" || Boolean(rowErrors?.taxRate?.message)) && (
                               <Popover
                                 open={openTaxRowKey === item.id}
                                 onOpenChange={(next) =>
