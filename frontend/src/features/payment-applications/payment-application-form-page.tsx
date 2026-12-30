@@ -201,6 +201,7 @@ function PaymentApplicationFormContent({
       title: string;
       lines: PaymentApplicationLine[];
       customColumns: PaymentApplicationCustomColumn[];
+      hideTotalInPdf: boolean;
     }>
   >(() =>
     extractWorkTables(initial?.lines ?? [], initial?.meta_json).map((t, idx) => ({
@@ -208,6 +209,7 @@ function PaymentApplicationFormContent({
       title: t.title,
       lines: t.lines,
       customColumns: t.customColumns,
+      hideTotalInPdf: t.hideTotalInPdf,
     })),
   );
   const lines = useMemo(() => tables.flatMap((t) => t.lines), [tables]);
@@ -292,6 +294,13 @@ function PaymentApplicationFormContent({
     setLinesDirty(true);
   };
 
+  const handleTableHideTotalChange = (tableIndex: number, hideTotalInPdf: boolean) => {
+    setTables((prev) =>
+      prev.map((t, i) => (i === tableIndex ? { ...t, hideTotalInPdf } : t)),
+    );
+    setLinesDirty(true);
+  };
+
   const handleAddTable = () => {
     setTables((prev) => [
       ...prev,
@@ -300,6 +309,7 @@ function PaymentApplicationFormContent({
         title: `Table ${prev.length + 1}`,
         lines: [newPaymentApplicationLine("1")],
         customColumns: [],
+        hideTotalInPdf: false,
       },
     ]);
     setLinesDirty(true);
@@ -349,7 +359,9 @@ function PaymentApplicationFormContent({
         );
         if (seq !== baselineSeqRef.current) return;
         form.reset(baselineValues(baseline, formToday, orgCurrency));
-        setTables([{ id: "table-1", title: "", lines: baseline.lines, customColumns: [] }]);
+        setTables([
+          { id: "table-1", title: "", lines: baseline.lines, customColumns: [], hideTotalInPdf: false },
+        ]);
         setLinesDirty(true);
       } catch (err) {
         if (seq !== baselineSeqRef.current) return;
@@ -413,6 +425,7 @@ function PaymentApplicationFormContent({
             title: t.title,
             lines: t.lines,
             customColumns: t.customColumns,
+            hideTotalInPdf: t.hideTotalInPdf,
           })),
         );
         setProgressiveSourceRef(prevApp.reference);
@@ -503,17 +516,20 @@ function PaymentApplicationFormContent({
 
   const buildMetaJson = (): Record<string, unknown> => {
     const hasCustomCols = tables.some((t) => t.customColumns.length > 0);
+    const hasHiddenTotal = tables.some((t) => t.hideTotalInPdf);
     const workTablesMeta =
-      tables.length > 1 || tables[0]?.title.trim() || hasCustomCols
+      tables.length > 1 || tables[0]?.title.trim() || hasCustomCols || hasHiddenTotal
         ? tables.map((t) => ({
             title: t.title.trim(),
             count: t.lines.length,
             custom_columns: t.customColumns,
+            hide_total_in_pdf: t.hideTotalInPdf,
           }))
         : [];
     return {
       ...(initial?.meta_json ?? {}),
       custom_columns: tables[0]?.customColumns ?? [],
+      hide_table_totals_pdf: Boolean(tables[0]?.hideTotalInPdf),
       work_tables: workTablesMeta,
     };
   };
@@ -894,6 +910,12 @@ function PaymentApplicationFormContent({
                       locked
                         ? undefined
                         : (cols) => handleTableCustomColumnsChange(tIdx, cols)
+                    }
+                    hideTotalInPdf={table.hideTotalInPdf}
+                    onHideTotalInPdfChange={
+                      locked
+                        ? undefined
+                        : (hide) => handleTableHideTotalChange(tIdx, hide)
                     }
                     currency={form.watch("currency") || orgCurrency}
                     readOnly={locked}

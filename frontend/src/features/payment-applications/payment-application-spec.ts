@@ -164,9 +164,13 @@ export function paymentApplicationSpec(
       ? [...row.slice(0, 2), ...Array(extraCols).fill("<<"), ...row.slice(2)]
       : row;
 
-  const buildSummaryRows = (extraCols: number): string[][] =>
-    [
-      [
+  const buildSummaryRows = (
+    extraCols: number,
+    includeTableTotal = true,
+  ): string[][] => {
+    const rows: string[][] = [];
+    if (includeTableTotal) {
+      rows.push([
         "TOTAL AMOUNT",
         "<<",
         "<<",
@@ -178,7 +182,9 @@ export function paymentApplicationSpec(
         formatNum(previousWorkMinor, currency),
         formatNum(currentWorkMinor, currency),
         formatNum(cumulativeWorkMinor, currency),
-      ],
+      ]);
+    }
+    rows.push(
       [
         "A",
         "PREVIOUS WORK DONE AMOUNT",
@@ -231,33 +237,39 @@ export function paymentApplicationSpec(
         "<<",
         formatNum(currentWorkMinor, currency),
       ],
-      [
-        `RETENTION ${app.retention_percent}%`,
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        formatNum(retentionMinor, currency),
-      ],
-      [
-        "OVERALL AMOUNT OF CURRENT MONTH",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        formatNum(overallCurrentMinor, currency),
-      ],
-      [
+    );
+    if (app.retention_percent > 0) {
+      rows.push(
+        [
+          `RETENTION ${app.retention_percent}%`,
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          formatNum(retentionMinor, currency),
+        ],
+        [
+          "OVERALL AMOUNT OF CURRENT MONTH",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          "<<",
+          formatNum(overallCurrentMinor, currency),
+        ],
+      );
+    }
+    if (app.tax_percent > 0) {
+      rows.push([
         `VAT ${app.tax_percent}%`,
         "<<",
         "<<",
@@ -269,21 +281,23 @@ export function paymentApplicationSpec(
         "<<",
         "<<",
         formatNum(taxMinor, currency),
-      ],
-      [
-        "TOTAL",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        "<<",
-        formatNum(totalClaimMinor, currency),
-      ],
-    ].map((r) => padSpan(r, extraCols));
+      ]);
+    }
+    rows.push([
+      "TOTAL",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      "<<",
+      formatNum(totalClaimMinor, currency),
+    ]);
+    return rows.map((r) => padSpan(r, extraCols));
+  };
 
   const makeTableBlock = (
     tableRows: string[][],
@@ -358,7 +372,7 @@ export function paymentApplicationSpec(
       makeTableBlock(
         [
           ...buildLineRows(app.lines, customCols),
-          ...buildSummaryRows(customCols.length),
+          ...buildSummaryRows(customCols.length, !onlyTable?.hideTotalInPdf),
         ],
         customCols,
       ),
@@ -377,27 +391,29 @@ export function paymentApplicationSpec(
       const tPrev = wt.lines.reduce((s, l) => s + (l.previous_amount_minor || 0), 0);
       const tCurr = wt.lines.reduce((s, l) => s + (l.current_amount_minor || 0), 0);
       const tCum = wt.lines.reduce((s, l) => s + (l.cumulative_amount_minor || 0), 0);
-      const tRows: string[][] = [
-        ...buildLineRows(wt.lines, customCols),
-        padSpan(
-          [
-            `${titleText.toUpperCase()} SUBTOTAL`,
-            "<<",
-            "<<",
-            "<<",
-            formatNum(tContract, currency),
-            "<<",
-            "<<",
-            "<<",
-            formatNum(tPrev, currency),
-            formatNum(tCurr, currency),
-            formatNum(tCum, currency),
-          ],
-          customCols.length,
-        ),
-      ];
+      const tRows: string[][] = [...buildLineRows(wt.lines, customCols)];
+      if (!wt.hideTotalInPdf) {
+        tRows.push(
+          padSpan(
+            [
+              `${titleText.toUpperCase()} SUBTOTAL`,
+              "<<",
+              "<<",
+              "<<",
+              formatNum(tContract, currency),
+              "<<",
+              "<<",
+              "<<",
+              formatNum(tPrev, currency),
+              formatNum(tCurr, currency),
+              formatNum(tCum, currency),
+            ],
+            customCols.length,
+          ),
+        );
+      }
       if (idx === workTables.length - 1) {
-        tRows.push(...buildSummaryRows(customCols.length));
+        tRows.push(...buildSummaryRows(customCols.length, !wt.hideTotalInPdf));
       }
       tableBlocks.push(makeTableBlock(tRows, customCols));
     });
@@ -451,27 +467,35 @@ export function paymentApplicationSpec(
       currency,
       ruled: "row",
     },
-    {
-      type: "money",
-      label: `Less: Retention (${app.retention_percent}%)`,
-      minor: retentionMinor,
-      currency,
-      ruled: "row",
-    },
-    {
-      type: "money",
-      label: "Overall Amount of Current Month",
-      minor: overallCurrentMinor,
-      currency,
-      ruled: "row",
-    },
-    {
-      type: "money",
-      label: `VAT (${app.tax_percent}%)`,
-      minor: taxMinor,
-      currency,
-      ruled: "row",
-    },
+    ...(app.retention_percent > 0
+      ? [
+          {
+            type: "money" as const,
+            label: `Less: Retention (${app.retention_percent}%)`,
+            minor: retentionMinor,
+            currency,
+            ruled: "row" as const,
+          },
+          {
+            type: "money" as const,
+            label: "Overall Amount of Current Month",
+            minor: overallCurrentMinor,
+            currency,
+            ruled: "row" as const,
+          },
+        ]
+      : []),
+    ...(app.tax_percent > 0
+      ? [
+          {
+            type: "money" as const,
+            label: `VAT (${app.tax_percent}%)`,
+            minor: taxMinor,
+            currency,
+            ruled: "row" as const,
+          },
+        ]
+      : []),
     {
       type: "money",
       label: "Total Claim Due",

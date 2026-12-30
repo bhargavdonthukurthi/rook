@@ -25,6 +25,8 @@ export interface PaymentApplicationTableProps {
   onChange?: (lines: PaymentApplicationLine[]) => void;
   customColumns?: PaymentApplicationCustomColumn[];
   onCustomColumnsChange?: (columns: PaymentApplicationCustomColumn[]) => void;
+  hideTotalInPdf?: boolean;
+  onHideTotalInPdfChange?: (hide: boolean) => void;
   currency: string;
   readOnly?: boolean;
   onAddLine?: () => void;
@@ -66,6 +68,8 @@ export function PaymentApplicationTable({
   onChange,
   customColumns = [],
   onCustomColumnsChange,
+  hideTotalInPdf = false,
+  onHideTotalInPdfChange,
   currency,
   readOnly = false,
   onAddLine,
@@ -360,6 +364,17 @@ export function PaymentApplicationTable({
                 : "Entering work in % (click % on any row to switch it to No.s / Qty)."}
           </span>
           <div className="flex flex-wrap items-center gap-2">
+            {onHideTotalInPdfChange && (
+              <Button
+                type="button"
+                size="sm"
+                variant={hideTotalInPdf ? "primary" : "secondary"}
+                aria-pressed={hideTotalInPdf}
+                onClick={() => onHideTotalInPdfChange(!hideTotalInPdf)}
+              >
+                {hideTotalInPdf ? "PDF Total: Hidden" : "Hide PDF Total"}
+              </Button>
+            )}
             {canEditColumns && (
               <Button
                 type="button"

@@ -375,6 +375,7 @@ export interface PaymentApplicationWorkTable {
   title: string;
   count: number;
   custom_columns?: PaymentApplicationCustomColumn[];
+  hide_total_in_pdf?: boolean;
 }
 
 function parseCustomColumns(raw: unknown): PaymentApplicationCustomColumn[] {
@@ -410,16 +411,19 @@ export function extractWorkTables(
   title: string;
   lines: PaymentApplicationLine[];
   customColumns: PaymentApplicationCustomColumn[];
+  hideTotalInPdf: boolean;
 }> {
   const topCols = parseCustomColumns(metaJson?.custom_columns);
+  const topHideTotal = Boolean(metaJson?.hide_table_totals_pdf);
   const raw = metaJson?.work_tables;
   if (!Array.isArray(raw) || raw.length === 0) {
-    return [{ title: "", lines, customColumns: topCols }];
+    return [{ title: "", lines, customColumns: topCols, hideTotalInPdf: topHideTotal }];
   }
   const tables: Array<{
     title: string;
     lines: PaymentApplicationLine[];
     customColumns: PaymentApplicationCustomColumn[];
+    hideTotalInPdf: boolean;
   }> = [];
   let offset = 0;
   for (const item of raw) {
@@ -430,10 +434,15 @@ export function extractWorkTables(
     const slice = lines.slice(offset, offset + count);
     offset += count;
     const cols = parseCustomColumns(rec.custom_columns);
-    tables.push({ title, lines: slice, customColumns: cols });
+    tables.push({
+      title,
+      lines: slice,
+      customColumns: cols,
+      hideTotalInPdf: Boolean(rec.hide_total_in_pdf),
+    });
   }
   if (tables.length === 0) {
-    return [{ title: "", lines, customColumns: topCols }];
+    return [{ title: "", lines, customColumns: topCols, hideTotalInPdf: topHideTotal }];
   }
   if (offset < lines.length) {
     const last = tables[tables.length - 1]!;

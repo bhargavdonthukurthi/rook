@@ -66,26 +66,32 @@ export function PaymentApplicationSummaryCard({
         </span>
       </div>
 
-      <div className="payment-apps-summary-row">
-        <span>Less: Retention Withheld ({retPct}%)</span>
-        <span className="payment-apps-text-danger">
-          -<MoneyText minor={summary.retention_amount_minor} currency={currency} locale="en-US" />
-        </span>
-      </div>
+      {retPct > 0 && (
+        <>
+          <div className="payment-apps-summary-row">
+            <span>Less: Retention Withheld ({retPct}%)</span>
+            <span className="payment-apps-text-danger">
+              -<MoneyText minor={summary.retention_amount_minor} currency={currency} locale="en-US" />
+            </span>
+          </div>
 
-      <div className="payment-apps-summary-row">
-        <span>Net Work Done (B - Retention)</span>
-        <span className="payment-apps-summary-value">
-          <MoneyText minor={summary.overall_current_minor} currency={currency} locale="en-US" />
-        </span>
-      </div>
+          <div className="payment-apps-summary-row">
+            <span>Net Work Done (B - Retention)</span>
+            <span className="payment-apps-summary-value">
+              <MoneyText minor={summary.overall_current_minor} currency={currency} locale="en-US" />
+            </span>
+          </div>
+        </>
+      )}
 
-      <div className="payment-apps-summary-row">
-        <span>VAT / Tax ({vatPct}%)</span>
-        <span className="payment-apps-text-success">
-          +<MoneyText minor={summary.tax_amount_minor} currency={currency} locale="en-US" />
-        </span>
-      </div>
+      {vatPct > 0 && (
+        <div className="payment-apps-summary-row">
+          <span>VAT / Tax ({vatPct}%)</span>
+          <span className="payment-apps-text-success">
+            +<MoneyText minor={summary.tax_amount_minor} currency={currency} locale="en-US" />
+          </span>
+        </div>
+      )}
 
       <div className="payment-apps-summary-row highlight">
         <span>Total Claim Due</span>
