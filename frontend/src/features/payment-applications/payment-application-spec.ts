@@ -161,10 +161,15 @@ export function paymentApplicationSpec(
       const rawUnitPrice = formatNum(line.unit_price_minor, currency);
       const rawTotal = formatNum(line.total_amount_minor, currency);
 
-      const cellOrMerge = (key: string, val: string, prevVal?: string): string =>
-        mergeSet.has(key) && prevRaw !== null && val !== "" && val === prevVal
-          ? "^^"
-          : val;
+      const cellOrMerge = (key: string, val: string, prevVal?: string): string => {
+        if (!mergeSet.has(key) || prevRaw === null || val === "" || val !== prevVal) {
+          return val;
+        }
+        if (key !== "sn" && rawSn !== prevRaw.sn) {
+          return val;
+        }
+        return "^^";
+      };
 
       const row = [
         cellOrMerge("sn", rawSn, prevRaw?.sn),

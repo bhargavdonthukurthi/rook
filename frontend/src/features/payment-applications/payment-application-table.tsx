@@ -142,14 +142,16 @@ export function PaymentApplicationTable({
     if (!autoMergeColumns.includes(colKey)) return { skip: false, rowSpan: 1 };
     const val = getCellMergeKey(colKey, rowIdx);
     if (!val.trim()) return { skip: false, rowSpan: 1 };
-    if (rowIdx > 0 && getCellMergeKey(colKey, rowIdx - 1) === val) {
+    const snVal = getCellMergeKey("sn", rowIdx);
+    const matchesRow = (otherIdx: number) =>
+      getCellMergeKey(colKey, otherIdx) === val &&
+      (colKey === "sn" || getCellMergeKey("sn", otherIdx) === snVal);
+
+    if (rowIdx > 0 && matchesRow(rowIdx - 1)) {
       return { skip: true, rowSpan: 1 };
     }
     let span = 1;
-    while (
-      rowIdx + span < lines.length &&
-      getCellMergeKey(colKey, rowIdx + span) === val
-    ) {
+    while (rowIdx + span < lines.length && matchesRow(rowIdx + span)) {
       span += 1;
     }
     return { skip: false, rowSpan: span };
@@ -490,7 +492,7 @@ export function PaymentApplicationTable({
               <div className="p-3 space-y-3 min-w-72 max-w-80 text-xs">
                 <div className="space-y-1.5">
                   <p className="font-semibold text-foreground">
-                    Work progress entry mode
+                    Progress entry mode
                   </p>
                   <ButtonGroup label="Work progress entry mode">
                     <Button
@@ -512,10 +514,10 @@ export function PaymentApplicationTable({
                   </ButtonGroup>
                 </div>
 
-                {(canEditColumns || onHideTotalInPdfChange) && (
+                {(canEditColumns || onHideTotalInPdfChange || onAutoMergeColumnsChange) && (
                   <div className="space-y-2 border-t border-border/60 pt-2">
                     <p className="font-semibold text-foreground">
-                      Columns &amp; PDF options
+                      Table &amp; PDF
                     </p>
                     {canEditColumns && (
                       <div>
@@ -530,6 +532,34 @@ export function PaymentApplicationTable({
                         </Button>
                       </div>
                     )}
+                    {onAutoMergeColumnsChange && (
+                      <Checkbox
+                        checked={
+                          ["sn", "description", "quantity", "unit_price"].every((k) =>
+                            autoMergeColumns.includes(k),
+                          )
+                        }
+                        onCheckedChange={(checked) =>
+                          onAutoMergeColumnsChange(
+                            checked === true
+                              ? Array.from(
+                                  new Set([
+                                    ...autoMergeColumns,
+                                    "sn",
+                                    "description",
+                                    "quantity",
+                                    "unit_price",
+                                  ]),
+                                )
+                              : autoMergeColumns.filter(
+                                  (k) =>
+                                    !["sn", "description", "quantity", "unit_price"].includes(k),
+                                ),
+                          )
+                        }
+                        label="Merge repeated items (S/L, Desc, Qty, Rate)"
+                      />
+                    )}
                     {onHideTotalInPdfChange && (
                       <Checkbox
                         checked={hideTotalInPdf}
@@ -543,121 +573,122 @@ export function PaymentApplicationTable({
                 )}
 
                 {onAutoMergeColumnsChange && (
-                  <div className="space-y-2 border-t border-border/60 pt-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-semibold text-foreground">
-                        Auto-merge equal cells
-                      </p>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() =>
-                            onAutoMergeColumnsChange(
-                              Array.from(
-                                new Set([
-                                  ...autoMergeColumns,
-                                  "sn",
-                                  "description",
-                                  "quantity",
-                                  "unit_price",
-                                ]),
-                              ),
-                            )
-                          }
-                        >
-                          Merge left
-                        </Button>
-                        {autoMergeColumns.length > 0 && (
+                  <details className="border-t border-border/60 pt-2">
+                    <summary className="cursor-pointer font-semibold text-muted-foreground hover:text-foreground">
+                      Customize merged columns
+                      {autoMergeColumns.length > 0 ? ` (${autoMergeColumns.length})` : ""}
+                    </summary>
+                    <div className="space-y-2 pt-2">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            ["sn", columnLabels.sn?.trim() || "SN"],
+                            ["description", columnLabels.description?.trim() || "DESCRIPTION"],
+                            ["quantity", columnLabels.quantity?.trim() || "QTY"],
+                            ["unit_price", columnLabels.unit_price?.trim() || "UNIT PRICE"],
+                            ["total", columnLabels.total?.trim() || `TOTAL (${currency})`],
+                            ...customColumns.map((col, idx) => [
+                              col.id,
+                              col.title.trim() || `Col ${idx + 1}`,
+                            ]),
+                          ] as Array<[string, string]>
+                        ).map(([key, label]) => (
+                          <Checkbox
+                            key={key}
+                            checked={autoMergeColumns.includes(key)}
+                            onCheckedChange={(checked) =>
+                              toggleAutoMerge(key, checked === true)
+                            }
+                            label={label}
+                          />
+                        ))}
+                      </div>
+                      {autoMergeColumns.length > 0 && (
+                        <div>
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
                             onClick={() => onAutoMergeColumnsChange([])}
                           >
-                            Clear
+                            Clear merges
                           </Button>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(
-                        [
-                          ["sn", columnLabels.sn?.trim() || "SN"],
-                          ["description", columnLabels.description?.trim() || "DESCRIPTION"],
-                          ["quantity", columnLabels.quantity?.trim() || "QTY"],
-                          ["unit_price", columnLabels.unit_price?.trim() || "UNIT PRICE"],
-                          ["total", columnLabels.total?.trim() || `TOTAL (${currency})`],
-                          ...customColumns.map((col, idx) => [
-                            col.id,
-                            col.title.trim() || `Col ${idx + 1}`,
-                          ]),
-                        ] as Array<[string, string]>
-                      ).map(([key, label]) => (
-                        <Checkbox
-                          key={key}
-                          checked={autoMergeColumns.includes(key)}
-                          onCheckedChange={(checked) =>
-                            toggleAutoMerge(key, checked === true)
-                          }
-                          label={label}
-                        />
-                      ))}
-                    </div>
-                  </div>
+                  </details>
                 )}
 
                 {onColumnLabelsChange && (
-                  <div className="space-y-2 border-t border-border/60 pt-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-semibold text-foreground">
-                        Rename columns (up to Total)
-                      </p>
+                  <details className="border-t border-border/60 pt-2">
+                    <summary className="cursor-pointer font-semibold text-muted-foreground hover:text-foreground">
+                      Rename column headers
+                      {Object.keys(columnLabels).length > 0
+                        ? ` (${Object.keys(columnLabels).length})`
+                        : ""}
+                    </summary>
+                    <div className="space-y-2 pt-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1">
+                          <span className="block text-muted-foreground">SN</span>
+                          <Input
+                            aria-label="Rename SN column"
+                            placeholder="SN"
+                            value={columnLabels.sn ?? ""}
+                            onChange={(e) => updateColumnLabel("sn", e.target.value)}
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block text-muted-foreground">Description</span>
+                          <Input
+                            aria-label="Rename Description column"
+                            placeholder="DESCRIPTION"
+                            value={columnLabels.description ?? ""}
+                            onChange={(e) => updateColumnLabel("description", e.target.value)}
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block text-muted-foreground">Qty</span>
+                          <Input
+                            aria-label="Rename Qty column"
+                            placeholder="QTY"
+                            value={columnLabels.quantity ?? ""}
+                            onChange={(e) => updateColumnLabel("quantity", e.target.value)}
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="block text-muted-foreground">Unit Price</span>
+                          <Input
+                            aria-label="Rename Unit Price column"
+                            placeholder="UNIT PRICE"
+                            value={columnLabels.unit_price ?? ""}
+                            onChange={(e) => updateColumnLabel("unit_price", e.target.value)}
+                          />
+                        </label>
+                        <label className="col-span-2 space-y-1">
+                          <span className="block text-muted-foreground">Total</span>
+                          <Input
+                            aria-label="Rename Total column"
+                            placeholder={`TOTAL (${currency})`}
+                            value={columnLabels.total ?? ""}
+                            onChange={(e) => updateColumnLabel("total", e.target.value)}
+                          />
+                        </label>
+                      </div>
                       {Object.keys(columnLabels).length > 0 && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onColumnLabelsChange({})}
-                        >
-                          Reset
-                        </Button>
+                        <div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onColumnLabelsChange({})}
+                          >
+                            Reset headers
+                          </Button>
+                        </div>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input
-                        aria-label="Rename SN column"
-                        placeholder="SN"
-                        value={columnLabels.sn ?? ""}
-                        onChange={(e) => updateColumnLabel("sn", e.target.value)}
-                      />
-                      <Input
-                        aria-label="Rename Description column"
-                        placeholder="DESCRIPTION"
-                        value={columnLabels.description ?? ""}
-                        onChange={(e) => updateColumnLabel("description", e.target.value)}
-                      />
-                      <Input
-                        aria-label="Rename Qty column"
-                        placeholder="QTY"
-                        value={columnLabels.quantity ?? ""}
-                        onChange={(e) => updateColumnLabel("quantity", e.target.value)}
-                      />
-                      <Input
-                        aria-label="Rename Unit Price column"
-                        placeholder="UNIT PRICE"
-                        value={columnLabels.unit_price ?? ""}
-                        onChange={(e) => updateColumnLabel("unit_price", e.target.value)}
-                      />
-                      <Input
-                        aria-label="Rename Total column"
-                        placeholder={`TOTAL (${currency})`}
-                        value={columnLabels.total ?? ""}
-                        onChange={(e) => updateColumnLabel("total", e.target.value)}
-                      />
-                    </div>
-                  </div>
+                  </details>
                 )}
               </div>
             </Popover>
@@ -677,7 +708,7 @@ export function PaymentApplicationTable({
                 {columnLabels.description?.trim() || "DESCRIPTION"}
               </th>
               {customColumns.map((col, cIdx) => (
-                <th key={col.id} style={{ minWidth: 130 }}>
+                <th key={col.id} style={{ minWidth: 155 }}>
                   {canEditColumns ? (
                     <div className="flex items-center gap-1">
                       <CellTextInput
