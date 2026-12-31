@@ -4,6 +4,7 @@ import { AlertTriangle, Calendar, CheckSquare, XCircle } from "lucide-react";
 import {
   Badge,
   Button,
+  ConfirmDialog,
   DetailPanel,
   Dialog,
   FormField,
@@ -96,6 +97,7 @@ export function QuoteCommercialPanel({
   const [savedSignature, setSavedSignature] = useState(signature);
   const [snapshot, setSnapshot] = useState(() => commercialSnapshot(quote));
   const [conflict, setConflict] = useState(false);
+  const [confirmReload, setConfirmReload] = useState(false);
   const dirty = canEdit && signature !== savedSignature;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
@@ -130,6 +132,7 @@ export function QuoteCommercialPanel({
       queryClient.setQueryData(queryKey(context, "document", quote.id), latest);
     } catch (err) {
       if (store.isCurrent(context)) setError(safeMessage(err));
+      throw new Error(safeMessage(err));
     } finally {
       if (store.isCurrent(context)) setSaving(false);
     }
@@ -163,6 +166,7 @@ export function QuoteCommercialPanel({
       void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
       notify({ tone: "success", title: "Commercial details updated." });
     } catch (err) {
+      if (!store.isCurrent(context)) return;
       if (err instanceof ApiError && (err.status === 409 || err.status === 422)) {
         void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
         setConflict(err.status === 409);
@@ -171,7 +175,7 @@ export function QuoteCommercialPanel({
         setError(safeMessage(err));
       }
     } finally {
-      setSaving(false);
+      if (store.isCurrent(context)) setSaving(false);
     }
   }
 
@@ -185,7 +189,15 @@ export function QuoteCommercialPanel({
           </InlineAlert>
         )}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
-        {conflict && <div className="space-y-2"><p className="text-sm text-muted-foreground">Reloading replaces your unsaved commercial edits with the latest saved values.</p><Button type="button" variant="secondary" size="sm" pending={saving} onClick={() => void reloadCommercial()}>Reload commercial details</Button></div>}
+        {conflict && <Button type="button" variant="secondary" size="sm" pending={saving} onClick={() => setConfirmReload(true)}>Reload commercial details</Button>}
+        <ConfirmDialog
+          open={confirmReload}
+          title="Replace commercial edits?"
+          description="Reloading replaces your unsaved commercial details with the latest saved values. Cancel if you want to review or copy your edits first."
+          confirmLabel="Replace edits and reload"
+          onOpenChange={setConfirmReload}
+          onConfirm={reloadCommercial}
+        />
         {membersQuery.isError && <InlineAlert tone="warning">Team owners could not be loaded. The current assignment is retained.</InlineAlert>}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <FormField label="Commercial stage">
