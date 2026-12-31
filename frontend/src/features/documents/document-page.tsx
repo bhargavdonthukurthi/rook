@@ -237,7 +237,7 @@ function DocumentDetail({
     refreshOnConflict(error);
     lifecycleError.current =
       error instanceof ApiError && error.status === 409
-        ? `${safeMessage(error)} This record has been refreshed with the latest status.`
+        ? `${safeMessage(error)} Refresh the record and review its status before trying again.`
         : safeMessage(error);
   });
   const [lifecycle, setLifecycle] = useState<"archive" | "restore" | "delete" | null>(null);
@@ -620,11 +620,14 @@ function DocumentDetail({
   ];
   const breakdown: DetailGridItem[] = ratesOnly ? [] : [
     ...(typeof row.subtotal_minor === "number" ? [{ label: "Subtotal", value: <MoneyText currency={currency} minor={row.subtotal_minor} /> }] : []),
-    ...(row.discount_amount_minor ? [{ label: "Discount", value: <MoneyText currency={currency} minor={row.discount_amount_minor} /> }] : []),
+    ...(row.discount_amount_minor ? [{ label: "Discount", value: <MoneyText currency={currency} minor={-row.discount_amount_minor} /> }] : []),
     ...(typeof row.tax_amount_minor === "number" ? [{ label: "Tax", value: <MoneyText currency={currency} minor={row.tax_amount_minor} /> }] : []),
-    ...(row.shipping_charges ? [{ label: "Shipping", value: money(null, row.shipping_charges) }] : []),
-    ...(row.adjustment ? [{ label: "Adjustment", value: money(null, row.adjustment) }] : []),
-    ...(row.round_off ? [{ label: "Round-off", value: money(null, row.round_off) }] : []),
+    ...((row.shipping_charges_minor != null ? row.shipping_charges_minor !== 0 : row.shipping_charges !== 0)
+      ? [{ label: "Shipping", value: money(row.shipping_charges_minor, row.shipping_charges) }] : []),
+    ...((row.adjustment_minor != null ? row.adjustment_minor !== 0 : row.adjustment !== 0)
+      ? [{ label: "Adjustment", value: money(row.adjustment_minor, row.adjustment) }] : []),
+    ...((row.round_off_minor != null ? row.round_off_minor !== 0 : row.round_off !== 0)
+      ? [{ label: "Round-off", value: money(row.round_off_minor, row.round_off) }] : []),
   ];
   const effectiveBankDetails =
     row.bank_details?.trim() ||

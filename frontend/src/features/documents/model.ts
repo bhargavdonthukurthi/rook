@@ -14,6 +14,7 @@ import { dateOnlySchema } from "../../domain/dates";
 import {
   normalizeCurrency,
   toMinor,
+  fromMinor,
   exponentForCurrency,
   sumMinor,
   safeMinor,
@@ -84,8 +85,11 @@ export const documentRowSchema = z.object({
     .default(true)
     .transform((v) => v === true || v === 1),
   shipping_charges: rowNumber,
+  shipping_charges_minor: minorSchema,
   adjustment: rowNumber,
+  adjustment_minor: minorSchema,
   round_off: rowNumber,
+  round_off_minor: minorSchema,
   currency: rowText,
   currency_code: rowText,
   total: rowNumber,
@@ -241,6 +245,10 @@ export function newDocument(
   });
 }
 export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
+  const currencyCode = effectiveCurrency(row, fallback);
+  const exponent = exponentForCurrency(currencyCode);
+  const amount = (minor: number | null | undefined, major: number) =>
+    minor == null ? major : fromMinor(minor, exponent);
   const raw: unknown = JSON.parse(row.items_json);
   const object =
     raw && !Array.isArray(raw) && typeof raw === "object"
@@ -303,19 +311,19 @@ export function toDraft(row: AnyDocumentRow, fallback: string): DocumentDraft {
         ? object.additionalTables.map((t) => customTable(t))
         : alternateTables.length > 1 ? alternateTables.slice(1) : null,
     retentionPercent: row.retention_percent,
-    retentionAmount: row.retention_amount,
+    retentionAmount: amount(row.retention_amount_minor, row.retention_amount),
     retentionReleaseDate: row.retention_release_date?.slice(0, 10) ?? null,
     retentionStatus: row.retention_status,
     discountValue: row.discount_value,
     discountIsPercent: row.discount_is_percent,
-    shippingCharges: row.shipping_charges,
-    adjustment: row.adjustment,
-    roundOff: row.round_off,
+    shippingCharges: amount(row.shipping_charges_minor, row.shipping_charges),
+    adjustment: amount(row.adjustment_minor, row.adjustment),
+    roundOff: amount(row.round_off_minor, row.round_off),
     showSubtotal:
       typeof row.meta_json.show_subtotal === "boolean"
         ? row.meta_json.show_subtotal
         : row.kind !== "quote",
-    currencyCode: effectiveCurrency(row, fallback),
+    currencyCode,
     storageKey: row.storage_key ?? null,
   });
 }
