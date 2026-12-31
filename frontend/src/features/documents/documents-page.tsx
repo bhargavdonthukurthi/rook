@@ -1139,7 +1139,7 @@ export default function DocumentsPage() {
                       {
                         id: "tally",
                         label: "Accounting Voucher XML",
-                        description: "B2B XML vouchers, including debit notes. Review tax mapping before import.",
+                        description: "Simple UAE 5% tax or non-UAE zero-tax vouchers in the organization currency. Other cases need review.",
                         spec: {
                           route: "exports/accounting/tally",
                           name: "accounting-b2b-vouchers",

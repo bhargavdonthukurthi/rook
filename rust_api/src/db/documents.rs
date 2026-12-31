@@ -623,6 +623,14 @@ pub fn currency_exponent(code: Option<&str>) -> i32 {
     }
 }
 
+/// Known ISO currencies whose exponent differs from the ledger's current fallback.
+/// This identifies unsafe external integrations; it does not change stored units.
+pub fn known_currency_scale_mismatch(code: &str) -> bool {
+    matches!(code.trim().to_ascii_uppercase().as_str(),
+        "BIF" | "CLF" | "CLP" | "DJF" | "GNF" | "IQD" | "JOD" | "KMF" | "LYD" |
+        "PYG" | "RWF" | "TND" | "UGX" | "UYW" | "VUV" | "XAF" | "XOF" | "XPF")
+}
+
 pub fn to_minor(value: f64, exponent: i32) -> i64 {
     let scale = 10f64.powi(exponent);
     let sign = if value < 0.0 { -1.0 } else { 1.0 };

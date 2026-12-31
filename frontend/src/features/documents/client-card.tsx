@@ -3,6 +3,7 @@ import { useFieldArray, type UseFormReturn } from "react-hook-form";
 import {
   Badge,
   Button,
+  ConfirmDialog,
   IconButton,
   InlineAlert,
   RHFCombobox,
@@ -13,6 +14,7 @@ import {
 import type { Client, Project } from "../../api/resource-schemas";
 import { ClientDialog, clientDisplayName } from "../clients/public";
 import { useWorkspace } from "../../app/workspace-context";
+import { useAuth } from "../../auth/provider";
 import { canEditNonRetail } from "../../auth/permissions";
 import type { DocumentForm } from "./schemas";
 import {
@@ -52,8 +54,11 @@ export function ClientCard({
   clientsLoading?: boolean;
   projectsLoading?: boolean;
 }) {
-  const { role } = useWorkspace();
+  const { role, context } = useWorkspace();
+  const { store } = useAuth();
+  const customerScope = JSON.stringify([context.sessionKey, context.generation, context.orgId, context.userId]);
   const [creatingClient, setCreatingClient] = useState(false);
+  const [replacementClient, setReplacementClient] = useState<{ client: Client; newlyCreated: boolean; scope: string } | null>(null);
   const [oneTimeComplete, setOneTimeComplete] = useState(() => !form.getValues("clientId") && !!form.getValues("clientName").trim());
   const [oneTimeEditing, setOneTimeEditing] = useState(() => !hasClientsModule);
   const initialClientApplied = useRef(false);
@@ -95,8 +100,8 @@ export function ClientCard({
     if (!currentClientId && recipientHasErrors) setOneTimeEditing(true);
   }, [currentClientId, recipientHasErrors]);
   useEffect(() => {
-    // Draft recovery can populate a snapshot after this component has mounted.
-    if (!currentClientId && !oneTimeEditing && clientName.trim()) setOneTimeComplete(true);
+    // Recovery or reloading can replace the snapshot after this component has mounted.
+    if (!currentClientId && !oneTimeEditing) setOneTimeComplete(Boolean(clientName.trim()));
   }, [clientName, currentClientId, oneTimeEditing]);
 
   function applyClient(c: Client) {
@@ -112,11 +117,22 @@ export function ClientCard({
     form.setValue("clientTaxId", c.tax_id ?? "", { shouldDirty: true });
     form.setValue("salutation", typeof c.meta_json?.salutation === "string" ? c.meta_json.salutation : "", { shouldDirty: true });
   }
+  function requestClient(client: Client, newlyCreated = false) {
+    if (String(client.id) === currentClientId) return;
+    const snapshotFields = ["clientName", "clientDisplayName", "clientEmail", "clientAddress", "clientTaxId", "salutation"] as const;
+    const hasSnapshot = snapshotFields.some((field) => form.getValues(field).trim());
+    if (hasSnapshot) setReplacementClient({ client, newlyCreated, scope: customerScope });
+    else applyClient(client);
+  }
   function chooseClient(id: string) {
     initialClientApplied.current = true;
     const c = clients.find((client) => String(client.id) === id);
-    if (c) applyClient(c);
-    else {
+    if (c) {
+      // The controlled field is updated by RHFCombobox before this callback. Keep the
+      // previous association until the owner confirms replacing the billing snapshot.
+      form.setValue("clientId", currentClientId, { shouldDirty: true });
+      requestClient(c);
+    } else {
       form.setValue("clientId", id, { shouldDirty: true });
       if (!id) {
         // Keep the document snapshot as a one-time customer when unlinking.
@@ -192,7 +208,23 @@ export function ClientCard({
         )}
       </div>
       {hasClientsModule && !locked && canEditNonRetail(role) && <Button type="button" variant="ghost" size="sm" onClick={() => setCreatingClient(true)}><Plus aria-hidden="true" /> New customer</Button>}
-      {creatingClient && <ClientDialog quick close={() => setCreatingClient(false)} onSaved={applyClient} />}
+      {creatingClient && <ClientDialog quick close={() => setCreatingClient(false)} onSaved={(client) => requestClient(client, true)} />}
+      <ConfirmDialog
+        open={Boolean(replacementClient)}
+        title="Replace customer details?"
+        description={replacementClient?.newlyCreated
+          ? "The new customer has been saved. Selecting them replaces the billing details on this document; cancel to keep the current details."
+          : "Selecting another customer replaces the billing details on this document. The saved customer records will not be changed."}
+        confirmLabel="Replace customer details"
+        destructive={false}
+        onOpenChange={(open) => { if (!open) setReplacementClient(null); }}
+        onConfirm={() => {
+          if (!replacementClient || replacementClient.scope !== customerScope || !store.isCurrent(context)) {
+            throw new Error("The workspace changed. Select the customer again.");
+          }
+          applyClient(replacementClient.client);
+        }}
+      />
 
       <fieldset
         disabled={locked}

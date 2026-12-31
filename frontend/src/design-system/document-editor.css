@@ -670,6 +670,17 @@
   block-size: var(--space-16);
 }
 @media (max-width: 40rem) {
+  .document-editor-client-summary {
+    flex-wrap: wrap;
+  }
+  .document-editor-client-identity {
+    flex: 1 1 12rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .document-editor-client-actions {
+    flex-wrap: wrap;
+  }
   .document-editor-client-picker.document-editor-client-search {
     grid-template-columns: minmax(0, 1fr);
   }

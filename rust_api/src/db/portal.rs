@@ -2777,7 +2777,7 @@ pub async fn create_stripe_checkout_session(
     }
     // The ledger currently assumes two decimals for these ISO zero/three/four-decimal
     // currencies. Do not charge an amount at a different provider scale.
-    if matches!(currency.as_str(), "bif" | "clf" | "clp" | "djf" | "gnf" | "iqd" | "jod" | "kmf" | "lyd" | "pyg" | "rwf" | "tnd" | "ugx" | "uyw" | "vuv" | "xaf" | "xof" | "xpf") {
+    if crate::db::documents::known_currency_scale_mismatch(&currency) {
         return Err(AppError::UnprocessableEntity("Online checkout is unavailable for this currency until its payment scale is reviewed.".into()));
     }
 

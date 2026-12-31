@@ -2,7 +2,7 @@ use libsql::{Connection, Value as LibsqlValue};
 use std::collections::HashMap;
 
 use crate::db::customer_accounts;
-use crate::db::documents::{currency_exponent, line_total_minor, percent_of};
+use crate::db::documents::{currency_exponent, known_currency_scale_mismatch, line_total_minor, percent_of};
 use crate::db::goods_ledger;
 use crate::db::pii::PiiVault;
 use crate::db::price_lists;
@@ -1996,7 +1996,7 @@ async fn load_b2b_for_accounting(
     let mut sql =
         "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, client_address, \
         status, issue_date, due_date, currency, items_json AS accounting_items_raw, tax_percent, tax_amount_minor, prices_include_tax, \
-        subtotal_minor, discount_amount_minor, total_minor, payment_terms, notes, \
+        subtotal_minor, discount_amount_minor, shipping_charges_minor, adjustment_minor, round_off_minor, total_minor, payment_terms, notes, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.source_invoice_reference') ELSE NULL END AS source_invoice_reference \
         FROM documents WHERE org_id = ? AND kind IN ('invoice', 'credit_note') \
@@ -2051,7 +2051,8 @@ fn ensure_accounting_tax_supported(is_uae: bool, category: &str, rate: f64) -> R
 fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_json::Value], currency: &str) -> Result<(), AppError> {
     const REVIEW: &str = "This document needs accounting export review. Use the document CSV and reconcile it before importing.";
     let reject = || AppError::UnprocessableEntity(REVIEW.to_string());
-    if doc.get("kind").and_then(|value| value.as_str()) == Some("credit_note")
+    if known_currency_scale_mismatch(currency)
+        || doc.get("kind").and_then(|value| value.as_str()) == Some("credit_note")
         || doc.get("prices_include_tax").is_some_and(|value| value.as_i64().is_some_and(|number| number != 0) || value.as_bool() == Some(true))
     {
         return Err(reject());
@@ -2061,14 +2062,15 @@ fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_
         serde_json::Value::String(value) => serde_json::from_str::<serde_json::Value>(value).map_err(|_| reject())?,
         value => value.clone(),
     };
-    if !parsed_items.is_array() && !parsed_items.is_object() {
+    // Custom tables cannot be represented as a single standard-tax invoice line.
+    if !parsed_items.is_array() {
         return Err(reject());
     }
     let subtotal = doc.get("subtotal_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
     let discount = doc.get("discount_amount_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
     let tax = doc.get("tax_amount_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
     let total = doc.get("total_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
-    if discount != 0 || (tax != 0 && items.len() > 1) {
+    if (items.is_empty() && subtotal != 0) || discount != 0 || (tax != 0 && items.len() > 1) {
         return Err(reject());
     }
     let mut line_sum = 0_i64;
@@ -2494,6 +2496,60 @@ pub async fn export_b2b_tally(
 ) -> Result<ExportResult, AppError> {
     let (org_name, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
+
+    // The XML writer posts one sales ledger and one tax ledger in the organization's
+    // currency. Refuse values it would otherwise misclassify as round-off or silently
+    // post in the wrong currency; these need an explicit accounting mapping first.
+    for doc in &docs {
+        let reference = doc.get("reference").and_then(|v| v.as_str()).unwrap_or("document");
+        let review = || AppError::UnprocessableEntity(format!(
+            "{reference} needs accounting review: voucher XML cannot safely represent its currency, adjustments, or tax classification. Use the document export and reconcile before import."
+        ));
+        let doc_currency = doc.get("currency").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).unwrap_or(&currency);
+        let number = |field: &str| doc.get(field).and_then(|v| v.as_i64()).ok_or_else(review);
+        let subtotal = number("subtotal_minor")?;
+        let discount = number("discount_amount_minor")?;
+        let tax = number("tax_amount_minor")?;
+        let shipping = number("shipping_charges_minor")?;
+        let adjustment = number("adjustment_minor")?;
+        let rounding = number("round_off_minor")?;
+        let total = number("total_minor")?;
+        let taxable = subtotal.checked_sub(discount);
+        let expected = taxable
+            .and_then(|v| v.checked_add(tax))
+            .and_then(|v| v.checked_add(rounding));
+        let is_uae = is_uae_tax_regime(country.as_deref(), doc_currency);
+        // UAE output is hard-coded to a 5% ledger. Mixed, exempt and custom-table
+        // tax treatments cannot be inferred from the aggregated amount alone.
+        let standard_uae_items = doc.get("items_json").and_then(|v| v.as_array()).is_some_and(|items| {
+            !items.is_empty() && items.iter().all(|item| {
+                let category = match item.get("taxCategory").or_else(|| item.get("tax_category")) {
+                    None | Some(serde_json::Value::Null) => Some("standard"),
+                    Some(value) => value.as_str(),
+                };
+                let rate = match item.get("taxRate").or_else(|| item.get("tax_rate")) {
+                    None | Some(serde_json::Value::Null) => doc.get("tax_percent").and_then(|v| v.as_f64()),
+                    Some(value) => value.as_f64(),
+                };
+                category == Some("standard") && rate.is_some_and(|v| (v - 5.0).abs() < 0.000_001)
+            })
+        });
+        let supported_tax = if is_uae {
+            tax > 0 && standard_uae_items && taxable.is_some_and(|v| percent_of(v, 5.0) == tax)
+        } else {
+            // The XML writer cannot currently determine interstate tax treatment.
+            tax == 0
+        };
+        if known_currency_scale_mismatch(doc_currency)
+            || !doc_currency.trim().eq_ignore_ascii_case(currency.trim())
+            || shipping != 0 || adjustment != 0 || subtotal < 0 || discount < 0
+            || discount > subtotal || tax < 0 || total < 0
+            || expected != Some(total)
+            || !supported_tax
+        {
+            return Err(review());
+        }
+    }
 
     let records: Vec<serde_json::Value> = docs
         .into_iter()
