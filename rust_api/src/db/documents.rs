@@ -2005,6 +2005,10 @@ async fn ensure_quote_report_data(db: &Connection, org_id: i64, require_minor: b
 
 /// Active document report grouped by transaction currency, without downloading document bodies.
 pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Result<Value, AppError> {
+    // Validate and aggregate against one read snapshot so concurrent edits cannot
+    // change pricing mode between the validation and the totals query.
+    let transaction = db.transaction().await?;
+    let db: &Connection = &transaction;
     if kind == "quote" { ensure_quote_report_data(db, org_id, false).await?; }
     let meta = "CASE WHEN json_valid(d.meta_json) THEN d.meta_json ELSE '{}' END";
     let raw_currency = format!("UPPER(COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(json_extract({meta}, '$.currency')), ''), NULLIF(TRIM(o.currency), ''), ''))");
@@ -2045,7 +2049,10 @@ pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Resu
         if let Some(object) = group.as_object_mut() { object.remove("currencyConflict"); }
         groups.push(group);
     }
-    Ok(json!({ "groups": groups, "has_currency_conflict": has_currency_conflict }))
+    drop(rows);
+    let result = json!({ "groups": groups, "has_currency_conflict": has_currency_conflict });
+    transaction.commit().await?;
+    Ok(result)
 }
 
 /// Bounded, customer-scoped payable invoices for the payment allocation picker.
@@ -6188,6 +6195,9 @@ pub async fn compare_quote_revisions(
 }
 
 pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, AppError> {
+    // All analytics and the pricing-mode check must see the same revision snapshot.
+    let transaction = db.transaction().await?;
+    let db: &Connection = &transaction;
     ensure_quote_report_data(db, org_id, true).await?;
     let mut rows = db
         .query(
@@ -6214,6 +6224,7 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
     let declined_count = summary.get::<i64>(5)?;
     let expired_count = summary.get::<i64>(6)?;
     let avg_revisions = summary.get::<f64>(7)?;
+    while rows.next().await?.is_some() {}
     drop(rows);
 
     let mut conv_rows = db
@@ -6226,6 +6237,7 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
         )
         .await?;
     let converted_count = conv_rows.next().await?.ok_or_else(|| AppError::Internal("Quotation conversion analytics returned no row".into()))?.get::<i64>(0)?;
+    while conv_rows.next().await?.is_some() {}
     drop(conv_rows);
 
     let mut round_rows = db
@@ -6238,6 +6250,7 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
         .await?;
     let round_row = round_rows.next().await?.ok_or_else(|| AppError::Internal("Quotation response analytics returned no row".into()))?;
     let (total_responses, responded_docs) = (round_row.get::<i64>(0)?, round_row.get::<i64>(1)?);
+    while round_rows.next().await?.is_some() {}
     drop(round_rows);
     let avg_approval_rounds = if responded_docs > 0 {
         total_responses as f64 / responded_docs as f64
@@ -6267,6 +6280,7 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
     while let Some(cr) = currency_rows.next().await? {
         by_currency.push(row_to_json(&cr)?);
     }
+    drop(currency_rows);
 
     let follow_up_today = crate::db::customer_accounts::org_today(db, org_id).await?;
     let mut pipe_rows = db.query(
@@ -6287,6 +6301,7 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
     let closed_lost_count = pipeline.get::<i64>(3)?;
     let overdue_follow_ups_count = pipeline.get::<i64>(4)?;
     let expiring_soon_count = pipeline.get::<i64>(5)?;
+    while pipe_rows.next().await?.is_some() {}
     drop(pipe_rows);
 
     let mut src_rows = db.query(
@@ -6297,8 +6312,9 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
     while let Some(row) = src_rows.next().await? {
         by_decision_source.push(row_to_json(&row)?);
     }
+    drop(src_rows);
 
-    Ok(json!({
+    let result = json!({
         "total_quotations": total_families,
         "draft_count": draft_count,
         "awaiting_response_count": awaiting_count,
@@ -6319,7 +6335,9 @@ pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, 
         "total_customer_responses": total_responses,
         "by_currency": by_currency,
         "by_decision_source": by_decision_source,
-    }))
+    });
+    transaction.commit().await?;
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
