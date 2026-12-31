@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  Copy,
   Plus,
   Eye,
   Download,
@@ -265,6 +266,16 @@ export function PaymentApplicationsListPage() {
                   <Download aria-hidden="true" />
                   PDF
                 </Button>
+                {canEditNonRetail(role) && (
+                  <Link
+                    to={`${basePath}/new?duplicateFrom=${app.id}`}
+                    className={buttonVariants({ variant: "ghost", size: "sm" })}
+                    title="Duplicate as new draft"
+                  >
+                    <Copy aria-hidden="true" />
+                    Duplicate
+                  </Link>
+                )}
               </div>
             );
           },
@@ -272,7 +283,7 @@ export function PaymentApplicationsListPage() {
         "actions",
       ),
     ],
-    [organization, handleDownload, basePath],
+    [organization, handleDownload, basePath, role],
   );
 
   const canCreate = canEditNonRetail(role);

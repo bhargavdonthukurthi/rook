@@ -373,6 +373,8 @@ function PaymentApplicationFormContent({
   const taxesQuery = useTaxes();
 
   const [progressiveSourceRef, setProgressiveSourceRef] = useState<string>("");
+  const [duplicateSourceRef, setDuplicateSourceRef] = useState<string>("");
+  const [duplicatedMeta, setDuplicatedMeta] = useState<Record<string, unknown> | undefined>(undefined);
 
   // Contract baseline applicator: one-shot per contract selection; latest selection wins if a slower request resolves late.
   const baselineSeqRef = useRef(0);
@@ -493,6 +495,72 @@ function PaymentApplicationFormContent({
     })();
   }, [isEdit, qFromAppId, store.api, context, form, formToday, orgCurrency, orgPaymentTerms]);
 
+  // Duplicate as new draft from ?duplicateFrom=, copying all fields, tables, and lines.
+  const qDuplicateFromId = useMemo(() => {
+    const raw = searchParams.get("duplicateFrom");
+    const parsed = Number(raw);
+    return raw && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [searchParams]);
+  const appliedDuplicateRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (isEdit || qDuplicateFromId === null) return;
+    if (appliedDuplicateRef.current === qDuplicateFromId) return;
+    appliedDuplicateRef.current = qDuplicateFromId;
+    void (async () => {
+      try {
+        setError("");
+        const sourceApp = await paymentApplicationsApi.get(
+          store.api,
+          context,
+          qDuplicateFromId,
+        );
+        form.reset({
+          clientId: "",
+          projectId: sourceApp.project_id ? String(sourceApp.project_id) : "",
+          contractId: sourceApp.contract_id ? String(sourceApp.contract_id) : "",
+          reference: `${sourceApp.reference}-COPY`,
+          applicationNumber: String((sourceApp.application_number || 0) + 1),
+          issueDate: formToday,
+          subject: sourceApp.subject,
+          attention: sourceApp.attention ?? "",
+          clientName: sourceApp.client_name,
+          clientAddress: sourceApp.client_address ?? "",
+          projectName: sourceApp.project_name ?? "",
+          retentionPercent: String(sourceApp.retention_percent),
+          taxPercent: String(sourceApp.tax_percent),
+          currency: normalizeCurrency(sourceApp.currency) || orgCurrency,
+          paymentTerms: sourceApp.payment_terms ?? orgPaymentTerms,
+          bankDetails: sourceApp.bank_details ?? "",
+        });
+        setTables(
+          extractWorkTables(sourceApp.lines, sourceApp.meta_json).map((t, idx) => ({
+            id: `table-${idx + 1}`,
+            title: t.title,
+            lines: t.lines,
+            customColumns: t.customColumns,
+            hideTotalInPdf: t.hideTotalInPdf,
+            columnLabels: t.columnLabels,
+            autoMergeColumns: t.autoMergeColumns,
+          })),
+        );
+        setDuplicatedMeta(sourceApp.meta_json);
+        setDuplicateSourceRef(sourceApp.reference);
+        setLinesDirty(true);
+      } catch (err) {
+        setError(safeMessage(err));
+      }
+    })();
+  }, [
+    isEdit,
+    qDuplicateFromId,
+    store.api,
+    context,
+    form,
+    formToday,
+    orgCurrency,
+    orgPaymentTerms,
+  ]);
+
   // Single-project orgs: preselect the only project instead of fabricating an id at save.
   const projectAutoFilled = useRef(false);
   useEffect(() => {
@@ -595,7 +663,7 @@ function PaymentApplicationFormContent({
           }))
         : [];
     return {
-      ...(initial?.meta_json ?? {}),
+      ...(duplicatedMeta ?? initial?.meta_json ?? {}),
       custom_columns: tables[0]?.customColumns ?? [],
       hide_table_totals_pdf: Boolean(tables[0]?.hideTotalInPdf),
       column_labels: tables[0]?.columnLabels ?? {},
@@ -774,6 +842,12 @@ function PaymentApplicationFormContent({
         {progressiveSourceRef && (
           <InlineAlert tone="info">
             Progressive claim based on <strong>{progressiveSourceRef}</strong>. Previous work is carried forward as baseline—enter only the new work completed in <strong>CURR WORK</strong> until items reach 100%.
+          </InlineAlert>
+        )}
+
+        {duplicateSourceRef && (
+          <InlineAlert tone="info">
+            Duplicating <strong>{duplicateSourceRef}</strong> as a new draft. Review the reference, application number, and amounts, then click <strong>Save Draft</strong>.
           </InlineAlert>
         )}
 

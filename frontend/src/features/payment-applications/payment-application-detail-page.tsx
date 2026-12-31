@@ -6,6 +6,7 @@ import {
   Building2,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -385,6 +386,16 @@ export function PaymentApplicationDetailPage() {
                       Create Next Claim
                     </Link>
                   )}
+
+                {canEdit && (
+                  <Link
+                    to={`${listPath}/new?duplicateFrom=${app.id}`}
+                    className={buttonVariants({ variant: "secondary" })}
+                  >
+                    <Copy aria-hidden="true" />
+                    Duplicate
+                  </Link>
+                )}
 
                 {canEdit && app.status === "draft" && (
                   <Button
