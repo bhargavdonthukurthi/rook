@@ -132,6 +132,7 @@ export function QuoteKanbanBoard({
                   {cards.map((row) => {
                     const overdue = isFollowUpOverdue(row, organization.timezone);
                     const pending = busyId === row.id;
+                    const actionable = !row.archived_at && row.is_latest_revision;
                     return (
                       <article
                         key={row.id}
@@ -144,11 +145,14 @@ export function QuoteKanbanBoard({
                           >
                             {row.reference || `Draft #${row.id}`}
                           </Link>
-                          {formatQuoteRevisionBadge(row.revision_number) && (
-                            <Badge tone="neutral">
-                              {formatQuoteRevisionBadge(row.revision_number)}
-                            </Badge>
-                          )}
+                          <span className="inline-flex flex-wrap gap-1">
+                            {formatQuoteRevisionBadge(row.revision_number) && (
+                              <Badge tone="neutral">
+                                {formatQuoteRevisionBadge(row.revision_number)}
+                              </Badge>
+                            )}
+                            {row.archived_at && <Badge tone="neutral">Archived</Badge>}
+                          </span>
                         </div>
                         <p className="text-muted-foreground truncate">
                           {row.recipient || "No client"}
@@ -178,7 +182,7 @@ export function QuoteKanbanBoard({
                           </div>
                         )}
                         <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border">
-                          {canManage && row.status === "draft" && (
+                          {canManage && actionable && row.status === "draft" && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -203,7 +207,7 @@ export function QuoteKanbanBoard({
                               Issue
                             </Button>
                           )}
-                          {canEdit && row.status === "open" && Boolean(row.issued_at) &&
+                          {canEdit && actionable && row.status === "open" && Boolean(row.issued_at) &&
                             col.id !== "under_negotiation" && (
                               <Button
                                 size="sm"
@@ -227,7 +231,7 @@ export function QuoteKanbanBoard({
                                 Negotiate
                               </Button>
                             )}
-                          {canEdit && row.status === "open" && Boolean(row.issued_at) &&
+                          {canEdit && actionable && row.status === "open" && Boolean(row.issued_at) &&
                             col.id !== "on_hold" && (
                               <Button
                                 size="sm"
@@ -255,7 +259,7 @@ export function QuoteKanbanBoard({
                             to={`/org/${orgId}/quotes/${row.id}`}
                             className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline ml-auto"
                           >
-                            {canManage && row.status === "pending_approval" && !row.issued_at ? "Review approval" : "Open"} <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                            {canManage && actionable && row.status === "pending_approval" && !row.issued_at ? "Review approval" : "Open"} <ArrowRight className="h-3 w-3" aria-hidden="true" />
                           </Link>
                         </div>
                       </article>
