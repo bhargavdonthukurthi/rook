@@ -624,11 +624,12 @@ pub fn currency_exponent(code: Option<&str>) -> i32 {
 }
 
 /// Known ISO currencies whose exponent differs from the ledger's current fallback.
+/// Source: datasets/currency-codes, revision aa9ca4b5a52eeb80d4d04cb2fee136aed9edd483.
 /// This identifies unsafe external integrations; it does not change stored units.
 pub fn known_currency_scale_mismatch(code: &str) -> bool {
     matches!(code.trim().to_ascii_uppercase().as_str(),
-        "BIF" | "CLF" | "CLP" | "DJF" | "GNF" | "IQD" | "JOD" | "KMF" | "LYD" |
-        "PYG" | "RWF" | "TND" | "UGX" | "UYW" | "VUV" | "XAF" | "XOF" | "XPF")
+        "BIF" | "CLF" | "CLP" | "DJF" | "GNF" | "IQD" | "ISK" | "JOD" | "KMF" | "LYD" |
+        "PYG" | "RWF" | "TND" | "UGX" | "UYI" | "UYW" | "VUV" | "XAF" | "XOF" | "XPF")
 }
 
 pub fn to_minor(value: f64, exponent: i32) -> i64 {

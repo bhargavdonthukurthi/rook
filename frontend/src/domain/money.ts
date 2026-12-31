@@ -66,17 +66,19 @@ export function currencyExponent(code: string | null | undefined): number {
 export function exponentForCurrency(value: string | null | undefined): number {
   return currencyExponent(normalizeCurrency(value));
 }
-/** Compare the ledger's existing scale with the browser's ISO currency data without changing stored amounts. */
+/** Active ISO currencies whose minor-unit scale differs from Rook's existing ledger scale.
+ * Source: datasets/currency-codes, revision aa9ca4b5a52eeb80d4d04cb2fee136aed9edd483.
+ * This is a warning only: stored values must not be reinterpreted until migrated.
+ */
+const knownStandardScaleMismatches: Readonly<Record<string, number>> = {
+  BIF: 0, CLF: 4, CLP: 0, DJF: 0, GNF: 0, IQD: 3, ISK: 0, JOD: 3, KMF: 0,
+  LYD: 3, PYG: 0, RWF: 0, TND: 3, UGX: 0, UYI: 0, UYW: 4, VUV: 0,
+  XAF: 0, XOF: 0, XPF: 0,
+};
 export function currencyScaleMismatch(value: string | null | undefined): { ledger: number; standard: number } | null {
   const code = normalizeCurrency(value);
-  if (!code) return null;
-  try {
-    const standard = new Intl.NumberFormat("en", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits;
-    const ledger = currencyExponent(code);
-    return standard !== undefined && standard !== ledger ? { ledger, standard } : null;
-  } catch {
-    return null;
-  }
+  if (!code || !Object.hasOwn(knownStandardScaleMismatches, code)) return null;
+  return { ledger: currencyExponent(code), standard: knownStandardScaleMismatches[code]! };
 }
 
 export function safeMinor(value: number): number {
