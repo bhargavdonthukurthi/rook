@@ -6,7 +6,7 @@ import {
 import { QuoteKanbanBoard } from "./quote-kanban-board";
 import { useId, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
-import type { ColumnDef } from "@tanstack/react-table";
+import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
 import { ChevronDown, Copy, Funnel, Pencil, Plus } from "lucide-react";
 import {
   Badge,
@@ -37,6 +37,7 @@ import {
   QuickViewPanel,
   QuickViewTabs,
   RowActions,
+  selectionColumn,
   readTableState,
   statusLabel,
   tableAmountColumn,
@@ -52,14 +53,14 @@ import { currencyExponent, normalizeCurrency } from "../../domain/money";
 import { dateOnly, orgCalendarDate } from "../../domain/dates";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
-import { useAnyDocumentsInfinite, useAnyDocumentsPaged, useDocumentCustomerOptions } from "./hooks";
+import { useAnyDocumentsInfinite, useAnyDocumentsPaged, useDocumentCustomerOptions, useInvalidateDocuments } from "./hooks";
 import {
   effectiveCurrency,
   currencyConflict,
   savedMinor,
   type AnyDocumentRow,
 } from "./model";
-import { safeMessage } from "../../api/errors";
+import { ApiError, safeMessage } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { useAuth } from "../../auth/provider";
 import { canEditNonRetail, canManage } from "../../auth/permissions";
@@ -201,6 +202,10 @@ export default function DocumentsPage() {
   const lifecycleError = useRef("");
   const action = useResourceAction((error) => { lifecycleError.current = safeMessage(error); });
   const [lifecycle, setLifecycle] = useState<{doc: AnyDocumentRow; kind: "archive" | "restore" | "delete"} | null>(null);
+  const invalidateDocuments = useInvalidateDocuments();
+  const [selectionState, setSelectionState] = useState<{ scope: string; rows: RowSelectionState }>({ scope: "", rows: {} });
+  const [bulkRequest, setBulkRequest] = useState<{ docs: AnyDocumentRow[]; operation: "archive" | "restore"; scope: string } | null>(null);
+  const [bulkReport, setBulkReport] = useState<{ scope: string; action: "archive" | "restore"; succeeded: number; failures: { label: string; message: string }[] } | null>(null);
   const capabilities = useWorkspaceCapabilities();
   const [params, setParams] = useSearchParams();
   const isInvoice = kind === "invoice";
@@ -382,6 +387,8 @@ export default function DocumentsPage() {
   };
   const { status, client, from, to, archived } = filters;
   const showArchived = archived === "1";
+  const selectionScope = JSON.stringify([context.sessionKey, context.generation, context.orgId, context.userId, kind, params.toString()]);
+  const selectedRows = selectionState.scope === selectionScope ? selectionState.rows : {};
   const SERVER_SORTS = new Set([
     "created_at",
     "reference",
@@ -462,6 +469,7 @@ export default function DocumentsPage() {
 
   const columns = useMemo<ColumnDef<AnyDocumentRow>[]>(
     () => [
+      ...(canManage(role) ? [selectionColumn<AnyDocumentRow>((row) => row.reference || `${noun} #${row.id}`)] : []),
       tableTokenColumn(
         {
           accessorKey: "reference",
@@ -1166,6 +1174,10 @@ export default function DocumentsPage() {
         />
       }
     >
+      {bulkReport?.scope === selectionScope && <InlineAlert tone={bulkReport.failures.length ? "warning" : "info"}>
+        {bulkReport.succeeded} {bulkReport.succeeded === 1 ? noun : `${noun}s`} {bulkReport.action === "archive" ? "archived" : "restored"}.
+        {bulkReport.failures.length > 0 && <><p>{bulkReport.failures.length} need review. Refresh the list before trying again.</p><ul>{bulkReport.failures.map((failure) => <li key={failure.label}>{failure.label}: {failure.message}</li>)}</ul></>}
+      </InlineAlert>}
       {rows.some(currencyConflict) && (
         <InlineAlert tone="warning">
           Stored document currency is used. Metadata contains a different
@@ -1215,6 +1227,14 @@ export default function DocumentsPage() {
           data={hasInvalidAdv ? [] : data}
           columns={columns}
           getRowId={(r) => String(r.id)}
+          {...(canManage(role) ? {
+            rowSelection: selectedRows,
+            onRowSelectionChange: (update: RowSelectionState | ((previous: RowSelectionState) => RowSelectionState)) => setSelectionState({ scope: selectionScope, rows: typeof update === "function" ? update(selectedRows) : update }),
+            bulkActions: (ids: string[]) => <Button type="button" size="sm" variant="secondary" onClick={() => {
+              const selected = data.filter((row) => ids.includes(String(row.id)));
+              if (selected.length) { setBulkReport(null); setBulkRequest({ docs: selected, operation: showArchived ? "restore" : "archive", scope: selectionScope }); }
+            }}>{showArchived ? "Restore selected" : "Archive selected"}</Button>,
+          } : {})}
           filters={
             <>
               {clientFilterControl}
@@ -1245,6 +1265,31 @@ export default function DocumentsPage() {
         />
         )}
       </QuickViewPanel>
+      {bulkRequest && <ConfirmDialog open title={`${bulkRequest.operation === "restore" ? "Restore" : "Archive"} selected ${noun}s?`} description={`${bulkRequest.docs.length} selected ${bulkRequest.docs.length === 1 ? noun : `${noun}s`} will be processed individually. Existing history remains available; any failures will be shown for review.`} confirmLabel={bulkRequest.operation === "restore" ? "Restore selected" : "Archive selected"} destructive={false} onOpenChange={(open) => { if (!open) setBulkRequest(null); }} onConfirm={async () => {
+        const request = bulkRequest;
+        if (!request || request.scope !== selectionScope || !store.isCurrent(context)) {
+          setBulkRequest(null);
+          throw new Error("The list changed. Select the documents again.");
+        }
+        const operation = request.operation;
+        let succeeded = 0;
+        const failures: { label: string; message: string }[] = [];
+        for (const doc of request.docs) {
+          if (!store.isCurrent(context)) return;
+          try {
+            await documentsApi[operation](store.api, context, doc.id);
+            succeeded += 1;
+          } catch (error) {
+            const uncertain = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+            failures.push({ label: `${doc.reference || `Draft #${doc.id}`} (#${doc.id})`, message: uncertain ? "Outcome uncertain; check this record before retrying." : safeMessage(error) });
+          }
+        }
+        if (!store.isCurrent(context)) return;
+        setSelectionState({ scope: selectionScope, rows: {} });
+        setBulkReport({ scope: request.scope, action: operation, succeeded, failures });
+        void invalidateDocuments(context).catch(() => undefined);
+        setBulkRequest(null);
+      }} />}
       {lifecycle && <ConfirmDialog open title={`${lifecycle.kind === "delete" ? "Delete" : lifecycle.kind === "archive" ? "Archive" : "Restore"} ${noun}?`} description={lifecycle.kind === "delete" ? "Permanently delete this draft? Linked records or a saved PDF prevent deletion." : `${lifecycle.kind === "archive" ? "Archive" : "Restore"} ${lifecycle.doc.reference || "this draft"}? Existing history remains available.`} confirmLabel={lifecycle.kind === "delete" ? "Confirm deletion" : lifecycle.kind === "archive" ? "Confirm archive" : "Confirm restore"} onOpenChange={(open) => { if (!open) setLifecycle(null); }} onConfirm={async () => { lifecycleError.current = ""; const ok = await action.run(() => lifecycle.kind === "delete" ? documentsApi.remove(store.api, context, lifecycle.doc.id) : documentsApi[lifecycle.kind](store.api, context, lifecycle.doc.id), ["documents", "document"], "Document updated."); if (!ok) throw new Error(lifecycleError.current || "The document could not be updated."); setLifecycle(null); }} />}
     </ListPage>
   );

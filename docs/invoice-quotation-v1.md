@@ -169,6 +169,7 @@ These are code observations, not end-to-end validation:
 - [x] Read the saved customer tax snapshot before sanitizing public metadata, so authorized customer portals can display the document’s tax ID without exposing unrelated metadata. Unverified.
 - [x] Exclude rates-only quotations from total-amount filters in both lists and matching CSV exports, and explain this in the UI. Unverified.
 - [x] Identify rates-only quotations in generic document CSV exports and leave calculated total and amount fields blank, so reference quantities are not presented as a fixed quotation price. Missing stored minor-unit amounts are also blank instead of fabricated zeros. Unverified.
+- [x] Add page-scoped bulk archive and restore to invoice, quotation and credit-note lists. Actions run individually with a confirmation and report failures or uncertain outcomes; permanent deletion remains individual. Unverified.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [x] Make typed discount, retention, shipping, adjustment and round-off values authoritative, including zero; old metadata can no longer restore cleared amounts. Direct typed backend callers must provide those fields; the HTTP adapter still copies legacy metadata when a top-level field is omitted. Unverified; review existing development fixtures and conversions.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
