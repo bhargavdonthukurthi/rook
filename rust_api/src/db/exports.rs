@@ -2013,7 +2013,7 @@ async fn load_b2b_for_accounting(
 ) -> Result<Vec<serde_json::Value>, AppError> {
     let mut sql =
         "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, client_address, \
-        status, issue_date, due_date, currency, items_json, tax_percent, tax_amount_minor, prices_include_tax, \
+        status, issue_date, due_date, currency, items_json AS accounting_items_raw, tax_percent, tax_amount_minor, prices_include_tax, \
         subtotal_minor, discount_amount_minor, total_minor, payment_terms, notes, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.source_invoice_reference') ELSE NULL END AS source_invoice_reference \
@@ -2039,7 +2039,17 @@ async fn load_b2b_for_accounting(
                 "Too many documents to export. Narrow the date range.".to_string(),
             ));
         }
-        list.push(crate::db::row::row_to_json(&r)?);
+        let mut doc = crate::db::row::row_to_json(&r)?;
+        let object = doc.as_object_mut().ok_or_else(|| AppError::Internal("Accounting document is invalid.".into()))?;
+        let raw = object.remove("accounting_items_raw").and_then(|value| value.as_str().map(str::to_string))
+            .ok_or_else(|| AppError::UnprocessableEntity("The saved document items need review before exporting.".into()))?;
+        let items: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|_| AppError::UnprocessableEntity("The saved document items need review before exporting.".into()))?;
+        if !items.is_array() && !items.is_object() {
+            return Err(AppError::UnprocessableEntity("The saved document items need review before exporting.".into()));
+        }
+        object.insert("items_json".to_string(), items);
+        list.push(doc);
     }
     Ok(list)
 }
