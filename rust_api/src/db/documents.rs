@@ -1982,21 +1982,15 @@ pub(crate) const QUOTE_PRICING_VALID_SQL: &str = "CASE WHEN kind != 'quote' THEN
 
 /// Report totals must not treat malformed pricing metadata as a fixed-price quote.
 async fn ensure_quote_report_data(db: &Connection, org_id: i64, require_minor: bool) -> Result<(), AppError> {
-    let mut rows = db.query(
-        "SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' \
+    let sql = format!("SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' \
          AND is_latest_revision = 1 AND archived_at IS NULL AND ( \
-           CASE WHEN json_valid(meta_json) THEN \
-             CASE WHEN json_type(meta_json) = 'object' AND ( \
-               json_type(meta_json, '$.quote_pricing_mode') IS NULL \
-               OR json_type(meta_json, '$.quote_pricing_mode') = 'null' \
-               OR (json_type(meta_json, '$.quote_pricing_mode') = 'text' \
-                 AND json_extract(meta_json, '$.quote_pricing_mode') IN ('priced', 'rates_only')) \
-             ) THEN 0 ELSE 1 END \
-           ELSE 1 END = 1 \
+           ({QUOTE_PRICING_VALID_SQL}) = 0 \
            OR (total_minor IS NOT NULL AND typeof(total_minor) != 'integer') \
            OR (? = 1 AND total_minor IS NULL AND CASE WHEN json_valid(meta_json) \
              THEN COALESCE(json_extract(meta_json, '$.quote_pricing_mode'), '') != 'rates_only' ELSE 1 END) \
-         ) LIMIT 1",
+         ) LIMIT 1");
+    let mut rows = db.query(
+        &sql,
         [LibsqlValue::Integer(org_id), LibsqlValue::Integer(i64::from(require_minor))],
     ).await?;
     let invalid = rows.next().await?;
