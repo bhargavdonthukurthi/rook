@@ -943,7 +943,7 @@ export function DocumentEditor({
         )}
         {failure && (
           <InlineAlert tone="error">
-            {failure.step === "save" && failure.error instanceof ApiError && failure.error.status === 409
+            {failure.step === "save" && saved && failure.error instanceof ApiError && failure.error.status === 409
               ? "This document was changed by someone else. Reload it and compare before saving."
               : safeMessage(failure.error)}
             {failure.step === "save" && !saved && (
@@ -972,7 +972,7 @@ export function DocumentEditor({
                   : "Retry status change"}
               </Button>
             )}
-            {failure.error instanceof ApiError &&
+            {saved && failure.error instanceof ApiError &&
               failure.error.status === 409 && (
                 <Button
                   type="button"
