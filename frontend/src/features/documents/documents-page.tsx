@@ -1219,6 +1219,11 @@ export default function DocumentsPage() {
               query.isError && !kanbanQuery.data && !hasInvalidAdv ? <ErrorState title="Could not load quotes" description={safeMessage(query.error)} onRetry={() => void query.refetch()} /> :
               !kanbanData.some((row) => row.status !== "superseded") ? <EmptyState filtered={isFiltered || hasActiveAdv || Boolean(kanbanNeedle)} onClear={() => setParams(clearAllAdvParams(applyFilters(writeTableState(params, { ...tableState, globalFilter: "", pagination: { ...tableState.pagination, pageIndex: 0 } }), emptyFilters)), { replace: true })} title={hasInvalidAdv ? "Fix invalid filter to view quotes" : isFiltered || hasActiveAdv || kanbanNeedle ? "No matching pipeline quotes" : "No pipeline quotes yet"} description="Superseded revisions are available in List view." action={isFiltered || hasActiveAdv || kanbanNeedle ? undefined : newDocument} /> :
               <QuoteKanbanBoard rows={kanbanData} orgId={context.orgId} canManage={canManage(role)} canEdit={canEdit} />}
+            {!hasInvalidAdv && kanbanQuery.isRefetchError && !kanbanQuery.isFetchNextPageError && (
+              <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void kanbanQuery.refetch()}>Retry</Button>}>
+                The pipeline could not be refreshed. The displayed quotations may be out of date; refresh before making changes.
+              </InlineAlert>
+            )}
             {!hasInvalidAdv && kanbanQuery.isFetchNextPageError && <InlineAlert tone="error">Could not load more quotes. The quotes already loaded are still available.</InlineAlert>}
             {!hasInvalidAdv && kanbanQuery.data && <p className="text-sm text-muted-foreground">Loaded {rows.length} of {kanbanQuery.data.pages[0]?.total ?? 0} matching documents. Superseded revisions appear in List view.</p>}
             {!hasInvalidAdv && kanbanQuery.hasNextPage && <Button type="button" variant="secondary" pending={kanbanQuery.isFetchingNextPage} onClick={() => void kanbanQuery.fetchNextPage()}>{kanbanQuery.isFetchNextPageError ? "Retry loading quotes" : "Load more quotes"}</Button>}
