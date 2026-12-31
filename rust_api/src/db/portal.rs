@@ -1721,6 +1721,16 @@ pub async fn get_public_portal(
                 .is_some_and(|reference| doc.get("pdf_reference").and_then(JsonValue::as_str) == Some(reference))
                 && doc.get("storage_key").and_then(JsonValue::as_str)
                     .is_some_and(|s| !s.trim().is_empty()));
+        // Read the document snapshot before filtering internal metadata; the tax ID
+        // is returned separately only after the portal access checks above.
+        let client_tax_id = doc.get("meta_json")
+            .and_then(|metadata| metadata.get("client_tax_id"))
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| JsonValue::String(value.to_string()))
+            .unwrap_or(JsonValue::Null);
+
         if let JsonValue::Object(ref mut map) = doc {
             map.remove("issued_pdf_storage_key");
             map.remove("storage_key");
@@ -1738,14 +1748,6 @@ pub async fn get_public_portal(
                 map.insert("meta_json".to_string(), sanitize_public_meta_json(&meta));
             }
         }
-
-        let client_tax_id = doc.get("meta_json")
-            .and_then(|metadata| metadata.get("client_tax_id"))
-            .and_then(JsonValue::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| JsonValue::String(value.to_string()))
-            .unwrap_or(JsonValue::Null);
 
         let mut payments = Vec::new();
         let mut paid_minor = 0_i64;
