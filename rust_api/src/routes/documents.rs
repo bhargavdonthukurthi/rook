@@ -140,7 +140,8 @@ fn normalize_custom_table_object(
 pub(crate) fn value_to_payload(mut val: Value) -> Result<DocumentPayload, AppError> {
     let mut meta = match val.get("meta_json").cloned() {
         Some(Value::Object(m)) => m,
-        _ => serde_json::Map::new(),
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(_) => return Err(AppError::UnprocessableEntity("Document metadata must be an object.".into())),
     };
 
     let extra_keys = [

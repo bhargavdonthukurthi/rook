@@ -2854,6 +2854,11 @@ pub async fn save_document_with_modules(
     may_manage: bool,
     enabled_modules: Option<&std::collections::HashSet<String>>,
 ) -> Result<Value, AppError> {
+    if payload.meta_json.is_null() {
+        payload.meta_json = json!({});
+    } else if !payload.meta_json.is_object() {
+        return Err(AppError::UnprocessableEntity("Document metadata must be an object.".into()));
+    }
     let mut loaded_modules: Option<std::collections::HashSet<String>> = None;
     for (field, name) in [
         (&mut payload.issue_date, "issue_date"),
@@ -2914,6 +2919,9 @@ pub async fn save_document_with_modules(
     } else {
         None
     };
+    if previous.as_ref().is_some_and(|row| row.get("kind").and_then(Value::as_str) == Some("quote") && row.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1)) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before editing.".into()));
+    }
     if payload.kind == "credit_note" && previous.as_ref().is_some_and(|row| row.get("client_id").and_then(Value::as_i64) != payload.client_id) {
         return Err(AppError::Conflict("A credit note cannot change its associated customer.".into()));
     }
@@ -2938,9 +2946,11 @@ pub async fn save_document_with_modules(
             || meta_obj.and_then(|meta| meta.get("source_invoice_reference")).and_then(Value::as_str) != source.get("reference").and_then(Value::as_str)
         { return Err(AppError::Conflict("A debit note must retain its original invoice, customer, currency, number and document type.".into())); }
     }
-    let mode = meta_obj
-        .and_then(|m| m.get("quote_pricing_mode"))
-        .and_then(|v| v.as_str());
+    let mode = match meta_obj.and_then(|m| m.get("quote_pricing_mode")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(mode)) => Some(mode.as_str()),
+        Some(_) => return Err(AppError::UnprocessableEntity("Unknown quote pricing mode".into())),
+    };
     if let Some(m) = mode {
         if m != "priced" && m != "rates_only" {
             return Err(AppError::UnprocessableEntity(
