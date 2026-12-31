@@ -571,8 +571,9 @@ export function DocumentEditor({
   const internallyApproved = !dirty && latestApproval?.decision === "approved";
   const quoteApprovalRequired = initial.kind === "quote" && (!canManage(role) || (!internallyApproved && (
     approvalPolicy.data?.enabled && (
+      values.quotePricingMode === "rates_only" || !breakdown ||
       (values.currencyCode || base.currencyCode || organization.currency).toUpperCase() !== organization.currency.toUpperCase() ||
-      (breakdown?.total ?? 0) >= approvalPolicy.data.threshold_minor
+      breakdown.total >= approvalPolicy.data.threshold_minor
     )
   )));
   const unfinished = failure?.step === "status" || failure?.step === "pdf";
@@ -703,6 +704,7 @@ export function DocumentEditor({
     >
       {debitNote && <InlineAlert tone="info">This debit note is an additional charge for the original invoice. Its customer, currency, number and document type must stay linked to that invoice. Its PDF uses the standard layout so the debit-note heading is retained.</InlineAlert>}
       {initial.kind === "quote" && approvalHistory.isError && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalHistory.refetch()}>Try again</Button>}>Could not load internal approval history. Save a draft or retry before continuing.</InlineAlert>}
+      {initial.kind === "quote" && approvalPolicy.data?.enabled && values.quotePricingMode === "rates_only" && !recordLocked && <InlineAlert tone="info">Rates-only quotations require internal approval when this policy is enabled because they have no fixed total to compare with the threshold.</InlineAlert>}
       {initial.kind === "quote" && approvalPolicy.isError && <InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalPolicy.refetch()}>Try again</Button>}>Could not load quotation approval requirements. You can still save a draft.</InlineAlert>}
       <div className="document-editor-page">
         {/* Static command bar and compact save strip follow the shared editor convention. */}

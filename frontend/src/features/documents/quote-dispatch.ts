@@ -2,6 +2,7 @@ import type { ApiClient, RequestContext } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import { documentsApi } from "../../api/documents";
 import { effectiveCurrency, type AnyDocumentRow } from "./model";
+import { isRatesOnly } from "../../domain/quote-pricing";
 
 /** Keep the explicit internal-review step in both existing dispatch UIs. The server
  * remains authoritative for role, tenant, revision and issuance eligibility. */
@@ -16,9 +17,13 @@ export async function prepareQuoteForDispatch(
     throw new ApiError(409, "This quotation revision is not available to send or share.");
   }
   const policy = await documentsApi.getApprovalPolicy(api, context);
+  if (policy.enabled && row.total_minor == null) {
+    throw new ApiError(422, "Review the saved quotation total before issuing.");
+  }
   const required = policy.enabled && (
+    isRatesOnly(row.kind, row.meta_json) ||
     effectiveCurrency(row, organizationCurrency).trim().toUpperCase() !== organizationCurrency.trim().toUpperCase() ||
-    (row.total_minor ?? 0) >= policy.threshold_minor
+    (row.total_minor != null && row.total_minor >= policy.threshold_minor)
   );
   if (required) {
     const history = await documentsApi.listRevisions(api, context, row.id);

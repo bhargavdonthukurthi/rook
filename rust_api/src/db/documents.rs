@@ -6467,33 +6467,50 @@ pub async fn issue_quote_revision_with_role(
     let policy = get_quote_approval_policy(&tx, org_id).await?;
     if policy.enabled {
         let doc = document;
-        let total_minor = doc.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-        let doc_currency = doc
-            .get("currency")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_ascii_uppercase();
+        let total_minor = doc.get("total_minor").and_then(Value::as_i64)
+            .ok_or_else(|| AppError::UnprocessableEntity("Review the saved quotation total before issuing.".into()))?;
+        let doc_currency = normalize_currency(doc.get("currency").and_then(Value::as_str))
+            .ok_or_else(|| AppError::UnprocessableEntity("Review the saved quotation currency before issuing.".into()))?;
+        // Read the raw JSON: row_to_json intentionally replaces invalid JSON with an
+        // empty object, which cannot be used to decide whether a quote has a fixed value.
+        let mut meta_rows = tx.query(
+            "SELECT meta_json FROM documents WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(quote_id)],
+        ).await?;
+        let raw_meta = meta_rows.next().await?
+            .and_then(|row| row.get::<String>(0).ok())
+            .ok_or_else(|| AppError::UnprocessableEntity("Review the saved quotation pricing mode before issuing.".into()))?;
+        while meta_rows.next().await?.is_some() {}
+        drop(meta_rows);
+        let metadata: Value = serde_json::from_str(&raw_meta)
+            .map_err(|_| AppError::UnprocessableEntity("Review the saved quotation pricing mode before issuing.".into()))?;
+        let meta = metadata.as_object()
+            .ok_or_else(|| AppError::UnprocessableEntity("Review the saved quotation pricing mode before issuing.".into()))?;
+        let rates_only = match meta.get("quote_pricing_mode") {
+            None | Some(Value::Null) => false,
+            Some(Value::String(mode)) if mode == "priced" => false,
+            Some(Value::String(mode)) if mode == "rates_only" => true,
+            _ => return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before issuing.".into())),
+        };
         let mut org_rows = tx
             .query(
                 "SELECT currency FROM orgs WHERE id = ?",
                 [LibsqlValue::Integer(org_id)],
             )
             .await?;
-        let org_currency = org_rows
-            .next()
-            .await?
-            .and_then(|r| r.get::<String>(0).ok())
-            .unwrap_or_else(|| "USD".to_string())
-            .trim()
-            .to_ascii_uppercase();
+        let org_currency_value = org_rows.next().await?.and_then(|r| r.get::<String>(0).ok());
+        while org_rows.next().await?.is_some() {}
         drop(org_rows);
+        let org_currency = normalize_currency(org_currency_value.as_deref())
+            .ok_or_else(|| AppError::UnprocessableEntity("Review the organization currency before issuing this quotation.".into()))?;
         let rev_num = doc
             .get("revision_number")
             .and_then(|v| v.as_i64())
             .unwrap_or(1);
-        let cross_currency = !doc_currency.is_empty() && doc_currency != org_currency;
-        if cross_currency || total_minor >= policy.threshold_minor {
+        let cross_currency = doc_currency != org_currency;
+        // A rates-only quote has no fixed contract value, so a threshold alone
+        // cannot establish that it is below the approval limit.
+        if rates_only || cross_currency || total_minor >= policy.threshold_minor {
             let mut app_rows = tx
                 .query(
                     "SELECT decision FROM quote_internal_approvals \
@@ -6510,6 +6527,7 @@ pub async fn issue_quote_revision_with_role(
                 Some(row) => row.get::<String>(0)? == "approved",
                 None => false,
             };
+            while app_rows.next().await?.is_some() {}
             drop(app_rows);
             if !has_approval {
                 if role_satisfies_approval(user_role, &policy.required_role) {
@@ -6528,7 +6546,7 @@ pub async fn issue_quote_revision_with_role(
                     .await?;
                 } else {
                     return Err(AppError::Conflict(format!(
-                        "Internal approval by '{}' is required before issuing quotations at or above threshold.",
+                        "Internal approval by '{}' is required before issuing this quotation.",
                         policy.required_role
                     )));
                 }

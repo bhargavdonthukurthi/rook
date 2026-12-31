@@ -84,7 +84,7 @@ export function QuoteApprovalPolicyCard() {
       <div className="space-y-4">
         <p className="text-xs text-muted-foreground">
           Optional governance rule. When enabled, quotations at or above the value threshold
-          require internal approval before non-approver team members can issue them.
+          require internal approval before non-approver team members can issue them. Cross-currency and rates-only quotations also require approval because the threshold cannot be compared directly.
         </p>
         {error && <InlineAlert tone="error">{error}</InlineAlert>}
         <Checkbox

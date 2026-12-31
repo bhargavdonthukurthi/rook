@@ -364,15 +364,16 @@ function DocumentDetail({
     kind === "quote" && Boolean(row.issued_at) &&
     ["rejected", "changes_requested"].includes(row.status);
   const policy = approvalPolicy.data;
-  const approvalRequired = policy?.enabled && (currency !== organization.currency || (row.total_minor ?? 0) >= policy.threshold_minor);
+  const missingApprovalTotal = kind === "quote" && policy?.enabled && row.total_minor == null;
+  const approvalRequired = policy?.enabled && (ratesOnly || missingApprovalTotal || currency !== organization.currency || (row.total_minor != null && row.total_minor >= policy.threshold_minor));
   const latestApproval = history.data?.internal_approvals.find((entry) => entry.document_id === id && entry.revision_number === row.revision_number && !entry.invalidated_at);
   const alreadyApproved = latestApproval?.decision === "approved";
-  const canReview = kind === "quote" && canManage(role) && !!policy && !!history.data && (role === "owner" || policy.required_role !== "owner") && !alreadyApproved && !row.archived_at && row.is_latest_revision && row.status === "pending_approval";
+  const canReview = kind === "quote" && canManage(role) && !missingApprovalTotal && !!policy && !!history.data && (role === "owner" || policy.required_role !== "owner") && !alreadyApproved && !row.archived_at && row.is_latest_revision && row.status === "pending_approval";
   const canIssueQuote =
     canManage(role) &&
     !row.archived_at &&
     kind === "quote" &&
-    row.is_latest_revision &&
+    row.is_latest_revision && !missingApprovalTotal &&
     !!policy && (!approvalRequired || alreadyApproved || role === "owner" || policy.required_role !== "owner") &&
     (["draft", "pending_approval"].includes(row.status) || (!row.issued_at && row.status === "changes_requested"));
   const canRecordPayment =
@@ -381,7 +382,7 @@ function DocumentDetail({
     capabilities.invoicePayments &&
     !!transitions.data?.can_record_payment;
   const canSubmitQuoteForApproval = kind === "quote" && canManage(role) && canEdit &&
-    row.is_latest_revision && !row.issued_at &&
+    row.is_latest_revision && !row.issued_at && !missingApprovalTotal &&
     ["draft", "changes_requested"].includes(row.status) && Boolean(approvalRequired) && !alreadyApproved;
   const canRecordCustomerDecision = kind === "quote" && canManage(role) && canEdit &&
     Boolean(row.issued_at) && ["open", "changes_requested"].includes(row.status);
@@ -921,6 +922,8 @@ function DocumentDetail({
           </InlineAlert>
         )}
         {action.error && <InlineAlert tone="error">{action.error}</InlineAlert>}
+        {kind === "quote" && ratesOnly && policy?.enabled && !row.issued_at && <InlineAlert tone="info">This rates-only quotation needs internal approval because it has no fixed total to compare with the approval threshold.</InlineAlert>}
+        {missingApprovalTotal && <InlineAlert tone="warning">The saved quotation total is unavailable. Review its amounts before approval or issue; if it is a draft, open and save it again.</InlineAlert>}
         {approvalPolicy.isError && <InlineAlert tone="warning" action={<Button size="sm" variant="secondary" onClick={() => void approvalPolicy.refetch()}>Retry</Button>}>Could not load quotation approval requirements.</InlineAlert>}
         <TabsContent value="details" className="page-content document-record">
           {changeFeedback && <InlineAlert tone="warning" title="Requested changes">{changeFeedback}</InlineAlert>}
