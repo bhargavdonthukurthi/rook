@@ -155,7 +155,7 @@ export function QuoteRevisionsPanel({
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="font-medium tabular-nums">
-                      {isRatesOnly("quote", rev.meta_json) ? "Rates only" : <MoneyText minor={rev.total_minor ?? 0} currency={rev.currency || currency} />}
+                      {(rev.quote_pricing_valid === false || rev.quote_pricing_valid === 0) ? "Pricing unavailable" : isRatesOnly("quote", rev.meta_json) ? "Rates only" : rev.total_minor == null ? "Amount unavailable" : <MoneyText minor={rev.total_minor} currency={rev.currency || currency} />}
                     </span>
                     {!isCurrent && orgId !== null && (
                       <Link

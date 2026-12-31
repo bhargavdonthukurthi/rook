@@ -85,6 +85,8 @@ export default function DocumentFormPage() {
     return (
       <ErrorState description="Document kind does not match this route." />
     );
+  if (query.data?.kind === "quote" && (query.data.quote_pricing_valid === false || query.data.quote_pricing_valid === 0))
+    return <ErrorState title="Quotation needs review" description="Its saved pricing mode cannot be read. Ask an administrator to review the original data before editing or duplicating it." />;
   let startedFromClient = false;
   let initial = query.data
     ? toDraft(query.data, organization.currency)

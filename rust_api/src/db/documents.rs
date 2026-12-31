@@ -2173,6 +2173,7 @@ pub async fn list_document_page(
     let mut total_rows = db.query(&format!("SELECT COUNT(*) FROM documents {filtered}"), filtered_args.clone()).await?;
     let total = match total_rows.next().await? { Some(row) => row.get::<i64>(0)?, None => 0 };
     drop(total_rows);
+    let quote_total_sort = format!("CASE WHEN ({QUOTE_PRICING_VALID_SQL}) = 1 AND COALESCE(json_extract(CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{{}}' END, '$.quote_pricing_mode'), '') != 'rates_only' THEN total_minor END");
     let sort = match filters.sort.as_deref() {
         Some("reference") => "reference",
         Some("recipient") => client_expr,
@@ -2180,6 +2181,7 @@ pub async fn list_document_page(
         Some("issue_date") => "issue_date",
         Some("due_date") => "due_date",
         Some("status") => "status",
+        Some("total") if kind == "quote" => quote_total_sort.as_str(),
         Some("total") => "COALESCE(total_minor, total, 0)",
         Some("balance_due") => "COALESCE(balance_due_minor, balance_due, 0)",
         _ => "created_at",
@@ -2187,7 +2189,7 @@ pub async fn list_document_page(
     let direction = if filters.sort.is_none() || filters.descending { "DESC" } else { "ASC" };
     let limit = filters.limit.clamp(1, 100);
     let offset = filters.offset.max(0);
-    let sql = format!("SELECT {DOCUMENT_LIST_SUMMARY_COLUMNS} FROM documents {filtered} ORDER BY {sort} {direction}, id DESC LIMIT ? OFFSET ?");
+    let sql = format!("SELECT {DOCUMENT_LIST_SUMMARY_COLUMNS}, ({QUOTE_PRICING_VALID_SQL}) AS quote_pricing_valid FROM documents {filtered} ORDER BY {sort} {direction}, id DESC LIMIT ? OFFSET ?");
     filtered_args.push(LibsqlValue::Integer(limit));
     filtered_args.push(LibsqlValue::Integer(offset));
     let mut result_rows = db.query(&sql, filtered_args).await?;
@@ -2402,11 +2404,13 @@ async fn list_by_org_and_kind_filtered_impl(
         ));
     }
 
+    let quote_total_order = format!("CASE WHEN ({QUOTE_PRICING_VALID_SQL}) = 1 AND COALESCE(json_extract(CASE WHEN json_valid(meta_json) THEN meta_json ELSE '{{}}' END, '$.quote_pricing_mode'), '') != 'rates_only' THEN total_minor END");
     let order_col = match filters.sort.map(str::trim) {
         None | Some("") | Some("created_at") => "created_at",
         Some("reference") => "reference COLLATE NOCASE",
         Some("issue_date") => "issue_date",
         Some("due_date") => "due_date",
+        Some("total") if kind == "quote" => quote_total_order.as_str(),
         Some("total") => "total_minor",
         Some("balance_due") => "balance_due_minor",
         Some("status") => "status COLLATE NOCASE",
@@ -2629,7 +2633,7 @@ async fn list_by_org_and_kind_filtered_impl(
     };
 
     let mut sql = format!(
-        "SELECT {cols} FROM documents WHERE {where_sql} ORDER BY {order_col} {dir}, id {dir}"
+        "SELECT {cols}, ({QUOTE_PRICING_VALID_SQL}) AS quote_pricing_valid FROM documents WHERE {where_sql} ORDER BY {order_col} {dir}, id {dir}"
     );
     crate::db::append_pagination(&mut sql, &mut args, limit, offset);
 
@@ -2705,7 +2709,7 @@ pub async fn find_by_id(
 ) -> Result<Option<Value>, AppError> {
     let mut rows = db
         .query(
-            "SELECT * FROM documents WHERE org_id = ? AND id = ?",
+            &format!("SELECT *, ({QUOTE_PRICING_VALID_SQL}) AS quote_pricing_valid FROM documents WHERE org_id = ? AND id = ?"),
             [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(document_id),
@@ -2985,6 +2989,9 @@ pub async fn save_document_with_modules(
             return Err(AppError::UnprocessableEntity("Source quote must be a valid quote ID".to_string()));
         }
         let source = find_by_id(db, org_id, sid).await?.ok_or(AppError::ResourceNotFound)?;
+        if source_changed && source.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+            return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before conversion.".into()));
+        }
         if source.get("kind").and_then(Value::as_str) != Some("quote")
             || (source_changed && source.get("status").and_then(Value::as_str) != Some("approved"))
         {
@@ -3017,6 +3024,9 @@ pub async fn save_document_with_modules(
             None => return Err(AppError::ResourceNotFound),
         };
         let skind = source.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+        if source_changed && source.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+            return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before conversion.".into()));
+        }
         if source_changed && source
             .get("archived_at")
             .is_some_and(|value| !value.is_null())
@@ -5181,6 +5191,10 @@ pub async fn convert_quote_to_invoice(
         ));
     }
 
+    if quote.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before conversion.".into()));
+    }
+
     let quote_archived = quote
         .get("archived_at")
         .and_then(|v| v.as_str())
@@ -5443,6 +5457,9 @@ pub async fn create_quote_revision(
         return Err(AppError::Conflict(
             "Restore this quotation before creating a revision.".to_string(),
         ));
+    }
+    if source.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before creating a revision.".into()));
     }
 
     let family_id = source
@@ -5709,6 +5726,9 @@ async fn issue_quote_revision_in_transaction(
         return Err(AppError::UnprocessableEntity(
             "Only quotations can be issued".to_string(),
         ));
+    }
+    if doc.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before issuing.".into()));
     }
     if doc.get("archived_at").is_some_and(|v| !v.is_null()) {
         return Err(AppError::Conflict(
@@ -6027,9 +6047,9 @@ pub async fn list_quote_revisions(
 
     let mut rows = db
         .query(
-            "SELECT * FROM documents \
+            &format!("SELECT *, ({QUOTE_PRICING_VALID_SQL}) AS quote_pricing_valid FROM documents \
              WHERE org_id = ? AND kind = 'quote' AND (quote_family_id = ? OR id = ?) \
-             ORDER BY revision_number DESC, id DESC",
+             ORDER BY revision_number DESC, id DESC"),
             [
                 LibsqlValue::Integer(org_id),
                 LibsqlValue::Integer(family_id),
@@ -6128,6 +6148,9 @@ pub async fn compare_quote_revisions(
 
     let from_doc = find_rev(from_rev).ok_or(AppError::ResourceNotFound)?;
     let to_doc = find_rev(to_rev).ok_or(AppError::ResourceNotFound)?;
+    if [&from_doc, &to_doc].iter().any(|doc| doc.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1)) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before comparing revisions.".into()));
+    }
 
     let extract_items = |doc: &Value| -> Vec<Value> {
         let value = match doc.get("items_json") {
@@ -6651,6 +6674,9 @@ pub async fn internal_decide_quote(
             "Only quotations support internal approval".to_string(),
         ));
     }
+    if doc.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before recording a decision.".into()));
+    }
     if doc.get("archived_at").is_some_and(|value| !value.is_null())
         || doc.get("issued_at").and_then(Value::as_str).is_some_and(|value| !value.trim().is_empty())
         || doc.get("is_latest_revision").and_then(Value::as_i64) == Some(0)
@@ -6854,6 +6880,9 @@ pub async fn record_manual_quote_decision(
         return Err(AppError::UnprocessableEntity(
             "Manual customer decisions apply only to quotations".to_string(),
         ));
+    }
+    if doc.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before recording a decision.".into()));
     }
     if doc.get("archived_at").is_some_and(|v| !v.is_null()) {
         return Err(AppError::Conflict(

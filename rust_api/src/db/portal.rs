@@ -205,6 +205,9 @@ async fn insert_share_link(
             return Err(AppError::Conflict("Restore the document before sharing it with a customer.".to_string()));
         }
         let kind = doc.get("kind").and_then(JsonValue::as_str).unwrap_or("");
+        if kind == "quote" && doc.get("quote_pricing_valid").and_then(JsonValue::as_i64) != Some(1) {
+            return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before sharing.".into()));
+        }
         if (kind == "quote" && doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty()))
             || (kind == "invoice" && PRE_ISSUE_STATUSES.contains(&doc.get("status").and_then(JsonValue::as_str).unwrap_or("draft")))
             || (kind == "credit_note" && doc.get("status").and_then(JsonValue::as_str) != Some("approved"))
@@ -1682,13 +1685,13 @@ pub async fn get_public_portal(
     if target.entity_type == "document" {
         let mut doc_rows = conn
             .query(
-                "SELECT id, client_id, kind, (debit_note_source_id IS NOT NULL) AS is_debit_note, credited_document_id, reference, recipient, client_email, client_address, status, \
+                &format!("SELECT id, client_id, kind, (debit_note_source_id IS NOT NULL) AS is_debit_note, credited_document_id, reference, recipient, client_email, client_address, status, \
                  issue_date, due_date, project, notes, tax_percent, prices_include_tax, tax_summary_json, payment_link_url, \
                  items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
                  adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
                  retention_amount_minor, retention_status, payment_terms, bank_details, meta_json, \
-                 quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key, storage_key, pdf_reference \
-                 FROM documents WHERE org_id = ? AND id = ?",
+                 quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key, storage_key, pdf_reference, \
+                 ({}) AS quote_pricing_valid FROM documents WHERE org_id = ? AND id = ?", crate::db::documents::QUOTE_PRICING_VALID_SQL),
                 [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
             )
             .await?;
@@ -1699,6 +1702,9 @@ pub async fn get_public_portal(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        if doc_kind == "quote" && doc.get("quote_pricing_valid").and_then(JsonValue::as_i64) != Some(1) {
+            return Err(AppError::UnprocessableEntity("This quotation is unavailable. Please contact the sender.".into()));
+        }
         if doc_kind == "quote"
             && doc.get("issued_at").and_then(JsonValue::as_str).is_none_or(|value| value.trim().is_empty())
         {
@@ -1732,6 +1738,7 @@ pub async fn get_public_portal(
             .unwrap_or(JsonValue::Null);
 
         if let JsonValue::Object(ref mut map) = doc {
+            map.remove("quote_pricing_valid");
             map.remove("issued_pdf_storage_key");
             map.remove("storage_key");
             map.remove("pdf_reference");
@@ -2060,8 +2067,8 @@ pub async fn respond_to_public_quote(
 
     let mut doc_rows = tx
         .query(
-            "SELECT id, kind, status, reference, revision_number, quote_family_id, quote_expires_at, issued_at, due_date \
-             FROM documents WHERE org_id = ? AND id = ?",
+            &format!("SELECT id, kind, status, reference, revision_number, quote_family_id, quote_expires_at, issued_at, due_date, ({}) AS quote_pricing_valid \
+             FROM documents WHERE org_id = ? AND id = ?", crate::db::documents::QUOTE_PRICING_VALID_SQL),
             [
                 LibsqlValue::Integer(target.org_id),
                 LibsqlValue::Integer(current_doc_id),
@@ -2103,6 +2110,9 @@ pub async fn respond_to_public_quote(
         return Err(AppError::UnprocessableEntity(
             "Customer accept/reject is only available for quotes".to_string(),
         ));
+    }
+    if r.get::<i64>(9)? != 1 {
+        return Err(AppError::UnprocessableEntity("This quotation is unavailable. Please contact the sender.".into()));
     }
     if issued_at.is_none() {
         return Err(AppError::Conflict("This quotation has not been issued yet.".to_string()));

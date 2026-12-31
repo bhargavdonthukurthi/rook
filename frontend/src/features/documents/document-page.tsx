@@ -328,11 +328,12 @@ function DocumentDetail({
   const currency = effectiveCurrency(row, organization.currency);
   const scaleMismatch = currencyScaleMismatch(currency);
   const identity = row.reference || (row.status === "draft" ? "Draft" : `${noun} #${id}`);
+  const pricingUnknown = row.kind === "quote" && (row.quote_pricing_valid === false || row.quote_pricing_valid === 0);
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const customFields = extraFields(row.meta_json);
-  const canEdit = canEditNonRetail(role) && !row.archived_at;
+  const canEdit = canEditNonRetail(role) && !row.archived_at && !pricingUnknown;
   // Separate action eligibility instead of conflating dispatch, sharing, and PDF viewing.
-  const canViewPdf = true;
+  const canViewPdf = !pricingUnknown || Boolean(row.issued_at);
   const canManagePortalLink = kind === "credit_note" ? canEdit && row.status === "approved" : canEdit && (kind === "quote"
     ? Boolean(row.issued_at) || Boolean(history.data?.responses.some((entry) => entry.document_id === id))
     : !["draft", "open", "pending_approval", "void"].includes(row.status));
@@ -359,7 +360,7 @@ function DocumentDetail({
     row.status !== "approved" &&
     row.is_latest_revision;
   const canReopenQuote =
-    canManage(role) &&
+    canManage(role) && !pricingUnknown &&
     !row.archived_at &&
     kind === "quote" && Boolean(row.issued_at) &&
     ["rejected", "changes_requested"].includes(row.status);
@@ -368,11 +369,11 @@ function DocumentDetail({
   const approvalRequired = policy?.enabled && (ratesOnly || missingApprovalTotal || currency !== organization.currency || (row.total_minor != null && row.total_minor >= policy.threshold_minor));
   const latestApproval = history.data?.internal_approvals.find((entry) => entry.document_id === id && entry.revision_number === row.revision_number && !entry.invalidated_at);
   const alreadyApproved = latestApproval?.decision === "approved";
-  const canReview = kind === "quote" && canManage(role) && !missingApprovalTotal && !!policy && !!history.data && (role === "owner" || policy.required_role !== "owner") && !alreadyApproved && !row.archived_at && row.is_latest_revision && row.status === "pending_approval";
+  const canReview = kind === "quote" && canManage(role) && !pricingUnknown && !missingApprovalTotal && !!policy && !!history.data && (role === "owner" || policy.required_role !== "owner") && !alreadyApproved && !row.archived_at && row.is_latest_revision && row.status === "pending_approval";
   const canIssueQuote =
     canManage(role) &&
     !row.archived_at &&
-    kind === "quote" &&
+    kind === "quote" && !pricingUnknown &&
     row.is_latest_revision && !missingApprovalTotal &&
     !!policy && (!approvalRequired || alreadyApproved || role === "owner" || policy.required_role !== "owner") &&
     (["draft", "pending_approval"].includes(row.status) || (!row.issued_at && row.status === "changes_requested"));
@@ -388,7 +389,7 @@ function DocumentDetail({
     Boolean(row.issued_at) && ["open", "changes_requested"].includes(row.status);
   // Allowed moves come from the server; managers only, as before.
   const moves =
-    canManage(role) && !row.archived_at && transitions.data
+    canManage(role) && !row.archived_at && !pricingUnknown && transitions.data
       ? transitionActions(kind, row.status, transitions.data.allowed.filter((target) =>
           kind !== "quote" || target !== "pending_approval" || canSubmitQuoteForApproval,
         ), Boolean(row.debit_note_source_id))
@@ -469,7 +470,7 @@ function DocumentDetail({
       row.retention_status === "released");
   const showRetention = hasRetention;
   const fields: HighlightField[] = [
-    {label: "Total", value: ratesOnly ? "Rates only" : money(row.total_minor, row.total), emphasis: true, kind: "financial"},
+    {label: "Total", value: pricingUnknown ? "Pricing unavailable" : ratesOnly ? "Rates only" : money(row.total_minor, row.total), emphasis: true, kind: "financial"},
     ...(kind === "invoice" ? [{ label: "Balance due", value: money(row.balance_due_minor, row.balance_due), kind: "financial" as const }] : []),
     {
       label: "Client",
@@ -620,7 +621,7 @@ function DocumentDetail({
       ? [{ label: emailActionLabel, icon: <Mail />, href: `${base}/${id}/compose-email` }]
       : []),
   ];
-  const breakdown: DetailGridItem[] = ratesOnly ? [] : [
+  const breakdown: DetailGridItem[] = ratesOnly || pricingUnknown ? [] : [
     ...(typeof row.subtotal_minor === "number" ? [{ label: "Subtotal", value: <MoneyText currency={currency} minor={row.subtotal_minor} /> }] : []),
     ...(row.discount_amount_minor ? [{ label: "Discount", value: <MoneyText currency={currency} minor={-row.discount_amount_minor} /> }] : []),
     ...(typeof row.tax_amount_minor === "number" ? [{ label: "Tax", value: <MoneyText currency={currency} minor={row.tax_amount_minor} /> }] : []),
@@ -674,7 +675,7 @@ function DocumentDetail({
         ]
       : []),
   ];
-  const tables = documentPdfSpec(
+  const tables = pricingUnknown ? [] : documentPdfSpec(
     organization,
     toDraft(row, organization.currency),
     pdfRow,
@@ -794,7 +795,7 @@ function DocumentDetail({
             <Plus aria-hidden="true" /> Record payment
           </Button>
         )}
-        {!conversionPrimary && kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
+        {!pricingUnknown && !conversionPrimary && kind !== "credit_note" && <DocumentBillingActions row={pdfRow} presentation="detail" />}
       </>}
       overflow={<RowActions subject={identity} items={headerOverflow} />}
     />
@@ -854,6 +855,7 @@ function DocumentDetail({
           </TabsList>
         }
       >
+        {pricingUnknown && <InlineAlert tone="warning">This quotation’s saved pricing mode cannot be read. Financial values and editing are unavailable until an administrator reviews the original data.{row.issued_at ? " You can try opening the saved issued PDF." : ""}</InlineAlert>}
         {query.isRefetchError && (
           <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button>}>
             The latest document could not be loaded. The details shown may be out of date; refresh before making changes.

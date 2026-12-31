@@ -119,6 +119,7 @@ export const documentRowSchema = z.object({
   withdrawn_at: z.string().nullish(),
   withdrawn_reason: z.string().nullish(),
   meta_json: metadataSchema,
+  quote_pricing_valid: z.union([z.boolean(), z.number()]).nullish(),
   created_at: rowText,
   updated_at: rowText,
   content_revision: z.number().int().positive().safe().default(1),

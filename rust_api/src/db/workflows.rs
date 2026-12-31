@@ -177,6 +177,10 @@ pub async fn create_project_from_quote(
         ));
     }
 
+    if quote.get("quote_pricing_valid").and_then(Value::as_i64) != Some(1) {
+        return Err(AppError::UnprocessableEntity("Review the saved quotation pricing mode before conversion.".into()));
+    }
+
     let status = quote.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if status != "approved" {
         return Err(AppError::UnprocessableEntity(

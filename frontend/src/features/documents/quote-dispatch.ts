@@ -12,6 +12,9 @@ export async function prepareQuoteForDispatch(
   row: AnyDocumentRow,
   organizationCurrency: string,
 ): Promise<AnyDocumentRow> {
+  if (row.kind === "quote" && (row.quote_pricing_valid === false || row.quote_pricing_valid === 0)) {
+    throw new ApiError(422, "Review the saved quotation pricing mode before sharing.");
+  }
   if (row.kind !== "quote" || row.issued_at) return row;
   if (row.archived_at || !row.is_latest_revision || !["draft", "open", "pending_approval", "changes_requested"].includes(row.status)) {
     throw new ApiError(409, "This quotation revision is not available to send or share.");

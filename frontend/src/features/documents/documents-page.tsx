@@ -515,6 +515,7 @@ export default function DocumentsPage() {
                     {isEarlier && <Badge tone="neutral">Earlier</Badge>}
                   </span>
                 )}
+                {row.original.kind === "quote" && (row.original.quote_pricing_valid === false || row.original.quote_pricing_valid === 0) && <Badge tone="warning">Pricing needs review</Badge>}
                 {row.original.debit_note_source_id && <Badge tone="neutral">Debit note</Badge>}
                 {currencyScaleMismatch(effectiveCurrency(row.original, organization.currency)) && <Badge tone="warning">Currency review</Badge>}
               </span>
@@ -567,7 +568,7 @@ export default function DocumentsPage() {
           tableAmountColumn<AnyDocumentRow>({
             id: key,
             accessorFn: (r) =>
-              isRatesOnly(r.kind, r.meta_json)
+              (r.kind === "quote" && (r.quote_pricing_valid === false || r.quote_pricing_valid === 0)) || isRatesOnly(r.kind, r.meta_json)
                 ? undefined
                 : savedMinor(
                     r[`${key}_minor`],
@@ -581,6 +582,8 @@ export default function DocumentsPage() {
                   <span aria-hidden="true">—</span>
                   <span className="sr-only">Not issued</span>
                 </span>
+              ) : row.original.kind === "quote" && (row.original.quote_pricing_valid === false || row.original.quote_pricing_valid === 0) ? (
+                "Pricing unavailable"
               ) : isRatesOnly(row.original.kind, row.original.meta_json) ? (
                 "Rates only"
               ) : (

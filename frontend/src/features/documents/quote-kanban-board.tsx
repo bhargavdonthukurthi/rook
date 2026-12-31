@@ -132,7 +132,8 @@ export function QuoteKanbanBoard({
                   {cards.map((row) => {
                     const overdue = isFollowUpOverdue(row, organization.timezone);
                     const pending = busyId === row.id;
-                    const actionable = !row.archived_at && row.is_latest_revision;
+                    const pricingUnknown = row.quote_pricing_valid === false || row.quote_pricing_valid === 0;
+                    const actionable = !row.archived_at && row.is_latest_revision && !pricingUnknown;
                     return (
                       <article
                         key={row.id}
@@ -152,6 +153,7 @@ export function QuoteKanbanBoard({
                               </Badge>
                             )}
                             {row.archived_at && <Badge tone="neutral">Archived</Badge>}
+                            {pricingUnknown && <Badge tone="warning">Pricing needs review</Badge>}
                           </span>
                         </div>
                         <p className="text-muted-foreground truncate">
@@ -159,7 +161,7 @@ export function QuoteKanbanBoard({
                         </p>
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium tabular-nums text-foreground">
-                            {isRatesOnly("quote", row.meta_json) ? "Rates only" : typeof row.total_minor === "number" && Number.isSafeInteger(row.total_minor) ? <MoneyText
+                            {pricingUnknown ? "Pricing unavailable" : isRatesOnly("quote", row.meta_json) ? "Rates only" : typeof row.total_minor === "number" && Number.isSafeInteger(row.total_minor) ? <MoneyText
                               currency={effectiveCurrency(row, organization.currency)}
                               minor={row.total_minor}
                             /> : "Amount unavailable"}
