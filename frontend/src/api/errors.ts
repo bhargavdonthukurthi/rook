@@ -20,6 +20,7 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "The quotation changed while preparing the project. Reload and try again.",
   "The saved document items need review before exporting.",
   "Review the saved quotation total before issuing.",
   "Review saved quotation pricing and totals before opening this report.",

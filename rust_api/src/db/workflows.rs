@@ -188,12 +188,25 @@ pub async fn create_project_from_quote(
         ));
     }
 
-    let quote_project_id = quote.get("project_id").and_then(|v| v.as_i64());
+    // Validate and derive the conversion from one locked snapshot. The quote may
+    // have been edited, archived, or converted since the initial read.
+    let tx = db
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    let locked_quote = find_by_id(&tx, org_id, quote_id)
+        .await?
+        .ok_or(AppError::ResourceNotFound)?;
+    if locked_quote != quote {
+        return Err(AppError::Conflict(
+            "The quotation changed while preparing the project. Reload and try again.".into(),
+        ));
+    }
+    let quote_project_id = locked_quote.get("project_id").and_then(Value::as_i64);
     if let Some(existing_pid) =
-        find_existing_project_for_quote(db, org_id, quote_id, quote_project_id).await?
+        find_existing_project_for_quote(&tx, org_id, quote_id, quote_project_id).await?
     {
         if quote_project_id != Some(existing_pid) {
-            db.execute(
+            tx.execute(
                 "UPDATE documents SET project_id = ?, updated_at = datetime('now')
                  WHERE id = ? AND org_id = ? AND project_id IS NULL",
                 [
@@ -204,10 +217,12 @@ pub async fn create_project_from_quote(
             )
             .await?;
         }
-        return load_conversion_bundle(db, org_id, existing_pid, quote_id, true).await;
+        let bundle = load_conversion_bundle(&tx, org_id, existing_pid, quote_id, true).await?;
+        tx.commit().await?;
+        return Ok(bundle);
     }
 
-    let org_cur = org_currency(db, org_id).await?;
+    let org_cur = org_currency(&tx, org_id).await?;
     let snapshot = build_quote_conversion_snapshot(&quote, &org_cur);
     let exp = crate::db::documents::currency_exponent(Some(&snapshot.currency));
     let is_rates_only = snapshot.pricing_mode == "rates_only";
@@ -250,18 +265,6 @@ pub async fn create_project_from_quote(
     let start_date = Utc::now().to_rfc3339();
     let contract_value_minor = snapshot.ex_vat_value_minor;
     let contract_value_dec = from_minor(contract_value_minor, exp);
-
-    let tx = db
-        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
-        .await?;
-
-    // Re-check idempotency inside the IMMEDIATE write lock to prevent concurrent duplicate conversions.
-    if let Some(existing_pid) =
-        find_existing_project_for_quote(&tx, org_id, quote_id, quote_project_id).await?
-    {
-        tx.commit().await?;
-        return load_conversion_bundle(db, org_id, existing_pid, quote_id, true).await;
-    }
 
     let ins_proj_sql = r#"
         INSERT INTO projects (
