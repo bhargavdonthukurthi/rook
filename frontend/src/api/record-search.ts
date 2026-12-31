@@ -24,7 +24,9 @@ export function useClientSearch(enabled: boolean, selectedId?: number) {
   const selected = useQuery({ queryKey: queryKey(context, "clients", "search-selected", selectedId), queryFn: ({ signal }) => clientsApi.search(store.api, context, { id: selectedId, limit: 1, include_archived: true }, signal), enabled: enabled && !!selectedId, retry: false });
   const data = useMemo(() => {
     const rows = search.input.trim() === search.term ? (page.data?.data ?? []) : [];
-    const row = selected.data?.data[0];
+    // Preserve the selected label when not editing, without presenting an unrelated
+    // selected record as a search match while the user is typing.
+    const row = search.input.trim() ? undefined : selected.data?.data[0];
     return row && !rows.some((item) => item.id === row.id) ? [row, ...rows] : rows;
   }, [page.data, selected.data, search.input, search.term]);
   return { data, error: page.error ?? selected.error, isPending: (page.isPending && search.term === "") || (enabled && !!selectedId && selected.isPending && !page.data?.data.some((row) => row.id === selectedId)), isError: page.isError || selected.isError, isFetching: page.isFetching || selected.isFetching || search.input.trim() !== search.term, refetch: () => Promise.all([page.refetch(), ...(enabled && selectedId ? [selected.refetch()] : [])]), setQuery: search.setInput };
@@ -38,7 +40,9 @@ export function useProjectSearch(enabled: boolean, selectedId?: number, clientId
   const selected = useQuery({ queryKey: queryKey(context, "projects", "search-selected", selectedId), queryFn: ({ signal }) => projectsApi.search(store.api, context, { id: selectedId, limit: 1, include_archived: true }, signal), enabled: enabled && !!selectedId, retry: false });
   const data = useMemo(() => {
     const rows = search.input.trim() === search.term ? (page.data?.data ?? []) : [];
-    const row = selected.data?.data[0];
+    // Preserve the selected label when not editing, without presenting an unrelated
+    // selected record as a search match while the user is typing.
+    const row = search.input.trim() ? undefined : selected.data?.data[0];
     return row && !rows.some((item) => item.id === row.id) ? [row, ...rows] : rows;
   }, [page.data, selected.data, search.input, search.term]);
   return { data, error: page.error ?? selected.error, isPending: (page.isPending && search.term === "") || (enabled && !!selectedId && selected.isPending && !page.data?.data.some((row) => row.id === selectedId)), isError: page.isError || selected.isError, isFetching: page.isFetching || selected.isFetching || search.input.trim() !== search.term, refetch: () => Promise.all([page.refetch(), ...(enabled && selectedId ? [selected.refetch()] : [])]), setQuery: search.setInput };
