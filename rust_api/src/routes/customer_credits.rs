@@ -889,6 +889,11 @@ pub async fn import_legacy(
     if let Some(previous) = &previous
         && previous.get("reversed_at").is_none_or(Value::is_null)
     {
+        if previous.get("amount_minor").and_then(Value::as_i64) != Some(payload.expected_unapplied_minor)
+            || payload.selected_client_id.is_some_and(|selected| previous.get("client_id").and_then(Value::as_i64) != Some(selected))
+        {
+            return Err(AppError::Conflict("This payment is already linked to different customer credit. Review its history.".into()));
+        }
         let id = previous
             .get("id")
             .and_then(Value::as_i64)

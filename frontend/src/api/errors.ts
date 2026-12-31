@@ -21,6 +21,7 @@ const messages: Record<number, string> = {
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
   "This online payment needs manual review.",
+  "This payment is already linked to different customer credit. Review its history.",
   "Online checkout is unavailable for this currency until its payment scale is reviewed.",
   "Select and confirm the customer for this online payment surplus.",
   "The online payment currency or amount needs manual review.",
