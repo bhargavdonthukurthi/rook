@@ -343,11 +343,50 @@ export function paymentApplicationSpec(
     tableRows: string[][],
     customCols: PaymentApplicationCustomColumn[],
     columnLabels: PaymentApplicationColumnLabels = {},
+    sourceLines: PaymentApplicationLine[] = [],
   ): PdfBlock => {
     const extraHeaders = customCols.map((c, i) => c.title.trim() || `Col ${i + 1}`);
     const extraCount = customCols.length;
-    const descWidth = Math.max(58, 118 - extraCount * 28);
-    const customWidth = extraCount > 0 ? Math.max(28, Math.floor((118 - descWidth) / extraCount)) : 0;
+
+    let descWidth = 118;
+    let customWidths: number[] = [];
+    let fixedTail = [28, 42, 52, 34, 34, 35, 54, 56, 60];
+    let snWidth = 22;
+
+    if (extraCount > 0) {
+      snWidth = 20;
+      fixedTail = [24, 40, 48, 32, 32, 33, 48, 50, 56];
+      const budget = 535 - snWidth - fixedTail.reduce((a, b) => a + b, 0); // 152pt
+      const maxDescLen = sourceLines.reduce(
+        (m, l) =>
+          l.unit_of_measure === "HEADING"
+            ? m
+            : Math.max(m, (l.description ?? "").trim().length),
+        0,
+      );
+      const descWeight =
+        maxDescLen <= 15 ? 46 : Math.min(72, Math.max(50, Math.round(maxDescLen * 1.4)));
+      const colWeights = customCols.map((col, idx) => {
+        if (col.width === "narrow") return 22;
+        if (col.width === "medium") return 38;
+        if (col.width === "wide") return 62;
+        const headerLen = (extraHeaders[idx] ?? "").length;
+        const maxCellLen = col.values.reduce(
+          (m, v) => Math.max(m, (v ?? "").trim().length),
+          headerLen,
+        );
+        if (maxCellLen <= 5) return 22;
+        if (maxCellLen <= 14) return 32;
+        if (maxCellLen <= 28) return 46;
+        return 60;
+      });
+      const totalWeight = descWeight + colWeights.reduce((a, b) => a + b, 0);
+      descWidth = Math.max(40, Math.round((descWeight / totalWeight) * budget));
+      customWidths = colWeights.map((w) =>
+        Math.max(20, Math.round((w / totalWeight) * budget)),
+      );
+    }
+
     const tableHeaders = [
       columnLabels.sn?.trim() || headers[0]!,
       columnLabels.description?.trim() || headers[1]!,
@@ -372,18 +411,10 @@ export function paymentApplicationSpec(
       "right",
     ];
     const columnWidths = [
-      22,
+      snWidth,
       descWidth,
-      ...Array<number>(extraCount).fill(customWidth),
-      28,
-      42,
-      52,
-      34,
-      34,
-      35,
-      54,
-      56,
-      60,
+      ...customWidths,
+      ...fixedTail,
     ];
     return {
       type: "table",
@@ -421,6 +452,7 @@ export function paymentApplicationSpec(
         ],
         customCols,
         onlyTable?.columnLabels,
+        app.lines,
       ),
     );
   } else {
@@ -464,7 +496,7 @@ export function paymentApplicationSpec(
           ),
         );
       }
-      tableBlocks.push(makeTableBlock(tRows, customCols, wt.columnLabels));
+      tableBlocks.push(makeTableBlock(tRows, customCols, wt.columnLabels, wt.lines));
     });
   }
 

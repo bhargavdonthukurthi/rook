@@ -365,10 +365,17 @@ export interface PaymentApplicationCustomField {
   value: string;
 }
 
+export type PaymentApplicationCustomColumnWidth =
+  | "auto"
+  | "narrow"
+  | "medium"
+  | "wide";
+
 export interface PaymentApplicationCustomColumn {
   id: string;
   title: string;
   values: string[];
+  width?: PaymentApplicationCustomColumnWidth;
 }
 
 export type PaymentApplicationColumnKey =
@@ -395,13 +402,23 @@ function parseCustomColumns(raw: unknown): PaymentApplicationCustomColumn[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-    .map((item, idx) => ({
-      id: typeof item.id === "string" && item.id ? item.id : `col-${idx + 1}`,
-      title: typeof item.title === "string" ? item.title : `Column ${idx + 1}`,
-      values: Array.isArray(item.values)
-        ? item.values.map((v) => (typeof v === "string" ? v : v == null ? "" : String(v)))
-        : [],
-    }));
+    .map((item, idx) => {
+      const width =
+        item.width === "narrow" ||
+        item.width === "medium" ||
+        item.width === "wide" ||
+        item.width === "auto"
+          ? item.width
+          : undefined;
+      return {
+        id: typeof item.id === "string" && item.id ? item.id : `col-${idx + 1}`,
+        title: typeof item.title === "string" ? item.title : `Column ${idx + 1}`,
+        values: Array.isArray(item.values)
+          ? item.values.map((v) => (typeof v === "string" ? v : v == null ? "" : String(v)))
+          : [],
+        ...(width ? { width } : {}),
+      };
+    });
 }
 
 function parseColumnLabels(raw: unknown): PaymentApplicationColumnLabels {
