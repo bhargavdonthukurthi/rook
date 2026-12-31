@@ -1515,7 +1515,8 @@ pub async fn export_documents_filtered(
     let mut sql = "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, status, issue_date, due_date, \
         currency, subtotal_minor, discount_amount_minor, tax_percent, tax_amount_minor, retention_amount_minor, \
         total_minor, balance_due_minor, total, balance_due, project, \
-        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id \
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id, \
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.quote_pricing_mode') ELSE NULL END AS quote_pricing_mode \
         FROM documents WHERE org_id = ? AND kind = ?"
         .to_string();
     let mut args = vec![
@@ -1644,13 +1645,19 @@ pub async fn export_documents_filtered(
             .filter(|s| !s.is_empty())
             .unwrap_or(&currency);
         let customer_trn = j.get("document_client_tax_id").and_then(|v| v.as_str()).unwrap_or("");
+        let rates_only = kind == "quote" && j.get("quote_pricing_mode").and_then(|v| v.as_str()) == Some("rates_only");
+        let amount = |field: &str| {
+            if rates_only { String::new() } else {
+                j.get(field).and_then(|v| v.as_i64()).map(|minor| minor_to_decimal(minor, Some(cur))).unwrap_or_default()
+            }
+        };
         rows.push(vec![
             sanitize_cell(
                 j.get("reference").and_then(|v| v.as_str()).unwrap_or(""),
                 false,
             ),
             sanitize_cell(
-                if j.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() { "debit_note" } else { j.get("kind").and_then(|v| v.as_str()).unwrap_or(kind) },
+                if rates_only { "quote_rates_only" } else if j.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() { "debit_note" } else { j.get("kind").and_then(|v| v.as_str()).unwrap_or(kind) },
                 false,
             ),
             sanitize_cell(
@@ -1676,21 +1683,11 @@ pub async fn export_documents_filtered(
             ),
             sanitize_cell(cur, false),
             sanitize_cell(
-                &minor_to_decimal(
-                    j.get("subtotal_minor")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0),
-                    Some(cur),
-                ),
+                &amount("subtotal_minor"),
                 true,
             ),
             sanitize_cell(
-                &minor_to_decimal(
-                    j.get("discount_amount_minor")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0),
-                    Some(cur),
-                ),
+                &amount("discount_amount_minor"),
                 true,
             ),
             sanitize_cell(
@@ -1701,37 +1698,19 @@ pub async fn export_documents_filtered(
                 true,
             ),
             sanitize_cell(
-                &minor_to_decimal(
-                    j.get("tax_amount_minor")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0),
-                    Some(cur),
-                ),
+                &amount("tax_amount_minor"),
                 true,
             ),
             sanitize_cell(
-                &minor_to_decimal(
-                    j.get("retention_amount_minor")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0),
-                    Some(cur),
-                ),
+                &amount("retention_amount_minor"),
                 true,
             ),
             sanitize_cell(
-                &minor_to_decimal(
-                    j.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0),
-                    Some(cur),
-                ),
+                &amount("total_minor"),
                 true,
             ),
             sanitize_cell(
-                &minor_to_decimal(
-                    j.get("balance_due_minor")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0),
-                    Some(cur),
-                ),
+                &amount("balance_due_minor"),
                 true,
             ),
         ]);
