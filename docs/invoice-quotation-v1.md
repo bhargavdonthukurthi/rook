@@ -159,6 +159,7 @@ These are code observations, not end-to-end validation:
 - [x] Accounting export loading rejects unreadable stored item JSON instead of replacing it with an empty document. Unverified.
 - [x] Show negative tax, shipping, discount effects and retention in the editor summary with their correct signs, so adjustments are not hidden. The combined payment view now explains a failed load-more request and offers retry. Unverified.
 - [x] Display signed adjustments in editor/customer totals, read the server’s tax-summary categories when they reconcile to saved tax, and place quotation retention after the grand total with a separate after-retention amount. Portal PDF fallback includes saved adjustments and no longer infers cash paid from the balance. Unverified; issued PDF snapshots are unchanged.
+- [x] Confirm before replacing unsaved editor changes when reloading after a save conflict, and open the Appearance controls when using the editor section shortcut. Unverified.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [x] After an uncertain document-email response, block another send until the owner acknowledges checking delivery history and the provider. The warning is retained in session storage when available; it does not guarantee provider delivery or persist after the browser tab closes. Unverified.

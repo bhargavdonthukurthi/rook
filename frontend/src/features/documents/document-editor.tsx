@@ -186,6 +186,7 @@ export function DocumentEditor({
   const [editorIssue, setEditorIssue] = useState("");
   const [previewError, setPreviewError] = useState("");
   const [confirm, setConfirm] = useState(false);
+  const [confirmReload, setConfirmReload] = useState(false);
   const [importing, setImporting] = useState(false);
   const [draftWarning, setDraftWarning] = useState("");
   const [brandingWarning, setBrandingWarning] = useState("");
@@ -976,32 +977,8 @@ export function DocumentEditor({
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={async () => {
-                    if (!saved) return;
-                    setPending(true);
-                    try {
-                      const row = await documentsApi.get(
-                        store.api,
-                        context,
-                        saved.id,
-                      );
-                      if (!active()) return;
-                      const d = toDraft(row, organization.currency);
-                      setSaved(row);
-                      setBase(d);
-                      setVersion(row.updated_at || row.created_at || null);
-                      form.reset(formDefaults(d));
-                      setTables([
-                        d.customTable ?? defaultTable(),
-                        ...(d.additionalTables ?? []),
-                      ]);
-                      setFailure(null);
-                    } catch (e) {
-                      if (active()) setFailure({ step: "save", error: e });
-                    } finally {
-                      if (active()) setPending(false);
-                    }
-                  }}
+                  disabled={pending}
+                  onClick={() => setConfirmReload(true)}
                 >
                   Reload latest document
                 </Button>
@@ -1104,6 +1081,7 @@ export function DocumentEditor({
           {([ ["document-customer", "Customer"], ["document-details", "Details"], ["document-items", "Items"], ["document-financials", "Totals"], ["document-terms", "Terms"], ["document-appearance", "Appearance"] ] as const).map(([id, label]) => (
             <Button key={id} type="button" variant="ghost" size="sm" onClick={() => {
               const section = document.getElementById(id);
+              if (section instanceof HTMLDetailsElement) section.open = true;
               section?.scrollIntoView({ block: "start" });
               section?.focus({ preventScroll: true });
             }}>{label}</Button>
@@ -1185,6 +1163,35 @@ export function DocumentEditor({
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmReload}
+        title="Reload latest document?"
+        description="Reloading replaces your current unsaved edits with the latest saved version. Cancel if you want to copy or review your changes first."
+        confirmLabel="Replace my edits and reload"
+        onOpenChange={setConfirmReload}
+        onConfirm={async () => {
+          if (!saved) throw new Error("This document is no longer available to reload.");
+          setPending(true);
+          try {
+            const row = await documentsApi.get(store.api, context, saved.id);
+            if (!active()) return;
+            const d = toDraft(row, organization.currency);
+            setSaved(row);
+            setBase(d);
+            setVersion(row.updated_at || row.created_at || null);
+            form.reset(formDefaults(d));
+            setTables([d.customTable ?? defaultTable(), ...(d.additionalTables ?? [])]);
+            setFailure(null);
+            setNotice("Latest saved document loaded.");
+          } catch (error) {
+            if (active()) setFailure({ step: "save", error });
+            throw error;
+          } finally {
+            if (active()) setPending(false);
+          }
+        }}
+      />
 
       {/* Confirmation Dialog for Issuing Document */}
       <ConfirmDialog
