@@ -676,8 +676,7 @@ export default function DocumentsPage() {
     () =>
       rows.some(
         (r) =>
-          r.retention_amount > 0 ||
-          (r.retention_amount_minor ?? 0) > 0 ||
+          (r.retention_amount_minor != null ? r.retention_amount_minor > 0 : r.retention_amount > 0) ||
           r.status === "paid_retention",
       ),
     [rows],

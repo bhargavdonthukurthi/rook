@@ -462,8 +462,7 @@ function DocumentDetail({
   const dueDate = kind === "quote" ? (row.quote_expires_at || row.due_date) : row.due_date;
   const hasRetention =
     kind === "invoice" &&
-    ((row.retention_amount_minor ?? 0) > 0 ||
-      row.retention_amount > 0 ||
+    ((row.retention_amount_minor != null ? row.retention_amount_minor > 0 : row.retention_amount > 0) ||
       row.retention_status === "released");
   const showRetention = hasRetention;
   const fields: HighlightField[] = [
