@@ -1993,6 +1993,7 @@ async fn load_b2b_for_accounting(
     org_id: i64,
     date_from: Option<&str>,
     date_to: Option<&str>,
+    include_credit_notes: bool,
 ) -> Result<Vec<serde_json::Value>, AppError> {
     let mut sql =
         "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, client_address, \
@@ -2000,9 +2001,14 @@ async fn load_b2b_for_accounting(
         subtotal_minor, discount_amount_minor, shipping_charges_minor, adjustment_minor, round_off_minor, total_minor, payment_terms, notes, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.source_invoice_reference') ELSE NULL END AS source_invoice_reference \
-        FROM documents WHERE org_id = ? AND kind IN ('invoice', 'credit_note') \
+        FROM documents WHERE org_id = ? \
         AND archived_at IS NULL AND status NOT IN ('draft', 'open', 'pending_approval', 'void')"
             .to_string();
+    sql.push_str(if include_credit_notes {
+        " AND kind IN ('invoice', 'credit_note')"
+    } else {
+        " AND kind = 'invoice'"
+    });
     let mut args = vec![LibsqlValue::Integer(org_id)];
     if let Some(df) = date_from.map(str::trim).filter(|s| !s.is_empty()) {
         sql.push_str(" AND COALESCE(substr(issue_date, 1, 10), substr(created_at, 1, 10)) >= ?");
@@ -2023,13 +2029,14 @@ async fn load_b2b_for_accounting(
             ));
         }
         let mut doc = crate::db::row::row_to_json(&r)?;
+        let id = doc.get("id").and_then(|value| value.as_i64());
         let object = doc.as_object_mut().ok_or_else(|| AppError::Internal("Accounting document is invalid.".into()))?;
         let raw = object.remove("accounting_items_raw").and_then(|value| value.as_str().map(str::to_string))
-            .ok_or_else(|| AppError::UnprocessableEntity("The saved document items need review before exporting.".into()))?;
+            .ok_or_else(|| accounting_review_error_for_id(id))?;
         let items: serde_json::Value = serde_json::from_str(&raw)
-            .map_err(|_| AppError::UnprocessableEntity("The saved document items need review before exporting.".into()))?;
+            .map_err(|_| accounting_review_error_for_id(id))?;
         if !items.is_array() && !items.is_object() {
-            return Err(AppError::UnprocessableEntity("The saved document items need review before exporting.".into()));
+            return Err(accounting_review_error_for_id(id));
         }
         object.insert("items_json".to_string(), items);
         list.push(doc);
@@ -2061,7 +2068,11 @@ fn ensure_accounting_tax_supported(is_uae: bool, category: &str, rate: f64) -> R
 // Only the numeric id is included: clients may safely display this fixed message
 // without exposing arbitrary document references or provider error text.
 fn accounting_review_error(doc: &serde_json::Value) -> AppError {
-    let message = match doc.get("id").and_then(|v| v.as_i64()).filter(|id| *id > 0) {
+    accounting_review_error_for_id(doc.get("id").and_then(|v| v.as_i64()))
+}
+
+fn accounting_review_error_for_id(id: Option<i64>) -> AppError {
+    let message = match id.filter(|id| *id > 0) {
         Some(id) => format!("Document #{id} needs accounting export review. Use the document CSV and reconcile it before importing."),
         None => "This document needs accounting export review. Use the document CSV and reconcile it before importing.".to_string(),
     };
@@ -2147,7 +2158,7 @@ pub async fn export_xero_invoices(
 ) -> Result<ExportResult, AppError> {
     let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
-    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
+    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to, false).await?;
 
     let header = [
         "*ContactName",
@@ -2342,7 +2353,7 @@ pub async fn export_quickbooks_invoices(
 ) -> Result<ExportResult, AppError> {
     let (_, currency, country, stamp) = org_export_context(conn, org_id).await?;
     let is_uae = is_uae_tax_regime(country.as_deref(), &currency);
-    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
+    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to, false).await?;
 
     let header = [
         "*InvoiceNo",
@@ -2533,7 +2544,7 @@ pub async fn export_b2b_tally(
     date_to: Option<&str>,
 ) -> Result<ExportResult, AppError> {
     let (org_name, currency, country, stamp) = org_export_context(conn, org_id).await?;
-    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to).await?;
+    let docs = load_b2b_for_accounting(conn, org_id, date_from, date_to, true).await?;
 
     // The XML writer posts one sales ledger and one tax ledger in the organization's
     // currency. Refuse values it would otherwise misclassify as round-off or silently
