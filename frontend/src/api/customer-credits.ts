@@ -45,6 +45,6 @@ export const customerCreditsApi = {
     api.request(`${orgPath(context)}/customer-credits/${id}/refunds`, { context, method: "POST", idempotencyKey: key, body, schema: z.object({ id: z.number().int().positive() }) }),
   reverseRefund: (api: ApiClient, context: RequestContext, id: number, refundId: number) =>
     api.request(`${orgPath(context)}/customer-credits/${id}/refunds/${refundId}/reverse`, { context, method: "POST", schema: z.object({ reversed: z.boolean() }) }),
-  importLegacy: (api: ApiClient, context: RequestContext, paymentId: number, key: string, expectedAmount: number) =>
-    api.request(`${orgPath(context)}/payments/${paymentId}/import-credit`, { context, method: "POST", idempotencyKey: key, body: { expected_unapplied_minor: expectedAmount }, schema: z.object({ credit_id: z.number().int().positive() }) }),
+  importLegacy: (api: ApiClient, context: RequestContext, paymentId: number, key: string, expectedAmount: number, selectedClientId?: number) =>
+    api.request(`${orgPath(context)}/payments/${paymentId}/import-credit`, { context, method: "POST", idempotencyKey: key, body: { expected_unapplied_minor: expectedAmount, ...(selectedClientId ? { selected_client_id: selectedClientId, confirm_selected_client: true } : {}) }, schema: z.object({ credit_id: z.number().int().positive() }) }),
 };

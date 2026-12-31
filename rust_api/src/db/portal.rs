@@ -2766,10 +2766,17 @@ pub async fn create_stripe_checkout_session(
         .and_then(|v| v.as_str())
         .unwrap_or("Invoice");
 
-    if kind != "invoice" || matches!(status, "draft" | "void" | "paid") || balance_minor <= 0 {
+    if kind != "invoice" || !crate::db::documents::PAYABLE_STATUSES.contains(&status)
+        || doc.get("archived_at").is_some_and(|value| !value.is_null()) || balance_minor <= 0
+    {
         return Err(AppError::UnprocessableEntity(
             "This invoice does not have an open payable balance".to_string(),
         ));
+    }
+    // The ledger currently assumes two decimals for these ISO zero/three/four-decimal
+    // currencies. Do not charge an amount at a different provider scale.
+    if matches!(currency.as_str(), "bif" | "clf" | "clp" | "djf" | "gnf" | "iqd" | "jod" | "kmf" | "lyd" | "pyg" | "rwf" | "tnd" | "ugx" | "uyw" | "vuv" | "xaf" | "xof" | "xpf") {
+        return Err(AppError::UnprocessableEntity("Online checkout is unavailable for this currency until its payment scale is reviewed.".into()));
     }
 
     let unit_amount = balance_minor;
@@ -3063,6 +3070,8 @@ pub async fn handle_stripe_webhook(
         .as_text()
         .map(|s| s.to_string())
         .unwrap_or_else(|| "AED".to_string());
+    while s_rows.next().await?.is_some() {}
+    drop(s_rows);
 
     if sess_status == "completed" {
         return Ok(json!({ "idempotent": true, "session_id": session_id }));
@@ -3102,75 +3111,49 @@ pub async fn handle_stripe_webhook(
     let inv = find_by_id(&tx, org_id, invoice_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
-    let total_minor = inv.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-    let retention_minor = inv
-        .get("retention_amount_minor")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
-    let cur_status = inv
-        .get("status")
-        .and_then(|v| v.as_str())
-        .unwrap_or("approved");
+    let invoice_currency = inv.get("currency").and_then(JsonValue::as_str).and_then(|value| crate::db::documents::normalize_currency(Some(value)));
+    if invoice_currency.as_deref() != crate::db::documents::normalize_currency(Some(&currency)).as_deref() || amount_minor <= 0 {
+        return Err(AppError::Conflict("The online payment currency or amount needs manual review.".into()));
+    }
+    let total_minor = inv.get("total_minor").and_then(JsonValue::as_i64).ok_or_else(|| AppError::Conflict("Invoice total requires review.".into()))?;
+    let retention_minor = inv.get("retention_amount_minor").and_then(JsonValue::as_i64).unwrap_or(0);
+    let cur_status = inv.get("status").and_then(JsonValue::as_str).unwrap_or("");
     let paid_before = get_paid_minor(&tx, org_id, invoice_id).await?;
     let credited_minor = get_credited_minor(&tx, org_id, invoice_id).await?;
     let exp = currency_exponent(Some(&currency));
-    let applied_minor =
-        amount_minor.min((total_minor - retention_minor - credited_minor - paid_before).max(0));
+    let available = total_minor.checked_sub(retention_minor).and_then(|value| value.checked_sub(credited_minor)).and_then(|value| value.checked_sub(paid_before)).ok_or_else(|| AppError::Conflict("Invoice balance requires review.".into()))?.max(0);
+    let payable = crate::db::documents::PAYABLE_STATUSES.contains(&cur_status)
+        && inv.get("archived_at").is_none_or(JsonValue::is_null);
+    let applied_minor = if payable { amount_minor.min(available) } else { 0 };
+    let unapplied_minor = amount_minor - applied_minor;
     let actual_amount = from_minor(applied_minor, exp);
     let payment_date = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let group = if unapplied_minor > 0 { Some(format!("stripe:{session_id}")) } else { None };
 
+    // Preserve the full charge even when another payment, credit or status change
+    // reduced the invoice balance while the customer was in checkout.
+    tx.execute(
+        "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor, payment_date, method, notes, meta_json, unapplied_minor, payment_group_id) VALUES (?, ?, ?, ?, ?, 'Stripe Card', ?, ?, ?, ?)",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(invoice_id), LibsqlValue::Real(actual_amount), LibsqlValue::Integer(applied_minor), LibsqlValue::Text(payment_date.clone()), LibsqlValue::Text(format!("Stripe Checkout {}", session_id)), LibsqlValue::Text(json!({ "stripe_session_id": session_id }).to_string()), LibsqlValue::Integer(unapplied_minor), group.clone().map(LibsqlValue::Text).unwrap_or(LibsqlValue::Null)],
+    ).await?;
+    let payment_id = tx.last_insert_rowid();
+    if group.is_some() && applied_minor > 0 {
+        tx.execute("INSERT INTO payment_allocations (org_id, payment_id, invoice_id, amount_minor) VALUES (?, ?, ?, ?)", [org_id, payment_id, invoice_id, applied_minor]).await?;
+    }
     if applied_minor > 0 {
-        tx.execute(
-            "INSERT INTO invoice_payments (org_id, invoice_id, amount, amount_minor, payment_date, method, notes, meta_json) \
-             VALUES (?, ?, ?, ?, ?, 'Stripe Card', ?, ?)",
-            [
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(invoice_id),
-                LibsqlValue::Real(actual_amount),
-                LibsqlValue::Integer(applied_minor),
-                LibsqlValue::Text(payment_date.clone()),
-                LibsqlValue::Text(format!("Stripe Checkout {}", session_id)),
-                LibsqlValue::Text(json!({ "stripe_session_id": session_id }).to_string()),
-            ],
-        )
-        .await?;
-
         let (bal_m, new_status) = crate::db::documents::derive_invoice_state_with_credit(
-            total_minor,
-            retention_minor,
-            credited_minor,
-            paid_before + applied_minor,
-            cur_status,
+            total_minor, retention_minor, credited_minor, paid_before + applied_minor, cur_status,
         );
         let bal_real = from_minor(bal_m, exp);
         tx.execute(
             "UPDATE documents SET balance_due = ?, balance_due_minor = ?, status = ?, updated_at = datetime('now') WHERE org_id = ? AND id = ?",
-            [
-                LibsqlValue::Real(bal_real),
-                LibsqlValue::Integer(bal_m),
-                LibsqlValue::Text(new_status),
-                LibsqlValue::Integer(org_id),
-                LibsqlValue::Integer(invoice_id),
-            ],
-        )
-        .await?;
-
-        emit_event_full(
-            &tx,
-            Some(org_id),
-            "payment.recorded",
-            Some("invoice_payments"),
-            Some(invoice_id),
-            Some(&json!({
-                "invoice_id": invoice_id,
-                "amount_minor": applied_minor,
-                "method": "Stripe Card",
-                "stripe_session_id": session_id
-            })),
-            None,
-        )
-        .await?;
+            [LibsqlValue::Real(bal_real), LibsqlValue::Integer(bal_m), LibsqlValue::Text(new_status), LibsqlValue::Integer(org_id), LibsqlValue::Integer(invoice_id)],
+        ).await?;
     }
+    emit_event_full(
+        &tx, Some(org_id), "payment.recorded", Some("invoice_payments"), Some(invoice_id),
+        Some(&json!({ "invoice_id": invoice_id, "payment_id": payment_id, "amount_minor": applied_minor, "unapplied_minor": unapplied_minor, "method": "Stripe Card", "stripe_session_id": session_id })), None,
+    ).await?;
 
     tx.execute(
         "UPDATE online_payment_sessions SET status = 'completed', completed_at = datetime('now') WHERE id = ?",
@@ -3183,7 +3166,8 @@ pub async fn handle_stripe_webhook(
     Ok(json!({
         "processed": true,
         "invoice_id": invoice_id,
-        "applied_minor": applied_minor
+        "applied_minor": applied_minor,
+        "unapplied_minor": unapplied_minor
     }))
 }
 

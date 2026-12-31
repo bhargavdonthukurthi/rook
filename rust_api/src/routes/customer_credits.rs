@@ -670,6 +670,10 @@ pub struct RefundPayload {
 #[derive(Deserialize, Serialize)]
 pub struct ImportLegacyPayload {
     expected_unapplied_minor: i64,
+    #[serde(default)]
+    selected_client_id: Option<i64>,
+    #[serde(default)]
+    confirm_selected_client: bool,
 }
 
 pub async fn refunds(
@@ -904,9 +908,12 @@ pub async fn import_legacy(
     let date = row.get::<String>(2)?;
     let method = row.get::<String>(3)?;
     let archived = row.get::<Option<String>>(4)?.is_some();
-    let client = row.get::<Option<i64>>(5)?.ok_or_else(|| {
-        AppError::Conflict("A saved customer is required to import this credit.".into())
-    })?;
+    let original_client = row.get::<Option<i64>>(5)?;
+    let client = match original_client {
+        Some(id) if payload.selected_client_id.is_none_or(|selected| selected == id) => id,
+        None if group.starts_with("stripe:") && payload.confirm_selected_client => payload.selected_client_id.filter(|id| *id > 0).ok_or_else(|| AppError::Conflict("Select and confirm the customer for this online payment surplus.".into()))?,
+        _ => return Err(AppError::Conflict("A saved customer is required to import this credit.".into())),
+    };
     let currency = normalize_currency(row.get::<Option<String>>(6)?.as_deref())
         .ok_or_else(|| AppError::Conflict("Payment currency requires review.".into()))?;
     while rows.next().await?.is_some() {}
@@ -930,6 +937,7 @@ pub async fn import_legacy(
             "Restore the customer before importing credit.".into(),
         ));
     }
+    let stripe_session = group.strip_prefix("stripe:").map(str::to_string);
     let mut grouped = tx.query("SELECT p.unapplied_minor, p.archived_at, d.client_id, d.currency, d.kind, p.id, p.invoice_id, p.amount_minor, p.payment_date, p.method FROM invoice_payments p JOIN documents d ON d.org_id = p.org_id AND d.id = p.invoice_id WHERE p.org_id = ? AND p.payment_group_id = ?", [SqlValue::Integer(ctx.org_id), SqlValue::Text(group)]).await?;
     let mut balances = 0;
     let mut count = 0;
@@ -941,11 +949,12 @@ pub async fn import_legacy(
         }
         let entry_amount = row.get::<i64>(7)?;
         if row.get::<Option<String>>(1)?.is_some()
-            || row.get::<Option<i64>>(2)? != Some(client)
+            || row.get::<Option<i64>>(2)? != original_client
             || normalize_currency(row.get::<Option<String>>(3)?.as_deref()).as_deref()
                 != Some(currency.as_str())
             || row.get::<String>(4)? != "invoice"
-            || entry_amount <= 0
+            || entry_amount < 0
+            || (entry_amount == 0 && (stripe_session.is_none() || method != "Stripe Card"))
             || row.get::<String>(8)? != date
             || row.get::<String>(9)? != method
         {
@@ -961,10 +970,28 @@ pub async fn import_legacy(
             "This split payment has unexpected balances and needs manual review.".into(),
         ));
     }
+    if let Some(session_id) = &stripe_session {
+        if count != 1 || method != "Stripe Card" { return Err(AppError::Conflict("This online payment needs manual review.".into())); }
+        let (_, invoice_id, applied) = entries[0];
+        let mut session = tx.query("SELECT amount_minor, currency, status FROM online_payment_sessions WHERE org_id = ? AND invoice_id = ? AND external_session_id = ?", [SqlValue::Integer(ctx.org_id), SqlValue::Integer(invoice_id), SqlValue::Text(session_id.clone())]).await?;
+        let matching = if let Some(row) = session.next().await? {
+            row.get::<i64>(0)? == applied.checked_add(amount).unwrap_or(-1)
+                && normalize_currency(Some(&row.get::<String>(1)?)).as_deref() == Some(currency.as_str())
+                && row.get::<String>(2)? == "completed"
+        } else { false };
+        while session.next().await?.is_some() {} drop(session);
+        if !matching { return Err(AppError::Conflict("This online payment needs manual review.".into())); }
+    }
     for (entry_id, invoice_id, entry_amount) in entries {
+        for (entity, id) in [("invoice_payments", entry_id), ("documents", invoice_id), ("client", client), ("clients", client)] {
+            if crate::db::governance::has_active_legal_hold_tx(&tx, ctx.org_id, entity, Some(id)).await? {
+                return Err(AppError::Conflict("This record is under a legal hold.".into()));
+            }
+        }
         let mut checks = tx.query("SELECT COUNT(*), COALESCE(SUM(CASE WHEN invoice_id = ?3 AND amount_minor = ?4 THEN 1 ELSE 0 END), 0) FROM payment_allocations WHERE org_id = ?1 AND payment_id = ?2", [ctx.org_id, entry_id, invoice_id, entry_amount]).await?;
         let row = checks.next().await?.ok_or(AppError::ResourceNotFound)?;
-        if row.get::<i64>(0)? != 1 || row.get::<i64>(1)? != 1 {
+        let expected_allocations = if entry_amount == 0 && stripe_session.is_some() { 0 } else { 1 };
+        if row.get::<i64>(0)? != expected_allocations || row.get::<i64>(1)? != expected_allocations {
             return Err(AppError::Conflict(
                 "This split payment has unexpected allocations and needs manual review.".into(),
             ));
@@ -987,9 +1014,11 @@ pub async fn import_legacy(
         tx.execute("UPDATE customer_credit_receipts SET reversed_at = NULL, reversed_by_user_id = NULL WHERE org_id = ? AND id = ? AND reversed_at IS NOT NULL", [ctx.org_id,id]).await?;
         id
     } else {
-        tx.execute("INSERT INTO customer_credit_receipts (org_id, client_id, currency, amount_minor, received_date, method, notes, created_by_user_id, source_kind, legacy_payment_id) VALUES (?, ?, ?, ?, ?, ?, 'Imported from a legacy split payment', ?, 'legacy', ?)", [SqlValue::Integer(ctx.org_id), SqlValue::Integer(client), SqlValue::Text(currency), SqlValue::Integer(amount), SqlValue::Text(date), SqlValue::Text(method), SqlValue::Integer(ctx.user_id), SqlValue::Integer(payment_id)]).await?;
+        let note = if stripe_session.is_some() { "Transferred from an online payment surplus" } else { "Imported from a legacy split payment" };
+        tx.execute("INSERT INTO customer_credit_receipts (org_id, client_id, currency, amount_minor, received_date, method, notes, created_by_user_id, source_kind, legacy_payment_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'legacy', ?)", [SqlValue::Integer(ctx.org_id), SqlValue::Integer(client), SqlValue::Text(currency), SqlValue::Integer(amount), SqlValue::Text(date), SqlValue::Text(method), SqlValue::Text(note.into()), SqlValue::Integer(ctx.user_id), SqlValue::Integer(payment_id)]).await?;
         tx.last_insert_rowid()
     };
+    ensure_no_hold(&tx, ctx.org_id, client, id, None).await?;
     let audit = AuditEvent::from_context(
         &audit_ctx.with_org_context(&ctx, None),
         "customer_credit.legacy_imported",
@@ -997,7 +1026,7 @@ pub async fn import_legacy(
         "customer_credit_receipts",
         Some(id),
     )
-    .with_metadata(json!({"payment_id":payment_id,"amount_minor":amount}));
+    .with_metadata(json!({"payment_id":payment_id,"amount_minor":amount,"client_id":client,"explicit_customer":original_client.is_none()}));
     persist_audit_event(&tx, &audit).await?;
     let result = json!({"credit_id":id});
     super::idempotency::remember(&tx, ctx.org_id, Some(&key), &result).await?;

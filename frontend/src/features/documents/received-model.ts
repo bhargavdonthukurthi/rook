@@ -17,7 +17,7 @@ export const sourceLabels: Record<ReceivedSource, string> = {
 };
 
 /** Method labels the filter offers when both sources are shown: the invoice labels plus the account-only UPI. */
-export const receivedMethods = [...paymentMethods, "UPI"];
+export const receivedMethods = [...paymentMethods, "Stripe Card", "UPI"];
 
 /** Account entries store a lowercase code; the screen shows (and filters by) the same labels as invoice payments. */
 const accountLabels: Record<string, string> = {

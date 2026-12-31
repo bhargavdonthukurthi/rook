@@ -167,7 +167,7 @@ pub async fn list_payments(
             return Err(AppError::ResourceNotFound);
         }
         let stmt = db
-            .prepare("SELECT p.*, (SELECT r.id FROM customer_credit_receipts r WHERE r.org_id = p.org_id AND r.legacy_payment_id = p.id AND r.reversed_at IS NULL) AS legacy_credit_id FROM invoice_payments p WHERE p.org_id = ? AND p.invoice_id = ? AND p.archived_at IS NULL ORDER BY p.payment_date DESC, p.id DESC")
+            .prepare("SELECT p.*, (SELECT d.client_id FROM documents d WHERE d.org_id = p.org_id AND d.id = p.invoice_id) AS client_id, (SELECT r.id FROM customer_credit_receipts r WHERE r.org_id = p.org_id AND r.legacy_payment_id = p.id AND r.reversed_at IS NULL) AS legacy_credit_id FROM invoice_payments p WHERE p.org_id = ? AND p.invoice_id = ? AND p.archived_at IS NULL ORDER BY p.payment_date DESC, p.id DESC")
             .await?;
         let mut rows = stmt
             .query([LibsqlValue::Integer(org_id), LibsqlValue::Integer(iid)])
@@ -199,7 +199,7 @@ pub async fn list_payments(
         }
         let sql = format!(
             "SELECT p.id, p.org_id, p.invoice_id, p.amount, p.amount_minor, p.payment_date, p.method, p.notes{extra_cols}, \
-                d.currency, d.reference AS invoice_ref, d.recipient AS client_name \
+                d.currency, d.client_id, d.reference AS invoice_ref, d.recipient AS client_name \
             FROM invoice_payments p \
             JOIN documents d ON d.id = p.invoice_id AND d.org_id = p.org_id \
             WHERE {} \

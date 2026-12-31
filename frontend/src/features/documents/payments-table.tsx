@@ -6,7 +6,11 @@ import { Trash2 } from "lucide-react";
 import {
   Badge,
   Button,
+  Checkbox,
+  Combobox,
   ConfirmDialog,
+  Dialog,
+  FormField,
   CurrencyAmount,
   DataTable,
   DateField,
@@ -31,8 +35,9 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { paymentsApi } from "../../api/documents";
 import { customerCreditsApi, type CreditCashEntry } from "../../api/customer-credits";
 import { useWriteKey } from "../../api/idempotency";
+import { useClientSearch } from "../../api/record-search";
 import { queryKey } from "../../auth/session";
-import { safeMessage } from "../../api/errors";
+import { ApiError, safeMessage } from "../../api/errors";
 import { usePayments, useInvalidateDocuments } from "./hooks";
 import {
   savedMinor,
@@ -44,6 +49,48 @@ import { normalizeCurrency, sumMinor } from "../../domain/money";
 
 /** Sentinel for "no method filter"; never sent to the server. */
 export const ALL_METHODS = "All";
+
+function OneTimeStripeCreditDialog({ payment, close, refresh }: { payment: PaymentRow; close: () => void; refresh: () => void }) {
+  const { context } = useWorkspace();
+  const { store } = useAuth();
+  const write = useWriteKey(`online-credit:${context.userId}:${context.orgId}:${payment.id}`);
+  const [clientId, setClientId] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [error, setError] = useState("");
+  const clients = useClientSearch(true, Number(clientId) || undefined);
+  async function transfer() {
+    const selected = Number(clientId);
+    if (busy || !confirmed || !Number.isSafeInteger(selected) || selected <= 0 || !store.isCurrent(context)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await write.once(() => customerCreditsApi.importLegacy(store.api, context, payment.id, write.key(), payment.unapplied_minor ?? 0, selected));
+      if (!result || !store.isCurrent(context)) return;
+      write.renew();
+      refresh();
+      close();
+    } catch (err) {
+      if (store.isCurrent(context)) {
+        const needsReview = !(err instanceof ApiError) || err.status === 0 || err.status >= 500 || err.message === "This request may already have been saved. Check the record before changing it or starting again.";
+        setUncertain(needsReview);
+        setError(needsReview ? `${safeMessage(err)} Retry the same transfer or check the credit history before starting a different one.` : safeMessage(err));
+      }
+    } finally {
+      if (store.isCurrent(context)) setBusy(false);
+    }
+  }
+  return <Dialog open title="Assign online payment surplus" description="Select the customer who should receive this reusable credit. The original invoice and payment remain unchanged." onOpenChange={(open) => { if (!open && !busy) close(); }} footer={<><Button type="button" variant="secondary" disabled={busy} onClick={close}>Cancel</Button><Button type="button" pending={busy} disabled={!clientId || !confirmed} onClick={() => void transfer()}>Transfer to customer credit</Button></>}>
+    <div className="space-y-3">
+      {error && <InlineAlert tone="error">{error}</InlineAlert>}
+      {uncertain && <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => { write.renew(); setUncertain(false); setError(""); }}>I checked the credit history; start a different transfer</Button>}
+      <FormField label="Customer for the surplus"><Combobox aria-label="Customer for the surplus" value={clientId || null} onValueChange={(value) => { setClientId(value ?? ""); setConfirmed(false); }} options={clients.data.map((client) => ({ value: String(client.id), label: client.name }))} onQueryChange={clients.setQuery} filterOptions={false} loading={clients.isPending || clients.isFetching} emptyText={clients.isError ? "Customers could not be loaded." : "No matching customers"} placeholder="Search saved customers" disabled={busy || uncertain} /></FormField>
+      {clients.isError && <Button type="button" variant="secondary" size="sm" onClick={() => void clients.refetch()}>Retry customers</Button>}
+      <Checkbox checked={confirmed} onCheckedChange={(value) => setConfirmed(value === true)} disabled={busy || uncertain || !clientId} label="I confirmed this customer should receive the surplus and it has not already been recorded separately." />
+    </div>
+  </Dialog>;
+}
 
 /** Totals per currency; currencies are never summed together. */
 export function PaymentSummary() {
@@ -92,7 +139,7 @@ export function PaymentSummary() {
   }
   return (
     <>
-      {query.data.some((payment) => (payment.unapplied_minor ?? 0) !== 0 && !payment.legacy_credit_id) && <InlineAlert tone="warning">These totals exclude older unapplied split-payment amounts until transferred to customer credit. Review them in the invoice payment list.</InlineAlert>}
+      {query.data.some((payment) => (payment.unapplied_minor ?? 0) !== 0 && !payment.legacy_credit_id) && <InlineAlert tone="warning">These totals exclude unapplied payment amounts until transferred to customer credit. Review them in the invoice payment list.</InlineAlert>}
       {groups.map((group) => (
         <section
           key={group.currency}
@@ -277,7 +324,7 @@ export function PaymentsTable({
   );
   return (
     <>
-      {hasPending && <InlineAlert tone="warning">Some older split payments have unapplied amounts. Review each payment and transfer its balance to customer credit. The original payment remains unchanged.</InlineAlert>}
+      {hasPending && <InlineAlert tone="warning">Some payments have unapplied amounts, including possible online payment surplus. Review each payment and transfer eligible balances to customer credit. A saved customer is required. The original payment remains unchanged.</InlineAlert>}
       <DataTable
         operational={invoiceId === undefined ? { userId: context.userId, orgId: context.orgId, tableId: "payments.invoices" } : undefined}
         label="Payments"
@@ -320,7 +367,7 @@ export function PaymentsTable({
                 value={method}
                 onChange={(e) => onMethodChange(e.target.value)}
               >
-                {[ALL_METHODS, ...paymentMethods].map((m) => (
+                {[ALL_METHODS, ...paymentMethods, "Stripe Card"].map((m) => (
                   <option key={m} value={m}>
                     {m === ALL_METHODS ? "All methods" : m}
                   </option>
@@ -350,7 +397,7 @@ export function PaymentsTable({
       />
       {listMode && !invalidDates && <CreditCashEntries dateFrom={dateFrom} dateTo={dateTo} method={method} />}
       {invoiceId !== undefined && <InvoiceCreditApplications invoiceId={invoiceId} />}
-      {legacy && <ConfirmDialog open title="Transfer unapplied balance to credit?" description="The original payment remains unchanged. The balance will become reusable credit for the same customer and currency. Confirm this amount has not already been recorded separately." confirmLabel="Transfer to credit" onOpenChange={(open) => { if (!open) setLegacy(null); }} onConfirm={async () => { const result = await legacyWrite.once(() => customerCreditsApi.importLegacy(store.api, context, legacy.id, legacyWrite.key(), legacy.unapplied_minor ?? 0)); if (!result || !store.isCurrent(context)) return; legacyWrite.renew(); setLegacy(null); void Promise.all([invalidate(context), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-summary") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-cash-entries") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credits") }), cache.invalidateQueries({ queryKey: queryKey(context, "dashboard") })]).catch(() => undefined); }} />}
+      {legacy && !legacy.client_id && legacy.payment_group_id?.startsWith("stripe:") ? <OneTimeStripeCreditDialog payment={legacy} close={() => setLegacy(null)} refresh={() => { void Promise.all([invalidate(context), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-summary") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-cash-entries") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credits") }), cache.invalidateQueries({ queryKey: queryKey(context, "dashboard") })]).catch(() => undefined); }} /> : legacy && <ConfirmDialog open title="Transfer unapplied balance to credit?" description="The original payment remains unchanged. The balance will become reusable credit for the same customer and currency. Confirm this amount has not already been recorded separately." confirmLabel="Transfer to credit" onOpenChange={(open) => { if (!open) setLegacy(null); }} onConfirm={async () => { const result = await legacyWrite.once(() => customerCreditsApi.importLegacy(store.api, context, legacy.id, legacyWrite.key(), legacy.unapplied_minor ?? 0)); if (!result || !store.isCurrent(context)) return; legacyWrite.renew(); setLegacy(null); void Promise.all([invalidate(context), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-summary") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credit-cash-entries") }), cache.invalidateQueries({ queryKey: queryKey(context, "customer-credits") }), cache.invalidateQueries({ queryKey: queryKey(context, "dashboard") })]).catch(() => undefined); }} />}
       {removal && (
         <ConfirmDialog
           open

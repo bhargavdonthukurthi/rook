@@ -134,6 +134,7 @@ export const transitionsSchema = z.object({
 export const paymentRowSchema = z.object({
   id: idSchema,
   invoice_id: idSchema,
+  client_id: idSchema.nullish(),
   org_id: idSchema.optional(),
   amount: rowNumber,
   amount_minor: minorSchema,

@@ -54,7 +54,9 @@ pub async fn list(db: &Connection, org: i64) -> Result<Vec<Value>, AppError> {
         let mut imported = db.query("SELECT 1 FROM customer_credit_receipts WHERE org_id = ? AND legacy_payment_id = ? AND reversed_at IS NOT NULL", [org, id]).await?;
         let legacy_reversed = imported.next().await?.is_some();
         while imported.next().await?.is_some() {} drop(imported);
-        let reason = if surplus {
+        let reason = if amount_minor <= 0 {
+            Some("This payment has no applied amount and needs manual review.")
+        } else if surplus {
             Some("Resolve the credit-note surplus before reversing this payment.")
         } else if unapplied && !legacy_reversed {
             Some("Payments with an unapplied balance need manual review.")

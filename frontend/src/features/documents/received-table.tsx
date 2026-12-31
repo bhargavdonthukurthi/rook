@@ -230,7 +230,7 @@ export function ReceivedPayments({
   return (
     <>
       {creditFailed && !allFailed && <InlineAlert tone="warning">Customer credit receipts and refunds could not be loaded. <Button type="button" variant="secondary" size="sm" onClick={() => void advances.refetch()}>Retry</Button></InlineAlert>}
-      {withInvoices && invoices.data?.some((payment) => (payment.unapplied_minor ?? 0) !== 0 && !payment.legacy_credit_id) && <InlineAlert tone="warning">Older invoice payments include unapplied amounts that are not included in the totals here. Select invoice payments to review them.</InlineAlert>}
+      {withInvoices && invoices.data?.some((payment) => (payment.unapplied_minor ?? 0) !== 0 && !payment.legacy_credit_id) && <InlineAlert tone="warning">Some invoice payments include unapplied amounts that are not included in the totals here. Select invoice payments to review them.</InlineAlert>}
       {report && !allFailed && <ReceivedSummary totals={totals} pending={pending} hasMore={hasMore} />}
       {invoiceFailed && !allFailed && (
         <InlineAlert
