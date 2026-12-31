@@ -183,6 +183,7 @@ These are code observations, not end-to-end validation:
 - [x] When quotation approval is enabled, require approval for rates-only quotations because their indicative totals cannot establish a value below the threshold. Reject issue when the saved total, currencies or pricing metadata needed by the policy are invalid, and explain the rule in the editor and settings. Unverified.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [x] Make typed discount, retention, shipping, adjustment and round-off values authoritative, including zero; old metadata can no longer restore cleared amounts. Direct typed backend callers must provide those fields; the HTTP adapter still copies legacy metadata when a top-level field is omitted. Unverified; review existing development fixtures and conversions.
+- [x] Reject quotation financial reports when pricing metadata cannot establish whether values are fixed or rates-only; analytics also reject missing fixed-price minor totals instead of silently omitting them. Errors identify the affected quotation by numeric ID. Unverified.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
 

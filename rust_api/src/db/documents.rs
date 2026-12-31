@@ -1970,8 +1970,42 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     archived_at, revision_number, \
     is_latest_revision, issued_at, content_revision, quote_family_id, supersedes_document_id, commercial_stage, next_follow_up_at, quote_expires_at, created_at, updated_at";
 
+/// Report totals must not treat malformed pricing metadata as a fixed-price quote.
+async fn ensure_quote_report_data(db: &Connection, org_id: i64, require_minor: bool) -> Result<(), AppError> {
+    let mut rows = db.query(
+        "SELECT id FROM documents WHERE org_id = ? AND kind = 'quote' \
+         AND is_latest_revision = 1 AND archived_at IS NULL AND ( \
+           CASE WHEN json_valid(meta_json) THEN \
+             CASE WHEN json_type(meta_json) = 'object' AND ( \
+               json_type(meta_json, '$.quote_pricing_mode') IS NULL \
+               OR json_type(meta_json, '$.quote_pricing_mode') = 'null' \
+               OR (json_type(meta_json, '$.quote_pricing_mode') = 'text' \
+                 AND json_extract(meta_json, '$.quote_pricing_mode') IN ('priced', 'rates_only')) \
+             ) THEN 0 ELSE 1 END \
+           ELSE 1 END = 1 \
+           OR (total_minor IS NOT NULL AND typeof(total_minor) != 'integer') \
+           OR (? = 1 AND total_minor IS NULL AND CASE WHEN json_valid(meta_json) \
+             THEN COALESCE(json_extract(meta_json, '$.quote_pricing_mode'), '') != 'rates_only' ELSE 1 END) \
+         ) LIMIT 1",
+        [LibsqlValue::Integer(org_id), LibsqlValue::Integer(i64::from(require_minor))],
+    ).await?;
+    let invalid = rows.next().await?;
+    let invalid_id = invalid.as_ref().and_then(|row| row.get::<i64>(0).ok()).filter(|id| *id > 0);
+    while rows.next().await?.is_some() {}
+    drop(rows);
+    if invalid.is_some() {
+        let message = match invalid_id {
+            Some(id) => format!("Quotation #{id} has unavailable pricing data. Review it before opening this report."),
+            None => "Review saved quotation pricing and totals before opening this report.".to_string(),
+        };
+        return Err(AppError::UnprocessableEntity(message));
+    }
+    Ok(())
+}
+
 /// Active document report grouped by transaction currency, without downloading document bodies.
 pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Result<Value, AppError> {
+    if kind == "quote" { ensure_quote_report_data(db, org_id, false).await?; }
     let meta = "CASE WHEN json_valid(d.meta_json) THEN d.meta_json ELSE '{}' END";
     let raw_currency = format!("UPPER(COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(json_extract({meta}, '$.currency')), ''), NULLIF(TRIM(o.currency), ''), ''))");
     let currency = format!("CASE {raw_currency} WHEN '₹' THEN 'INR' WHEN 'RS' THEN 'INR' WHEN 'RS.' THEN 'INR' WHEN '$' THEN 'USD' WHEN '€' THEN 'EUR' WHEN '£' THEN 'GBP' WHEN '¥' THEN 'JPY' WHEN 'د.إ' THEN 'AED' WHEN 'ر.س' THEN 'SAR' ELSE {raw_currency} END");
@@ -6154,6 +6188,7 @@ pub async fn compare_quote_revisions(
 }
 
 pub async fn get_quote_analytics(db: &Connection, org_id: i64) -> Result<Value, AppError> {
+    ensure_quote_report_data(db, org_id, true).await?;
     let mut rows = db
         .query(
             "SELECT \

@@ -22,6 +22,7 @@ const messages: Record<number, string> = {
 const publicDetails = new Set([
   "The saved document items need review before exporting.",
   "Review the saved quotation total before issuing.",
+  "Review saved quotation pricing and totals before opening this report.",
   "Review the saved quotation currency before issuing.",
   "Review the saved quotation pricing mode before issuing.",
   "Review the organization currency before issuing this quotation.",
@@ -238,6 +239,7 @@ const TEMPLATE_SIZE =
   /^(?:Value error, )?schema must be at most \d{1,9} bytes(?: when serialized \(got \d{1,9}\))?$/;
 // Retail messages that carry one value (a SKU, a reference number, a quantity). Anchored patterns, never free text.
 const publicDetailPatterns = [
+  /^Quotation #[1-9]\d{0,18} has unavailable pricing data\. Review it before opening this report\.$/,
   /^Internal approval by '(?:owner|admin)' is required before issuing this quotation\.$/,
   /^Document #[1-9]\d{0,18} needs accounting export review\. Use the document CSV and reconcile it before importing\.$/,
   /^(SKU|Barcode) '[^'\n]{1,100}' is already used by another item$/,
