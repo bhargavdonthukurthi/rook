@@ -207,8 +207,8 @@ function rankAllItems(
 }
 
 /**
- * Description / Code field backed by the price book. Preloads the org's catalog in memory for 0ms keystroke
- * suggestions across both Item and Code (including numeric SKUs/barcodes) while keeping fast server fallback for
+ * Description / Code field backed by the price book. Warms the catalog on focus for immediate
+ * suggestions across both Item and Code (including numeric SKUs/barcodes) while keeping server fallback for
  * very large catalogs or dynamically added items. Without `price_book` it renders a plain text input.
  */
 export function ItemPicker(props: ItemPickerProps) {
@@ -264,14 +264,15 @@ function PriceBookPicker({
   const listboxId = `${baseId}-listbox`;
   const optionId = (index: number) => `${baseId}-option-${index}`;
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [notice, setNotice] = useState("");
   const wrapperRef = useRef<HTMLDivElement>(null);
   const text = value.trim();
   const textLower = text.toLowerCase();
 
-  // Warm catalog cache for 0ms keystroke filtering on Code and Item.
-  const catalog = useItemCatalog(!disabled, { priceListId, clientId });
+  // Only load the catalog once this picker is used; server search handles large catalogs.
+  const catalog = useItemCatalog(focused && !disabled, { priceListId, clientId });
   const indexedCatalog = useMemo<IndexedItem[]>(
     () =>
       (catalog.data?.items ?? []).map((item) => ({
@@ -571,9 +572,11 @@ function PriceBookPicker({
             setNotice("");
           }}
           onFocus={(event) => {
+            setFocused(true);
             onFocus?.(event);
           }}
           onBlur={(event) => {
+            setFocused(false);
             setOpen(false);
             setActiveIndex(-1);
             onBlur?.(event);
@@ -604,9 +607,11 @@ function PriceBookPicker({
             setNotice("");
           }}
           onFocus={(event) => {
+            setFocused(true);
             onFocus?.(event);
           }}
           onBlur={(event) => {
+            setFocused(false);
             setOpen(false);
             setActiveIndex(-1);
             onBlur?.(event);
