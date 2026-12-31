@@ -21,6 +21,7 @@ import {
   type Item,
 } from "../../api/items";
 import { usePriceLists } from "../../api/price-lists";
+import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { useWorkspace } from "../../app/workspace-context";
 import { formatQuantity } from "../../domain/quantity";
@@ -616,7 +617,7 @@ function PriceBookPicker({
       <div className="sr-only" role="status" aria-live="polite">
         {isSearching
           ? "Searching items..."
-          : searchFailed ? "Item search is unavailable." : notice ||
+          : searchFailed ? safeMessage(search.error) : notice ||
             (noMatch
               ? isCodeMode
                 ? `No item matches code ${text}.`
@@ -626,7 +627,7 @@ function PriceBookPicker({
               ? `${results.length} ${results.length === 1 ? "item" : "items"} found`
               : "")}
       </div>
-      {searchFailed && <p className="field-hint">Item search is unavailable. You can enter a description or try searching again.</p>}
+      {searchFailed && <p className="field-hint">{safeMessage(search.error)} You can enter a description or try searching again.</p>}
       {(notice || (noMatch && !isCodeMode)) && (
         <p className="field-hint">
           {notice || "No match, will be added as typed"}

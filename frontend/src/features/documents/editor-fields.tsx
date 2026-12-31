@@ -28,6 +28,7 @@ import {
 } from "../../design-system";
 import { documentPageMargins } from "../../document-engine/table-layout";
 import { useClientSearch, useProjectSearch } from "../../api/record-search";
+import { safeMessage } from "../../api/errors";
 import type { TaxRate } from "../../api/resource-schemas";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
@@ -304,12 +305,12 @@ export function EditorFields({
           {clients.isError && (
             <div className="mt-3">
               <InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void clients.refetch()}>Retry</Button>}>
-                Customer choices could not load. Enter the recipient manually or retry.
+                {safeMessage(clients.error)} Enter the recipient manually or retry.
               </InlineAlert>
             </div>
           )}
           {projects.isError && (
-            <div className="mt-3"><InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void projects.refetch()}>Retry</Button>}>Project choices could not load. Retry the search or enter the project name manually.</InlineAlert></div>
+            <div className="mt-3"><InlineAlert tone="error" action={<Button type="button" variant="secondary" size="sm" onClick={() => void projects.refetch()}>Retry</Button>}>{safeMessage(projects.error)} Retry the search or enter the project name manually.</InlineAlert></div>
           )}
         </section>
 

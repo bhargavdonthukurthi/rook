@@ -21,6 +21,8 @@ const messages: Record<number, string> = {
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
   "The saved document items need review before exporting.",
+  "Search supports up to eight words and 256 bytes.",
+  "This document's tax treatment needs accounting review before export.",
   "This online payment needs manual review.",
   "This payment is already linked to different customer credit. Review its history.",
   "Online checkout is unavailable for this currency until its payment scale is reviewed.",
@@ -232,6 +234,7 @@ const TEMPLATE_SIZE =
   /^(?:Value error, )?schema must be at most \d{1,9} bytes(?: when serialized \(got \d{1,9}\))?$/;
 // Retail messages that carry one value (a SKU, a reference number, a quantity). Anchored patterns, never free text.
 const publicDetailPatterns = [
+  /^Document #[1-9]\d{0,18} needs accounting export review\. Use the document CSV and reconcile it before importing\.$/,
   /^(SKU|Barcode) '[^'\n]{1,100}' is already used by another item$/,
   /^Reference number [A-Za-z0-9-]{1,40} is already in use$/,
   /^Cannot release \d+: only \d+ is still held$/,
