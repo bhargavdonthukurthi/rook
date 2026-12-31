@@ -152,6 +152,8 @@ export function DocumentEditor({
   finishAction,
   draftSourceKey,
   initialNotice,
+  refreshWarning,
+  onRetryRefresh,
 }: {
   initial: DocumentDraft;
   current?: DocumentRow;
@@ -161,6 +163,8 @@ export function DocumentEditor({
   clientDefaultDesign?: { startedFromClient: boolean };
   draftSourceKey?: string;
   initialNotice?: string;
+  refreshWarning?: string;
+  onRetryRefresh?: () => void;
   onSaved?: (row: DocumentRow, ready: boolean) => void;
   finishAction?: { label: string; pending: boolean; onFinish: () => void };
 }) {
@@ -702,6 +706,7 @@ export function DocumentEditor({
       onSubmit={form.handleSubmit((v) => { if (!initialClientPending && !recordLocked) void save(v, pre ? "draft" : "changes"); })}
       actions={null}
     >
+      {refreshWarning && <InlineAlert tone="warning" action={onRetryRefresh ? <Button type="button" variant="secondary" size="sm" onClick={onRetryRefresh}>Retry</Button> : undefined}>{refreshWarning}</InlineAlert>}
       {debitNote && <InlineAlert tone="info">This debit note is an additional charge for the original invoice. Its customer, currency, number and document type must stay linked to that invoice. Its PDF uses the standard layout so the debit-note heading is retained.</InlineAlert>}
       {initial.kind === "quote" && approvalHistory.isError && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void approvalHistory.refetch()}>Try again</Button>}>Could not load internal approval history. Save a draft or retry before continuing.</InlineAlert>}
       {initial.kind === "quote" && approvalPolicy.data?.enabled && values.quotePricingMode === "rates_only" && !recordLocked && <InlineAlert tone="info">Rates-only quotations require internal approval when this policy is enabled because they have no fixed total to compare with the threshold.</InlineAlert>}

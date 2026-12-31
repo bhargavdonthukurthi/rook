@@ -71,10 +71,10 @@ export default function DocumentFormPage() {
         <LoadingState />
       </FormPage>
     );
-  if (query.isError || taxes.isError)
+  if ((id !== null && query.isError && !query.data) || (taxes.isError && !taxes.data))
     return (
       <ErrorState
-        description={safeMessage(query.error ?? taxes.error)}
+        description={safeMessage((id !== null && !query.data ? query.error : undefined) ?? taxes.error)}
         onRetry={() => {
           void query.refetch();
           void taxes.refetch();
@@ -137,6 +137,13 @@ export default function DocumentFormPage() {
           ? "This copy is a new draft and is not linked to the original quotation. The original invoice keeps its quotation link."
           : undefined}
       taxes={taxes.data ?? []}
+      refreshWarning={query.isRefetchError || taxes.isRefetchError
+        ? "The document or tax settings could not be refreshed. Your edits remain here; check the latest information before saving."
+        : undefined}
+      onRetryRefresh={() => {
+        if (query.isRefetchError) void query.refetch();
+        if (taxes.isRefetchError) void taxes.refetch();
+      }}
       initialClientId={Number(search.get("clientId")) || undefined}
       clientDefaultDesign={
         id === null && !duplicate ? { startedFromClient } : undefined
