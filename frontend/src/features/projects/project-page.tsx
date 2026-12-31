@@ -838,7 +838,11 @@ export default function ProjectPage() {
                       ? "empty"
                       : "ready"
               }
-              emptyText="No payment applications yet. Create a Payment Application to record work progress and submit progressive claims."
+              emptyText={
+                isPendingContract
+                  ? "Activate the project by recording a signed client contract, LPO, or LOA in Contracts / Project files before creating Payment Applications."
+                  : "No payment applications yet. Create a Payment Application to record work progress and submit progressive claims."
+              }
               errorText={
                 paymentApps.isError ? safeMessage(paymentApps.error) : undefined
               }

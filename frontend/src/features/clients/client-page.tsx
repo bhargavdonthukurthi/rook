@@ -366,7 +366,9 @@ function ClientDetail({ id }: { id: number }) {
                       </>}
                       {canEdit && modules.includes("projects") && (
                         <DropdownMenuItem asChild>
-                          <Link to={`${base}/projects?new=1`}>
+                          <Link
+                            to={`${base}/projects?new=1&clientId=${id}&clientName=${encodeURIComponent(name)}`}
+                          >
                             <Plus aria-hidden="true" />
                             New project
                           </Link>

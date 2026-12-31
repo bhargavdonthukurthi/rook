@@ -387,6 +387,28 @@ export function DocumentEditor({
           orgBank
             ? { ...draft, bankDetails: orgBank }
             : draft;
+        if (mode !== "draft" && mode !== "changes") {
+          const hasLine =
+            finalizedDraft.items.some((item) => item.description.trim().length > 0) ||
+            tables.some((t) =>
+              t.rows.some((r) => r.some((cell) => cell.trim().length > 0)),
+            );
+          const isRatesOnly =
+            base.kind === "quote" && v.quotePricingMode === "rates_only";
+          const hasPositiveTotal =
+            isRatesOnly || documentBreakdown(finalizedDraft).total > 0;
+          if (!hasLine || !hasPositiveTotal) {
+            setFailure({
+              step: "save",
+              error: new Error(
+                isRatesOnly
+                  ? "Add at least one line item with a description before issuing."
+                  : "Add at least one line item with a description and a positive total before issuing.",
+              ),
+            });
+            return;
+          }
+        }
         const result = await workflow.save(
           mode === "review" ? { ...finalizedDraft, status: "pending_approval" } : finalizedDraft,
           version,

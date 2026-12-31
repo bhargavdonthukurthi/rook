@@ -227,6 +227,9 @@ export function ClientRelatedTab({
             columns={projectColumns}
             getRowId={(r) => String(r.id)}
           />
+          <p className="px-3 py-2 text-xs text-muted-foreground border-t border-border/60">
+            Client-issued contracts (signed agreements, LPOs, LOAs, and Schedule of Values) are stored inside each Project under Contracts &amp; Project files.
+          </p>
         </RelatedList>
       ) : (
         <DisabledModuleList title="Projects" moduleLabel="Projects" />

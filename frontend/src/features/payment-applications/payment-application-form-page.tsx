@@ -706,6 +706,17 @@ function PaymentApplicationFormContent({
         setError("Cannot submit claim: one or more lines exceed 100% total progress.");
         return;
       }
+      if (status === "submitted") {
+        const hasLine = lines.some(
+          (l) => l.unit_of_measure !== "HEADING" && l.description.trim().length > 0,
+        );
+        if (!hasLine || summary.current_work_minor <= 0 || summary.total_amount_minor <= 0) {
+          setError(
+            "Add at least one line item with a description and a positive claim amount before submitting.",
+          );
+          return;
+        }
+      }
       try {
         setSaving(true);
         setSaveMode(status);
