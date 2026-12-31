@@ -738,6 +738,41 @@ pub async fn convert_quote_to_invoice(
     Ok(Json(res))
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct InvoiceCreditNotesQuery {
+    before_id: Option<i64>,
+}
+
+/// Bounded, tenant-scoped history for an invoice. The cursor keeps later inserts
+/// from shifting or duplicating previously loaded pages.
+pub async fn list_invoice_credit_notes(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Path((_org_id, invoice_id)): Path<(i64, i64)>,
+    Query(query): Query<InvoiceCreditNotesQuery>,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    ctx.require_read()?;
+    ctx.require_module(&conn, "invoices").await?;
+    if query.before_id.is_some_and(|id| id <= 0) {
+        return Err(AppError::UnprocessableEntity("Invalid credit-note page cursor.".into()));
+    }
+    let invoice = find_by_id(&conn, ctx.org_id, invoice_id).await?.ok_or(AppError::ResourceNotFound)?;
+    if invoice.get("kind").and_then(Value::as_str) != Some("invoice") {
+        return Err(AppError::ResourceNotFound);
+    }
+    let mut rows = conn.query(
+        "SELECT id, reference, status, issue_date, total_minor, currency, archived_at FROM documents WHERE org_id = ?1 AND kind = 'credit_note' AND credited_document_id = ?2 AND (?3 IS NULL OR id < ?3) ORDER BY id DESC LIMIT 51",
+        [LibsqlValue::Integer(ctx.org_id), LibsqlValue::Integer(invoice_id), query.before_id.map(LibsqlValue::Integer).unwrap_or(LibsqlValue::Null)],
+    ).await?;
+    let mut data = Vec::new();
+    while let Some(row) = rows.next().await? { data.push(crate::db::row_to_json(&row)?); }
+    let has_more = data.len() > 50;
+    data.truncate(50);
+    let next_before = if has_more { data.last().and_then(|row| row.get("id")).and_then(Value::as_i64) } else { None };
+    Ok(Json(json!({ "data": data, "next_before": next_before })))
+}
+
 pub async fn create_credit_note(
     State(state): State<AppState>,
     ctx: OrgContext,

@@ -289,6 +289,11 @@ export const documentsApi = {
       signal,
       response: "blob",
     }),
+  invoiceCreditNotes: (api: ApiClient, context: RequestContext, invoiceId: number, beforeId: number | null, signal?: AbortSignal) =>
+    api.request(`${orgPath(context)}/invoices/${invoiceId}/credit-notes`, {
+      context, signal, query: { before_id: beforeId ?? undefined },
+      schema: z.object({ data: z.array(z.object({ id: z.number().int().positive(), reference: z.string().nullish(), status: z.string(), archived_at: z.string().nullish() })), next_before: z.number().int().positive().nullable() }),
+    }),
   createCreditNote: (
     api: ApiClient,
     context: RequestContext,

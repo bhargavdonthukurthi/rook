@@ -530,7 +530,7 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/organizations/{org_id}/invoices/{invoice_id}/credit-notes",
-            post(documents::create_credit_note),
+            get(documents::list_invoice_credit_notes).post(documents::create_credit_note),
         )
         .route(
             "/api/v1/organizations/{org_id}/invoices/{invoice_id}/proforma-drafts",

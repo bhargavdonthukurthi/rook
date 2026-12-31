@@ -2714,16 +2714,6 @@ pub async fn find_by_id_with_client(
                 doc_obj.insert("retention_release_invoice_id".to_string(), json!(row.get::<i64>(0)?));
             }
         }
-        let mut cn_rows = db.query(
-            "SELECT id, reference, status, issue_date, total, total_minor, currency, tax_amount_minor \
-             FROM documents WHERE org_id = ? AND kind = 'credit_note' AND credited_document_id = ? ORDER BY id DESC",
-            [LibsqlValue::Integer(org_id), LibsqlValue::Integer(document_id)],
-        ).await?;
-        let mut list = Vec::new();
-        while let Some(row) = cn_rows.next().await? {
-            list.push(row_to_json(&row)?);
-        }
-        doc_obj.insert("credit_notes".to_string(), Value::Array(list));
     } else if doc_kind == "credit_note"
         && let Some(orig_id) = doc_obj.get("credited_document_id").and_then(|v| v.as_i64())
         && let Some(orig) = find_by_id(db, org_id, orig_id).await?

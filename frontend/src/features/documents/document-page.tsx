@@ -13,7 +13,7 @@ import { extraFields } from "./model";
 import { parseBankDetails } from "./bank-details";
 import { maskSecret } from "../employees/public";
 import { useState, useEffect, useRef, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
 import {
   Breadcrumbs,
@@ -104,6 +104,28 @@ const kindNoun = (k: DocKind) =>
 
 const DOCUMENT_TABS = ["details", "revisions", "related", "follow_ups"] as const;
 type DocumentTab = (typeof DOCUMENT_TABS)[number];
+
+function InvoiceCreditNotes({ invoiceId }: { invoiceId: number }) {
+  const { context } = useWorkspace();
+  const { store } = useAuth();
+  const query = useInfiniteQuery({
+    queryKey: queryKey(context, "documents", "invoice-credit-notes", invoiceId),
+    queryFn: ({ pageParam, signal }) => documentsApi.invoiceCreditNotes(store.api, context, invoiceId, pageParam, signal),
+    initialPageParam: null as number | null,
+    getNextPageParam: (page) => page.next_before ?? undefined,
+    retry: false,
+  });
+  const rows = query.data?.pages.flatMap((page) => page.data) ?? [];
+  const state = query.isPending ? "loading" : query.isError && !query.data ? "error" : rows.length ? "ready" : "empty";
+  return <RelatedList title="Credit notes" state={state} emptyText="No credit notes linked to this invoice." errorText={safeMessage(query.error)} onRetry={() => void query.refetch()}>
+    <ul className="space-y-2">
+      {rows.map((note) => <li key={note.id} className="flex flex-wrap items-center gap-2"><Link to={`/org/${context.orgId}/credit-notes/${note.id}`}>{note.reference || `Credit note #${note.id}`}</Link><StatusBadge domain="invoice" value={note.status} />{note.archived_at && <span className="text-xs text-muted-foreground">Archived</span>}</li>)}
+    </ul>
+    {query.isRefetchError && !query.isFetchNextPageError && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button>}>Credit-note history could not be refreshed. The notes already shown may be out of date.</InlineAlert>}
+    {query.isFetchNextPageError && <InlineAlert tone="error">Older credit notes could not be loaded. The notes already shown remain available.</InlineAlert>}
+    {query.hasNextPage && <Button type="button" variant="secondary" size="sm" pending={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>{query.isFetchNextPageError ? "Retry loading credit notes" : "Load more credit notes"}</Button>}
+  </RelatedList>;
+}
 
 export default function DocumentPage() {
   const { documentId } = useParams();
@@ -719,12 +741,6 @@ function DocumentDetail({
           },
         ]
       : []),
-    ...((row.credit_notes ?? [])
-      .filter((cn) => typeof cn.id === "number")
-      .map((cn) => ({
-        label: `Credit note ${typeof cn.reference === "string" ? cn.reference : `#${cn.id}`}`,
-        to: `/org/${context.orgId}/credit-notes/${cn.id}`,
-      }))),
   ];
 
   const recordActions = (
@@ -970,6 +986,7 @@ function DocumentDetail({
                 </InlineAlert>
               </RelatedList>
             ))}
+            {kind === "invoice" && <InvoiceCreditNotes invoiceId={id} />}
             <RelatedList title="Linked records" count={linked.length} state={linked.length ? "ready" : "empty"} emptyText="No linked records available.">
               <ul>
                 {linked.map((item) => (
