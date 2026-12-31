@@ -1,8 +1,8 @@
 # Invoice and quotation excellence V1
 
-Last updated: 2026-12-30. Working branch began at `9270754e`. Verification is pending; no tests have been run or added for this work.
+Last updated: 2026-12-31. Working branch began at `9270754e`. Verification is pending; no tests have been run or added for this work.
 
-The feature branch incorporates `origin/main` at `53ea356b`. Main now owns migrations 95–98. Migration 109 additively reconciles databases that previously recorded those version numbers for earlier development work; the invoice/quotation changes use migrations 110–119. Existing version records and data are preserved. This reconciliation and the combined branch remain unverified and need developer review before merge or deployment.
+The feature branch incorporates `origin/main` at `53ea356b`. Main now owns migrations 95–98. Migration 109 additively reconciles databases that previously recorded those version numbers for earlier development work; the invoice/quotation changes use migrations 110–124. Existing version records and data are preserved. This reconciliation and the combined branch remain unverified and need developer review before merge or deployment.
 
 ## Direction
 
@@ -249,7 +249,7 @@ Verification: PENDING (to be executed by developer). No `.verification/runs/late
 ## Next handoff
 
 1. Review the unverified retention claims (migration 114), split-payment reversal, immutable PDFs, payment retries, recurring scheduling and approval/portal lifecycle.
-2. Review the editor and financial changes in the current working tree, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
+2. Review the editor and financial changes on this branch, especially alternate-format recovery, custom table validation and the removal of client-total fallbacks. Run developer-owned verification when the owner chooses.
 3. Review commercial-edit conflicts, transactional manual-decision replay, preview and mobile navigation, accounting-export reconciliation guards and retention date defaults, then review proforma and phase 2 workflows before reliance: tenant isolation, debit-note issuance and accounting export mappings, advance receipt/application concurrency, reversal, cash versus allocation totals, portal balances and migrations 122–124, credit-note surplus and refund reversals, explicit legacy transfers, and the combined cash report. Xero/QuickBooks debit notes remain invoice imports; Tally voucher and tax mappings have not been verified with the destination systems.
 4. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 110–111 and unavailable storage together.
 5. Continue the editor/mobile and lifecycle audit: review customer/price-book quick creation, custom BOQ editing, PDF output and preview, list and detail parity, sharing, paging and unpaged consumers. The Xero/QuickBooks guard rejects invoices it cannot reconcile; investigate supported native credit/debit imports using verified vendor documentation. Review ISO currency exponent support and any migration separately; do not reinterpret existing balances.
