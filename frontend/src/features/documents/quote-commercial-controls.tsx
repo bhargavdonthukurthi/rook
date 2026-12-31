@@ -55,8 +55,9 @@ export function isFollowUpOverdue(row: AnyDocumentRow, timeZone?: string | null)
   return row.next_follow_up_at.slice(0, 10) < today;
 }
 
-function commercialSnapshot(row: AnyDocumentRow) {
+export function commercialSnapshot(row: AnyDocumentRow) {
   return {
+    status: row.status,
     commercial_stage: row.commercial_stage ?? null,
     assigned_user_id: row.assigned_user_id ?? null,
     next_follow_up_at: row.next_follow_up_at ?? null,

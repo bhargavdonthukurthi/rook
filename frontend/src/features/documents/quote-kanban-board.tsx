@@ -17,9 +17,9 @@ import { useAuth } from "../../auth/provider";
 import { queryScopeKey } from "../../auth/session";
 import { useWorkspace } from "../../app/workspace-context";
 import { documentsApi } from "../../api/documents";
-import { safeMessage } from "../../api/errors";
-import { type AnyDocumentRow } from "./model";
-import { deriveCommercialStage, isFollowUpOverdue } from "./quote-commercial-controls";
+import { ApiError, safeMessage } from "../../api/errors";
+import { effectiveCurrency, type AnyDocumentRow } from "./model";
+import { commercialSnapshot, deriveCommercialStage, isFollowUpOverdue } from "./quote-commercial-controls";
 import { issueQuoteWithPdf } from "./issue-quote";
 
 type KanbanColumnId =
@@ -95,7 +95,12 @@ export function QuoteKanbanBoard({
         notify({ tone: "success", title: msg });
       }
     } catch (err) {
-      if (store.isCurrent(context)) setError(safeMessage(err));
+      if (store.isCurrent(context)) {
+        if (err instanceof ApiError && err.status === 409) {
+          void queryClient.invalidateQueries({ queryKey: queryScopeKey(context) }).catch(() => undefined);
+          setError(`${safeMessage(err)} Review the latest quotation before trying again.`);
+        } else setError(safeMessage(err));
+      }
     } finally {
       inFlight.current = false;
       if (store.isCurrent(context)) setBusyId(null);
@@ -151,7 +156,7 @@ export function QuoteKanbanBoard({
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium tabular-nums text-foreground">
                             {isRatesOnly("quote", row.meta_json) ? "Rates only" : typeof row.total_minor === "number" && Number.isSafeInteger(row.total_minor) ? <MoneyText
-                              currency={row.currency}
+                              currency={effectiveCurrency(row, organization.currency)}
                               minor={row.total_minor}
                             /> : "Amount unavailable"}
                           </span>
@@ -197,10 +202,7 @@ export function QuoteKanbanBoard({
                               Issue
                             </Button>
                           )}
-                          {canEdit &&
-                            ["open", "pending_approval", "changes_requested"].includes(
-                              row.status,
-                            ) &&
+                          {canEdit && row.status === "open" && Boolean(row.issued_at) &&
                             col.id !== "under_negotiation" && (
                               <Button
                                 size="sm"
@@ -214,7 +216,7 @@ export function QuoteKanbanBoard({
                                         store.api,
                                         context,
                                         row.id,
-                                        { commercial_stage: "under_negotiation" },
+                                        { commercial_stage: "under_negotiation", expected: commercialSnapshot(row) },
                                       ),
                                     "Moved to Under negotiation.",
                                   )
@@ -223,10 +225,7 @@ export function QuoteKanbanBoard({
                                 Negotiate
                               </Button>
                             )}
-                          {canEdit &&
-                            ["open", "pending_approval", "changes_requested"].includes(
-                              row.status,
-                            ) &&
+                          {canEdit && row.status === "open" && Boolean(row.issued_at) &&
                             col.id !== "on_hold" && (
                               <Button
                                 size="sm"
@@ -240,7 +239,7 @@ export function QuoteKanbanBoard({
                                         store.api,
                                         context,
                                         row.id,
-                                        { commercial_stage: "on_hold" },
+                                        { commercial_stage: "on_hold", expected: commercialSnapshot(row) },
                                       ),
                                     "Placed On hold.",
                                   )

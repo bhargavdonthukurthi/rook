@@ -620,6 +620,7 @@ export const documentsApi = {
       next_follow_up_at?: string;
       internal_notes?: string;
       expected?: {
+        status?: string;
         commercial_stage: string | null;
         assigned_user_id: number | null;
         next_follow_up_at: string | null;

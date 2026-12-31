@@ -6930,6 +6930,7 @@ pub struct QuoteCommercialPayload {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct QuoteCommercialSnapshot {
+    pub status: Option<String>,
     pub commercial_stage: Option<String>,
     pub assigned_user_id: Option<i64>,
     pub next_follow_up_at: Option<String>,
@@ -6960,7 +6961,8 @@ pub async fn update_quote_commercial(
 
     if let Some(expected) = &payload.expected {
         let conflict = (payload.commercial_stage.is_some()
-            && doc.get("commercial_stage").and_then(Value::as_str) != expected.commercial_stage.as_deref())
+            && (doc.get("commercial_stage").and_then(Value::as_str) != expected.commercial_stage.as_deref()
+                || expected.status.as_deref().is_some_and(|status| doc.get("status").and_then(Value::as_str) != Some(status))))
             || ((payload.assigned_user_id.is_some() || payload.clear_assigned_user == Some(true))
                 && doc.get("assigned_user_id").and_then(Value::as_i64) != expected.assigned_user_id)
             || (payload.next_follow_up_at.is_some()
