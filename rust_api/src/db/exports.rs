@@ -1512,13 +1512,13 @@ pub async fn export_documents_filtered(
         ).await?;
     }
 
-    let mut sql = "SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, status, issue_date, due_date, \
+    let mut sql = format!("SELECT id, client_id, kind, debit_note_source_id, reference, recipient, client_email, status, issue_date, due_date, \
         currency, subtotal_minor, discount_amount_minor, tax_percent, tax_amount_minor, retention_amount_minor, \
         total_minor, balance_due_minor, total, balance_due, project, \
         CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.client_tax_id') ELSE NULL END AS document_client_tax_id, \
-        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.quote_pricing_mode') ELSE NULL END AS quote_pricing_mode \
-        FROM documents WHERE org_id = ? AND kind = ?"
-        .to_string();
+        CASE WHEN json_valid(meta_json) THEN json_extract(meta_json, '$.quote_pricing_mode') ELSE NULL END AS quote_pricing_mode, \
+        ({}) AS quote_pricing_valid \
+        FROM documents WHERE org_id = ? AND kind = ?", crate::db::documents::QUOTE_PRICING_VALID_SQL);
     let mut args = vec![
         LibsqlValue::Integer(org_id),
         LibsqlValue::Text(kind.to_string()),
@@ -1564,7 +1564,7 @@ pub async fn export_documents_filtered(
         args.push(LibsqlValue::Text(cur.to_uppercase()));
     }
     if kind == "quote" && (filters.total_min_minor.is_some() || filters.total_max_minor.is_some()) {
-        sql.push_str(&format!(" AND COALESCE(json_extract({safe_meta}, '$.quote_pricing_mode'), '') != 'rates_only'"));
+        sql.push_str(&format!(" AND ({}) = 1 AND COALESCE(json_extract({safe_meta}, '$.quote_pricing_mode'), '') != 'rates_only'", crate::db::documents::QUOTE_PRICING_VALID_SQL));
     }
     for (column, operator, value) in [
         ("total_minor", ">=", filters.total_min_minor),
@@ -1645,9 +1645,10 @@ pub async fn export_documents_filtered(
             .filter(|s| !s.is_empty())
             .unwrap_or(&currency);
         let customer_trn = j.get("document_client_tax_id").and_then(|v| v.as_str()).unwrap_or("");
+        let pricing_unknown = kind == "quote" && j.get("quote_pricing_valid").and_then(|v| v.as_i64()) != Some(1);
         let rates_only = kind == "quote" && j.get("quote_pricing_mode").and_then(|v| v.as_str()) == Some("rates_only");
         let amount = |field: &str| {
-            if rates_only { String::new() } else {
+            if rates_only || pricing_unknown { String::new() } else {
                 j.get(field).and_then(|v| v.as_i64()).map(|minor| minor_to_decimal(minor, Some(cur))).unwrap_or_default()
             }
         };
@@ -1657,7 +1658,7 @@ pub async fn export_documents_filtered(
                 false,
             ),
             sanitize_cell(
-                if rates_only { "quote_rates_only" } else if j.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() { "debit_note" } else { j.get("kind").and_then(|v| v.as_str()).unwrap_or(kind) },
+                if pricing_unknown { "quote_pricing_unknown" } else if rates_only { "quote_rates_only" } else if j.get("debit_note_source_id").and_then(|v| v.as_i64()).is_some() { "debit_note" } else { j.get("kind").and_then(|v| v.as_str()).unwrap_or(kind) },
                 false,
             ),
             sanitize_cell(

@@ -1194,7 +1194,7 @@ export default function DocumentsPage() {
           currency; no conversion has been made.
         </InlineAlert>
       )}
-      {kind === "quote" && hasTotalRange && !hasInvalidAdv && <InlineAlert tone="info">Total filters exclude rates-only quotations because they have no fixed total.</InlineAlert>}
+      {kind === "quote" && hasTotalRange && !hasInvalidAdv && <InlineAlert tone="info">Total filters exclude rates-only quotations and quotations whose pricing mode cannot be read, because their fixed total cannot be established.</InlineAlert>}
       {hasInvalidAdv && (
         <InlineAlert tone="warning">
           {advErrors.join(" ")} Correct or remove the invalid filter to load

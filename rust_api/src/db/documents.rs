@@ -1970,6 +1970,16 @@ const DOCUMENT_LIST_SUMMARY_COLUMNS: &str = "id, org_id, client_id, project_id, 
     archived_at, revision_number, \
     is_latest_revision, issued_at, content_revision, quote_family_id, supersedes_document_id, commercial_stage, next_follow_up_at, quote_expires_at, created_at, updated_at";
 
+// Used only with the unqualified documents table. Absent or JSON-null mode is
+// the ordinary priced default; malformed or unknown modes must not be guessed.
+pub(crate) const QUOTE_PRICING_VALID_SQL: &str = "CASE WHEN kind != 'quote' THEN 1 \
+    WHEN json_valid(meta_json) THEN CASE WHEN json_type(meta_json) = 'object' AND ( \
+      json_type(meta_json, '$.quote_pricing_mode') IS NULL \
+      OR json_type(meta_json, '$.quote_pricing_mode') = 'null' \
+      OR (json_type(meta_json, '$.quote_pricing_mode') = 'text' \
+        AND json_extract(meta_json, '$.quote_pricing_mode') IN ('priced', 'rates_only')) \
+    ) THEN 1 ELSE 0 END ELSE 0 END";
+
 /// Report totals must not treat malformed pricing metadata as a fixed-price quote.
 async fn ensure_quote_report_data(db: &Connection, org_id: i64, require_minor: bool) -> Result<(), AppError> {
     let mut rows = db.query(
@@ -2473,7 +2483,7 @@ async fn list_by_org_and_kind_filtered_impl(
     if kind == "quote" && has_total_range {
         // A rates-only quotation has no fixed total, even though its reference
         // quantities may yield a stored calculation for internal editing.
-        where_sql.push_str(&format!(" AND COALESCE(json_extract({safe_meta}, '$.quote_pricing_mode'), '') != 'rates_only'"));
+        where_sql.push_str(&format!(" AND ({QUOTE_PRICING_VALID_SQL}) = 1 AND COALESCE(json_extract({safe_meta}, '$.quote_pricing_mode'), '') != 'rates_only'"));
     }
     if let Some(lo) = filters.total_min_minor {
         where_sql.push_str(" AND total_minor >= ?");
