@@ -436,9 +436,17 @@ export class SessionStore {
     return { epoch: this.epoch, sessionKey: this.sessionKey, hadSession };
   }
 
-  async login(email: string, password: string): Promise<void> {
+  async login(
+    email: string,
+    password: string,
+    turnstileToken?: string,
+  ): Promise<void> {
     const { epoch, sessionKey, hadSession } = this.beginLogin();
-    const body: LoginRequest = { email: email.trim(), password };
+    const body: LoginRequest & { turnstile_token?: string } = {
+      email: email.trim(),
+      password,
+      ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+    };
     const response = await this.withLock(async () => {
       this.assertEpoch(epoch);
       return await this.authApi.request("/auth/login", {

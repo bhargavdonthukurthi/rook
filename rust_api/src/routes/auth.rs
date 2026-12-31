@@ -26,6 +26,88 @@ use crate::{
 pub struct LoginRequest {
     pub email: String,
     pub password: String,
+    #[serde(default)]
+    pub turnstile_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TurnstileSiteverifyResponse {
+    success: bool,
+    #[serde(rename = "error-codes", default)]
+    error_codes: Vec<String>,
+}
+
+async fn verify_turnstile(
+    state: &AppState,
+    token: Option<&str>,
+    remote_ip: Option<&str>,
+) -> Result<(), AppError> {
+    let Some(secret) = state.config.turnstile_secret_key() else {
+        return Ok(());
+    };
+    let response_token = token
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| {
+            AppError::BadRequest(
+                "Please complete the security verification and try again.".to_string(),
+            )
+        })?;
+
+    let mut body = json!({
+        "secret": secret,
+        "response": response_token,
+    });
+    if let Some(ip) = remote_ip.map(str::trim).filter(|v| !v.is_empty()) {
+        body["remoteip"] = json!(ip);
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| AppError::Internal(format!("Failed to build Turnstile client: {}", e)))?;
+
+    let resp = client
+        .post("https://challenges.cloudflare.com/turnstile/v0/siteverify")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "Cloudflare Turnstile siteverify request failed");
+            AppError::ServiceUnavailable(
+                "Unable to verify security check. Please try again.".to_string(),
+            )
+        })?;
+
+    if !resp.status().is_success() {
+        tracing::warn!(status = %resp.status(), "Cloudflare Turnstile siteverify returned non-2xx");
+        return Err(AppError::ServiceUnavailable(
+            "Unable to verify security check. Please try again.".to_string(),
+        ));
+    }
+
+    let text = resp.text().await.map_err(|e| {
+        tracing::warn!(error = %e, "Failed to read Turnstile siteverify response");
+        AppError::ServiceUnavailable(
+            "Unable to verify security check. Please try again.".to_string(),
+        )
+    })?;
+    let parsed: TurnstileSiteverifyResponse = serde_json::from_str(&text).map_err(|e| {
+        tracing::warn!(error = %e, "Failed to parse Turnstile siteverify response");
+        AppError::ServiceUnavailable(
+            "Unable to verify security check. Please try again.".to_string(),
+        )
+    })?;
+
+    if !parsed.success {
+        tracing::info!(error_codes = ?parsed.error_codes, "Cloudflare Turnstile verification rejected");
+        return Err(AppError::BadRequest(
+            "Security verification failed. Please try again.".to_string(),
+        ));
+    }
+
+    Ok(())
 }
 
 pub async fn login(
@@ -35,6 +117,12 @@ pub async fn login(
     Json(payload): Json<LoginRequest>,
 ) -> Result<Response, AppError> {
     verify_cookie_csrf(&headers, &state.config)?;
+    verify_turnstile(
+        &state,
+        payload.turnstile_token.as_deref(),
+        audit_ctx.ip_address.as_deref(),
+    )
+    .await?;
     let conn = state.conn()?;
     let t0 = std::time::Instant::now();
     let user = match authenticate_password(&conn, &payload.email, &payload.password).await? {

@@ -214,6 +214,7 @@ jobs:
           VITE_SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           VITE_APP_RELEASE: ${{ github.sha }}
           VITE_APP_ENV: production
+          VITE_TURNSTILE_SITE_KEY: ${{ secrets.VITE_TURNSTILE_SITE_KEY || '0x4AAAAAAHLmPmXRcLeAHf4X' }}
         run: |
           pnpm build
           mkdir -p ../web_out
