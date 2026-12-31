@@ -178,11 +178,12 @@ export function QuoteKanbanBoard({
                           </div>
                         )}
                         <div className="flex flex-wrap gap-1.5 pt-1 border-t border-border">
-                          {canManage && (row.status === "draft" || (row.status === "pending_approval" && !row.issued_at)) && (
+                          {canManage && row.status === "draft" && (
                             <Button
                               size="sm"
                               variant="secondary"
                               pending={pending}
+                              disabled={busyId !== null && !pending}
                               onClick={() =>
                                 void runAction(
                                   row.id,
@@ -208,6 +209,7 @@ export function QuoteKanbanBoard({
                                 size="sm"
                                 variant="ghost"
                                 pending={pending}
+                                disabled={busyId !== null && !pending}
                                 onClick={() =>
                                   void runAction(
                                     row.id,
@@ -231,6 +233,7 @@ export function QuoteKanbanBoard({
                                 size="sm"
                                 variant="ghost"
                                 pending={pending}
+                                disabled={busyId !== null && !pending}
                                 onClick={() =>
                                   void runAction(
                                     row.id,
@@ -252,7 +255,7 @@ export function QuoteKanbanBoard({
                             to={`/org/${orgId}/quotes/${row.id}`}
                             className="inline-flex items-center gap-1 text-xs font-medium text-brand hover:underline ml-auto"
                           >
-                            Open <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                            {canManage && row.status === "pending_approval" && !row.issued_at ? "Review approval" : "Open"} <ArrowRight className="h-3 w-3" aria-hidden="true" />
                           </Link>
                         </div>
                       </article>
