@@ -66,6 +66,19 @@ export function currencyExponent(code: string | null | undefined): number {
 export function exponentForCurrency(value: string | null | undefined): number {
   return currencyExponent(normalizeCurrency(value));
 }
+/** Compare the ledger's existing scale with the browser's ISO currency data without changing stored amounts. */
+export function currencyScaleMismatch(value: string | null | undefined): { ledger: number; standard: number } | null {
+  const code = normalizeCurrency(value);
+  if (!code) return null;
+  try {
+    const standard = new Intl.NumberFormat("en", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits;
+    const ledger = currencyExponent(code);
+    return standard !== undefined && standard !== ledger ? { ledger, standard } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function safeMinor(value: number): number {
   if (!Number.isSafeInteger(value))
     throw new RangeError("Money minor units must be a safe integer");

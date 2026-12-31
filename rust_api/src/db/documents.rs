@@ -2420,6 +2420,11 @@ async fn list_by_org_and_kind_filtered_impl(
         where_sql.push_str(" AND UPPER(currency) = ?");
         args.push(LibsqlValue::Text(cur));
     }
+    if kind == "quote" && has_total_range {
+        // A rates-only quotation has no fixed total, even though its reference
+        // quantities may yield a stored calculation for internal editing.
+        where_sql.push_str(&format!(" AND COALESCE(json_extract({safe_meta}, '$.quote_pricing_mode'), '') != 'rates_only'"));
+    }
     if let Some(lo) = filters.total_min_minor {
         where_sql.push_str(" AND total_minor >= ?");
         args.push(LibsqlValue::Integer(lo));

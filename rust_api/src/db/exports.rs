@@ -1562,6 +1562,9 @@ pub async fn export_documents_filtered(
         sql.push_str(" AND UPPER(currency) = ?");
         args.push(LibsqlValue::Text(cur.to_uppercase()));
     }
+    if kind == "quote" && (filters.total_min_minor.is_some() || filters.total_max_minor.is_some()) {
+        sql.push_str(&format!(" AND COALESCE(json_extract({safe_meta}, '$.quote_pricing_mode'), '') != 'rates_only'"));
+    }
     for (column, operator, value) in [
         ("total_minor", ">=", filters.total_min_minor),
         ("total_minor", "<=", filters.total_max_minor),

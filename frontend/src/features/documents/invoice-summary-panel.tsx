@@ -14,7 +14,7 @@ import type { TaxRate } from "../../api/resource-schemas";
 import type { MoneyBreakdown } from "../../domain/document";
 import { hasDocumentLineTaxOverrides } from "../../domain/document";
 import { useOptionalWorkspaceCapabilities } from "../../app/capabilities";
-import { currencyExponents } from "../../domain/money";
+import { currencyExponents, currencyScaleMismatch } from "../../domain/money";
 import type { DocumentForm } from "./schemas";
 import { DocumentDateFields, InvoiceExtras } from "./invoice-extras";
 import { InvoiceTotalsBox } from "./invoice-totals-box";
@@ -45,6 +45,7 @@ export function DocumentMetadata({
 }) {
   const capabilities = useOptionalWorkspaceCapabilities();
   const currentCurrency = form.watch("currencyCode") || "";
+  const currencyMismatch = currencyScaleMismatch(currentCurrency);
   const currentReference = form.watch("reference") || "";
   const documentTitle = form.watch("documentTitle") || "";
   const [headerFieldOpen, setHeaderFieldOpen] = useState(
@@ -121,6 +122,7 @@ export function DocumentMetadata({
             />
           </div>
         </div>
+        {currencyMismatch && <InlineAlert tone="warning">Rook currently stores {currentCurrency.toUpperCase()} with {currencyMismatch.ledger} decimal places; its standard uses {currencyMismatch.standard}. Amounts may not match other systems. Review the currency before using this document.</InlineAlert>}
         <DocumentDateFields form={form} locked={locked} kind={kind} />
         {kind === "invoice" && (capabilities?.progressiveBilling || documentTitle.trim() !== "") && (
           <details
