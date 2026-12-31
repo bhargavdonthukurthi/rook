@@ -2040,8 +2040,19 @@ fn ensure_accounting_tax_supported(is_uae: bool, category: &str, rate: f64) -> R
     if !rate.is_finite() || !(0.0..=100.0).contains(&rate) {
         return Err(AppError::UnprocessableEntity("Review the document tax rate before exporting.".into()));
     }
-    if is_uae && category == "standard" && rate > 0.0 && (rate - 5.0).abs() > 0.000_001 {
-        return Err(AppError::UnprocessableEntity("This accounting export only maps the UAE standard rate of 5%. Review the tax mapping before exporting.".into()));
+    let supported = if is_uae {
+        match category {
+            "standard" => (rate - 5.0).abs() < 0.000_001,
+            "zero_rated" | "exempt" => true,
+            _ => false,
+        }
+    } else {
+        // These generic templates do not distinguish zero-rated, exempt and
+        // reverse-charge treatments outside the UAE.
+        category == "standard"
+    };
+    if !supported {
+        return Err(AppError::UnprocessableEntity("This document's tax treatment needs accounting review before export.".into()));
     }
     Ok(())
 }
@@ -2074,6 +2085,8 @@ fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_
         return Err(reject());
     }
     let mut line_sum = 0_i64;
+    let mut expected_tax = 0_i64;
+    let default_rate = doc.get("tax_percent").and_then(|value| value.as_f64()).ok_or_else(reject)?;
     for item in items {
         let kind = item.get("type").and_then(|value| value.as_str()).unwrap_or("standard");
         let qty = item.get("quantity").and_then(|value| value.as_f64()).ok_or_else(reject)?;
@@ -2092,8 +2105,23 @@ fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_
         let gross = line_total_minor(kind, qty, rate, currency_exponent(Some(currency)));
         let net = gross.checked_sub(percent_of(gross, discount)).ok_or_else(reject)?;
         line_sum = line_sum.checked_add(net).ok_or_else(reject)?;
+        let category = match item.get("taxCategory").or_else(|| item.get("tax_category")) {
+            None | Some(serde_json::Value::Null) => "standard",
+            Some(value) => value.as_str().ok_or_else(reject)?,
+        };
+        let rate = match item.get("taxRate").or_else(|| item.get("tax_rate")) {
+            None | Some(serde_json::Value::Null) => default_rate,
+            Some(value) => value.as_f64().ok_or_else(reject)?,
+        };
+        if !rate.is_finite() || !(0.0..=100.0).contains(&rate) { return Err(reject()); }
+        if category == "standard" {
+            expected_tax = expected_tax.checked_add(percent_of(net, rate)).ok_or_else(reject)?;
+        } else if !matches!(category, "zero_rated" | "exempt" | "reverse_charge") {
+            return Err(reject());
+        }
     }
     if (!items.is_empty() && line_sum != subtotal)
+        || (!items.is_empty() && expected_tax != tax)
         || subtotal.checked_add(tax) != Some(total)
     {
         return Err(reject());
