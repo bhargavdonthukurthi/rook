@@ -146,6 +146,7 @@ export const IMPORT_BATCH_SIZE = 500;
 
 export type ItemFilters = {
   q?: string;
+  matchWords?: boolean;
   category?: string;
   archived?: boolean;
   trackStock?: boolean;
@@ -172,6 +173,7 @@ function resolutionQuery(options: {
 function listQuery(filters: ItemFilters) {
   return {
     q: filters.q?.trim() || undefined,
+    match_words: filters.matchWords || undefined,
     category: filters.category || undefined,
     archived: filters.archived ? true : undefined,
     track_stock: filters.trackStock,
@@ -490,7 +492,7 @@ export function useItemSearch(
       itemsApi.list(
         store.api,
         context,
-        { q, limit, offset: 0, priceListId, clientId },
+        { q, matchWords: true, limit, offset: 0, priceListId, clientId },
         signal,
       ),
     enabled: enabled && q.length > 0,

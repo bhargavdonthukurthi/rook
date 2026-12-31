@@ -173,27 +173,31 @@ function rankAllItems(
   queryLower: string,
 ): Item[] {
   if (!queryLower) return [];
+  const words = queryLower.split(/\s+/);
   const exact: Item[] = [];
   const prefix: Item[] = [];
   const contains: Item[] = [];
   for (const entry of items) {
     const { item, nameLower, skuLower, barcodeLower } = entry;
+    const hsnLower = typeof item.meta_json?.hsn_code === "string" ? item.meta_json.hsn_code.toLowerCase() : "";
     if (
       barcodeLower === queryLower ||
       skuLower === queryLower ||
-      nameLower === queryLower
+      nameLower === queryLower ||
+      hsnLower === queryLower
     ) {
       exact.push(item);
     } else if (
       nameLower.startsWith(queryLower) ||
       skuLower.startsWith(queryLower) ||
-      barcodeLower.startsWith(queryLower)
+      barcodeLower.startsWith(queryLower) ||
+      hsnLower.startsWith(queryLower)
     ) {
       prefix.push(item);
     } else if (
-      nameLower.includes(queryLower) ||
-      skuLower.includes(queryLower) ||
-      barcodeLower.includes(queryLower)
+      words.every((word) =>
+        nameLower.includes(word) || skuLower.includes(word) || barcodeLower.includes(word) || hsnLower.includes(word),
+      )
     ) {
       contains.push(item);
     }

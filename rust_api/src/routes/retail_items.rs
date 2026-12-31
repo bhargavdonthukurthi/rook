@@ -25,6 +25,8 @@ use crate::{
 #[derive(Deserialize)]
 pub struct ItemListQuery {
     pub q: Option<String>,
+    #[serde(default)]
+    pub match_words: bool,
     pub sku: Option<String>,
     pub barcode: Option<String>,
     pub category: Option<String>,
@@ -70,6 +72,7 @@ pub async fn list_items(
         ctx.org_id,
         inventory_enabled,
         query.q.as_deref(),
+        query.match_words,
         query.sku.as_deref(),
         query.barcode.as_deref(),
         query.category.as_deref(),

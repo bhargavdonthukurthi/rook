@@ -703,6 +703,7 @@ pub async fn list_items(
         org_id,
         inventory_enabled,
         q,
+        false,
         sku,
         barcode,
         category,
@@ -724,6 +725,7 @@ pub async fn list_items_with_pricing(
     org_id: i64,
     inventory_enabled: bool,
     q: Option<&str>,
+    match_words: bool,
     sku: Option<&str>,
     barcode: Option<&str>,
     category: Option<&str>,
@@ -794,25 +796,36 @@ pub async fn list_items_with_pricing(
     }
 
     if let Some(search) = q {
-        let pattern = format!(
-            "%{}%",
-            search
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
-        let safe_meta = "CASE WHEN json_valid(i.meta_json) THEN i.meta_json ELSE '{}' END";
-        where_clauses.push(format!(
-            "(i.name LIKE ? ESCAPE '\\' OR i.sku LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\' OR \
-             (CASE WHEN json_type({safe_meta}) = 'object' \
-               AND json_type({safe_meta}, '$.hsn_code') = 'text' \
-               THEN json_extract({safe_meta}, '$.hsn_code') \
-               ELSE NULL END) LIKE ? ESCAPE '\\')"
-        ));
-        params.push(LibsqlValue::Text(pattern.clone()));
-        params.push(LibsqlValue::Text(pattern.clone()));
-        params.push(LibsqlValue::Text(pattern.clone()));
-        params.push(LibsqlValue::Text(pattern));
+        let terms: Vec<&str> = if match_words {
+            let terms: Vec<&str> = search.split_whitespace().collect();
+            if terms.len() > 8 || search.len() > 256 {
+                return Err(AppError::BadRequest("Search supports up to eight words and 256 bytes.".into()));
+            }
+            terms
+        } else {
+            vec![search]
+        };
+        for term in terms {
+            let pattern = format!(
+                "%{}%",
+                term
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_")
+            );
+            let safe_meta = "CASE WHEN json_valid(i.meta_json) THEN i.meta_json ELSE '{}' END";
+            where_clauses.push(format!(
+                "(i.name LIKE ? ESCAPE '\\' OR i.sku LIKE ? ESCAPE '\\' OR i.barcode LIKE ? ESCAPE '\\' OR \
+                 (CASE WHEN json_type({safe_meta}) = 'object' \
+                   AND json_type({safe_meta}, '$.hsn_code') = 'text' \
+                   THEN json_extract({safe_meta}, '$.hsn_code') \
+                   ELSE NULL END) LIKE ? ESCAPE '\\')"
+            ));
+            params.push(LibsqlValue::Text(pattern.clone()));
+            params.push(LibsqlValue::Text(pattern.clone()));
+            params.push(LibsqlValue::Text(pattern.clone()));
+            params.push(LibsqlValue::Text(pattern));
+        }
     }
 
     if let Some(st) = stock {
