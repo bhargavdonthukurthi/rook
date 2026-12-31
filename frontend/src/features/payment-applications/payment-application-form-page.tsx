@@ -422,6 +422,24 @@ function PaymentApplicationFormContent({
     void applyContractBaseline(qContractId);
   }, [isEdit, qContractId, applyContractBaseline]);
 
+  // Pre-fill client from ?clientId= when creating from Client detail page.
+  const qClientId = useMemo(() => {
+    const raw = searchParams.get("clientId");
+    const parsed = Number(raw);
+    return raw && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [searchParams]);
+  const appliedClientRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (isEdit || qClientId === null || qContractId !== null) return;
+    if (appliedClientRef.current === qClientId) return;
+    const matched = clientsQuery.data?.find((c) => c.id === qClientId);
+    if (!matched) return;
+    appliedClientRef.current = qClientId;
+    form.setValue("clientId", String(matched.id), { shouldDirty: false });
+    form.setValue("clientName", matched.name, { shouldDirty: false });
+    form.setValue("clientAddress", matched.address ?? "", { shouldDirty: false });
+  }, [isEdit, qClientId, qContractId, clientsQuery.data, form]);
+
   // Progressive claim from ?fromApp=, carrying over cumulative work & table structure.
   const qFromAppId = useMemo(() => {
     const raw = searchParams.get("fromApp");

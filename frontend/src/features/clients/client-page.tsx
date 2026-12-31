@@ -45,6 +45,7 @@ import {
   useResourceAction,
 } from "../../api/resource-hooks";
 import { clientsApi } from "../../api/clients";
+import { paymentApplicationsApi } from "../../api/payment-applications";
 import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { queryKey } from "../../auth/session";
@@ -138,7 +139,23 @@ function ClientDetail({ id }: { id: number }) {
     enabled: modules.includes("quotes"),
     retry: false,
   });
+  const showPaymentApplications = modules.includes("payment_applications");
+  const paymentApplications = useQuery({
+    queryKey: queryKey(context, "payment-applications", "client", id),
+    queryFn: ({ signal }) =>
+      paymentApplicationsApi.list(store.api, context, undefined, signal),
+    enabled: showPaymentApplications,
+    retry: false,
+  });
   const client = clients.data?.data[0];
+  const clientProjectIds = new Set((projects.data ?? []).map((p) => p.id));
+  const normalizedClientName = client?.name?.trim().toLowerCase() ?? "";
+  const clientPaymentApplications = (paymentApplications.data ?? []).filter(
+    (app) =>
+      (app.project_id > 0 && clientProjectIds.has(app.project_id)) ||
+      (normalizedClientName !== "" &&
+        app.client_name.trim().toLowerCase() === normalizedClientName),
+  );
   const base = `/org/${context.orgId}`;
   const canEdit = canEditRecords(role) && !client?.archived_at;
   const ready =
@@ -331,6 +348,7 @@ function ClientDetail({ id }: { id: number }) {
                   </>
                 )}
                 {((canEdit && modules.includes("sales")) ||
+                  (canEdit && showPaymentApplications) ||
                   modules.includes("customer_accounts") ||
                   (showInvoiceStatement && canEdit) || (canManage(role) && client.meta_json.walk_in !== true)) && (
                   <DropdownMenu modal={false}>
@@ -345,6 +363,14 @@ function ClientDetail({ id }: { id: number }) {
                         <DropdownMenuItem onSelect={() => setLifecycle(client.archived_at ? "restore" : "archive")}>{client.archived_at ? "Restore client" : "Archive client"}</DropdownMenuItem>
                         {client.archived_at && <DropdownMenuItem variant="destructive" onSelect={() => setLifecycle("delete")}>Delete client</DropdownMenuItem>}
                       </>}
+                      {canEdit && showPaymentApplications && (
+                        <DropdownMenuItem asChild>
+                          <Link to={`${base}/payment-applications/new?clientId=${id}`}>
+                            <Plus aria-hidden="true" />
+                            New payment application
+                          </Link>
+                        </DropdownMenuItem>
+                      )}
                       {canEdit && modules.includes("sales") && (
                         <DropdownMenuItem asChild>
                           <Link to={`${base}/sales/new?clientId=${id}`}>
@@ -466,6 +492,8 @@ function ClientDetail({ id }: { id: number }) {
             projects={projects}
             quotes={quotes}
             invoices={invoices}
+            paymentApplications={paymentApplications}
+            paymentApplicationsData={clientPaymentApplications}
           />
         </TabsContent>
         <TabsContent value="statement" className="page-content">

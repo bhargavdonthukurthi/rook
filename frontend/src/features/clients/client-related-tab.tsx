@@ -17,6 +17,7 @@ import {
 import { formatProjectScope } from "../projects/public";
 import { safeMessage } from "../../api/errors";
 import type { ClientDocument, Project } from "../../api/resource-schemas";
+import type { PaymentApplicationRecord } from "../../domain/payment-application";
 import { sumMinor } from "../../domain/money";
 import { savedMinor, transactionCurrency } from "./statement";
 /** Related lists page after this many rows (design-standard 3: embedded tables stay short). */
@@ -77,6 +78,8 @@ export function ClientRelatedTab({
   projects,
   quotes,
   invoices,
+  paymentApplications,
+  paymentApplicationsData,
 }: {
   base: string;
   modules: readonly string[];
@@ -84,6 +87,8 @@ export function ClientRelatedTab({
   projects: UseQueryResult<Project[]>;
   quotes: UseQueryResult<ClientDocument[]>;
   invoices: UseQueryResult<ClientDocument[]>;
+  paymentApplications?: UseQueryResult<PaymentApplicationRecord[]>;
+  paymentApplicationsData?: readonly PaymentApplicationRecord[];
 }) {
   const documentColumns: ColumnDef<ClientDocument>[] = [
     tableTokenColumn(
@@ -161,6 +166,44 @@ export function ClientRelatedTab({
       ),
     }),
   ];
+  const paymentApplicationColumns: ColumnDef<PaymentApplicationRecord>[] = [
+    tableTokenColumn(
+      {
+        accessorKey: "reference",
+        header: "Reference",
+        cell: ({ row }) => (
+          <Link to={`${base}/payment-applications/${row.original.id}`}>
+            {row.original.reference}
+          </Link>
+        ),
+      },
+      "reference",
+    ),
+    tableTokenColumn({
+      accessorKey: "issue_date",
+      header: "Date",
+      cell: ({ row }) => <DateText value={row.original.issue_date} />,
+    }),
+    tableTextColumn({ accessorKey: "project_name", header: "Project" }),
+    tableTokenColumn({
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => (
+        <StatusBadge domain="payment_application" value={row.original.status} />
+      ),
+    }),
+    tableAmountColumn({
+      accessorKey: "total_amount_minor",
+      header: "Claim amount",
+      cell: ({ row }) => (
+        <CurrencyAmount
+          currency={row.original.currency || organizationCurrency}
+          minor={row.original.total_amount_minor}
+        />
+      ),
+    }),
+  ];
+  const clientPaymentApps = paymentApplicationsData ?? paymentApplications?.data ?? [];
   const quoteTotal = quoteTotals(quotes.data ?? [], organizationCurrency);
   return (
     <>
@@ -251,6 +294,36 @@ export function ClientRelatedTab({
         </RelatedList>
       ) : (
         <DisabledModuleList title="Invoices" moduleLabel="Invoices" />
+      )}
+      {modules.includes("payment_applications") && paymentApplications && (
+        <RelatedList
+          title="Payment Applications"
+          count={clientPaymentApps.length}
+          state={listState({
+            isPending: paymentApplications.isPending,
+            isError: paymentApplications.isError,
+            data: clientPaymentApps,
+          })}
+          emptyText="No payment applications are linked to this client."
+          errorText={
+            paymentApplications.isError
+              ? safeMessage(paymentApplications.error)
+              : undefined
+          }
+          onRetry={() => void paymentApplications.refetch()}
+          flush
+        >
+          <DataTable
+            mode="client"
+            variant="embedded"
+            label="Client payment applications"
+            itemLabel={["payment application", "payment applications"]}
+            pageSize={RELATED_PAGE_SIZE}
+            data={[...clientPaymentApps]}
+            columns={paymentApplicationColumns}
+            getRowId={(r) => String(r.id)}
+          />
+        </RelatedList>
       )}
     </>
   );
