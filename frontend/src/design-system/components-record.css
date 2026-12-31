@@ -93,6 +93,11 @@
 .record-action-secondary {
   display: inline-flex;
   min-width: 0;
+  max-width: 100%;
+}
+.record-action-secondary {
+  flex-wrap: wrap;
+  gap: var(--space-8);
 }
 /* Flexible rows: financial values keep their digits together; names and notes wrap. */
 .highlights-fields {

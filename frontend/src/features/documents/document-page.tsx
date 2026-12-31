@@ -294,7 +294,7 @@ function DocumentDetail({
         <LoadingState label={`Loading ${noun.toLowerCase()}`} />
       </DocumentStateShell>
     );
-  if (query.isError)
+  if (!query.data)
     return (
       <DocumentStateShell kind={kind} title={noun}>
         <ErrorState
@@ -852,6 +852,11 @@ function DocumentDetail({
           </TabsList>
         }
       >
+        {query.isRefetchError && (
+          <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button>}>
+            The latest document could not be loaded. The details shown may be out of date; refresh before making changes.
+          </InlineAlert>
+        )}
         {isEarlierQuoteRevision && (
           <InlineAlert tone="info">
             You’re viewing an earlier version. The customer portal shows the latest issued version.
