@@ -17,6 +17,8 @@ export type ExportVariant = {
   id: string;
   label: string;
   description?: string;
+  /** Explain why this format cannot match the current list filters. */
+  disabledReason?: string;
   spec: ExportSpec;
 };
 
@@ -101,13 +103,14 @@ export function ExportButton({
               {variants.map((v) => (
                 <DropdownMenuItem
                   key={v.id}
+                  disabled={Boolean(v.disabledReason) || exporting.pending}
                   onClick={() => void exporting.start(v.spec)}
                 >
                   <div className="flex flex-col gap-0.5 text-left">
                     <span className="font-medium text-sm">{v.label}</span>
-                    {v.description && (
+                    {(v.disabledReason || v.description) && (
                       <span className="text-xs text-muted leading-tight">
-                        {v.description}
+                        {v.disabledReason || v.description}
                       </span>
                     )}
                   </div>
@@ -136,13 +139,14 @@ export function ExportButton({
           {variants.map((v) => (
             <DropdownMenuItem
               key={v.id}
+              disabled={Boolean(v.disabledReason) || exporting.pending}
               onClick={() => void exporting.start(v.spec)}
             >
               <div className="flex flex-col gap-0.5 text-left">
                 <span className="font-medium text-sm">{v.label}</span>
-                {v.description && (
+                {(v.disabledReason || v.description) && (
                   <span className="text-xs text-muted leading-tight">
-                    {v.description}
+                    {v.disabledReason || v.description}
                   </span>
                 )}
               </div>

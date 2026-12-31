@@ -1115,7 +1115,7 @@ export default function DocumentsPage() {
                       name: "invoices",
                       query: exportQuery,
                     }}
-                    variants={!hasActiveAdv && status === ALL && !showArchived && !client && !tableState.globalFilter.trim() ? [
+                    variants={[
                       {
                         id: "xero",
                         label: "Xero Invoices CSV",
@@ -1147,7 +1147,12 @@ export default function DocumentsPage() {
                           query: { date_from: from || undefined, date_to: to || undefined },
                         },
                       },
-                    ] : undefined}
+                    ].map((variant) => ({
+                      ...variant,
+                      disabledReason: hasActiveAdv || status !== ALL || showArchived || Boolean(client) || Boolean(tableState.globalFilter.trim())
+                        ? "Clear status, customer, search and advanced filters to use this format. Date filters still apply."
+                        : undefined,
+                    }))}
                   />
                 ) : (
                   <ExportButton

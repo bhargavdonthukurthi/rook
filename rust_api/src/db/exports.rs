@@ -2060,8 +2060,9 @@ fn ensure_accounting_tax_supported(is_uae: bool, category: &str, rate: f64) -> R
 // These CSV formats cannot safely represent every Rook billing configuration. Refuse an
 // export rather than silently produce rows that do not reconcile to the saved document.
 fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_json::Value], currency: &str) -> Result<(), AppError> {
-    const REVIEW: &str = "This document needs accounting export review. Use the document CSV and reconcile it before importing.";
-    let reject = || AppError::UnprocessableEntity(REVIEW.to_string());
+    let reference = doc.get("reference").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
+    let label = reference.map(str::to_string).or_else(|| doc.get("id").and_then(|v| v.as_i64()).map(|id| format!("#{id}"))).unwrap_or_else(|| "document".to_string());
+    let reject = || AppError::UnprocessableEntity(format!("{label} needs accounting export review. Use the document CSV and reconcile it before importing."));
     if known_currency_scale_mismatch(currency)
         || doc.get("kind").and_then(|value| value.as_str()) == Some("credit_note")
         || doc.get("prices_include_tax").is_some_and(|value| value.as_i64().is_some_and(|number| number != 0) || value.as_bool() == Some(true))
