@@ -462,9 +462,11 @@ pub async fn create_project_from_quote(
     )
     .await?;
 
+    // Assemble the response before committing so a read failure cannot be
+    // reported as a failed conversion after the project has been created.
+    let bundle = load_conversion_bundle(&tx, org_id, project_id, quote_id, false).await?;
     tx.commit().await?;
-
-    load_conversion_bundle(db, org_id, project_id, quote_id, false).await
+    Ok(bundle)
 }
 
 pub async fn create_milestone_invoice(
