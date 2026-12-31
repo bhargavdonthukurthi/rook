@@ -344,22 +344,28 @@ export function extractTaxSlabs(doc: Record<string, unknown>): PortalTaxSlab[] {
       parsed = null;
     }
   }
-  if (!Array.isArray(parsed)) return [];
+  const entries = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).categories)
+      ? (parsed as { categories: unknown[] }).categories
+      : [];
   const slabs: PortalTaxSlab[] = [];
-  for (const item of parsed) {
+  for (const item of entries) {
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
     const rate = Number(rec.rate ?? rec.tax_percent ?? 0);
-    const amountMinor = Number(rec.amount_minor ?? rec.tax_amount_minor ?? 0);
-    const label =
-      typeof rec.label === "string" && rec.label.trim()
-        ? rec.label.trim()
-        : `Tax (${rate}%)`;
-    if (Number.isFinite(amountMinor) && amountMinor !== 0) {
+    const amountMinor = Number(rec.tax_minor ?? rec.amount_minor ?? rec.tax_amount_minor ?? 0);
+    const category = typeof rec.category === "string" ? rec.category : "standard";
+    const label = typeof rec.label === "string" && rec.label.trim()
+      ? rec.label.trim()
+      : category === "standard" ? `Tax (${rate}%)` : formatVatCategory(category);
+    if (Number.isSafeInteger(amountMinor) && amountMinor !== 0) {
       slabs.push({ label, rate: Number.isFinite(rate) ? rate : 0, amountMinor });
     }
   }
-  return slabs;
+  // Never show an incomplete breakdown as if it explained the saved total tax.
+  const savedTax = Number(doc.tax_amount_minor);
+  return Number.isSafeInteger(savedTax) && slabs.reduce((sum, slab) => sum + slab.amountMinor, 0) === savedTax ? slabs : [];
 }
 
 export function extractDocumentMetadata(doc: Record<string, unknown>): {

@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { linePricingNotes } from "../../domain/document";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -35,6 +36,7 @@ import {
   extractTaxSlabs,
   numVal,
   parsePortalLineTables,
+  parseJsonRecord,
   strVal,
 } from "./portal-helpers";
 
@@ -141,6 +143,7 @@ export function PortalQuoteView({
     [doc, currency],
   );
   const taxSlabs = useMemo(() => extractTaxSlabs(doc), [doc]);
+  const ratesOnly = isRatesOnly("quote", parseJsonRecord(doc.meta_json));
 
   const canRespondQuote = ["open", "changes_requested"].includes(docStatus);
   const latestAcceptedReceipt = quoteResponses.find((r) => r.decision === "accepted");
@@ -217,7 +220,7 @@ export function PortalQuoteView({
     !meta.hiddenColumns.has("unit_price") &&
     !meta.hiddenColumns.has("rate") &&
     !meta.hiddenColumns.has("unitPrice");
-  const showAmount = !meta.hiddenColumns.has("amount");
+  const showAmount = !ratesOnly && !meta.hiddenColumns.has("amount");
 
   const handlePdfAction = (mode: "view" | "download") => {
     setPdfError(null);
@@ -444,7 +447,7 @@ export function PortalQuoteView({
           )}
 
           {/* Single Totals Block */}
-          <div className="border-t border-border bg-surface-muted px-5 py-4 flex justify-end">
+          {ratesOnly ? <p className="border-t border-border bg-surface-muted px-5 py-4 text-sm text-muted-foreground">Rates only. Quantities are for reference and do not represent a fixed quotation total.</p> : <div className="border-t border-border bg-surface-muted px-5 py-4 flex justify-end">
             <div className="w-full max-w-xs space-y-2 text-sm portal-tabular">
               <div className="flex justify-between gap-4 text-muted-foreground">
                 <span>Subtotal</span>
@@ -452,7 +455,7 @@ export function PortalQuoteView({
                   <MoneyText minor={subtotalMinor} currency={currency} />
                 </span>
               </div>
-              {discountMinor > 0 && (
+              {discountMinor !== 0 && (
                 <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Discount</span>
                   <span className="text-foreground">
@@ -472,7 +475,7 @@ export function PortalQuoteView({
                       </span>
                     </div>
                   ))
-                : taxMinor > 0 && (
+                : taxMinor !== 0 && (
                     <div className="flex justify-between gap-4 text-muted-foreground">
                       <span>
                         {orgTaxId ? "VAT" : "Tax"} ({numVal(doc, "tax_percent")}%)
@@ -506,20 +509,22 @@ export function PortalQuoteView({
                   </span>
                 </div>
               )}
-              {retentionMinor > 0 && (
-                <div className="flex justify-between gap-4 text-muted-foreground">
-                  <span>Retention withheld ({numVal(doc, "retention_percent")}%)</span>
-                  <span>
-                    <MoneyText minor={-retentionMinor} currency={currency} />
-                  </span>
-                </div>
-              )}
               <div className="flex justify-between gap-4 border-t border-border pt-2.5 text-base font-semibold text-foreground">
                 <span>Total</span>
                 <MoneyText minor={totalMinor} currency={currency} />
               </div>
+              {retentionMinor !== 0 && <>
+                <div className="flex justify-between gap-4 text-muted-foreground">
+                  <span>Retention withheld ({numVal(doc, "retention_percent")}%)</span>
+                  <MoneyText minor={-retentionMinor} currency={currency} />
+                </div>
+                <div className="flex justify-between gap-4 font-semibold text-foreground">
+                  <span>Total after retention</span>
+                  <MoneyText minor={totalMinor - retentionMinor} currency={currency} />
+                </div>
+              </>}
             </div>
-          </div>
+          </div>}
         </section>
 
         {/* 5. Terms & Notes Collapsible Accordion */}
@@ -783,7 +788,7 @@ export function PortalQuoteView({
         {activeSheet && (
           <div className="space-y-4">
             <p className="text-sm text-muted-foreground portal-tabular">
-              Total: <MoneyText minor={totalMinor} currency={currency} />
+              {ratesOnly ? "Rates-only quotation; no fixed total." : <>Total: <MoneyText minor={totalMinor} currency={currency} /></>}
             </p>
 
             {(effectiveEmail || overrideEmail) && (

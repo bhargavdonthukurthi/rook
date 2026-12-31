@@ -3,12 +3,14 @@ import { saveBlob } from "../../api/exports";
 import { renderPdf, type PdfBlock, type PdfDocumentSpec } from "../../document-engine";
 import { customTable } from "../../domain/custom-table";
 import { linePricingNotes } from "../../domain/document";
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { formatMoney } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import {
   extractDocumentMetadata,
   numVal,
   parsePortalLineTables,
+  parseJsonRecord,
   strVal,
 } from "./portal-helpers";
 
@@ -52,12 +54,16 @@ export async function downloadPortalDocumentPdf({
   const subtotalMinor = numVal(doc, "subtotal_minor");
   const discountMinor = numVal(doc, "discount_amount_minor");
   const taxMinor = numVal(doc, "tax_amount_minor");
+  const shippingMinor = numVal(doc, "shipping_charges_minor");
+  const adjustmentMinor = numVal(doc, "adjustment_minor");
+  const roundOffMinor = numVal(doc, "round_off_minor");
+  const retentionMinor = numVal(doc, "retention_amount_minor");
   const totalMinor = numVal(doc, "total_minor");
   const balanceMinor = numVal(doc, "balance_due_minor");
-  const effectivePaidMinor = paidMinor ?? Math.max(0, totalMinor - balanceMinor);
 
   const meta = extractDocumentMetadata(doc);
   const parsed = parsePortalLineTables(doc, currency);
+  const ratesOnly = isRatesOnly(docKind, parseJsonRecord(doc.meta_json));
 
   const blocks: PdfBlock[] = [];
   blocks.push({
@@ -97,15 +103,15 @@ export async function downloadPortalDocumentPdf({
       type: "table",
       currency,
       table: customTable({
-        headers: ["#", "Description", "Qty", "Unit Price", "Amount"],
+        headers: ratesOnly ? ["#", "Description", "Qty", "Unit Price"] : ["#", "Description", "Qty", "Unit Price", "Amount"],
         rows: parsed.standardLines.map((line, i) => [
           String(i + 1),
           [line.description, ...linePricingNotes(line)].join("\n"),
           formatNumber(line.quantity, { maximumFractionDigits: 3 }),
           formatMoney(line.unitPriceMinor, currency),
-          formatMoney(line.amountMinor, currency),
+          ...(ratesOnly ? [] : [formatMoney(line.amountMinor, currency)]),
         ]),
-        amountColumnIndex: 4,
+        amountColumnIndex: ratesOnly ? null : 4,
         quantityColumnIndex: null,
         rateColumnIndex: null,
       }),
@@ -113,7 +119,10 @@ export async function downloadPortalDocumentPdf({
   }
 
   blocks.push({ type: "spacer", height: 12 });
-  if (subtotalMinor > 0) {
+  if (ratesOnly) {
+    blocks.push({ type: "text", text: "Rates only. Quantities are for reference and do not represent a fixed quotation total.", size: 9, color: "muted" });
+  } else {
+  if (subtotalMinor !== 0) {
     blocks.push({
       type: "money",
       label: "Subtotal",
@@ -122,7 +131,7 @@ export async function downloadPortalDocumentPdf({
       ruled: "row",
     });
   }
-  if (discountMinor > 0) {
+  if (discountMinor !== 0) {
     blocks.push({
       type: "money",
       label: "Discount",
@@ -131,7 +140,7 @@ export async function downloadPortalDocumentPdf({
       ruled: "row",
     });
   }
-  if (taxMinor > 0) {
+  if (taxMinor !== 0) {
     blocks.push({
       type: "money",
       label: "Tax",
@@ -140,6 +149,9 @@ export async function downloadPortalDocumentPdf({
       ruled: "row",
     });
   }
+  for (const [label, minor] of [["Shipping", shippingMinor], ["Adjustment", adjustmentMinor], ["Round off", roundOffMinor]] as const) {
+    if (minor !== 0) blocks.push({ type: "money", label, minor, currency, ruled: "row" });
+  }
   blocks.push({
     type: "money",
     label: "Total",
@@ -147,21 +159,14 @@ export async function downloadPortalDocumentPdf({
     currency,
     ruled: "final",
   });
-  if (docKind === "invoice" && effectivePaidMinor > 0) {
-    blocks.push({
-      type: "money",
-      label: "Paid",
-      minor: effectivePaidMinor,
-      currency,
-      ruled: "row",
-    });
-    blocks.push({
-      type: "money",
-      label: "Balance Due",
-      minor: balanceMinor,
-      currency,
-      ruled: "final",
-    });
+  if (retentionMinor !== 0) blocks.push({ type: "money", label: "Retention withheld", minor: -retentionMinor, currency, ruled: "row" });
+  if (docKind === "invoice") {
+    if (paidMinor !== undefined && paidMinor !== 0) blocks.push({ type: "money", label: "Paid", minor: -paidMinor, currency, ruled: "row" });
+    blocks.push({ type: "money", label: "Balance Due", minor: balanceMinor, currency, ruled: "final" });
+  } else if (docKind === "quote" && retentionMinor !== 0) {
+    blocks.push({ type: "money", label: "Total after retention", minor: totalMinor - retentionMinor, currency, ruled: "final" });
+  }
+
   }
 
   const notes = strVal(doc, "notes");

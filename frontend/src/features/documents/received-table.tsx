@@ -322,12 +322,13 @@ export function ReceivedPayments({
           <p className="text-secondary" aria-live="polite">
             {`Showing ${rows.length} of ${knownTotal} payments. Older customer account payments have not been loaded yet.`}
           </p>
+          {accounts.isFetchNextPageError && <InlineAlert tone="error">Older customer account payments could not be loaded. The payments already shown remain available.</InlineAlert>}
           <Button
             variant="secondary"
             onClick={() => void accounts.fetchNextPage()}
             disabled={accounts.isFetchingNextPage}
           >
-            {accounts.isFetchingNextPage ? "Loading..." : "Load more"}
+            {accounts.isFetchingNextPage ? "Loading..." : accounts.isFetchNextPageError ? "Retry loading payments" : "Load more"}
           </Button>
         </div>
       )}

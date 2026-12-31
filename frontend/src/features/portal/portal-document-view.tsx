@@ -1,3 +1,4 @@
+import { isRatesOnly } from "../../domain/quote-pricing";
 import { linePricingNotes } from "../../domain/document";
 import {
   formatQuoteRevision,
@@ -46,6 +47,7 @@ import {
   mapDocumentStatusForBadge,
   numVal,
   parsePortalLineTables,
+  parseJsonRecord,
   strVal,
   type PortalCustomTable,
   type PortalCustomTableRow,
@@ -159,12 +161,7 @@ export function PortalDocumentView({
   const quoteExpiresAt = strVal(doc, "quote_expires_at");
   const validUntilDate = docKind === "quote" ? quoteExpiresAt || dueDate : dueDate;
   const currency = strVal(doc, "currency", defaultCurrency) || defaultCurrency;
-  const ratesOnly =
-    docKind === "quote" &&
-    doc.meta_json &&
-    typeof doc.meta_json === "object" &&
-    !Array.isArray(doc.meta_json) &&
-    (doc.meta_json as Record<string, unknown>).quote_pricing_mode === "rates_only";
+  const ratesOnly = isRatesOnly(docKind, parseJsonRecord(doc.meta_json));
   const totalMinor = numVal(doc, "total_minor");
   const balanceMinor = numVal(doc, "balance_due_minor");
   const subtotalMinor = numVal(doc, "subtotal_minor");
@@ -207,7 +204,7 @@ export function PortalDocumentView({
   const lineColumns = useMemo<ColumnDef<PortalLine>[]>(() => {
     const showQty = !meta.hiddenColumns.has("quantity") && !meta.hiddenColumns.has("qty");
     const showRate = !meta.hiddenColumns.has("unit_price") && !meta.hiddenColumns.has("rate") && !meta.hiddenColumns.has("unitPrice");
-    const showAmount = !meta.hiddenColumns.has("amount");
+    const showAmount = !ratesOnly && !meta.hiddenColumns.has("amount");
 
     return [
       tableTextColumn<PortalLine>({
@@ -273,7 +270,7 @@ export function PortalDocumentView({
           ]
         : []),
     ];
-  }, [currency, meta.hiddenColumns]);
+  }, [currency, meta.hiddenColumns, ratesOnly]);
 
   const paymentColumns = useMemo<ColumnDef<PortalPaymentRow>[]>(
     () => [
@@ -451,12 +448,12 @@ export function PortalDocumentView({
             </div>
           )}
 
-          <div className="border-t border-border pt-4 flex flex-col items-end gap-1.5 text-sm portal-tabular">
+          {ratesOnly ? <p className="border-t border-border pt-4 text-sm text-muted-foreground">Rates only. Quantities are for reference and do not represent a fixed quotation total.</p> : <div className="border-t border-border pt-4 flex flex-col items-end gap-1.5 text-sm portal-tabular">
             <div className="flex justify-between w-full max-w-xs gap-4">
               <span className="text-muted-foreground">Subtotal</span>
               <MoneyText minor={subtotalMinor} currency={currency} />
             </div>
-            {discountMinor > 0 && (
+            {discountMinor !== 0 && (
               <div className="flex justify-between w-full max-w-xs gap-4">
                 <span className="text-muted-foreground">Discount</span>
                 <MoneyText minor={-discountMinor} currency={currency} />
@@ -472,7 +469,7 @@ export function PortalDocumentView({
                     <MoneyText minor={slab.amountMinor} currency={currency} />
                   </div>
                 ))
-              : taxMinor > 0 && (
+              : taxMinor !== 0 && (
                   <div className="flex justify-between w-full max-w-xs gap-4">
                     <span className="text-muted-foreground">
                       {orgTaxId ? "VAT" : "Tax"} ({numVal(doc, "tax_percent")}%)
@@ -502,7 +499,7 @@ export function PortalDocumentView({
               <span>Total</span>
               <MoneyText minor={totalMinor} currency={currency} />
             </div>
-            {retentionMinor > 0 && (
+            {retentionMinor !== 0 && (
               <div className="flex justify-between w-full max-w-xs gap-4">
                 <span className="text-muted-foreground">
                   Retention withheld ({numVal(doc, "retention_percent")}%)
@@ -528,7 +525,7 @@ export function PortalDocumentView({
                 <MoneyText minor={balanceMinor} currency={currency} />
               </div>
             )}
-          </div>
+          </div>}
         </section>
 
         {payments.length > 0 && (

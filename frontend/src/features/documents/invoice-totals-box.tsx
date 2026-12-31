@@ -54,12 +54,13 @@ export function InvoiceTotalsBox({
     }
   }
 
-  const hasDiscount = breakdown.discount > 0 || discountValue > 0;
-  const hasTax = breakdown.tax > 0 || taxPercent > 0;
-  const hasShipping = breakdown.shipping > 0 || shippingCharges > 0;
+  const signedMoney = (minor: number) => `${minor > 0 ? "+" : ""}${money(minor)}`;
+  const hasDiscount = breakdown.discount !== 0 || discountValue > 0;
+  const hasTax = breakdown.tax !== 0 || taxPercent > 0;
+  const hasShipping = breakdown.shipping !== 0 || shippingCharges !== 0;
   const hasAdjustment = breakdown.adjustment !== 0 || adjustment !== 0;
   const hasRoundOff = breakdown.roundOff !== 0 || roundOff !== 0;
-  const hasRetention = breakdown.retention > 0 || retentionPercent > 0;
+  const hasRetention = breakdown.retention !== 0 || retentionPercent > 0;
 
   return (
     <dl className="document-editor-totals-box">
@@ -77,21 +78,21 @@ export function InvoiceTotalsBox({
               )
             </>
           }
-          value={<>-{money(breakdown.discount)}</>}
+          value={signedMoney(-breakdown.discount)}
         />
       )}
 
       {hasTax && (
         <Row
           label={<>Tax {taxPercent > 0 ? `(${taxPercent}%)` : ""}</>}
-          value={<>+{money(breakdown.tax)}</>}
+          value={signedMoney(breakdown.tax)}
         />
       )}
 
       {hasShipping && (
         <Row
           label="Shipping charges"
-          value={<>+{money(breakdown.shipping)}</>}
+          value={signedMoney(breakdown.shipping)}
         />
       )}
 
@@ -134,7 +135,7 @@ export function InvoiceTotalsBox({
                 {retentionPercent > 0 ? `(${retentionPercent}%)` : ""}
               </>
             }
-            value={<>-{money(breakdown.retention)}</>}
+            value={signedMoney(-breakdown.retention)}
           />
           <div className="document-editor-totals-row document-editor-totals-payable">
             <dt>{kind === "quote" ? "Total after retention" : "Payable now"}</dt>

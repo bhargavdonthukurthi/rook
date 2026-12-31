@@ -474,7 +474,7 @@ export function PortalInvoiceView({
                   <MoneyText minor={subtotalMinor} currency={currency} />
                 </span>
               </div>
-              {discountMinor > 0 && (
+              {discountMinor !== 0 && (
                 <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Discount</span>
                   <span className="text-foreground">
@@ -494,7 +494,7 @@ export function PortalInvoiceView({
                       </span>
                     </div>
                   ))
-                : taxMinor > 0 && (
+                : taxMinor !== 0 && (
                     <div className="flex justify-between gap-4 text-muted-foreground">
                       <span>
                         {orgTaxId ? "VAT" : "Tax"} ({numVal(doc, "tax_percent")}%)
@@ -532,7 +532,7 @@ export function PortalInvoiceView({
                 <span>Total</span>
                 <MoneyText minor={totalMinor} currency={currency} />
               </div>
-              {retentionMinor > 0 && (
+              {retentionMinor !== 0 && (
                 <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Retention withheld ({numVal(doc, "retention_percent")}%)</span>
                   <span>
