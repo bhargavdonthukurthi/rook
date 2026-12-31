@@ -161,7 +161,7 @@ export async function downloadPortalDocumentPdf({
   });
   if (retentionMinor !== 0) blocks.push({ type: "money", label: "Retention withheld", minor: -retentionMinor, currency, ruled: "row" });
   if (docKind === "invoice") {
-    if (paidMinor !== undefined && paidMinor !== 0) blocks.push({ type: "money", label: "Paid", minor: -paidMinor, currency, ruled: "row" });
+    if (paidMinor !== undefined && paidMinor !== 0) blocks.push({ type: "money", label: "Payments and customer credits applied", minor: -paidMinor, currency, ruled: "row" });
     blocks.push({ type: "money", label: "Balance Due", minor: balanceMinor, currency, ruled: "final" });
   } else if (docKind === "quote" && retentionMinor !== 0) {
     blocks.push({ type: "money", label: "Total after retention", minor: totalMinor - retentionMinor, currency, ruled: "final" });
@@ -253,7 +253,7 @@ export async function downloadPortalStatementPdf({
       type: "table",
       currency,
       table: customTable({
-        headers: ["Reference", "Date", "Due", "Status", "Total", "Paid", "Balance"],
+        headers: ["Reference", "Date", "Due", "Status", "Total", "Paid / credit applied", "Balance"],
         rows: rows.map((r) => [
           r.reference,
           r.issue_date || "—",

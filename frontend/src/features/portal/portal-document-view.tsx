@@ -515,7 +515,7 @@ export function PortalDocumentView({
             )}
             {effectivePaidMinor > 0 && (
               <div className="flex justify-between w-full max-w-xs gap-4">
-                <span className="text-muted-foreground">Payments received</span>
+                <span className="text-muted-foreground">Payments and customer credits applied</span>
                 <MoneyText minor={-effectivePaidMinor} currency={currency} />
               </div>
             )}

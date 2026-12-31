@@ -550,7 +550,7 @@ export function PortalInvoiceView({
               )}
               {effectivePaidMinor > 0 && (
                 <div className="flex justify-between gap-4 text-muted-foreground">
-                  <span>Payments received</span>
+                  <span>Payments and customer credits applied</span>
                   <span>
                     <MoneyText minor={-effectivePaidMinor} currency={currency} />
                   </span>

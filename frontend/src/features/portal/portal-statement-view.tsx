@@ -230,7 +230,7 @@ export function PortalStatementView({
       }),
       tableAmountColumn<StatementDocRow>({
         id: "paid",
-        header: "Paid",
+        header: "Paid / credit applied",
         enableSorting: false,
         cell: ({ row }) => (
           <CurrencyAmount
