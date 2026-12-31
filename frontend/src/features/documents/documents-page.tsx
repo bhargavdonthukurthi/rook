@@ -49,7 +49,7 @@ import {
   type RowActionItem,
 } from "../../design-system";
 import { ListPage } from "../../layouts";
-import { currencyExponent, normalizeCurrency } from "../../domain/money";
+import { currencyExponent, currencyScaleMismatch, normalizeCurrency } from "../../domain/money";
 import { dateOnly, orgCalendarDate } from "../../domain/dates";
 import { useWorkspaceCapabilities } from "../../app/capabilities";
 import { useWorkspace } from "../../app/workspace-context";
@@ -516,6 +516,7 @@ export default function DocumentsPage() {
                   </span>
                 )}
                 {row.original.debit_note_source_id && <Badge tone="neutral">Debit note</Badge>}
+                {currencyScaleMismatch(effectiveCurrency(row.original, organization.currency)) && <Badge tone="warning">Currency review</Badge>}
               </span>
             );
           },
@@ -1182,6 +1183,11 @@ export default function DocumentsPage() {
         {bulkReport.succeeded} {bulkReport.succeeded === 1 ? noun : `${noun}s`} {bulkReport.action === "archive" ? "archived" : "restored"}.
         {bulkReport.failures.length > 0 && <><p>{bulkReport.failures.length} need review. Refresh the list before trying again.</p><ul>{bulkReport.failures.map((failure) => <li key={failure.label}>{failure.label}: {failure.message}</li>)}</ul></>}
       </InlineAlert>}
+      {rows.some((row) => currencyScaleMismatch(effectiveCurrency(row, organization.currency))) && (
+        <InlineAlert tone="warning">
+          Some documents use currencies whose standard decimal places differ from Rook's current ledger scale. Open each affected document to review its amounts before sharing or accounting.
+        </InlineAlert>
+      )}
       {rows.some(currencyConflict) && (
         <InlineAlert tone="warning">
           Stored document currency is used. Metadata contains a different

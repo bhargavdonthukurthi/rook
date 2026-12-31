@@ -56,6 +56,7 @@ import { useResourceAction } from "../../api/resource-hooks";
 import { documentsApi } from "../../api/documents";
 import { communicationsApi } from "../../api/communications";
 import { ApiError, safeMessage } from "../../api/errors";
+import { currencyScaleMismatch } from "../../domain/money";
 import {
   effectiveCurrency,
   currencyConflict,
@@ -325,6 +326,7 @@ function DocumentDetail({
       </DocumentStateShell>
     );
   const currency = effectiveCurrency(row, organization.currency);
+  const scaleMismatch = currencyScaleMismatch(currency);
   const identity = row.reference || (row.status === "draft" ? "Draft" : `${noun} #${id}`);
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
   const customFields = extraFields(row.meta_json);
@@ -859,6 +861,11 @@ function DocumentDetail({
         {isEarlierQuoteRevision && (
           <InlineAlert tone="info">
             You’re viewing an earlier version. The customer portal shows the latest issued version.
+          </InlineAlert>
+        )}
+        {scaleMismatch && (
+          <InlineAlert tone="warning">
+            This document uses {currency} with {scaleMismatch.ledger} decimal places in Rook; the currency standard uses {scaleMismatch.standard}. Review its amounts before sharing or accounting. No conversion has been made.
           </InlineAlert>
         )}
         {currencyConflict(row) && (
