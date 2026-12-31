@@ -164,6 +164,7 @@ These are code observations, not end-to-end validation:
 - [x] Reject accounting CSV for unsupported custom-table or known currency-scale cases, inconsistent saved line tax and tax treatments that cannot be mapped confidently; reject voucher XML when currency, adjustments, stored amounts or tax classification cannot be mapped safely. This deliberately reduces export coverage; native credit/debit import and destination mappings remain open. Unverified.
 - [x] Prefer stored minor-unit shipping, adjustment, round-off and retention amounts when reopening a document, show the signed discount and saved adjustment amounts on its detail page, and use the saved retention amount when deciding whether to display retention. Conflict messaging no longer claims an unconfirmed refresh. Unverified.
 - [x] Wrap document-detail secondary actions on narrow screens and retain the displayed document with a retry warning when a background refresh fails. Unverified.
+- [x] Customer and project pickers can search up to eight words across their searchable fields in any order, while retaining scoped, server-side paging. Other list searches retain their existing behavior. SQLite case folding remains limited for non-ASCII text. Unverified.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [x] After an uncertain document-email response, block another send until the owner acknowledges checking delivery history and the provider. The warning is retained in session storage when available; it does not guarantee provider delivery or persist after the browser tab closes. Unverified.
@@ -251,6 +252,10 @@ These are code observations, not end-to-end validation:
 - Pre-existing automated tests have not been updated for these changes, per the owner's instruction. All new behavior and financial invariants require owner/developer validation.
 
 Verification: PENDING (to be executed by developer). No `.verification/runs/latest` artifacts were available when this work started.
+
+## Accounting research
+
+Xero's [official Accounting API specification](https://github.com/XeroAPI/Xero-OpenAPI/blob/154bf85f474d233d4d65d224690774e5e2504b95/xero_accounting.yaml#L21652) models customer credit notes as `ACCRECCREDIT` objects with their own endpoint, number, contact, currency and line items. That API contract does not establish a supported credit-note CSV import format. Xero's [unit precision parameter](https://github.com/XeroAPI/Xero-OpenAPI/blob/154bf85f474d233d4d65d224690774e5e2504b95/xero_accounting.yaml#L19831) is likewise an API option, not evidence of CSV behavior. Native CSV mapping, Xero contact/account configuration, QuickBooks formats and Tally mappings remain open; do not relabel invoice CSV rows as native notes.
 
 ## Next handoff
 

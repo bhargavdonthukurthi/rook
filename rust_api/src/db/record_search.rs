@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 #[derive(Debug, Default, Deserialize)]
 pub struct RecordSearch {
     pub q: Option<String>,
+    /// Picker search: every word must match at least one searchable field.
+    pub match_words: Option<bool>,
     pub exact_name: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
@@ -467,69 +469,80 @@ pub async fn page(
     }
 
     if let Some(q) = trimmed_q {
-        let escaped = q
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
-        let pattern = format!("%{escaped}%");
-        where_sql.push_str(&format!(" AND ({columns}"));
-        let client_name = kind == "projects" && params.search_client_name;
-        if client_name {
-            where_sql.push_str(" OR EXISTS (SELECT 1 FROM clients c WHERE c.id = projects.client_id AND c.org_id = projects.org_id AND (c.name LIKE ? ESCAPE '\\' OR (CASE WHEN json_valid(c.meta_json) THEN json_extract(c.meta_json, '$.display_name') END) LIKE ? ESCAPE '\\'))");
-        }
-        let mut eligible_custom_keys: Vec<String> = Vec::new();
-        if kind == "projects" {
-            let safe_meta =
-                "CASE WHEN json_valid(projects.meta_json) THEN projects.meta_json ELSE '{}' END";
-            for key in ["po_number", "site_address"] {
-                where_sql.push_str(&format!(
-                    " OR (CASE WHEN json_type({safe_meta}) = 'object' \
-                     AND json_type({safe_meta}, '$.{key}') = 'text' \
-                     THEN json_extract({safe_meta}, '$.{key}') \
-                     ELSE NULL END) LIKE ? ESCAPE '\\'"
-                ));
+        let terms: Vec<&str> = if params.match_words.unwrap_or(false) {
+            let terms: Vec<&str> = q.split_whitespace().collect();
+            if terms.len() > 8 || q.len() > 256 {
+                return Err(AppError::BadRequest("Search supports up to eight words and 256 bytes.".into()));
             }
-            let defs = project_defs.as_deref().unwrap_or(&[]);
-            eligible_custom_keys = defs
-                .iter()
-                .filter(|d| matches!(d.field_type.as_str(), "text" | "select"))
-                .map(|d| d.field_key.clone())
-                .collect();
-            if !eligible_custom_keys.is_empty() {
-                let placeholders = vec!["?"; eligible_custom_keys.len()].join(", ");
-                where_sql.push_str(&format!(
-                    " OR EXISTS ( \
-                        SELECT 1 FROM json_each( \
-                            CASE WHEN json_type({safe_meta}, '$.custom_fields') = 'object' \
-                                 THEN json_extract({safe_meta}, '$.custom_fields') \
-                                 ELSE '{{}}' END \
-                        ) cf \
-                        WHERE cf.key IN ({placeholders}) \
-                          AND (CASE WHEN cf.type = 'text' THEN cf.value ELSE NULL END) LIKE ? ESCAPE '\\' \
-                    )"
-                ));
-            }
-        }
-        where_sql.push(')');
-        let count = if kind == "clients" {
-            7
-        } else if client_name {
-            5
+            terms
         } else {
-            3
+            vec![q.as_str()]
         };
-        for _ in 0..count {
-            args.push(SqlValue::Text(pattern.clone()));
-        }
-        if kind == "projects" {
-            // po_number, site_address
-            args.push(SqlValue::Text(pattern.clone()));
-            args.push(SqlValue::Text(pattern.clone()));
-            if !eligible_custom_keys.is_empty() {
-                for key in eligible_custom_keys {
-                    args.push(SqlValue::Text(key));
+        for term in terms {
+            let escaped = term
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            let pattern = format!("%{escaped}%");
+            where_sql.push_str(&format!(" AND ({columns}"));
+            let client_name = kind == "projects" && params.search_client_name;
+            if client_name {
+                where_sql.push_str(" OR EXISTS (SELECT 1 FROM clients c WHERE c.id = projects.client_id AND c.org_id = projects.org_id AND (c.name LIKE ? ESCAPE '\\' OR (CASE WHEN json_valid(c.meta_json) THEN json_extract(c.meta_json, '$.display_name') END) LIKE ? ESCAPE '\\'))");
+            }
+            let mut eligible_custom_keys: Vec<String> = Vec::new();
+            if kind == "projects" {
+                let safe_meta =
+                    "CASE WHEN json_valid(projects.meta_json) THEN projects.meta_json ELSE '{}' END";
+                for key in ["po_number", "site_address"] {
+                    where_sql.push_str(&format!(
+                        " OR (CASE WHEN json_type({safe_meta}) = 'object' \
+                         AND json_type({safe_meta}, '$.{key}') = 'text' \
+                         THEN json_extract({safe_meta}, '$.{key}') \
+                         ELSE NULL END) LIKE ? ESCAPE '\\'"
+                    ));
                 }
-                args.push(SqlValue::Text(pattern));
+                let defs = project_defs.as_deref().unwrap_or(&[]);
+                eligible_custom_keys = defs
+                    .iter()
+                    .filter(|d| matches!(d.field_type.as_str(), "text" | "select"))
+                    .map(|d| d.field_key.clone())
+                    .collect();
+                if !eligible_custom_keys.is_empty() {
+                    let placeholders = vec!["?"; eligible_custom_keys.len()].join(", ");
+                    where_sql.push_str(&format!(
+                        " OR EXISTS ( \
+                            SELECT 1 FROM json_each( \
+                                CASE WHEN json_type({safe_meta}, '$.custom_fields') = 'object' \
+                                     THEN json_extract({safe_meta}, '$.custom_fields') \
+                                     ELSE '{{}}' END \
+                            ) cf \
+                            WHERE cf.key IN ({placeholders}) \
+                              AND (CASE WHEN cf.type = 'text' THEN cf.value ELSE NULL END) LIKE ? ESCAPE '\\' \
+                        )"
+                    ));
+                }
+            }
+            where_sql.push(')');
+            let count = if kind == "clients" {
+                7
+            } else if client_name {
+                5
+            } else {
+                3
+            };
+            for _ in 0..count {
+                args.push(SqlValue::Text(pattern.clone()));
+            }
+            if kind == "projects" {
+                // po_number, site_address
+                args.push(SqlValue::Text(pattern.clone()));
+                args.push(SqlValue::Text(pattern.clone()));
+                if !eligible_custom_keys.is_empty() {
+                    for key in eligible_custom_keys {
+                        args.push(SqlValue::Text(key));
+                    }
+                    args.push(SqlValue::Text(pattern));
+                }
             }
         }
     }
