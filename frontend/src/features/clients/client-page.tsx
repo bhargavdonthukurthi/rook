@@ -348,6 +348,7 @@ function ClientDetail({ id }: { id: number }) {
                   </>
                 )}
                 {((canEdit && modules.includes("sales")) ||
+                  (canEdit && modules.includes("projects")) ||
                   (canEdit && showPaymentApplications) ||
                   modules.includes("customer_accounts") ||
                   (showInvoiceStatement && canEdit) || (canManage(role) && client.meta_json.walk_in !== true)) && (
@@ -363,6 +364,14 @@ function ClientDetail({ id }: { id: number }) {
                         <DropdownMenuItem onSelect={() => setLifecycle(client.archived_at ? "restore" : "archive")}>{client.archived_at ? "Restore client" : "Archive client"}</DropdownMenuItem>
                         {client.archived_at && <DropdownMenuItem variant="destructive" onSelect={() => setLifecycle("delete")}>Delete client</DropdownMenuItem>}
                       </>}
+                      {canEdit && modules.includes("projects") && (
+                        <DropdownMenuItem asChild>
+                          <Link to={`${base}/projects?new=1`}>
+                            <Plus aria-hidden="true" />
+                            New project
+                          </Link>
+                        </DropdownMenuItem>
+                      )}
                       {canEdit && showPaymentApplications && (
                         <DropdownMenuItem asChild>
                           <Link to={`${base}/payment-applications/new?clientId=${id}`}>

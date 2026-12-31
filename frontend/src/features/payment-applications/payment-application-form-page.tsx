@@ -442,6 +442,31 @@ function PaymentApplicationFormContent({
     form.setValue("clientAddress", matched.address ?? "", { shouldDirty: false });
   }, [isEdit, qClientId, qContractId, clientsQuery.data, form]);
 
+  // Pre-fill project (and its client) from ?projectId= when creating from Project detail page.
+  const qProjectId = useMemo(() => {
+    const raw = searchParams.get("projectId");
+    const parsed = Number(raw);
+    return raw && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [searchParams]);
+  const appliedProjectRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (isEdit || qProjectId === null || qContractId !== null) return;
+    if (appliedProjectRef.current === qProjectId) return;
+    const matchedProj = projectsQuery.data?.find((p) => p.id === qProjectId);
+    if (!matchedProj) return;
+    appliedProjectRef.current = qProjectId;
+    form.setValue("projectId", String(matchedProj.id), { shouldDirty: false });
+    form.setValue("projectName", matchedProj.name, { shouldDirty: false });
+    if (matchedProj.client_id && clientsQuery.data) {
+      const matchedClient = clientsQuery.data.find((c) => c.id === matchedProj.client_id);
+      if (matchedClient) {
+        form.setValue("clientId", String(matchedClient.id), { shouldDirty: false });
+        form.setValue("clientName", matchedClient.name, { shouldDirty: false });
+        form.setValue("clientAddress", matchedClient.address ?? "", { shouldDirty: false });
+      }
+    }
+  }, [isEdit, qProjectId, qContractId, projectsQuery.data, clientsQuery.data, form]);
+
   // Progressive claim from ?fromApp=, carrying over cumulative work & table structure.
   const qFromAppId = useMemo(() => {
     const raw = searchParams.get("fromApp");
