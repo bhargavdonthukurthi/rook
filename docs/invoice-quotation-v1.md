@@ -169,6 +169,7 @@ These are code observations, not end-to-end validation:
 - [x] Keep the editor mounted with its unsaved changes when a background document or tax-settings refresh fails; show a retry warning rather than replacing it with an error screen. Unverified.
 - [x] Ask before clearing a populated document adjustment or retention release date, and show the number of active adjustments when their section is collapsed. Correct the rates-only editor guidance to describe the existing project conversion workflow. Unverified.
 - [x] Keep quantity, rate and item type editable even when hidden on the printed document, so users can find validation errors and see values that affect totals. Table options now explain PDF column visibility. Unverified.
+- [x] Honor an explicit document table-header setting over older metadata during draft parsing, form initialization and PDF rendering; metadata still supplies the default when no document value is provided. Unverified.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [x] After an uncertain document-email response, block another send until the owner acknowledges checking delivery history and the provider. The warning is retained in session storage when available; it does not guarantee provider delivery or persist after the browser tab closes. Unverified.

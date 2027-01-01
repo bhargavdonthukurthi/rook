@@ -161,9 +161,7 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
     shippingCharges: String(d.shippingCharges),
     adjustment: String(d.adjustment),
     roundOff: String(d.roundOff),
-    hideTableHeaders: Boolean(
-      d.hideTableHeaders || d.metaJson.hide_table_headers,
-    ),
+    hideTableHeaders: d.hideTableHeaders,
     hiddenColumns: Array.isArray(d.metaJson.hidden_columns)
       ? d.metaJson.hidden_columns.filter(
           (col): col is string => typeof col === "string",

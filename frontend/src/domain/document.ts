@@ -124,7 +124,7 @@ export const documentDraftSchema = z
     adjustment: number,
     roundOff: number,
     showSubtotal: z.boolean().optional(),
-    hideTableHeaders: z.boolean().default(false),
+    hideTableHeaders: z.boolean().optional(),
     currencyCode: text,
     storageKey: z.string().nullable().default(null),
   })
@@ -137,7 +137,7 @@ export const documentDraftSchema = z
         ? d.metaJson.client_tax_id
         : ""),
     hideTableHeaders:
-      d.hideTableHeaders || Boolean(d.metaJson?.hide_table_headers),
+      d.hideTableHeaders ?? Boolean(d.metaJson?.hide_table_headers),
   }));
 export type DocumentDraft = z.infer<typeof documentDraftSchema>;
 /** Saved server money remains authoritative; previews never replace these fields. */

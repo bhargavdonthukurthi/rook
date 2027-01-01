@@ -48,9 +48,7 @@ export function documentTables(
   const currency = d.currencyCode;
   // The document's own flag is the authoritative copy of the template's setting (the studio and every preset write
   // both), so un-ticking "Hide table headers" on the document is not overridden by a stale template value.
-  const docHideHeaders = Boolean(
-    d.hideTableHeaders || d.metaJson.hide_table_headers,
-  );
+  const docHideHeaders = d.hideTableHeaders;
   const resolveCustomTable = (raw: CustomTable) => {
     const t = visibleCustomTable(raw);
     return {
