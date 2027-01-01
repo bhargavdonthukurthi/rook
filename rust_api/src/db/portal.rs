@@ -1755,6 +1755,11 @@ pub async fn get_public_portal(
             return Err(AppError::CustomNotFound("This credit note is not available in the portal.".to_string()));
         }
         let company_snapshot = saved_company_snapshot(&doc, target.org_id)?.cloned();
+        // Document payment details come from the saved document, never the
+        // organization's current profile (including for legacy documents).
+        if let Some(profile) = organization.as_object_mut() {
+            profile.remove("bank_details");
+        }
         if let (Some(profile), Some(snapshot)) = (organization.as_object_mut(), company_snapshot.as_ref()) {
             for key in ["name", "name_arabic", "address", "email", "phone", "website", "tax_id", "registration_number", "brand_color", "currency"] {
                 profile.insert(key.into(), snapshot.get(key).cloned().unwrap_or(JsonValue::Null));
