@@ -2030,9 +2030,35 @@ pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Resu
     let db: &Connection = &transaction;
     if kind == "quote" { ensure_quote_report_data(db, org_id, false).await?; }
     let meta = "CASE WHEN json_valid(d.meta_json) THEN d.meta_json ELSE '{}' END";
-    let raw_currency = format!("UPPER(COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(json_extract({meta}, '$.currency')), ''), NULLIF(TRIM(o.currency), ''), ''))");
+    let raw_currency = format!("UPPER(COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(json_extract({meta}, '$.currency')), ''), ''))");
     let currency = format!("CASE {raw_currency} WHEN '₹' THEN 'INR' WHEN 'RS' THEN 'INR' WHEN 'RS.' THEN 'INR' WHEN '$' THEN 'USD' WHEN '€' THEN 'EUR' WHEN '£' THEN 'GBP' WHEN '¥' THEN 'JPY' WHEN 'د.إ' THEN 'AED' WHEN 'ر.س' THEN 'SAR' ELSE {raw_currency} END");
     let factor = format!("CASE WHEN {currency} IN ('JPY', 'KRW', 'VND') THEN 1 WHEN {currency} IN ('KWD', 'BHD', 'OMR') THEN 1000 ELSE 100 END");
+    // A legacy major-unit amount is usable only when it is actually numeric
+    // and representable in the saved document currency. Never invent zero for
+    // a missing amount or use the organization's current currency for history.
+    let invalid_sql = format!(r#"SELECT d.id FROM documents d
+        WHERE d.org_id = ?1 AND d.kind = ?2 AND d.archived_at IS NULL
+          AND (d.kind != 'credit_note' OR d.status != 'void')
+          AND (d.kind != 'quote' OR (d.is_latest_revision = 1 AND COALESCE(json_extract({meta}, '$.quote_pricing_mode'), '') != 'rates_only'))
+          AND (
+            (d.total_minor IS NOT NULL AND (typeof(d.total_minor) != 'integer' OR d.total_minor < -{MAX_MINOR} OR d.total_minor > {MAX_MINOR}))
+            OR (d.total_minor IS NULL AND (typeof(d.total) NOT IN ('integer', 'real') OR ABS(CAST(d.total AS REAL)) * ({factor}) > {MAX_MINOR}))
+            OR (d.kind = 'invoice' AND (
+              (d.balance_due_minor IS NOT NULL AND (typeof(d.balance_due_minor) != 'integer' OR d.balance_due_minor < -{MAX_MINOR} OR d.balance_due_minor > {MAX_MINOR}))
+              OR (d.balance_due_minor IS NULL AND (typeof(d.balance_due) NOT IN ('integer', 'real') OR ABS(CAST(d.balance_due AS REAL)) * ({factor}) > {MAX_MINOR}))
+            ))
+          ) LIMIT 1"#);
+    let mut invalid_rows = db.query(&invalid_sql, [LibsqlValue::Integer(org_id), LibsqlValue::Text(kind.to_string())]).await?;
+    let invalid = invalid_rows.next().await?;
+    let invalid_id = invalid.as_ref().and_then(|row| row.get::<i64>(0).ok()).filter(|id| *id > 0);
+    while invalid_rows.next().await?.is_some() {}
+    drop(invalid_rows);
+    if invalid.is_some() {
+        return Err(AppError::UnprocessableEntity(match invalid_id {
+            Some(id) => format!("Document #{id} has unavailable financial data. Review it before opening this report."),
+            None => "Review saved document amounts before opening this report.".into(),
+        }));
+    }
     let total = format!("COALESCE(d.total_minor, CAST(ROUND(COALESCE(d.total, 0) * ({factor})) AS INTEGER))");
     let balance = format!("COALESCE(d.balance_due_minor, CAST(ROUND(COALESCE(d.balance_due, 0) * ({factor})) AS INTEGER))");
     let payable = format!("d.kind = 'invoice' AND d.status NOT IN ('paid', 'draft', 'open', 'pending_approval', 'void') AND ({balance}) > 0");
@@ -2048,7 +2074,7 @@ pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Resu
             COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN CAST(julianday(substr(d.updated_at, 1, 19)) - julianday(substr(d.issue_date, 1, 19)) AS INTEGER) ELSE 0 END), 0) AS paidDays,
             COALESCE(SUM(CASE WHEN d.status = 'paid' AND julianday(substr(d.updated_at, 1, 19)) >= julianday(substr(d.issue_date, 1, 19)) THEN 1 ELSE 0 END), 0) AS paidCount,
             MAX(CASE WHEN NULLIF(TRIM(d.currency), '') IS NOT NULL AND NULLIF(TRIM(json_extract({meta}, '$.currency')), '') IS NOT NULL AND UPPER(TRIM(d.currency)) != UPPER(TRIM(json_extract({meta}, '$.currency'))) THEN 1 ELSE 0 END) AS currencyConflict
-        FROM documents d JOIN orgs o ON o.id = d.org_id
+        FROM documents d
         WHERE d.org_id = ?2 AND d.kind = ?3 AND d.archived_at IS NULL
           AND (d.kind != 'credit_note' OR d.status != 'void')
           AND (d.kind != 'quote' OR (d.is_latest_revision = 1 AND COALESCE(json_extract({meta}, '$.quote_pricing_mode'), '') != 'rates_only'))

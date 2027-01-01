@@ -216,6 +216,7 @@ These are code observations, not end-to-end validation:
 - [x] Preserve individual tax categories when positive and negative line amounts net to zero; reject a fixed document discount on a zero subtotal as ambiguous. Unverified; review mixed tax categories, inclusive tax and zero-subtotal documents.
 - [x] Check mixed-tax discount allocation and aggregate arithmetic against the browser-safe integer range rather than allowing narrowing casts or arithmetic overflow for nearly cancelling lines. Unverified.
 - [x] Align invoice/quotation, recurring and saved-tax-rate validation, including the tax settings form, with the financial engine’s three-decimal percentage precision. Existing out-of-precision schedules require review before generation; no stored data was changed. Unverified.
+- [x] Reject financial reports with missing, malformed or out-of-range document totals or invoice balances; use only saved document/metadata currencies instead of today’s organization currency. The source validation and report use one read transaction. Unverified; legacy major-unit fallback remains supported when numeric and within range.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
 
