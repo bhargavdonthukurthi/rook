@@ -168,8 +168,10 @@ pub async fn update_org_share_link(
 ) -> Result<Json<JsonValue>, AppError> {
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin"])?;
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
     let updated =
-        update_share_link_settings(&conn, ctx.org_id, ctx.user_id, link_id, payload).await?;
+        update_share_link_settings(&tx, ctx.org_id, ctx.user_id, link_id, payload).await?;
+    tx.commit().await?;
     Ok(Json(updated))
 }
 

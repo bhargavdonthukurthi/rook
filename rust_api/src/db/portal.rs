@@ -1241,6 +1241,7 @@ pub async fn update_share_link_settings(
         ))?,
     };
     let mut allowed_email = r.get::<Option<String>>(5).ok().flatten();
+    while rows.next().await?.is_some() {}
 
     if let Some(ap) = payload.allow_payment {
         allow_payment = ap;
@@ -1284,7 +1285,7 @@ pub async fn update_share_link_settings(
 
     if allowed_email_changed || require_otp_enabled {
         conn.execute(
-            "UPDATE portal_otp_challenges SET session_token_hash = NULL WHERE share_link_id = ?",
+            "UPDATE portal_otp_challenges SET session_token_hash = NULL, expires_at = datetime('now') WHERE share_link_id = ?",
             [LibsqlValue::Integer(link_id)],
         )
         .await?;
@@ -1310,7 +1311,9 @@ pub async fn update_share_link_settings(
         )
         .await?;
     let out_row = out_rows.next().await?.ok_or(AppError::ResourceNotFound)?;
-    row_to_json(&out_row)
+    let result = row_to_json(&out_row)?;
+    while out_rows.next().await?.is_some() {}
+    Ok(result)
 }
 
 struct ShareTarget {
@@ -1461,9 +1464,12 @@ async fn verified_portal_otp_email(
     let hash = hash_share_token(raw);
     let mut rows = conn
         .query(
-            "SELECT expires_at, email FROM portal_otp_challenges \
-             WHERE share_link_id = ? AND session_token_hash = ? AND verified_at IS NOT NULL \
-             ORDER BY id DESC LIMIT 1",
+            "SELECT c.expires_at, c.email FROM portal_otp_challenges c \
+             JOIN document_share_links l ON l.id = c.share_link_id \
+             WHERE c.share_link_id = ? AND c.session_token_hash = ? AND c.verified_at IS NOT NULL \
+               AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR julianday(l.expires_at) > julianday('now')) \
+               AND (l.allowed_email IS NULL OR LOWER(TRIM(l.allowed_email)) = LOWER(TRIM(c.email))) \
+             ORDER BY c.id DESC LIMIT 1",
             [LibsqlValue::Integer(link_id), LibsqlValue::Text(hash)],
         )
         .await?;
@@ -2543,6 +2549,9 @@ pub async fn verify_portal_otp(
 ) -> Result<JsonValue, AppError> {
     let target = resolve_active_link(conn, raw_token).await?;
     let clean_email = validate_email_address(email)?.to_ascii_lowercase();
+    if target.allowed_email.as_deref().is_some_and(|allowed| !allowed.eq_ignore_ascii_case(&clean_email)) {
+        return Err(AppError::Forbidden);
+    }
     let clean_code = code.trim();
     if clean_code.len() != 6 || !clean_code.chars().all(|c| c.is_ascii_digit()) {
         return Err(AppError::UnprocessableEntity(
@@ -2615,10 +2624,13 @@ pub async fn verify_portal_otp(
     let session_hash = hash_share_token(&session_token);
     let sess_expires = (chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339();
 
-    conn.execute(
+    let verified = conn.execute(
         "UPDATE portal_otp_challenges \
          SET verified_at = datetime('now'), session_token_hash = ?, expires_at = ? \
-         WHERE id = ?",
+         WHERE id = ? AND verified_at IS NULL AND julianday(expires_at) > julianday('now') \
+           AND EXISTS (SELECT 1 FROM document_share_links l WHERE l.id = portal_otp_challenges.share_link_id \
+             AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR julianday(l.expires_at) > julianday('now')) \
+             AND (l.allowed_email IS NULL OR LOWER(TRIM(l.allowed_email)) = LOWER(TRIM(portal_otp_challenges.email))))",
         [
             LibsqlValue::Text(session_hash),
             LibsqlValue::Text(sess_expires.clone()),
@@ -2626,6 +2638,9 @@ pub async fn verify_portal_otp(
         ],
     )
     .await?;
+    if verified != 1 {
+        return Err(AppError::Unauthorized("Verification code expired or is no longer available. Request a new code.".into()));
+    }
 
     Ok(json!({
         "verified": true,
