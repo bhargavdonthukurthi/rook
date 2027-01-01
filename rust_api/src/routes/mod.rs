@@ -1454,6 +1454,104 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/admin/legal-documents",
             post(compliance::admin_upsert_legal_document),
         )
+        .route("/api/v1/admin/dashboard", get(admin::ops::get_dashboard))
+        .route("/api/v1/admin/health", get(admin::ops::get_platform_health))
+        .route("/api/v1/admin/audit-events", get(admin::ops::list_admin_audit_events))
+        .route("/api/v1/admin/security", get(admin::ops::list_admin_security))
+        .route(
+            "/api/v1/admin/security/sessions/{session_id}/revoke",
+            post(admin::ops::revoke_admin_session),
+        )
+        .route(
+            "/api/v1/admin/organizations",
+            get(admin::orgs::list_organizations).post(admin::orgs::create_organization),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}",
+            get(admin::orgs::get_organization_detail),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/suspend",
+            post(admin::orgs::suspend_organization),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/restore",
+            post(admin::orgs::restore_organization),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/extend-trial",
+            post(admin::orgs::extend_trial),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/grant-access",
+            post(admin::orgs::grant_access),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/overrides",
+            post(admin::orgs::create_entitlement_override),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/overrides/{override_id}",
+            delete(admin::orgs::revoke_entitlement_override),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/modules/{module_id}",
+            put(admin::orgs::toggle_org_module),
+        )
+        .route(
+            "/api/v1/admin/organizations/{org_id}/subscription",
+            post(admin::billing::update_org_subscription),
+        )
+        .route("/api/v1/admin/users", get(admin::users::list_users))
+        .route("/api/v1/admin/users/{user_id}", get(admin::users::get_user_detail))
+        .route(
+            "/api/v1/admin/users/{user_id}/suspend",
+            post(admin::users::suspend_user),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/restore",
+            post(admin::users::restore_user),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/sessions/{session_id}/revoke",
+            post(admin::users::revoke_user_session),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/sessions/revoke-all",
+            post(admin::users::revoke_all_user_sessions),
+        )
+        .route(
+            "/api/v1/admin/users/{user_id}/memberships/{org_id}",
+            delete(admin::users::revoke_user_membership),
+        )
+        .route(
+            "/api/v1/admin/plans",
+            get(admin::billing::list_plans).post(admin::billing::create_plan),
+        )
+        .route(
+            "/api/v1/admin/plans/{plan_id}/versions",
+            post(admin::billing::publish_plan_version),
+        )
+        .route(
+            "/api/v1/admin/billing/invoices",
+            get(admin::billing::list_invoices).post(admin::billing::create_invoice),
+        )
+        .route(
+            "/api/v1/admin/billing/payments",
+            get(admin::billing::list_payments).post(admin::billing::record_payment),
+        )
+        .route(
+            "/api/v1/admin/billing/payments/{payment_id}/allocate",
+            post(admin::billing::allocate_payment),
+        )
+        .route(
+            "/api/v1/admin/billing/payments/{payment_id}/refund",
+            post(admin::billing::refund_payment),
+        )
+        .route(
+            "/api/v1/admin/billing/webhooks/{provider}",
+            post(admin::billing::ingest_billing_webhook),
+        )
         .route(
             "/api/v1/legal-documents",
             get(compliance::get_published_legal_documents),

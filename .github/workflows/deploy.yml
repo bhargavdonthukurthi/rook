@@ -251,3 +251,49 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy web_out --project-name=${{ secrets.CLOUDFLARE_PROJECT_NAME || 'rook-web' }} --branch=main
+
+  build-admin-web:
+    name: Build Admin Frontend
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.frontend == 'true' || contains(github.event.head_commit.message, 'admin')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.15.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - name: Install admin_frontend dependencies
+        working-directory: admin_frontend
+        run: pnpm install --no-frozen-lockfile
+      - name: Build Admin React App
+        working-directory: admin_frontend
+        env:
+          VITE_API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ secrets.VITE_TURNSTILE_SITE_KEY || '0x4AAAAAAHLmPmXRcLeAHf4X' }}
+        run: |
+          pnpm build
+          mkdir -p ../admin_out
+          cp -r dist/* ../admin_out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: admin-web-build
+          path: admin_out
+
+  deploy-admin-cloudflare:
+    name: Deploy Admin Frontend to Cloudflare Pages
+    needs: build-admin-web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: admin-web-build
+          path: admin_out
+      - name: Deploy Admin to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy admin_out --project-name=${{ secrets.CLOUDFLARE_ADMIN_PROJECT_NAME || 'rook-admin' }} --branch=main

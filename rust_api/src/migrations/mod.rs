@@ -5163,6 +5163,245 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
+    if !versions.contains(&101) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS subscription_plans (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS subscription_plan_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                plan_id INTEGER NOT NULL REFERENCES subscription_plans(id) ON DELETE CASCADE,
+                version_number INTEGER NOT NULL,
+                currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency IN ('INR', 'AED')),
+                billing_interval TEXT NOT NULL DEFAULT 'monthly' CHECK(billing_interval IN ('monthly', 'annual', 'custom', 'one_time')),
+                price_minor INTEGER NOT NULL DEFAULT 0 CHECK(price_minor >= 0),
+                trial_days INTEGER NOT NULL DEFAULT 14 CHECK(trial_days >= 0),
+                grace_days INTEGER NOT NULL DEFAULT 7 CHECK(grace_days >= 0),
+                is_published INTEGER NOT NULL DEFAULT 1,
+                effective_from TEXT NOT NULL DEFAULT (datetime('now')),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(plan_id, version_number)
+            );
+            CREATE INDEX IF NOT EXISTS idx_sub_plan_versions_lookup
+                ON subscription_plan_versions(plan_id, is_published, version_number);
+
+            CREATE TABLE IF NOT EXISTS plan_entitlements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                plan_version_id INTEGER NOT NULL REFERENCES subscription_plan_versions(id) ON DELETE CASCADE,
+                entitlement_key TEXT NOT NULL,
+                value_json TEXT NOT NULL,
+                UNIQUE(plan_version_id, entitlement_key)
+            );
+
+            CREATE TABLE IF NOT EXISTS organization_subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                plan_version_id INTEGER NOT NULL REFERENCES subscription_plan_versions(id),
+                status TEXT NOT NULL CHECK(status IN ('trialing', 'active', 'past_due', 'grace_period', 'cancelled', 'expired', 'complimentary', 'lifetime')),
+                billing_mode TEXT NOT NULL DEFAULT 'manual' CHECK(billing_mode IN ('manual', 'gateway', 'complimentary', 'lifetime')),
+                discount_bps INTEGER NOT NULL DEFAULT 0 CHECK(discount_bps >= 0 AND discount_bps <= 10000),
+                custom_price_minor INTEGER,
+                current_period_start TEXT NOT NULL DEFAULT (datetime('now')),
+                current_period_end TEXT,
+                trial_ends_at TEXT,
+                grace_ends_at TEXT,
+                cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+                cancelled_at TEXT,
+                scheduled_plan_version_id INTEGER REFERENCES subscription_plan_versions(id),
+                scheduled_effective_at TEXT,
+                notes TEXT NOT NULL DEFAULT '',
+                created_by_admin_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_org_subscriptions_org_status
+                ON organization_subscriptions(org_id, status, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_org_subscriptions_renewal
+                ON organization_subscriptions(status, current_period_end);
+
+            CREATE TABLE IF NOT EXISTS entitlement_overrides (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                entitlement_key TEXT NOT NULL,
+                value_json TEXT NOT NULL,
+                effective_from TEXT NOT NULL DEFAULT (datetime('now')),
+                effective_to TEXT,
+                reason TEXT NOT NULL,
+                created_by_admin_id INTEGER,
+                revoked_at TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_entitlement_overrides_org
+                ON entitlement_overrides(org_id, entitlement_key, revoked_at);
+
+            CREATE TABLE IF NOT EXISTS subscription_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                subscription_id INTEGER NOT NULL REFERENCES organization_subscriptions(id) ON DELETE CASCADE,
+                event_type TEXT NOT NULL,
+                previous_status TEXT,
+                new_status TEXT,
+                previous_plan_version_id INTEGER,
+                new_plan_version_id INTEGER,
+                reason TEXT NOT NULL DEFAULT '',
+                actor_admin_id INTEGER,
+                metadata_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_subscription_events_org
+                ON subscription_events(org_id, created_at);
+
+            -- Seed baseline INR plans (idempotent)
+            INSERT OR IGNORE INTO subscription_plans (code, name, description) VALUES
+                ('trial', 'Free Trial', '14-day full evaluation trial'),
+                ('starter', 'Starter', 'Core invoicing, quotes, and client management (INR)'),
+                ('growth', 'Growth', 'Full contracting, payment apps, inventory & workforce (INR)'),
+                ('enterprise', 'Enterprise', 'High limits, custom templates, advanced reporting & AI'),
+                ('complimentary', 'Complimentary', 'Partner or internal complimentary access');
+
+            INSERT OR IGNORE INTO subscription_plan_versions (plan_id, version_number, currency, billing_interval, price_minor, trial_days, grace_days)
+            SELECT id, 1, 'INR', 'monthly',
+                CASE code
+                    WHEN 'trial' THEN 0
+                    WHEN 'starter' THEN 149900
+                    WHEN 'growth' THEN 399900
+                    WHEN 'enterprise' THEN 999900
+                    ELSE 0
+                END,
+                CASE code WHEN 'trial' THEN 14 ELSE 0 END,
+                7
+            FROM subscription_plans;
+
+            INSERT OR IGNORE INTO plan_entitlements (plan_version_id, entitlement_key, value_json)
+            SELECT v.id, e.k,
+                CASE p.code
+                    WHEN 'trial' THEN e.trial_val
+                    WHEN 'starter' THEN e.starter_val
+                    WHEN 'growth' THEN e.growth_val
+                    ELSE e.ent_val
+                END
+            FROM subscription_plan_versions v
+            JOIN subscription_plans p ON p.id = v.plan_id
+            CROSS JOIN (
+                SELECT 'max_users' AS k, '3' AS trial_val, '5' AS starter_val, '20' AS growth_val, '100' AS ent_val
+                UNION ALL SELECT 'storage_bytes', '1073741824', '5368709120', '26843545600', '107374182400'
+                UNION ALL SELECT 'max_docs_per_month', '50', '250', '2000', '10000'
+                UNION ALL SELECT 'max_employees', '5', '15', '100', '500'
+                UNION ALL SELECT 'api_calls_per_day', '1000', '5000', '25000', '100000'
+                UNION ALL SELECT 'premium_templates', 'true', 'false', 'true', 'true'
+                UNION ALL SELECT 'advanced_reporting', 'true', 'false', 'true', 'true'
+                UNION ALL SELECT 'ai_features', 'false', 'false', 'true', 'true'
+            ) e;",
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (101)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if !versions.contains(&102) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS subscription_invoices (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                subscription_id INTEGER REFERENCES organization_subscriptions(id),
+                invoice_number TEXT NOT NULL UNIQUE,
+                currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency IN ('INR', 'AED')),
+                subtotal_minor INTEGER NOT NULL CHECK(subtotal_minor >= 0),
+                discount_minor INTEGER NOT NULL DEFAULT 0 CHECK(discount_minor >= 0),
+                tax_minor INTEGER NOT NULL DEFAULT 0 CHECK(tax_minor >= 0),
+                total_minor INTEGER NOT NULL CHECK(total_minor >= 0),
+                amount_paid_minor INTEGER NOT NULL DEFAULT 0 CHECK(amount_paid_minor >= 0),
+                status TEXT NOT NULL DEFAULT 'issued' CHECK(status IN ('draft', 'issued', 'partially_paid', 'paid', 'void', 'overdue')),
+                issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+                due_date TEXT NOT NULL,
+                period_start TEXT,
+                period_end TEXT,
+                notes TEXT NOT NULL DEFAULT '',
+                created_by_admin_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_sub_invoices_org_status
+                ON subscription_invoices(org_id, status, due_date);
+
+            CREATE TABLE IF NOT EXISTS subscription_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency IN ('INR', 'AED')),
+                amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+                unallocated_minor INTEGER NOT NULL CHECK(unallocated_minor >= 0),
+                payment_method TEXT NOT NULL CHECK(payment_method IN ('bank_transfer', 'cash', 'external_ref', 'stripe', 'razorpay')),
+                external_reference TEXT NOT NULL DEFAULT '',
+                idempotency_key TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL DEFAULT 'recorded' CHECK(status IN ('recorded', 'refunded', 'partially_refunded', 'void')),
+                received_at TEXT NOT NULL DEFAULT (datetime('now')),
+                recorded_by_admin_id INTEGER,
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_sub_payments_org
+                ON subscription_payments(org_id, received_at);
+
+            CREATE TABLE IF NOT EXISTS subscription_payment_allocations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                payment_id INTEGER NOT NULL REFERENCES subscription_payments(id) ON DELETE CASCADE,
+                invoice_id INTEGER NOT NULL REFERENCES subscription_invoices(id) ON DELETE CASCADE,
+                amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+                created_by_admin_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_sub_allocations_invoice
+                ON subscription_payment_allocations(invoice_id);
+
+            CREATE TABLE IF NOT EXISTS subscription_refunds (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                payment_id INTEGER NOT NULL REFERENCES subscription_payments(id) ON DELETE CASCADE,
+                org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+                currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency IN ('INR', 'AED')),
+                amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+                reason TEXT NOT NULL,
+                external_reference TEXT NOT NULL DEFAULT '',
+                refunded_by_admin_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+
+            CREATE TABLE IF NOT EXISTS billing_webhook_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider TEXT NOT NULL,
+                provider_event_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'processed', 'failed', 'ignored')),
+                error_message TEXT,
+                received_at TEXT NOT NULL DEFAULT (datetime('now')),
+                processed_at TEXT,
+                UNIQUE(provider, provider_event_id)
+            );",
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (102)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
     Ok(())
 }
 
