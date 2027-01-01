@@ -115,6 +115,7 @@ export function EditorFields({
 }) {
   const { organization, role } = useWorkspace();
   const [quickItemRow, setQuickItemRow] = useState<string | null>(null);
+  const [pendingPricedItem, setPendingPricedItem] = useState<{ rowKey: string; picked: PickedItem; previousRate: string; previousType: LineItem["type"]; currency: string } | null>(null);
   const capabilities = useWorkspaceCapabilities();
   const hasPriceBook = capabilities.priceBook;
   const hasClients = capabilities.clients;
@@ -202,7 +203,7 @@ export function EditorFields({
     setAnnouncement(`Item ${items.fields.length + 1} added.`);
   }
   /** A picked price-book item fills the description and link; the price only when it is in the document currency. */
-  function pickItem(index: number, picked: PickedItem) {
+  function applyPickedItem(index: number, picked: PickedItem) {
     const options = { shouldDirty: true, shouldValidate: true } as const;
     form.setValue(`items.${index}.description`, picked.name, options);
     form.setValue(`items.${index}.itemId`, picked.id, { shouldDirty: true });
@@ -224,6 +225,25 @@ export function EditorFields({
         : `Item ${index + 1}: ${picked.name} selected. Enter the price yourself because this document is not in the price book currency.`,
     );
   }
+  function pickItem(index: number, picked: PickedItem) {
+    const previousRate = form.getValues(`items.${index}.unitPrice`);
+    const previousType = form.getValues(`items.${index}.type`);
+    const sameCurrency = normalizeCurrency(organization.currency) === normalizeCurrency(currencyCode);
+    if (sameCurrency && previousType !== "descriptionOnly" && previousRate.trim() !== "") {
+      const number = Number(previousRate);
+      let changed = !Number.isFinite(number);
+      if (!changed && number !== 0) {
+        try { changed = toMinor(number, exponentForCurrency(currencyCode)) !== picked.price_minor; }
+        catch { changed = true; }
+      }
+      if (changed && items.fields[index]) {
+        setPendingPricedItem({ rowKey: items.fields[index].id, picked, previousRate, previousType, currency: currencyCode });
+        return;
+      }
+    }
+    applyPickedItem(index, picked);
+  }
+
   function duplicateLine(index: number) {
     focusDescription(index + 1);
     items.insert(index + 1, { ...form.getValues(`items.${index}`) });
@@ -1002,6 +1022,24 @@ export function EditorFields({
           </div>
         )}
       </section>
+      {pendingPricedItem && <ConfirmDialog
+        open
+        title="Replace the entered rate?"
+        description={`Selecting ${pendingPricedItem.picked.name} will replace the entered rate with ${formatMoney(pendingPricedItem.picked.price_minor, pendingPricedItem.currency)}.`}
+        confirmLabel="Use item rate"
+        destructive={false}
+        onOpenChange={(nextOpen) => { if (!nextOpen) setPendingPricedItem(null); }}
+        onConfirm={() => {
+          const index = items.fields.findIndex((field) => field.id === pendingPricedItem.rowKey);
+          if (locked || index < 0 || currencyCode !== pendingPricedItem.currency ||
+              form.getValues(`items.${index}.unitPrice`) !== pendingPricedItem.previousRate ||
+              form.getValues(`items.${index}.type`) !== pendingPricedItem.previousType) {
+            throw new Error("The line changed. Review it before selecting the item again.");
+          }
+          applyPickedItem(index, pendingPricedItem.picked);
+          setPendingPricedItem(null);
+        }}
+      />}
       {removingTable && <ConfirmDialog
         open
         title={`Remove table ${removingTable.index + 1}?`}

@@ -171,6 +171,7 @@ These are code observations, not end-to-end validation:
 - [x] Keep quantity, rate and item type editable even when hidden on the printed document, so users can find validation errors and see values that affect totals. Table options now explain PDF column visibility. Unverified.
 - [x] Honor an explicit document table-header setting over older metadata during draft parsing, form initialization and PDF rendering; metadata still supplies the default when no document value is provided. Unverified.
 - [x] Confirm before removing a contractor table and its rows, and reject removal if the table changed while the confirmation was open. Unverified.
+- [x] Ask before replacing a nonzero or incomplete entered line rate with a different price-book rate, and recheck the line and currency before applying the selection. Unverified.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [x] After an uncertain document-email response, block another send until the owner acknowledges checking delivery history and the provider. The warning is retained in session storage when available; it does not guarantee provider delivery or persist after the browser tab closes. Unverified.
