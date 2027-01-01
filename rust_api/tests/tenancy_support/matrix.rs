@@ -584,6 +584,18 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
     ),
     (
         "POST",
+        "/api/v1/auth/forgot-password",
+        Auth::Public,
+        "password reset request; protected by CSRF header, Turnstile, and generic response",
+    ),
+    (
+        "POST",
+        "/api/v1/auth/reset-password",
+        Auth::Public,
+        "password reset completion; identity comes from the single-use SHA-256 reset token",
+    ),
+    (
+        "POST",
         "/api/v1/auth/refresh",
         Auth::Public,
         "refresh-token exchange; identity comes from the refresh token",

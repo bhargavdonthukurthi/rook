@@ -102,7 +102,7 @@ export default function ForgotPasswordPage() {
   return (
     <AuthPage
       title="Reset your password"
-      subtitle="Enter your account email and we'll send you a reset link."
+      description="Enter your account email and we'll send you a reset link."
     >
       {submittedMessage ? (
         <div className="space-y-4">

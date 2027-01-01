@@ -57,7 +57,7 @@ export default function ResetPasswordPage() {
   return (
     <AuthPage
       title="Choose a new password"
-      subtitle="Enter a strong password of at least 8 characters."
+      description="Enter a strong password of at least 8 characters."
     >
       {!token ? (
         <div className="space-y-4">
