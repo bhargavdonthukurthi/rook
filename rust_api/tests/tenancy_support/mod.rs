@@ -340,17 +340,47 @@ pub struct Harness {
     pub app: Router,
 }
 
-impl Harness {
-    pub async fn new() -> Self {
-        configure_test_encryption();
-        let db_path =
-            std::env::temp_dir().join(format!("test_tenancy_{}.db", uuid::Uuid::new_v4()));
-        let db = Builder::new_local(db_path.to_str().unwrap())
+async fn ensure_migrated_template_db() -> std::path::PathBuf {
+    let schema_sig = include_str!("../../src/migrations/mod.rs").len();
+    let template_path = std::env::temp_dir().join(format!("rook_test_template_{schema_sig}.db"));
+    if template_path.exists()
+        && std::fs::metadata(&template_path)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false)
+    {
+        return template_path;
+    }
+
+    let staging_path = std::env::temp_dir().join(format!(
+        "rook_test_template_{schema_sig}_{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
+    {
+        let db = Builder::new_local(staging_path.to_str().unwrap())
             .build()
             .await
             .unwrap();
         let conn = db.connect().unwrap();
         migrate(&conn).await.unwrap();
+    }
+    if std::fs::rename(&staging_path, &template_path).is_err() {
+        let _ = std::fs::remove_file(&staging_path);
+    }
+    template_path
+}
+
+impl Harness {
+    pub async fn new() -> Self {
+        configure_test_encryption();
+        let template_path = ensure_migrated_template_db().await;
+        let db_path =
+            std::env::temp_dir().join(format!("test_tenancy_{}.db", uuid::Uuid::new_v4()));
+        std::fs::copy(&template_path, &db_path).unwrap();
+        let db = Builder::new_local(db_path.to_str().unwrap())
+            .build()
+            .await
+            .unwrap();
+        let conn = db.connect().unwrap();
         seed_all(&conn).await;
 
         let config = Config {
