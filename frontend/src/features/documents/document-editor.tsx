@@ -856,6 +856,25 @@ export function DocumentEditor({
                 title={recoveryPending ? "Restore or discard the device draft first" : dirty ? "Save or discard changes before duplicating" : undefined}
                 onClick={() => {
                   try {
+                    if (!active()) return;
+                    if (!suspendLocalRecovery) {
+                      const targetStore = new DraftStore(browserDraftStorage(), {
+                        userId: context.userId!,
+                        orgId: context.orgId!,
+                        kind: initial.kind,
+                        documentId: null,
+                        workflowSource: draftSourceKey,
+                      }, () => store.isCurrent(context));
+                      const targetRecovery = targetStore.load(null);
+                      if (targetRecovery.status === "ready" || targetRecovery.status === "stale" || targetRecovery.status === "corrupt") {
+                        setEditorIssue(draftSourceKey
+                          ? "An unsaved draft for this workflow already exists on this device. Restore or discard it before duplicating."
+                          : `An unsaved new ${initial.kind === "quote" ? "quotation" : "invoice"} draft already exists on this device. Open a new document to restore or discard it before duplicating.`);
+                        return;
+                      }
+                      if (targetRecovery.status === "inactive") return;
+                    }
+                    setEditorIssue("");
                     if (!workflow.startNewDraft()) return;
                     const fresh = duplicateDocument(
                       toDraft(saved, organization.currency),

@@ -174,6 +174,7 @@ These are code observations, not end-to-end validation:
 - [x] Ask before replacing a nonzero or incomplete entered line rate with a different price-book rate, and recheck the line and currency before applying the selection. Unverified.
 - [x] Keep contractor-table responsive sizing available when a browser lacks ResizeObserver, using viewport resize events as a fallback. Unverified.
 - [x] Preserve a detected local recovery draft until the owner restores or discards it: editor writes and autosave wait for that choice, and an unreadable draft is not dismissed if clearing fails. An owner can keep an unreadable draft and continue with device recovery disabled for that editor. Unverified; review device-storage failures and existing draft recovery.
+- [x] Prevent duplicating into a new-document device-draft slot that already contains an unresolved draft, avoiding an unrelated draft being overwritten. Unverified; review workflow-specific drafts and storage failures.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [x] After an uncertain document-email response, block another send until the owner acknowledges checking delivery history and the provider. The warning is retained in session storage when available; it does not guarantee provider delivery or persist after the browser tab closes. Unverified.
