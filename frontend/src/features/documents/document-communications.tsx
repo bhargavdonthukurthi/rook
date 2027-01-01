@@ -211,15 +211,7 @@ export function SendDocumentEmailDialog({
   );
 }
 
-export function SharePortalDialog({
-  open,
-  onOpenChange,
-  entityType,
-  entityId,
-  title,
-  beforeCreate,
-  prepareMessage,
-}: {
+type SharePortalDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   entityType: "document" | "statement";
@@ -228,7 +220,25 @@ export function SharePortalDialog({
   allowPaymentOption?: boolean;
   beforeCreate?: () => Promise<void>;
   prepareMessage?: string;
-}) {
+};
+
+export function SharePortalDialog(props: SharePortalDialogProps) {
+  const { context } = useWorkspace();
+  // Discard link URLs and draft settings when the record or authenticated
+  // workspace changes, even if the dialog remains mounted during navigation.
+  const scope = JSON.stringify([context.sessionKey, context.userId, context.generation, context.orgId, props.entityType, props.entityId]);
+  return <SharePortalDialogContent key={scope} {...props} />;
+}
+
+function SharePortalDialogContent({
+  open,
+  onOpenChange,
+  entityType,
+  entityId,
+  title,
+  beforeCreate,
+  prepareMessage,
+}: SharePortalDialogProps) {
   const { store } = useAuth();
   const { context, role } = useWorkspace();
   const queryClient = useQueryClient();
@@ -313,14 +323,25 @@ export function SharePortalDialog({
       // Default expiry dropdown to "keep" when managing an existing link so admins
       // only extend/reset expiry intentionally.
       setExpiresInDays("keep");
-      const perms = activeLink.portal_permissions_json;
-      if (perms && typeof perms === "object") {
-        if (typeof perms.can_accept === "boolean") setCanAccept(perms.can_accept);
-        if (typeof perms.can_decline === "boolean") setCanDecline(perms.can_decline);
-        if (typeof perms.can_request_changes === "boolean") setCanRequestChanges(perms.can_request_changes);
-        if (typeof perms.can_download_pdf === "boolean") setCanDownloadPdf(perms.can_download_pdf);
-      }
+      const savedPermissions = activeLink.portal_permissions_json;
+      // The backend falls back to all defaults if any known value has an
+      // invalid type; display the same effective permissions before editing.
+      const keys = ["can_accept", "can_decline", "can_request_changes", "can_download_pdf"];
+      const perms = savedPermissions && keys.some((key) => key in savedPermissions && typeof savedPermissions[key] !== "boolean")
+        ? null
+        : savedPermissions;
+      // Missing permission keys default to true on the API.
+      setCanAccept(typeof perms?.can_accept === "boolean" ? perms.can_accept : true);
+      setCanDecline(typeof perms?.can_decline === "boolean" ? perms.can_decline : true);
+      setCanRequestChanges(typeof perms?.can_request_changes === "boolean" ? perms.can_request_changes : true);
+      setCanDownloadPdf(typeof perms?.can_download_pdf === "boolean" ? perms.can_download_pdf : true);
     } else if (open && !activeLink) {
+      setCanAccept(true);
+      setCanDecline(true);
+      setCanRequestChanges(true);
+      setCanDownloadPdf(true);
+      setRequireOtp(false);
+      setAllowedEmail("");
       setExpiresInDays("30");
     }
   }
@@ -343,7 +364,6 @@ export function SharePortalDialog({
     try {
       const days = expiresInDays === "keep" ? undefined : Number(expiresInDays) || 30;
       await communicationsApi.updateShareLink(store.api, context, activeLink.id, {
-        allow_payment: false,
         ...(days ? { expires_in_days: days } : {}),
         ...(entityType === "document"
           ? {
@@ -353,8 +373,14 @@ export function SharePortalDialog({
                 can_request_changes: canRequestChanges,
                 can_download_pdf: canDownloadPdf,
               },
-              require_otp: requireOtp,
-              allowed_email: requireOtp ? allowedEmail.trim() : "",
+              // Unchanged access details are omitted so saving an expiry or
+              // permission does not invalidate the recipient's OTP session.
+              ...(requireOtp !== Boolean(activeLink.require_otp) ? { require_otp: requireOtp } : {}),
+              ...(requireOtp
+                ? allowedEmail.trim() !== (activeLink.allowed_email ?? "")
+                  ? { allowed_email: allowedEmail.trim() }
+                  : {}
+                : activeLink.require_otp ? { allowed_email: "" } : {}),
             }
           : {}),
       });
@@ -399,7 +425,8 @@ export function SharePortalDialog({
       const created = await communicationsApi.createShareLink(store.api, context, {
         entity_type: entityType,
         entity_id: entityId,
-        allow_payment: false,
+        // A replacement keeps the existing payment setting; a new link starts disabled.
+        allow_payment: activeLink?.allow_payment ?? false,
         expires_in_days: days,
         ...(entityType === "document"
           ? {

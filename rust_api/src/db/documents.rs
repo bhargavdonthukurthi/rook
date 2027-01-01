@@ -4609,11 +4609,6 @@ pub async fn create_credit_note_for_invoice(
         ));
     }
 
-    let orig_items = match orig.get("items_json") {
-        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(json!([])),
-        Some(v) => v.clone(),
-        None => json!([]),
-    };
     let obj = override_val.as_object_mut();
     let get_str = |key: &str| -> Option<String> {
         obj.as_ref()
@@ -4623,7 +4618,7 @@ pub async fn create_credit_note_for_invoice(
     };
 
     let partial = obj.as_ref().is_some_and(|m| ["items_json", "items", "lines"].iter().any(|key| m.get(*key).is_some_and(|value| !value.is_null())));
-    let items_json = obj
+    let supplied_items = obj
         .as_ref()
         .and_then(|m| {
             m.get("items_json")
@@ -4631,8 +4626,29 @@ pub async fn create_credit_note_for_invoice(
                 .or_else(|| m.get("lines"))
         })
         .cloned()
-        .filter(|v| !v.is_null())
-        .unwrap_or(orig_items);
+        .filter(|v| !v.is_null());
+    let items_json = if let Some(items) = supplied_items {
+        items
+    } else {
+        // row_to_json deliberately substitutes an empty array for malformed JSON.
+        // Read the raw snapshot here so a full credit cannot silently lose lines.
+        let mut rows = db.query(
+            "SELECT items_json FROM documents WHERE org_id = ? AND id = ?",
+            [org_id, invoice_id],
+        ).await?;
+        let raw = match rows.next().await? {
+            Some(row) => row.get::<String>(0).ok(),
+            None => None,
+        };
+        while rows.next().await?.is_some() {}
+        let parsed = raw.as_deref()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(|value| value.is_array() || value.is_object())
+            .ok_or_else(|| AppError::UnprocessableEntity(
+                "The saved invoice needs review before creating a full credit note.".into(),
+            ))?;
+        parsed
+    };
 
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let status = get_str("status").unwrap_or_else(|| "draft".to_string());
@@ -4746,6 +4762,19 @@ pub async fn create_credit_note_for_invoice(
         enabled_modules,
     )
     .await?;
+
+    // This function is called inside the credit-note creation transaction. A
+    // full copy must reproduce the issued invoice total; otherwise roll back
+    // rather than silently issuing a different credit after recalculation.
+    if !partial {
+        let original_total = orig.get("total_minor").and_then(Value::as_i64);
+        let credit_total = created.get("total_minor").and_then(Value::as_i64);
+        if original_total.is_none() || original_total != credit_total {
+            return Err(AppError::UnprocessableEntity(
+                "The saved invoice needs review before creating a full credit note.".into(),
+            ));
+        }
+    }
 
     if let Some(cid) = created.get("id").and_then(|v| v.as_i64()) {
         emit_event(

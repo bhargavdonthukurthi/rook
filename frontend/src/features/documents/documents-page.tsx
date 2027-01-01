@@ -452,6 +452,9 @@ export default function DocumentsPage() {
   );
   const optionsQuery = useDocumentCustomerOptions(kind, showArchived);
   const query = isKanban ? kanbanQuery : pagedQuery;
+  // Retain a previously loaded page after a background error, but do not
+  // offer record mutations until its current state has been refreshed.
+  const listStale = !isKanban && pagedQuery.isRefetchError && Boolean(pagedQuery.data);
   function changeFilters(patch: Partial<Filters>) {
     const updated = applyFilters(new URLSearchParams(params), { ...filters, ...patch });
     // A different filter starts on the first page.
@@ -469,7 +472,7 @@ export default function DocumentsPage() {
 
   const columns = useMemo<ColumnDef<AnyDocumentRow>[]>(
     () => [
-      ...(canManage(role) ? [selectionColumn<AnyDocumentRow>((row) => row.reference || `${noun} #${row.id}`)] : []),
+      ...(canManage(role) && !listStale ? [selectionColumn<AnyDocumentRow>((row) => row.reference || `${noun} #${row.id}`)] : []),
       tableTokenColumn(
         {
           accessorKey: "reference",
@@ -635,11 +638,14 @@ export default function DocumentsPage() {
           enableSorting: false,
           enableHiding: false,
           cell: ({ row }) => {
+            if (listStale) return null;
             const doc = row.original;
+            const unknownQuotePricing = doc.kind === "quote" && (doc.quote_pricing_valid === false || doc.quote_pricing_valid === 0);
+            const decidedQuote = doc.kind === "quote" && (Boolean(doc.issued_at) || ["approved", "rejected", "superseded", "expired"].includes(doc.status));
             const items: RowActionItem[] =
-              canEdit && !doc.archived_at && kind !== "credit_note"
+              canEdit && !doc.archived_at && !unknownQuotePricing && kind !== "credit_note"
                 ? [
-                    ...((doc.kind === "quote" && !doc.issued_at || doc.kind === "invoice" && ["draft", "open", "pending_approval"].includes(doc.status)) ? [{
+                    ...((doc.kind === "quote" && !decidedQuote || doc.kind === "invoice" && ["draft", "open", "pending_approval"].includes(doc.status)) ? [{
                       label: `Edit ${noun}`,
                       icon: <Pencil />,
                       href: `${path}/${doc.id}/edit`,
@@ -666,7 +672,7 @@ export default function DocumentsPage() {
         "actions",
       )] : []),
     ],
-    [path, kind, noun, organization.currency, canEdit, capabilities.projects, role],
+    [path, kind, noun, organization.currency, canEdit, capabilities.projects, role, listStale],
   );
 
   const rows = useMemo(() => {
@@ -1186,6 +1192,9 @@ export default function DocumentsPage() {
         {bulkReport.succeeded} {bulkReport.succeeded === 1 ? noun : `${noun}s`} {bulkReport.action === "archive" ? "archived" : "restored"}.
         {bulkReport.failures.length > 0 && <><p>{bulkReport.failures.length} need review. Refresh the list before trying again.</p><ul>{bulkReport.failures.map((failure) => <li key={failure.label}>{failure.label}: {failure.message}</li>)}</ul></>}
       </InlineAlert>}
+      {listStale && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void pagedQuery.refetch()}>Retry</Button>}>
+        The list could not be refreshed. Displayed documents may be out of date; refresh before changing them.
+      </InlineAlert>}
       {rows.some((row) => currencyScaleMismatch(effectiveCurrency(row, organization.currency))) && (
         <InlineAlert tone="warning">
           Some documents use currencies whose standard decimal places differ from Rook's current ledger scale. Open each affected document to review its amounts before sharing or accounting.
@@ -1245,7 +1254,7 @@ export default function DocumentsPage() {
           data={hasInvalidAdv ? [] : data}
           columns={columns}
           getRowId={(r) => String(r.id)}
-          {...(canManage(role) ? {
+          {...(canManage(role) && !listStale ? {
             rowSelection: selectedRows,
             onRowSelectionChange: (update: RowSelectionState | ((previous: RowSelectionState) => RowSelectionState)) => setSelectionState({ scope: selectionScope, rows: typeof update === "function" ? update(selectedRows) : update }),
             bulkActions: (ids: string[]) => <Button type="button" size="sm" variant="secondary" onClick={() => {
@@ -1278,14 +1287,14 @@ export default function DocumentsPage() {
           }
           emptyAction={hasInvalidAdv ? undefined : newDocument}
           loading={!hasInvalidAdv && query.isPending}
-          error={!hasInvalidAdv && query.isError ? safeMessage(query.error) : undefined}
+          error={!hasInvalidAdv && query.isError && !pagedQuery.data ? safeMessage(query.error) : undefined}
           onRetry={() => void query.refetch()}
         />
         )}
       </QuickViewPanel>
       {bulkRequest && <ConfirmDialog open title={`${bulkRequest.operation === "restore" ? "Restore" : "Archive"} selected ${noun}s?`} description={`${bulkRequest.docs.length} selected ${bulkRequest.docs.length === 1 ? noun : `${noun}s`} will be processed individually. Existing history remains available; any failures will be shown for review.`} confirmLabel={bulkRequest.operation === "restore" ? "Restore selected" : "Archive selected"} destructive={false} onOpenChange={(open) => { if (!open) setBulkRequest(null); }} onConfirm={async () => {
         const request = bulkRequest;
-        if (!request || request.scope !== selectionScope || !store.isCurrent(context)) {
+        if (!request || request.scope !== selectionScope || listStale || !store.isCurrent(context)) {
           setBulkRequest(null);
           throw new Error("The list changed. Select the documents again.");
         }

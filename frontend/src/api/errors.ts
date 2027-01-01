@@ -20,6 +20,10 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "Approve or complete this milestone before creating its invoice.",
+  "The saved invoice needs review before creating a full credit note.",
+  "Restore this project before billing a milestone.",
+  "Use the milestone's assigned contract when creating its invoice.",
   "The quotation changed while preparing the project. Reload and try again.",
   "The saved document items need review before exporting.",
   "Review the saved quotation total before issuing.",

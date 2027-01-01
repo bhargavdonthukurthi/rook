@@ -202,10 +202,10 @@ export function DocumentFinancials({
         aria-label="Rates-only pricing"
       >
         <InlineAlert tone="warning">
-          Rates-only quote: no fixed quote total or project budget. Reference
-          quantities stay editable for unit pricing, and automatic project
-          creation will remain unavailable after approval — convert to a
-          measured invoice or create a budgeted project manually instead.
+          Rates-only quote: there is no fixed quotation total. Quantities are
+          indicative and unit rates remain visible. When creating a project
+          after approval, select a billing type and provide at least one trade
+          rate; review the resulting budget before relying on it.
         </InlineAlert>
         <RHFField
           control={form.control}

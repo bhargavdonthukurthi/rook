@@ -139,7 +139,10 @@ export function EditorFields({
     kind === "quote" && form.watch("quotePricingMode") === "rates_only";
   const hiddenColumns = form.watch("hiddenColumns") ?? [];
   const hiddenSet = new Set(hiddenColumns);
-  const showColumn = (key: string) => !hiddenSet.has(key);
+  // Print visibility must not hide editable values or their validation errors.
+  // Quantity, rate and type can still affect the total when omitted from the PDF.
+  const showColumn = (key: string) =>
+    key === "type" || key === "quantity" || key === "rate" || !hiddenSet.has(key);
   const toggleColumn = (key: string) => {
     const next = hiddenSet.has(key)
       ? hiddenColumns.filter((k) => k !== key)
@@ -427,8 +430,9 @@ export function EditorFields({
 
                     <div className="space-y-1.5 pt-2 border-t border-border">
                       <p className="font-semibold text-foreground">
-                        Visible columns
+                        Printed columns
                       </p>
+                      <p className="text-muted-foreground">Editable fields remain in the editor even when hidden on the PDF.</p>
                       {(
                         [
                           ["sn", "# (Line number)"],
@@ -440,7 +444,7 @@ export function EditorFields({
                       ).map(([colKey, colLabel]) => (
                         <Checkbox
                           key={colKey}
-                          checked={showColumn(colKey)}
+                          checked={!hiddenSet.has(colKey)}
                           disabled={locked}
                           label={colLabel}
                           onCheckedChange={() => toggleColumn(colKey)}
@@ -473,6 +477,9 @@ export function EditorFields({
         {formatError && <InlineAlert tone="warning">{formatError}</InlineAlert>}
 
         {/* MODE A: Standard Line Items Table */}
+        {!isCustomTable && hiddenColumns.length > 0 && (
+          <p className="field-hint">Some columns are hidden on the PDF. Editable fields stay visible here because they can affect the total.</p>
+        )}
         {!isCustomTable && (
           <fieldset
             disabled={locked}

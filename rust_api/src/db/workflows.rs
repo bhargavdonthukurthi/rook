@@ -480,6 +480,11 @@ pub async fn create_milestone_invoice(
     let project = find_project_by_id(db, org_id, project_id)
         .await?
         .ok_or(AppError::ResourceNotFound)?;
+    if project.get("archived_at").is_some_and(|value| !value.is_null()) {
+        return Err(AppError::Conflict(
+            "Restore this project before billing a milestone.".into(),
+        ));
+    }
     if project
         .get("status")
         .and_then(|v| v.as_str())
@@ -540,8 +545,24 @@ pub async fn create_milestone_invoice(
         ));
     }
 
+    if !matches!(
+        milestone.get("status").and_then(Value::as_str),
+        Some("Approved" | "Completed")
+    ) {
+        return Err(AppError::UnprocessableEntity(
+            "Approve or complete this milestone before creating its invoice.".into(),
+        ));
+    }
+
     // Respect lump-sum single-source lock and attach contract_id for pre-VAT retention.
     let m_contract_id = milestone.get("contract_id").and_then(|v| v.as_i64());
+    if let (Some(assigned), Some(selected)) = (m_contract_id, payload.contract_id)
+        && assigned != selected
+    {
+        return Err(AppError::UnprocessableEntity(
+            "Use the milestone's assigned contract when creating its invoice.".into(),
+        ));
+    }
     let resolved_contract_id = payload.contract_id.or(m_contract_id).or(
         {
             let c_stmt = db
@@ -578,10 +599,12 @@ pub async fn create_milestone_invoice(
 
     let affected = db
         .execute(
-            "UPDATE project_milestones SET status = 'Invoiced', invoice_id = ? WHERE id = ? AND invoice_id IS NULL AND archived_at IS NULL",
+            "UPDATE project_milestones SET status = 'Invoiced', invoice_id = ?
+             WHERE id = ? AND project_id = ? AND invoice_id IS NULL AND archived_at IS NULL",
             [
                 LibsqlValue::Integer(invoice_id),
                 LibsqlValue::Integer(milestone_id),
+                LibsqlValue::Integer(project_id),
             ],
         )
         .await?;
@@ -612,6 +635,7 @@ pub async fn create_milestone_invoice(
         Some(r) => row_to_json(&r)?,
         None => return Err(AppError::ResourceNotFound),
     };
+    while refetched_m_rows.next().await?.is_some() {}
 
     Ok(json!({
         "invoice": saved_invoice,

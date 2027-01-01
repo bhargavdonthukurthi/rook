@@ -4,6 +4,7 @@ import {
   Button,
   ButtonGroup,
   Checkbox,
+  ConfirmDialog,
   FormField,
   IconButton,
   RHFField,
@@ -87,6 +88,7 @@ export function InvoiceExtras({
     !taxes.some((tax) => Math.abs(tax.percent - Number(form.getValues("taxPercent"))) < 0.001),
   );
 
+  const [removingExtra, setRemovingExtra] = useState<ExtraKey | null>(null);
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
     const hasSavedRetention =
@@ -117,6 +119,13 @@ export function InvoiceExtras({
   const shippingValue = form.watch("shippingCharges");
   const adjustmentValue = form.watch("adjustment");
   const roundOffValue = form.watch("roundOff");
+  const activeAdjustments = [
+    Number(retentionValue) !== 0 || Boolean(retentionDate),
+    Number(discountValue) !== 0,
+    Number(shippingValue) !== 0,
+    Number(adjustmentValue) !== 0,
+    Number(roundOffValue) !== 0,
+  ].filter(Boolean).length;
   useEffect(() => {
     const present: ExtraKey[] = [];
     if (Number(retentionValue) !== 0 || retentionDate) present.push("retention");
@@ -156,6 +165,17 @@ export function InvoiceExtras({
         updateSuggestedTerms(form, diffDays, current || 0, diffDays, next);
       }
     }
+  }
+
+  function requestRemoveExtra(key: ExtraKey) {
+    const value = key === "retention" ? form.getValues("retentionPercent")
+      : key === "discount" ? form.getValues("discountValue")
+        : key === "shipping" ? form.getValues("shippingCharges")
+          : key === "adjustment" ? form.getValues("adjustment") : form.getValues("roundOff");
+    const hasValue = value.trim() !== "" && Number(value) !== 0;
+    const hasReleaseDate = key === "retention" && Boolean(form.getValues("retentionReleaseDate"));
+    if (hasValue || hasReleaseDate) setRemovingExtra(key);
+    else removeExtra(key);
   }
 
   function removeExtra(key: ExtraKey) {
@@ -247,7 +267,9 @@ export function InvoiceExtras({
         open={extrasOpen}
         onToggle={(event) => setExtrasOpen(event.currentTarget.open)}
       >
-        <summary>More adjustments</summary>
+        <summary>
+          More adjustments{activeAdjustments > 0 ? ` (${activeAdjustments} in use)` : ""}
+        </summary>
         {/* Quick action chips; each one reveals an optional adjustment row. */}
         <fieldset disabled={locked} className="space-y-3 pt-1">
         <div className="grid grid-cols-2 gap-2">
@@ -264,7 +286,7 @@ export function InvoiceExtras({
                   variant="ghost"
                   size="sm"
                   aria-label="Remove retention"
-                  onClick={() => removeExtra("retention")}
+                  onClick={() => requestRemoveExtra("retention")}
                 >
                   Remove
                 </Button>
@@ -326,7 +348,7 @@ export function InvoiceExtras({
                   variant="ghost"
                   size="sm"
                   aria-label="Remove discount"
-                  onClick={() => removeExtra("discount")}
+                  onClick={() => requestRemoveExtra("discount")}
                 >
                   Remove
                 </Button>
@@ -400,7 +422,7 @@ export function InvoiceExtras({
                   type="button"
                   variant="ghost"
                   label={`Remove ${EXTRA_NAMES[key]}`}
-                  onClick={() => removeExtra(key)}
+                  onClick={() => requestRemoveExtra(key)}
                 >
                   <X aria-hidden="true" />
                 </IconButton>
@@ -409,6 +431,18 @@ export function InvoiceExtras({
         )}
         </fieldset>
       </details>
+      {removingExtra && (
+        <ConfirmDialog
+          open
+          title="Remove this adjustment?"
+          description={removingExtra === "retention"
+            ? "This clears the retention percentage and release date from the document."
+            : "This clears the entered value from the document."}
+          confirmLabel="Remove adjustment"
+          onOpenChange={(open) => { if (!open) setRemovingExtra(null); }}
+          onConfirm={() => { removeExtra(removingExtra); setRemovingExtra(null); }}
+        />
+      )}
     </div>
   );
 }
