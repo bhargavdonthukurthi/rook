@@ -448,10 +448,13 @@ export function DocumentTableEditor({
   useEffect(() => {
     const element = grid.current;
     if (!element) return;
-    const observer = new ResizeObserver(() =>
-      setGridWidth(element.clientWidth),
-    );
-    setGridWidth(element.clientWidth);
+    const updateWidth = () => setGridWidth(element.clientWidth);
+    updateWidth();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateWidth);
+      return () => window.removeEventListener("resize", updateWidth);
+    }
+    const observer = new ResizeObserver(updateWidth);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);

@@ -461,13 +461,20 @@ pub async fn email_share_link(
     let id = row.get::<i64>(0)?;
     let expected_hash = row.get::<String>(1)?;
     let encrypted = row.get::<Option<String>>(2)?;
-    let require_otp = row.get::<i64>(3)? != 0;
+    let require_otp = match row.get::<i64>(3).ok() {
+        Some(0) => false,
+        Some(1) => true,
+        _ => return Err(AppError::Conflict("Share-link access settings need review before sending.".into())),
+    };
     let allowed_email = row.get::<Option<String>>(4)?;
     let allow_payment = row.get::<i64>(5)? != 0;
     let expires_at = row.get::<Option<String>>(6)?;
     let permissions: JsonValue = serde_json::from_str(&row.get::<String>(7)?).map_err(|_| {
         AppError::Conflict("Share-link permissions are invalid. Review the link in Share.".into())
     })?;
+    if !permissions.is_object() || serde_json::from_value::<PortalPermissions>(permissions.clone()).is_err() {
+        return Err(AppError::Conflict("Share-link permissions are invalid. Review the link in Share.".into()));
+    }
     let mut duplicate = false;
     while rows.next().await?.is_some() {
         duplicate = true;
