@@ -941,7 +941,8 @@ pub async fn retrieve_share_link_url(
 ) -> Result<(String, i64, RetrievedShareLinkUrl), AppError> {
     let mut rows = conn
         .query(
-            "SELECT entity_type, entity_id, token_enc, revoked_at, expires_at \
+            "SELECT entity_type, entity_id, token_enc, revoked_at, \
+                    (expires_at IS NULL OR julianday(expires_at) > julianday('now')) AS expiry_active \
              FROM document_share_links WHERE org_id = ? AND id = ? LIMIT 1",
             [LibsqlValue::Integer(org_id), LibsqlValue::Integer(link_id)],
         )
@@ -951,7 +952,7 @@ pub async fn retrieve_share_link_url(
     let entity_id: i64 = row.get(1)?;
     let token_enc: Option<String> = row.get(2).ok().flatten();
     let revoked_at: Option<String> = row.get(3).ok().flatten();
-    let expires_at: Option<String> = row.get(4).ok().flatten();
+    let expiry_active = row.get::<i64>(4).unwrap_or(0) == 1;
     while rows.next().await?.is_some() {}
 
     if revoked_at.is_some_and(|s| !s.trim().is_empty()) {
@@ -959,12 +960,9 @@ pub async fn retrieve_share_link_url(
             "This portal link has been revoked.".to_string(),
         ));
     }
-    if let Some(exp) = expires_at.as_deref()
-        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(exp)
-        && dt < chrono::Utc::now()
-    {
+    if !expiry_active {
         return Err(AppError::Conflict(
-            "This portal link has expired.".to_string(),
+            "This portal link has expired or its expiry needs review.".to_string(),
         ));
     }
 
@@ -1334,7 +1332,8 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
                     l.quote_family_id, l.portal_permissions_json, l.require_otp, l.allowed_email \
              FROM document_share_links l \
              JOIN orgs o ON o.id = l.org_id AND o.status = 'active' \
-             WHERE l.token_hash = ? LIMIT 1",
+             WHERE l.token_hash = ?
+               AND (l.expires_at IS NULL OR julianday(l.expires_at) > julianday('now')) LIMIT 1",
             [LibsqlValue::Text(token_hash)],
         )
         .await?;
@@ -1824,7 +1823,9 @@ pub async fn get_public_portal(
             "SELECT d.id, d.kind, d.reference, d.status, d.issue_date, d.due_date, d.project, d.currency, \
              d.total_minor, d.balance_due_minor, d.retention_amount_minor, d.retention_status, \
              COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.org_id = d.org_id AND p.invoice_id = d.id), 0) + COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = d.org_id AND a.invoice_id = d.id AND a.reversed_at IS NULL), 0) AS paid_minor \
-             FROM documents d WHERE d.org_id = ? AND d.client_id = ? AND d.kind IN ('invoice', 'credit_note') AND d.status NOT IN ('draft', 'void') \
+             FROM documents d WHERE d.org_id = ? AND d.client_id = ? AND ( \
+               (d.kind = 'invoice' AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid', 'paid_retention')) \
+               OR (d.kind = 'credit_note' AND d.status = 'approved')) \
              ORDER BY d.issue_date DESC, d.id DESC",
             [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
         )
@@ -1862,10 +1863,10 @@ pub async fn get_public_portal(
              ip.payment_date, ip.method, ip.notes, COALESCE(NULLIF(d.currency, ''), ?1) AS currency \
              FROM invoice_payments ip \
              JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
-             WHERE ip.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') \
+             WHERE ip.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid', 'paid_retention') \
              UNION ALL SELECT -a.id, a.invoice_id, d.reference, a.amount_minor, substr(a.created_at, 1, 10), 'Customer credit', '', COALESCE(NULLIF(d.currency, ''), ?1) \
              FROM customer_credit_applications a JOIN documents d ON d.id = a.invoice_id AND d.org_id = a.org_id \
-             WHERE a.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') AND a.reversed_at IS NULL \
+             WHERE a.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid', 'paid_retention') AND a.reversed_at IS NULL \
              ORDER BY payment_date DESC, id DESC LIMIT 101",
             [
                 LibsqlValue::Text(org_currency.clone()),

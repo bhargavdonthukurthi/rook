@@ -277,8 +277,8 @@ function SharePortalDialogContent({
   }, [open, linksQuery.dataUpdatedAt]);
 
   const activeLink = (linksQuery.data ?? []).find((link) => {
-    const expired =
-      !!link.expires_at && nowMs > 0 && Date.parse(link.expires_at) <= nowMs;
+    const expiryTime = link.expires_at == null ? null : Date.parse(link.expires_at);
+    const expired = expiryTime !== null && (Number.isNaN(expiryTime) || (nowMs > 0 && expiryTime <= nowMs));
     return !link.revoked_at && !expired;
   });
   const activeLinkId = activeLink?.id;
