@@ -193,6 +193,7 @@ export function DocumentEditor({
   const [confirmReload, setConfirmReload] = useState(false);
   const [importing, setImporting] = useState(false);
   const [draftWarning, setDraftWarning] = useState("");
+  const [suspendLocalRecovery, setSuspendLocalRecovery] = useState(false);
   const [brandingWarning, setBrandingWarning] = useState("");
   const [legacyImport, setLegacyImport] = useState(false);
   const [statusTarget, setStatusTarget] = useState("");
@@ -338,7 +339,7 @@ export function DocumentEditor({
         ...(base.additionalTables ?? []),
       ]);
   useEffect(() => {
-    if (!dirty || pending || recoveryPending || !active()) return;
+    if (!dirty || pending || recoveryPending || suspendLocalRecovery || !active()) return;
     const timer = setTimeout(() => {
       try {
         const current = form.getValues();
@@ -381,6 +382,7 @@ export function DocumentEditor({
     dirty,
     pending,
     recoveryPending,
+    suspendLocalRecovery,
     draftStore,
     version,
     active,
@@ -422,10 +424,13 @@ export function DocumentEditor({
           ...(d.additionalTables ?? []),
         ]);
         form.reset(formDefaults(d));
-        if (!previousStore.clear())
+        if (suspendLocalRecovery) {
+          setDraftWarning("Saved to the server. Device recovery remains off and the unreadable device draft was left unchanged.");
+        } else if (!previousStore.clear()) {
           setDraftWarning(
             "Saved to the server. Local drafts could not be cleared in this browser.",
           );
+        }
         setRecovery((previous) =>
           previous.status === "unavailable" ? previous : { status: "missing" },
         );
@@ -451,6 +456,7 @@ export function DocumentEditor({
       organization.currency,
       tables,
       draftStore,
+      suspendLocalRecovery,
       invalidate,
       context,
       form,
@@ -825,7 +831,7 @@ export function DocumentEditor({
                       )))}
                   {!draftSourceKey && !locked && !viewer && (
                     <DropdownMenuItem
-                      disabled={pending || dirty || recoveryPending}
+                      disabled={pending || dirty || recoveryPending || suspendLocalRecovery}
                       description={
                         dirty
                           ? "Save or discard your current changes first."
@@ -869,7 +875,7 @@ export function DocumentEditor({
                       notes: currentNotes,
                       paymentTerms: currentTerms,
                     });
-                    setRecovery({ status: "missing" });
+                    setRecovery({ status: suspendLocalRecovery ? "unavailable" : "missing" });
                     setNotice(saved.kind === "invoice" && saved.meta_json.retention_release_for_invoice_id
                       ? "This is an independent invoice, not a retention claim. The original invoice keeps its reservation; review the items to avoid billing twice."
                       : saved.kind === "invoice" && (saved.meta_json.source_quote_id || saved.meta_json.source_rates_quote_id)
@@ -1066,8 +1072,9 @@ export function DocumentEditor({
 
         {recovery?.status === "unavailable" && (
           <InlineAlert tone="warning">
-            Local recovery and autosave are unavailable in this browser. Server
-            saving is still available.
+            {suspendLocalRecovery
+              ? "Device recovery is off for this editor; the unreadable local draft was left unchanged. Server saving is still available."
+              : "Local recovery and autosave are unavailable in this browser. Server saving is still available."}
           </InlineAlert>
         )}
         {recovery?.status === "corrupt" && (
@@ -1083,6 +1090,13 @@ export function DocumentEditor({
               }}
             >
               Discard unreadable draft
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => {
+              setSuspendLocalRecovery(true);
+              setRecovery({ status: "unavailable" });
+              setDraftWarning("");
+            }}>
+              Keep it and continue without device recovery
             </Button>
           </InlineAlert>
         )}

@@ -173,7 +173,7 @@ These are code observations, not end-to-end validation:
 - [x] Confirm before removing a contractor table and its rows, and reject removal if the table changed while the confirmation was open. Unverified.
 - [x] Ask before replacing a nonzero or incomplete entered line rate with a different price-book rate, and recheck the line and currency before applying the selection. Unverified.
 - [x] Keep contractor-table responsive sizing available when a browser lacks ResizeObserver, using viewport resize events as a fallback. Unverified.
-- [x] Preserve a detected local recovery draft until the owner restores or discards it: editor writes and autosave wait for that choice, and an unreadable draft is not dismissed if clearing fails. Unverified; review device-storage failures and existing draft recovery.
+- [x] Preserve a detected local recovery draft until the owner restores or discards it: editor writes and autosave wait for that choice, and an unreadable draft is not dismissed if clearing fails. An owner can keep an unreadable draft and continue with device recovery disabled for that editor. Unverified; review device-storage failures and existing draft recovery.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [x] After an uncertain document-email response, block another send until the owner acknowledges checking delivery history and the provider. The warning is retained in session storage when available; it does not guarantee provider delivery or persist after the browser tab closes. Unverified.
