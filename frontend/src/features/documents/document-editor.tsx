@@ -251,6 +251,8 @@ export function DocumentEditor({
   const [recovery, setRecovery] = useState<DraftRecovery>(() =>
     draftStore.load(version),
   );
+  // Preserve an existing device draft until the owner explicitly restores or discards it.
+  const recoveryPending = recovery.status === "ready" || recovery.status === "stale" || recovery.status === "corrupt";
   useEffect(() => {
     const owner = new AbortController();
     abort.current = owner;
@@ -336,7 +338,7 @@ export function DocumentEditor({
         ...(base.additionalTables ?? []),
       ]);
   useEffect(() => {
-    if (!dirty || pending || !active()) return;
+    if (!dirty || pending || recoveryPending || !active()) return;
     const timer = setTimeout(() => {
       try {
         const current = form.getValues();
@@ -378,6 +380,7 @@ export function DocumentEditor({
     tables,
     dirty,
     pending,
+    recoveryPending,
     draftStore,
     version,
     active,
@@ -456,7 +459,7 @@ export function DocumentEditor({
   );
   const save = useCallback(
     async (v: DocumentForm, mode: "draft" | "issue" | "changes" | "send" | "share" | "review") => {
-      if (pending || recordLocked || !canEditNonRetail(role) || !active()) return;
+      if (pending || recoveryPending || recordLocked || !canEditNonRetail(role) || !active()) return;
       const invalidTable = v.isCustomTable ? invalidTableMessage(tables) : null;
       if (invalidTable) {
         setEditorIssue(invalidTable);
@@ -498,7 +501,7 @@ export function DocumentEditor({
         if (active()) setPending(false);
       }
     },
-    [pending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables, navigate, context.orgId, saved, dirty],
+    [pending, recoveryPending, recordLocked, adopt, workflow, composed, version, role, active, organization.bank_details, base.kind, tables, navigate, context.orgId, saved, dirty],
   );
   async function previewPdf(kind: "document" | "proforma" = "document") {
     if (pending) return;
@@ -635,7 +638,7 @@ export function DocumentEditor({
   useBreadcrumbLabel(saved?.reference || values.reference || null);
 
   const viewer = !canEditNonRetail(role);
-  const controlsDisabled = pending || viewer || unfinished;
+  const controlsDisabled = pending || viewer || unfinished || recoveryPending;
   const fieldsLocked = locked || controlsDisabled;
   const statusHint = dirty
     ? "Save your changes before changing the status."
@@ -657,7 +660,7 @@ export function DocumentEditor({
           variant={!pre && !finishAction ? "primary" : "secondary"}
           size="sm"
           pending={pending}
-          disabled={unfinished || initialClientPending}
+          disabled={unfinished || initialClientPending || recoveryPending}
         >
           {pre ? "Save draft" : "Save changes"}
         </Button>
@@ -669,7 +672,7 @@ export function DocumentEditor({
           type="button"
           variant="primary"
           size="sm"
-          disabled={!saved || dirty || unfinished || pending}
+          disabled={!saved || dirty || unfinished || pending || recoveryPending}
           pending={finishAction.pending}
           onClick={finishAction.onFinish}
         >
@@ -682,7 +685,7 @@ export function DocumentEditor({
           variant="primary"
           size="sm"
           pending={pending}
-          disabled={unfinished || initialClientPending || (initial.kind === "quote" && canManage(role) && (!approvalPolicy.data || (Boolean(saved) && approvalPolicy.data.enabled && (approvalHistory.isPending || approvalHistory.isError))))}
+          disabled={unfinished || initialClientPending || recoveryPending || (initial.kind === "quote" && canManage(role) && (!approvalPolicy.data || (Boolean(saved) && approvalPolicy.data.enabled && (approvalHistory.isPending || approvalHistory.isError))))}
           onClick={initial.kind === "quote"
             ? form.handleSubmit((v) => { void save(v, quoteApprovalRequired ? "review" : "send"); })
             : form.handleSubmit(() => setConfirm(true))}
@@ -798,12 +801,12 @@ export function DocumentEditor({
                     </DropdownMenuItem>
                   )}
                   {pre && initial.kind === "invoice" && (
-                    <DropdownMenuItem disabled={!saved || dirty || pending} description={!saved ? "Save the invoice draft first." : dirty ? "Save your changes first." : undefined} onSelect={() => window.setTimeout(() => setProformasOpen(true), 0)}>
+                    <DropdownMenuItem disabled={!saved || dirty || pending || recoveryPending} description={!saved ? "Save the invoice draft first." : dirty ? "Save your changes first." : undefined} onSelect={() => window.setTimeout(() => setProformasOpen(true), 0)}>
                       Manage proformas
                     </DropdownMenuItem>
                   )}
                   {!viewer && pre && initial.kind === "quote" && canManage(role) && approvalPolicy.data && !quoteApprovalRequired && (
-                    <DropdownMenuItem disabled={pending || unfinished || initialClientPending} onSelect={() => { void form.handleSubmit((v) => save(v, "share"))(); }}>
+                    <DropdownMenuItem disabled={pending || unfinished || initialClientPending || recoveryPending} onSelect={() => { void form.handleSubmit((v) => save(v, "share"))(); }}>
                       Issue and share link
                     </DropdownMenuItem>
                   )}
@@ -813,8 +816,8 @@ export function DocumentEditor({
                       .map((s) => (
                         <DropdownMenuItem
                           key={s}
-                          disabled={pending || dirty || unfinished}
-                          description={statusHint || undefined}
+                          disabled={pending || dirty || unfinished || recoveryPending}
+                          description={recoveryPending ? "Restore or discard the device draft first." : statusHint || undefined}
                           onSelect={() => setStatusTarget(s)}
                         >
                           Change status to {statusLabel(base.kind, s)}
@@ -822,7 +825,7 @@ export function DocumentEditor({
                       )))}
                   {!draftSourceKey && !locked && !viewer && (
                     <DropdownMenuItem
-                      disabled={pending || dirty}
+                      disabled={pending || dirty || recoveryPending}
                       description={
                         dirty
                           ? "Save or discard your current changes first."
@@ -843,8 +846,8 @@ export function DocumentEditor({
                 type="button"
                 variant="secondary"
                 size="sm"
-                disabled={pending || dirty || unfinished}
-                title={dirty ? "Save or discard changes before duplicating" : undefined}
+                disabled={pending || dirty || unfinished || recoveryPending}
+                title={recoveryPending ? "Restore or discard the device draft first" : dirty ? "Save or discard changes before duplicating" : undefined}
                 onClick={() => {
                   try {
                     if (!workflow.startNewDraft()) return;
@@ -1055,7 +1058,7 @@ export function DocumentEditor({
               }
             >
               Local draft saved{" "}
-              <DateText value={recovery.entry.savedAt} kind="timestamp" />.{" "}
+              <DateText value={recovery.entry.savedAt} kind="timestamp" />. Restore or discard it before editing or saving.{" "}
               {recovery.status === "stale" &&
                 "Restoring replaces newer changes; the original version is retained to prevent silent overwrites."}
             </InlineAlert>
@@ -1069,14 +1072,14 @@ export function DocumentEditor({
         )}
         {recovery?.status === "corrupt" && (
           <InlineAlert tone="warning">
-            The local draft could not be read. Server data remains available.
+            The local draft could not be read. Server data remains available. Discard the unreadable device draft to continue editing.
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => {
-                draftStore.clear();
-                setRecovery({ status: "missing" });
+                if (draftStore.clear()) setRecovery({ status: "missing" });
+                else setDraftWarning("The unreadable local draft could not be removed.");
               }}
             >
               Discard unreadable draft
