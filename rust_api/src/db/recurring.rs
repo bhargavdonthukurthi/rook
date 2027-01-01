@@ -591,67 +591,72 @@ pub async fn process_due_recurring_schedules(
     db: &Connection,
     now: DateTime<Utc>,
 ) -> Result<usize, AppError> {
-    // Bound the scan to schedules present at its start. Paging by immutable ID
-    // lets each one be considered once even when successful generation advances
-    // its date, and prevents persistent failures from starving later schedules.
-    let mut watermark_rows = db.query("SELECT COALESCE(MAX(id), 0) FROM recurring_schedules", ()).await?;
-    let watermark = match watermark_rows.next().await? {
-        Some(row) => row.get::<i64>(0)?,
+    // The worker lease normally serializes runs. Persist the last considered
+    // ID so a bounded batch cannot repeatedly starve later failing schedules.
+    // Progress is recorded after processing: a crash can retry a batch, while
+    // each generation transaction independently rechecks the scheduled date.
+    let mut cursor_rows = db.query("SELECT last_schedule_id FROM recurring_worker_cursor WHERE id = 1", ()).await?;
+    let after_id = match cursor_rows.next().await? {
+        Some(row) => row.get::<i64>(0)?.max(0),
         None => 0,
     };
-    while watermark_rows.next().await?.is_some() {}
-    drop(watermark_rows);
+    while cursor_rows.next().await?.is_some() {}
+    drop(cursor_rows);
 
-    // An organization can be one calendar day ahead of UTC. Local dates are
-    // checked after loading the bounded candidate page.
+    // An organization can be one calendar day ahead of UTC. Check each
+    // candidate's local date after fetching at most one bounded page.
     let latest_date = (now.date_naive() + Duration::days(1)).format("%Y-%m-%d").to_string();
-    let mut after_id = 0_i64;
-    let mut generated = 0_usize;
-    loop {
-        let mut rows = db.query(
-            r#"SELECT r.id, r.org_id,
-                      COALESCE(r.created_by_user_id,
-                          (SELECT user_id FROM org_members WHERE org_id = r.org_id ORDER BY id ASC LIMIT 1),
-                          1) AS uid, r.next_run_date, o.timezone
-               FROM recurring_schedules r
-               JOIN orgs o ON o.id = r.org_id AND o.status = 'active'
-               JOIN org_modules m ON m.org_id = r.org_id AND m.module_id = 'invoices' AND m.enabled = 1
-               WHERE r.active = 1 AND r.archived_at IS NULL
-                 AND substr(r.next_run_date, 1, 10) <= ?
-                 AND r.id > ? AND r.id <= ?
-               ORDER BY r.id ASC LIMIT 200"#,
-            [LibsqlValue::Text(latest_date.clone()), LibsqlValue::Integer(after_id),
-             LibsqlValue::Integer(watermark)],
-        ).await?;
-        let mut count = 0;
-        let mut due = Vec::new();
-        while let Some(row) = rows.next().await? {
-            count += 1;
-            let id = row.get_value(0)?.as_integer().copied().unwrap_or(0);
-            let org_id = row.get_value(1)?.as_integer().copied().unwrap_or(0);
-            let uid = row.get_value(2)?.as_integer().copied().unwrap_or(1);
-            let run_date = row.get::<String>(3).unwrap_or_default();
-            let timezone = row.get::<String>(4).unwrap_or_default();
-            after_id = id;
-            let local_today = timezone.trim().parse::<chrono_tz::Tz>()
-                .map(|tz| now.with_timezone(&tz).date_naive())
-                .unwrap_or_else(|_| now.date_naive())
-                .format("%Y-%m-%d").to_string();
-            if id > 0 && org_id > 0 && !run_date.is_empty() && run_date.as_str() <= local_today.as_str() {
-                due.push((id, org_id, uid, run_date, local_today));
-            }
+    let mut rows = db.query(
+        r#"SELECT r.id, r.org_id,
+                  COALESCE(r.created_by_user_id,
+                      (SELECT user_id FROM org_members WHERE org_id = r.org_id ORDER BY id ASC LIMIT 1),
+                      1) AS uid, r.next_run_date, o.timezone
+           FROM recurring_schedules r
+           JOIN orgs o ON o.id = r.org_id AND o.status = 'active'
+           JOIN org_modules m ON m.org_id = r.org_id AND m.module_id = 'invoices' AND m.enabled = 1
+           WHERE r.active = 1 AND r.archived_at IS NULL
+             AND substr(r.next_run_date, 1, 10) <= ? AND r.id > ?
+           ORDER BY r.id ASC LIMIT 200"#,
+        [LibsqlValue::Text(latest_date), LibsqlValue::Integer(after_id)],
+    ).await?;
+    let mut count = 0_usize;
+    let mut last_id = after_id;
+    let mut due = Vec::new();
+    while let Some(row) = rows.next().await? {
+        count += 1;
+        let id = row.get::<i64>(0)?;
+        let org_id = row.get::<i64>(1)?;
+        let uid = row.get::<i64>(2)?;
+        let run_date = row.get::<String>(3).unwrap_or_default();
+        let timezone = row.get::<String>(4).unwrap_or_default();
+        last_id = id;
+        let local_today = timezone.trim().parse::<chrono_tz::Tz>()
+            .map(|tz| now.with_timezone(&tz).date_naive())
+            .unwrap_or_else(|_| now.date_naive())
+            .format("%Y-%m-%d").to_string();
+        if id > 0 && org_id > 0 && !run_date.is_empty() && run_date.as_str() <= local_today.as_str() {
+            due.push((id, org_id, uid, run_date, local_today));
         }
-        drop(rows);
-
-        for (id, org_id, uid, run_date, local_today) in due {
-            match generate_invoice(db, org_id, uid, id, None, None, Some((&run_date, &local_today))).await {
-                Ok(Some(_)) => generated += 1,
-                Ok(None) => (),
-                Err(err) => tracing::warn!(org_id, schedule_id = id, error = ?err,
-                    "Failed to auto-generate due recurring invoice schedule"),
-            }
-        }
-        if count < 200 { break; }
     }
+    drop(rows);
+
+    let mut generated = 0_usize;
+    for (id, org_id, uid, run_date, local_today) in due {
+        match generate_invoice(db, org_id, uid, id, None, None, Some((&run_date, &local_today))).await {
+            Ok(Some(_)) => generated += 1,
+            Ok(None) => (),
+            Err(err) => tracing::warn!(org_id, schedule_id = id, error = ?err,
+                "Failed to auto-generate due recurring invoice schedule"),
+        }
+    }
+    // Wrap after the last page; newly due or newly created lower IDs are
+    // picked up on the next pass. This cursor is scheduling state, not money.
+    let next_cursor = if count < 200 { 0 } else { last_id };
+    db.execute(
+        "INSERT INTO recurring_worker_cursor (id, last_schedule_id) VALUES (1, ?) \
+         ON CONFLICT(id) DO UPDATE SET last_schedule_id = excluded.last_schedule_id \
+         WHERE recurring_worker_cursor.last_schedule_id = ?",
+        [LibsqlValue::Integer(next_cursor), LibsqlValue::Integer(after_id)],
+    ).await?;
     Ok(generated)
 }

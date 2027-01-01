@@ -5440,6 +5440,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Keep recurring-worker progress across runs without changing schedule data.
+    if !versions.contains(&125) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS recurring_worker_cursor (id INTEGER PRIMARY KEY CHECK(id = 1), last_schedule_id INTEGER NOT NULL DEFAULT 0)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO recurring_worker_cursor (id, last_schedule_id) VALUES (1, 0)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (125)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 
