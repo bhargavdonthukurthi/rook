@@ -403,9 +403,15 @@ async fn generate_invoice(
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| AppError::UnprocessableEntity("The schedule has no next run date.".to_string()))?
         .to_string();
-    let due_days = sched["due_days"].as_i64().unwrap_or(30);
+    let due_days = sched["due_days"].as_i64().ok_or_else(|| {
+        AppError::UnprocessableEntity("Review the recurring schedule's payment due days before generating an invoice.".into())
+    })?;
     let due_date = add_days(&run_date, due_days)?;
-    let tax_rate = sched["tax_rate"].as_f64().unwrap_or(0.0);
+    let tax_rate = sched["tax_rate"].as_f64()
+        .filter(|rate| rate.is_finite() && (0.0..=100.0).contains(rate))
+        .ok_or_else(|| AppError::UnprocessableEntity(
+            "Review the recurring schedule's tax rate before generating an invoice.".into(),
+        ))?;
     let note = sched["note"].as_str().unwrap_or("");
     let lines: Vec<RecurringLine> = serde_json::from_value(sched["lines_json"].clone())
         .map_err(|e| AppError::Internal(format!("Invalid recurring invoice lines: {e}")))?;

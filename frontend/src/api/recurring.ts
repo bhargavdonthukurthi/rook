@@ -28,8 +28,12 @@ export const recurringScheduleSchema = z.object({
   frequency: z.enum(["weekly", "monthly", "quarterly"]),
   next_run_date: text,
   revision: z.number().int().positive().safe().default(1),
-  due_days: z.number().int(),
-  tax_rate: z.number().default(0),
+  // Keep damaged legacy values visible to owners for repair; do not invent
+  // payment terms or a zero tax rate when the saved value is unreadable.
+  due_days: z.unknown().transform((value): number | null =>
+    typeof value === "number" && Number.isSafeInteger(value) ? value : null),
+  tax_rate: z.unknown().transform((value): number | null =>
+    typeof value === "number" && Number.isFinite(value) ? value : null),
   lines_json: z.array(recurringLineSchema).default([]),
   note: text,
   active: z

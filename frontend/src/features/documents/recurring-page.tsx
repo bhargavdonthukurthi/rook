@@ -115,8 +115,8 @@ export default function RecurringInvoicesPage() {
     setTitle(sched.title);
     setFrequency(sched.frequency);
     setNextRunDate(sched.next_run_date);
-    setDueDays(String(sched.due_days ?? 30));
-    setTaxRate(String(sched.tax_rate ?? 0));
+    setDueDays(sched.due_days === null ? "" : String(sched.due_days));
+    setTaxRate(sched.tax_rate === null ? "" : String(sched.tax_rate));
     setNote(sched.note ?? "");
     setLines(
       sched.lines_json.length > 0
@@ -127,7 +127,9 @@ export default function RecurringInvoicesPage() {
           }))
         : [{ description: "", quantity: "1", unit_price_minor: null }],
     );
-    setFormError(null);
+    setFormError(sched.due_days === null || sched.tax_rate === null
+      ? "Review and enter the missing payment due days and tax rate before saving."
+      : null);
     setOpen(true);
   }
 
@@ -142,6 +144,7 @@ export default function RecurringInvoicesPage() {
           <div className="flex items-center gap-2">
             <span className="font-medium">{row.original.title}</span>
             {!row.original.active && <Badge tone="neutral">Paused</Badge>}
+            {(row.original.due_days === null || row.original.tax_rate === null) && <Badge tone="warning">Settings need review</Badge>}
           </div>
         ),
       }),
