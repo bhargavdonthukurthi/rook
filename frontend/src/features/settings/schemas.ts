@@ -329,6 +329,9 @@ export const taxFormSchema = z.object({
   percent: decimal.refine(
     (v) => Number(v) >= 0 && Number(v) <= 100,
     "Must be from 0 to 100",
+  ).refine(
+    (v) => Math.abs(Number(v) * 1000 - Math.round(Number(v) * 1000)) < 1e-7,
+    "Use at most 3 decimal places",
   ),
   is_default: z.boolean(),
 });
