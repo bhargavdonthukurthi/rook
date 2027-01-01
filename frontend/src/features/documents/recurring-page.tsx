@@ -61,6 +61,7 @@ export default function RecurringInvoicesPage() {
   const scheduleWrite = useWriteKey(`recurring-schedule:${context.userId}:${context.orgId}`);
   const action = useResourceAction((error) => { failure.current = safeMessage(error); }, { waitForRefresh: false });
   const [removing, setRemoving] = useState<RecurringSchedule | null>(null);
+  const [removingLine, setRemovingLine] = useState<number | null>(null);
 
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringSchedule | null>(null);
@@ -86,6 +87,7 @@ export default function RecurringInvoicesPage() {
   const clients = clientsQuery.data ?? [];
   const projects = projectsQuery.data ?? [];
   const rows = (query.data?.data ?? []).filter((row) => !row.archived_at);
+  const listStale = query.isRefetchError && Boolean(query.data);
   const selectedProject = projects.find((project) => String(project.id) === projectId);
   const projectMismatch = Boolean(clientId && selectedProject?.client_id && String(selectedProject.client_id) !== clientId);
 
@@ -197,6 +199,7 @@ export default function RecurringInvoicesPage() {
                       size="xs"
                       variant="secondary"
                       pending={action.pending}
+                      disabled={listStale}
                       onClick={() => {
                         void (async () => {
                           let generatedId: number | null = null;
@@ -238,7 +241,7 @@ export default function RecurringInvoicesPage() {
                       size="xs"
                       variant="ghost"
                       aria-label={`${item.active ? "Pause" : "Resume"} ${item.title}`}
-                      disabled={action.pending}
+                      disabled={action.pending || listStale}
                       onClick={() => {
                         void action.run(
                           () =>
@@ -261,6 +264,7 @@ export default function RecurringInvoicesPage() {
                       size="xs"
                       variant="ghost"
                       aria-label={`Edit ${item.title}`}
+                      disabled={action.pending || listStale}
                       onClick={() => openEditDialog(item)}
                     >
                       <Pencil size={13} aria-hidden="true" />
@@ -273,6 +277,7 @@ export default function RecurringInvoicesPage() {
                     size="xs"
                     variant="ghost"
                     aria-label={`Archive ${item.title}`}
+                    disabled={action.pending || listStale}
                     onClick={() => setRemoving(item)}
                   >
                     <Trash2 size={14} aria-hidden="true" />
@@ -285,7 +290,7 @@ export default function RecurringInvoicesPage() {
         "actions",
       ),
     ],
-    [action, canDelete, canEdit, context, currency, navigate, store.api, toast],
+    [action, canDelete, canEdit, context, currency, listStale, navigate, store.api, toast],
   );
 
   const previewSubtotal = lines.reduce<number | null>((sum, line) => {
@@ -410,7 +415,10 @@ export default function RecurringInvoicesPage() {
         />
       }
     >
-      {query.isError ? (
+      {listStale && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button>}>
+        The schedule list could not be refreshed. Refresh before changing a schedule.
+      </InlineAlert>}
+      {query.isError && !query.data ? (
         <ErrorState
           description={safeMessage(query.error)}
           onRetry={() => void query.refetch()}
@@ -431,7 +439,7 @@ export default function RecurringInvoicesPage() {
       <Dialog
         open={open}
         size="lg"
-        onOpenChange={setOpen}
+        onOpenChange={(nextOpen) => { if (!action.pending) setOpen(nextOpen); }}
         title={
           editing
             ? `Edit ${editing.title}`
@@ -443,6 +451,7 @@ export default function RecurringInvoicesPage() {
             <Button
               type="button"
               variant="secondary"
+              disabled={action.pending}
               onClick={() => setOpen(false)}
             >
               Cancel
@@ -459,7 +468,7 @@ export default function RecurringInvoicesPage() {
           </>
         }
       >
-        <div className="space-y-4">
+        <fieldset disabled={action.pending} className="space-y-4">
           {formError && <InlineAlert tone="error">{formError}</InlineAlert>}
           {uncertainCreate && !editing && <InlineAlert tone="warning">If the save result is uncertain, retry with the same details or check the schedule list before starting another. <Button type="button" variant="secondary" size="sm" disabled={action.pending} onClick={() => { scheduleWrite.renew(); setUncertainCreate(false); setFormError(null); }}>I checked; start a new schedule</Button></InlineAlert>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -565,7 +574,7 @@ export default function RecurringInvoicesPage() {
                 className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end"
               >
                 <div className="md:col-span-6">
-                  <FormField label={idx === 0 ? "Line description" : ""}>
+                  <FormField label={`Line ${idx + 1} description`}>
                     <Input
                       value={line.description}
                       onChange={(e) =>
@@ -582,7 +591,7 @@ export default function RecurringInvoicesPage() {
                   </FormField>
                 </div>
                 <div className="md:col-span-2">
-                  <FormField label={idx === 0 ? "Qty" : ""}>
+                  <FormField label={`Line ${idx + 1} quantity`}>
                     <Input
                       type="number"
                       min="0.01"
@@ -601,7 +610,7 @@ export default function RecurringInvoicesPage() {
                   </FormField>
                 </div>
                 <div className="md:col-span-3">
-                  <FormField label={idx === 0 ? "Unit price" : ""}>
+                  <FormField label={`Line ${idx + 1} unit price`}>
                     <MoneyInput
                       currency={editing?.currency || currency}
                       value={line.unit_price_minor}
@@ -623,10 +632,14 @@ export default function RecurringInvoicesPage() {
                       type="button"
                       variant="ghost"
                       size="xs"
-                      aria-label="Remove line"
-                      onClick={() =>
-                        setLines((prev) => prev.filter((_, i) => i !== idx))
-                      }
+                      aria-label={`Remove line ${idx + 1}`}
+                      onClick={() => {
+                        if (line.description.trim() || line.unit_price_minor !== null || line.quantity.trim() !== "1") {
+                          setRemovingLine(idx);
+                        } else {
+                          setLines((prev) => prev.filter((_, i) => i !== idx));
+                        }
+                      }}
                     >
                       <Trash2 size={14} aria-hidden="true" />
                     </Button>
@@ -656,8 +669,20 @@ export default function RecurringInvoicesPage() {
               placeholder="Optional payment or scope notes"
             />
           </FormField>
-        </div>
+        </fieldset>
       </Dialog>
+
+      {removingLine !== null && <ConfirmDialog
+        open
+        title={`Remove line ${removingLine + 1}?`}
+        description="This clears the line's description, quantity and rate from the schedule."
+        confirmLabel="Remove line"
+        onOpenChange={(nextOpen) => { if (!nextOpen) setRemovingLine(null); }}
+        onConfirm={() => {
+          setLines((previous) => previous.filter((_, index) => index !== removingLine));
+          setRemovingLine(null);
+        }}
+      />}
 
       {creatingClient && <ClientDialog quick quickDescription="Add a customer for this recurring schedule." close={() => setCreatingClient(false)} onSaved={(client) => setClientId(String(client.id))} />}
 
@@ -671,6 +696,7 @@ export default function RecurringInvoicesPage() {
             if (!open) setRemoving(null);
           }}
           onConfirm={async () => {
+            if (listStale) throw new Error("Refresh the schedule list before archiving.");
             const ok = await action.run(
               () => recurringApi.archive(store.api, context, removing.id),
               ["recurring-invoices"],

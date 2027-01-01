@@ -66,7 +66,11 @@ pub async fn update(
     org_ctx.require_role(&["owner", "admin", "member"])?;
     let conn = state.db.connect()?;
     org_ctx.require_module(&conn, "invoices").await?;
-    let data = update_recurring(&conn, org_ctx.org_id, id, payload).await?;
+    // Keep customer/project validation, the revision check, and the response
+    // read in the same write transaction as the schedule update.
+    let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+    let data = update_recurring(&tx, org_ctx.org_id, id, payload).await?;
+    tx.commit().await?;
     Ok(Json(data))
 }
 
