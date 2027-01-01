@@ -1536,7 +1536,6 @@ struct CurrencyBucket {
 fn accumulate_statement_currency_totals(
     buckets: &mut BTreeMap<String, CurrencyBucket>,
     doc: &JsonValue,
-    default_currency: &str,
     today: &str,
 ) -> Result<(), AppError> {
     let unavailable = || AppError::UnprocessableEntity(
@@ -1545,7 +1544,8 @@ fn accumulate_statement_currency_totals(
     let kind = doc.get("kind").and_then(JsonValue::as_str).unwrap_or("");
     if kind != "invoice" && kind != "credit_note" { return Ok(()); }
     let currency = doc.get("currency").and_then(JsonValue::as_str)
-        .map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default_currency).to_string();
+        .and_then(|value| crate::db::documents::normalize_currency(Some(value)))
+        .ok_or_else(unavailable)?;
     let entry = buckets.entry(currency).or_default();
     let total = doc.get("total_minor").and_then(JsonValue::as_i64).ok_or_else(unavailable)?;
     if kind == "credit_note" {
@@ -1676,13 +1676,6 @@ pub async fn get_public_portal(
     if target.entity_type == "document" {
         if let Some(profile) = organization.as_object_mut() { profile.remove("bank_details"); }
     }
-    let org_currency = organization
-        .get("currency")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("INR")
-        .to_string();
     let stripe_enabled = config.stripe_secret_key().is_some();
 
     if target.entity_type == "document" {
@@ -1837,7 +1830,7 @@ pub async fn get_public_portal(
 
     let mut inv_rows = conn
         .query(
-            "SELECT d.id, d.kind, d.reference, d.status, d.issue_date, d.due_date, d.project, d.currency, \
+            "SELECT d.id, d.kind, d.reference, d.status, d.issue_date, d.due_date, d.project, CASE WHEN NULLIF(TRIM(d.currency), '') IS NOT NULL THEN d.currency WHEN json_valid(d.meta_json) THEN json_extract(d.meta_json, '$.currency') ELSE NULL END AS currency, \
              d.total_minor, d.balance_due_minor, d.retention_amount_minor, d.retention_status, \
              COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.org_id = d.org_id AND p.invoice_id = d.id), 0) + COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = d.org_id AND a.invoice_id = d.id AND a.reversed_at IS NULL), 0) AS paid_minor \
              FROM documents d WHERE d.org_id = ? AND d.client_id = ? AND ( \
@@ -1852,8 +1845,12 @@ pub async fn get_public_portal(
     let mut documents = Vec::new();
     let mut documents_truncated = false;
     while let Some(ir) = inv_rows.next().await? {
-        let document = row_to_json(&ir)?;
-        accumulate_statement_currency_totals(&mut buckets, &document, &org_currency, &today)?;
+        let mut document = row_to_json(&ir)?;
+        let currency = document.get("currency").and_then(JsonValue::as_str)
+            .and_then(|value| crate::db::documents::normalize_currency(Some(value)))
+            .ok_or_else(|| AppError::UnprocessableEntity("This statement is unavailable. Please contact the sender.".into()))?;
+        if let Some(object) = document.as_object_mut() { object.insert("currency".into(), JsonValue::String(currency)); }
+        accumulate_statement_currency_totals(&mut buckets, &document, &today)?;
         if documents.len() < 200 {
             documents.push(document);
         } else {
@@ -1877,16 +1874,15 @@ pub async fn get_public_portal(
     let mut stmt_pay_rows = conn
         .query(
             "SELECT ip.id, ip.invoice_id, d.reference AS invoice_reference, ip.amount_minor, \
-             ip.payment_date, ip.method, ip.notes, COALESCE(NULLIF(d.currency, ''), ?1) AS currency \
+             ip.payment_date, ip.method, ip.notes, CASE WHEN NULLIF(TRIM(d.currency), '') IS NOT NULL THEN d.currency WHEN json_valid(d.meta_json) THEN json_extract(d.meta_json, '$.currency') ELSE NULL END AS currency \
              FROM invoice_payments ip \
              JOIN documents d ON d.id = ip.invoice_id AND d.org_id = ip.org_id \
-             WHERE ip.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid', 'paid_retention') \
-             UNION ALL SELECT -a.id, a.invoice_id, d.reference, a.amount_minor, substr(a.created_at, 1, 10), 'Customer credit', '', COALESCE(NULLIF(d.currency, ''), ?1) \
+             WHERE ip.org_id = ?1 AND d.client_id = ?2 AND d.kind = 'invoice' AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid', 'paid_retention') \
+             UNION ALL SELECT -a.id, a.invoice_id, d.reference, a.amount_minor, substr(a.created_at, 1, 10), 'Customer credit', '', CASE WHEN NULLIF(TRIM(d.currency), '') IS NOT NULL THEN d.currency WHEN json_valid(d.meta_json) THEN json_extract(d.meta_json, '$.currency') ELSE NULL END \
              FROM customer_credit_applications a JOIN documents d ON d.id = a.invoice_id AND d.org_id = a.org_id \
-             WHERE a.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid', 'paid_retention') AND a.reversed_at IS NULL \
+             WHERE a.org_id = ?1 AND d.client_id = ?2 AND d.kind = 'invoice' AND d.status IN ('approved', 'overdue', 'partially_paid', 'paid', 'paid_retention') AND a.reversed_at IS NULL \
              ORDER BY payment_date DESC, id DESC LIMIT 101",
             [
-                LibsqlValue::Text(org_currency.clone()),
                 LibsqlValue::Integer(target.org_id),
                 LibsqlValue::Integer(target.entity_id),
             ],
@@ -1894,7 +1890,12 @@ pub async fn get_public_portal(
         .await?;
     let mut statement_payments = Vec::new();
     while let Some(pr) = stmt_pay_rows.next().await? {
-        statement_payments.push(row_to_json(&pr)?);
+        let mut payment = row_to_json(&pr)?;
+        let currency = payment.get("currency").and_then(JsonValue::as_str)
+            .and_then(|value| crate::db::documents::normalize_currency(Some(value)))
+            .ok_or_else(|| AppError::UnprocessableEntity("This statement is unavailable. Please contact the sender.".into()))?;
+        if let Some(object) = payment.as_object_mut() { object.insert("currency".into(), JsonValue::String(currency)); }
+        statement_payments.push(payment);
     }
 
     let payments_truncated = statement_payments.len() > 100;

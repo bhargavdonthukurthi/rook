@@ -17,6 +17,7 @@ import {
   Button,
   ButtonGroup,
   Checkbox,
+  ConfirmDialog,
   FormField,
   IconButton,
   InlineAlert,
@@ -160,6 +161,7 @@ export function EditorFields({
   });
   const [announcement, setAnnouncement] = useState("");
   const [formatError, setFormatError] = useState("");
+  const [removingTable, setRemovingTable] = useState<{ index: number; snapshot: string } | null>(null);
   const [tableOptionsOpen, setTableOptionsOpen] = useState(false);
   const [openTaxRowKey, setOpenTaxRowKey] = useState<string | null>(null);
   const [openDiscountRowKey, setOpenDiscountRowKey] = useState<string | null>(null);
@@ -974,9 +976,7 @@ export function EditorFields({
                     variant="ghost"
                     size="sm"
                     disabled={locked}
-                    onClick={() =>
-                      onTablesChange?.(tables.filter((_, n) => n !== i))
-                    }
+                    onClick={() => setRemovingTable({ index: i, snapshot: JSON.stringify(table) })}
                     className="text-destructive"
                   >
                     Remove table {i + 1}
@@ -1002,6 +1002,21 @@ export function EditorFields({
           </div>
         )}
       </section>
+      {removingTable && <ConfirmDialog
+        open
+        title={`Remove table ${removingTable.index + 1}?`}
+        description="This removes the table and all its rows and columns from the document."
+        confirmLabel="Remove table"
+        onOpenChange={(nextOpen) => { if (!nextOpen) setRemovingTable(null); }}
+        onConfirm={() => {
+          if (locked || !onTablesChange || tables.length <= 1 ||
+              JSON.stringify(tables[removingTable.index]) !== removingTable.snapshot) {
+            throw new Error("The table changed. Review it before removing it.");
+          }
+          onTablesChange(tables.filter((_, index) => index !== removingTable.index));
+          setRemovingTable(null);
+        }}
+      />}
       {quickItemIndex >= 0 && <QuickItemDialog
         name={form.getValues(`items.${quickItemIndex}.description`)}
         priceMinor={(() => {
