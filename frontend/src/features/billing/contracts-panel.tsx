@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Trash2 } from "lucide-react";
 import {
   Button,
+  buttonVariants,
   CurrencyAmount,
   DataTable,
   DetailGrid,
@@ -81,13 +83,12 @@ function ContractsContent({
         {query.data && (
           <>
             <p className="text-secondary">
-              Schedule of Values, variations, retention and progress billing.
+              Client-issued contracts, Schedule of Values (SOV), variations, retention, and progress billing.
             </p>
             {query.data.length === 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p>
-                  No contracts yet. Create a contract to track original value,
-                  variations, Schedule of Values, and remaining to bill.
+                  No contracts yet. Contracts are issued externally by your client (signed agreement, LPO, or LOA) — record the contract terms and Schedule of Values here, upload the signed PDF in Documents, and track progress via Payment Applications.
                 </p>
                 {editable && (
                   <Button size="sm" onClick={() => setEditing("new")}>
@@ -374,6 +375,14 @@ function ContractSection({
               <Button variant="secondary" onClick={edit}>
                 Edit contract
               </Button>
+            )}
+            {editable && modules.includes("payment_applications") && c.status !== "DRAFT" && (
+              <Link
+                to={`/org/${context.orgId}/payment-applications/new?contractId=${c.id}`}
+                className={buttonVariants({ variant: "secondary" })}
+              >
+                New Payment Application
+              </Link>
             )}
             {editable && modules.includes("invoices") && (
               <Button

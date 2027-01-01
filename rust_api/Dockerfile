@@ -1,8 +1,22 @@
-FROM rust:bookworm as builder
+FROM rust:bookworm AS builder
 WORKDIR /usr/src/app
+
+# Cache dependency compilation separately from application source
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir -p src/bin && \
+    echo "pub fn _dummy() {}" > src/lib.rs && \
+    echo "fn main() {}" > src/main.rs && \
+    echo "fn main() {}" > src/bin/worker.rs && \
+    echo "fn main() {}" > src/bin/audit_orphans.rs && \
+    echo "fn main() {}" > src/bin/pii_remediate.rs && \
+    echo "fn main() {}" > src/bin/restore_backup.rs && \
+    CARGO_BUILD_JOBS=2 cargo build --release --bin rust_api --bin worker && \
+    rm -rf src
+
 COPY . .
-# We use a release build for production (cap jobs to avoid OOM thrashing on small VMs)
-RUN CARGO_BUILD_JOBS=2 cargo build --release
+# Touch entrypoints so Cargo rebuilds the workspace crate against cached dependencies
+RUN touch src/lib.rs src/main.rs src/bin/worker.rs && \
+    CARGO_BUILD_JOBS=2 cargo build --release --bin rust_api --bin worker
 
 # Distroless or slim image for runtime
 FROM debian:bookworm-slim

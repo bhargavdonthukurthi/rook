@@ -66,6 +66,8 @@ const CREDENTIALED_AUTH_PATHS = new Set([
   "/auth/firebase/exchange",
   "/auth/refresh",
   "/auth/logout",
+  "/auth/forgot-password",
+  "/auth/reset-password",
 ]);
 
 function responseRequestId(response: Response): string | undefined {

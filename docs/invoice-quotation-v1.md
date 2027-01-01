@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-31. Working branch began at `9270754e`. Verification is pending; no tests have been run or added for this work.
 
-The feature branch incorporates `origin/main` at `53ea356b`. Main now owns migrations 95–98. Migration 109 additively reconciles databases that previously recorded those version numbers for earlier development work; the invoice/quotation changes use migrations 110–126. Existing version records and data are preserved. This reconciliation and the combined branch remain unverified and need developer review before merge or deployment.
+The feature branch incorporates `origin/main` at `81ac1e9f`. Main owns migrations 95–99. Migration 109 additively reconciles databases that previously recorded those version numbers for earlier development work; the invoice/quotation changes use migrations 110–126. Existing version records and data are preserved. This reconciliation and the combined branch remain unverified and need developer review before merge or deployment.
 
 ## Direction
 
@@ -175,6 +175,7 @@ These are code observations, not end-to-end validation:
 - [x] Keep contractor-table responsive sizing available when a browser lacks ResizeObserver, using viewport resize events as a fallback. Unverified.
 - [x] Preserve a detected local recovery draft until the owner restores or discards it: editor writes and autosave wait for that choice, and an unreadable draft is not dismissed if clearing fails. An owner can keep an unreadable draft and continue with device recovery disabled for that editor. Unverified; review device-storage failures and existing draft recovery.
 - [x] Prevent duplicating into a new-document device-draft slot that already contains an unresolved draft, avoiding an unrelated draft being overwritten. Unverified; review workflow-specific drafts and storage failures.
+- [x] Integrate the main-branch issue guard with the editor’s active format: retained alternate items cannot satisfy the issued-document check, and calculation errors surface instead of escaping the save handler. Unverified.
 - [ ] Review and improve editor hierarchy, defaults and mobile layout further.
 - [x] Place commercially won quotations in the pipeline’s Won column; rejected and expired quotation statuses take precedence over stale commercial stages. Unverified.
 - [x] After an uncertain document-email response, block another send until the owner acknowledges checking delivery history and the provider. The warning is retained in session storage when available; it does not guarantee provider delivery or persist after the browser tab closes. Unverified.
@@ -211,6 +212,7 @@ These are code observations, not end-to-end validation:
 - [x] Update private share settings and invalidate both pending codes and existing sessions in one transaction. Code verification and subsequent session use also check the current recipient and link status, so a prior recipient cannot regain access with an old code after a change. Unverified; review concurrent recipient changes and code verification.
 - [x] Reject outgoing email that would reuse a share link with unreadable access or permission settings, instead of sending an unusable link. Unverified.
 - [x] Add migration 126 indexes for customer document history and invoice payment aggregation used by statements. Unverified; no performance measurements have been made.
+- [x] Enforce main’s nonempty positive-document issue rule on the backend as well as in the editor, using only the active saved line/table format and allowing rates-only quotations without a fixed total. Existing issued-quote retries remain idempotent. Unverified.
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [x] Make typed discount, retention, shipping, adjustment and round-off values authoritative, including zero; old metadata can no longer restore cleared amounts. Direct typed backend callers must provide those fields; the HTTP adapter still copies legacy metadata when a top-level field is omitted. Unverified; review existing development fixtures and conversions.
 - [x] Reject quotation financial reports when pricing metadata cannot establish whether values are fixed or rates-only; analytics also reject missing fixed-price minor totals instead of silently omitting them. Errors identify the affected quotation by numeric ID; validation and aggregation use the same read transaction to avoid a concurrent pricing-mode change between them. Unverified.
@@ -218,6 +220,7 @@ These are code observations, not end-to-end validation:
 - [x] Check mixed-tax discount allocation and aggregate arithmetic against the browser-safe integer range rather than allowing narrowing casts or arithmetic overflow for nearly cancelling lines. Unverified.
 - [x] Align invoice/quotation, recurring and saved-tax-rate validation, including the tax settings form, with the financial engine’s three-decimal percentage precision. Existing out-of-precision schedules require review before generation; no stored data was changed. Unverified.
 - [x] Reject financial reports with missing, malformed or out-of-range document totals or invoice balances; use only saved document/metadata currencies instead of today’s organization currency. The source validation and report use one read transaction. Unverified; legacy major-unit fallback remains supported when numeric and within range.
+- [x] Reconcile main’s L/S-style quantity labels with contractor-table validation and calculations: alphabetic labels without digits count as one unit, dashes count as zero, and malformed numeric cells remain blocked. The editor explains the rule. Unverified; review local scripts, imports and PDF values.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
 

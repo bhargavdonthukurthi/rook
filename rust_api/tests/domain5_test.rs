@@ -5888,28 +5888,25 @@ async fn integration_scheduled_activation_reader_consistency_and_policy_token() 
 async fn phase1_to_5_financial_and_security_regression() {
     let state = setup_domain5_test_db().await;
     let conn = state.conn().unwrap();
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
+        (),
+    )
+    .await
+    .unwrap();
+    for v in 1..=93 {
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (?)",
+            [v],
+        )
+        .await
+        .unwrap();
+    }
+    rust_api::migrations::migrate(&conn).await.unwrap();
     let (emp1, emp2, _future_emp, _foreign_emp) = b10_seed_employees(&conn).await;
     let app = create_router(state.clone());
     let owner_token = create_auth_token(1, &state.config.jwt_secret);
     let member_token = create_auth_token(3, &state.config.jwt_secret);
-
-    // Initialize org workforce policy so INHERIT_ORG agreements resolve schedules
-    rust_api::db::workforce_policy::save_org_workforce_policy_version(
-        &conn,
-        1,
-        serde_json::from_value(json!({
-            "effective_from": "2026-01-01",
-            "work_week_schedule": "mon_fri",
-            "week_start_day": 0,
-            "work_days_of_week": [0, 1, 2, 3, 4],
-            "standard_hours_per_day": 8.0,
-            "standard_hours_per_week": 40.0
-        }))
-        .unwrap(),
-        Some(1),
-    )
-    .await
-    .unwrap();
 
     // 1. Schedule Template Revision Safety & Archival Protection
     let (s, sched) = ts_call(
@@ -6271,7 +6268,7 @@ async fn phase1_to_5_financial_and_security_regression() {
         1,
         &json!({ "employee_id": emp1, "work_date": "2026-03-02", "total_hours": 8.0 }),
         None,
-        true,
+        false,
     )
     .await
     .unwrap();
@@ -6281,7 +6278,7 @@ async fn phase1_to_5_financial_and_security_regression() {
         1,
         &json!({ "employee_id": emp1, "work_date": "2026-03-03", "total_hours": 8.0 }),
         None,
-        true,
+        false,
     )
     .await
     .unwrap();

@@ -32,6 +32,7 @@ import { queryKey } from "../../auth/session";
 import { canManage } from "../../auth/permissions";
 import { mapFormError } from "../../auth/form-errors";
 import { employeesApi } from "../../api/employees";
+import { settingsApi } from "../../api/settings";
 import { useResourceAction } from "../../api/resource-hooks";
 import {
   workforcePolicyApi,
@@ -40,6 +41,7 @@ import {
 } from "../../api/workforce-policy";
 import { localCalendarDate } from "../../domain/dates";
 import {
+  organizationPayload,
   WORK_WEEK_PRESETS,
   workforceDefaults,
   workforceSchema,
@@ -223,6 +225,8 @@ export function WorkforceSettingsSection() {
       proration_strategy:
         (eff.proration_strategy as WorkforceForm["proration_strategy"]) ||
         defaults.proration_strategy,
+      enable_advanced_pay_models: defaults.enable_advanced_pay_models,
+      enable_statutory_payroll: defaults.enable_statutory_payroll,
     };
   }, [defaults, policyList.data?.effective]);
   const form = useForm<WorkforceForm>({
@@ -367,6 +371,23 @@ export function WorkforceSettingsSection() {
               notes: policyNotes.trim(),
             },
           );
+          if (
+            v.enable_advanced_pay_models !==
+              defaults.enable_advanced_pay_models ||
+            v.enable_statutory_payroll !== defaults.enable_statutory_payroll
+          ) {
+            await settingsApi.saveOrganization(
+              store.api,
+              context,
+              organizationPayload(organization, {
+                meta_json: {
+                  ...(organization.meta_json ?? {}),
+                  enable_advanced_pay_models: v.enable_advanced_pay_models,
+                  enable_statutory_payroll: v.enable_statutory_payroll,
+                },
+              }),
+            );
+          }
           savedWarnings = (created.warnings ?? []).map((w) => w.message);
           await queryClient.invalidateQueries({
             queryKey: queryKey(context, "workforce-policies"),
@@ -762,6 +783,26 @@ export function WorkforceSettingsSection() {
               label="Flag unapproved timesheets during payroll calculation"
               hint="Surface exception warnings on payroll runs when submitted entries await approval."
             />
+
+            <details className="rounded-md border p-3">
+              <summary className="cursor-pointer text-sm font-medium">
+                Advanced pay models &amp; statutory compliance
+              </summary>
+              <div className="mt-3 space-y-3">
+                <RHFCheckbox
+                  control={form.control}
+                  name="enable_advanced_pay_models"
+                  label="Enable advanced pay models"
+                  hint="Unlocks Piece rate, Project fixed, Commission, Hybrid, Per shift, and Monthly hourly-prorated in Employee Compensation."
+                />
+                <RHFCheckbox
+                  control={form.control}
+                  name="enable_statutory_payroll"
+                  label="Enable statutory payroll rules"
+                  hint="Automatically calculates India (EPF, ESI, PT) or UAE (Gratuity provision, GPSSA) based on organization jurisdiction and reports them in Payroll Reports."
+                />
+              </div>
+            </details>
           </div>
         </SettingsCard>
 

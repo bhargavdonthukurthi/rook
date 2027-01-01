@@ -1277,6 +1277,7 @@ export function DocumentTableEditor({
       )}
       {error && <InlineAlert tone="error">{error}</InlineAlert>}
       {gridWidth < 640 && fit === "content" && <p className="text-xs text-muted-foreground">Swipe across the table to edit more columns. Use Fit width above to see the whole table.</p>}
+      {hasAutoAmount(table) && <p className="text-xs text-muted-foreground">A quantity label such as L/S counts as one unit. Enter a number when the quantity is different.</p>}
       {amountIssue && <InlineAlert tone="error">{amountIssue.row === 0 ? "Check the table's numeric column settings before saving or previewing." : `Enter a valid number in row ${amountIssue.row}, column ${amountIssue.column} before saving or previewing.`}</InlineAlert>}
       {/* The focusable grid region owns table history shortcuts, while inputs retain native undo. */}
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}

@@ -545,6 +545,15 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("POST", "/audit-checkpoints"),
     ("GET", "/audit-checkpoints/{checkpoint_id}/verify"),
     ("POST", "/audit-checkpoints/{checkpoint_id}/retry-mirror"),
+    ("GET", "/employees/compensation-conflicts"),
+    ("POST", "/employees/compensation-conflicts/resolve"),
+    ("GET", "/payroll-runs/{run_id}/readiness"),
+    ("GET", "/org-schedules"),
+    ("POST", "/org-schedules"),
+    ("PUT", "/org-schedules/{schedule_id}"),
+    ("DELETE", "/org-schedules/{schedule_id}"),
+    ("POST", "/timesheets/bulk-approve"),
+    ("POST", "/timesheets/bulk-log"),
 ];
 
 /// Routes that are intentionally not `{org_id}`-scoped: `(METHOD, full path, auth, reason)`.
@@ -572,6 +581,18 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
         "/api/v1/auth/login",
         Auth::Public,
         "credential exchange; identity comes from the submitted credentials",
+    ),
+    (
+        "POST",
+        "/api/v1/auth/forgot-password",
+        Auth::Public,
+        "password reset request; protected by CSRF header, Turnstile, and generic response",
+    ),
+    (
+        "POST",
+        "/api/v1/auth/reset-password",
+        Auth::Public,
+        "password reset completion; identity comes from the single-use SHA-256 reset token",
     ),
     (
         "POST",
@@ -1260,13 +1281,13 @@ pub const ROLE_FLOOR_ROWS: &[(&str, &str, Option<&str>, &[&str])] = &[
     ),
     (
         "PUT",
-        "/org-schedules/1",
+        "/org-schedules/{schedule_id}",
         Some(r#"{"name":"Test"}"#),
         &["member", "viewer", "cashier"],
     ),
     (
         "DELETE",
-        "/org-schedules/1",
+        "/org-schedules/{schedule_id}",
         None,
         &["member", "viewer", "cashier"],
     ),

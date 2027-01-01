@@ -40,8 +40,10 @@ import {
 import { DetailPage, RecordPage } from "../../layouts";
 import { useResourceAction } from "../../api/resource-hooks";
 import { clientsApi } from "../../api/clients";
+import { paymentApplicationsApi } from "../../api/payment-applications";
 import { projectsApi, type ProjectDocument } from "../../api/projects";
 import type { Milestone, Expense } from "../../api/resource-schemas";
+import type { PaymentApplicationRecord } from "../../domain/payment-application";
 import { safeMessage } from "../../api/errors";
 import { useAuth } from "../../auth/provider";
 import { canEditNonRetail, canManage, canSeeCost } from "../../auth/permissions";
@@ -70,6 +72,7 @@ const PROJECT_TABS = [
   "milestones",
   "expenses",
   "contracts",
+  "progress",
   "documents",
   "financials",
 ] as const;
@@ -111,6 +114,14 @@ export default function ProjectPage() {
     queryFn: ({ signal }) =>
       projectsApi.expenses(store.api, context, id, signal),
     enabled: valid,
+    retry: false,
+  });
+  const showPaymentApps = modules.includes("payment_applications");
+  const paymentApps = useQuery({
+    queryKey: queryKey(context, "payment-applications", "project", id),
+    queryFn: ({ signal }) =>
+      paymentApplicationsApi.list(store.api, context, { project_id: id }, signal),
+    enabled: valid && showPaymentApps,
     retry: false,
   });
   const clientId = project.data?.client_id;
@@ -606,6 +617,11 @@ export default function ProjectPage() {
               Expenses
             </TabsTrigger>
             <TabsTrigger value="contracts">Contracts</TabsTrigger>
+            {showPaymentApps && (
+              <TabsTrigger value="progress" count={paymentApps.data?.length}>
+                Work progress
+              </TabsTrigger>
+            )}
             <TabsTrigger
               value="documents"
               count={projectDocs.data?.length ?? p.documents_count ?? undefined}
@@ -659,7 +675,7 @@ export default function ProjectPage() {
                 )
               ) : isPendingContract ? (
                 <InlineAlert tone="warning">
-                  Project is Pending contract and its draft contract cannot be billed yet. Record a signed contract, LPO, or LOA reference to activate both.
+                  Your client issues and signs the contract externally. Upload the signed contract, LPO, or LOA in Project files and record its reference to activate the project for Payment Applications and invoicing.
                 </InlineAlert>
               ) : nextMilestone ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -676,11 +692,22 @@ export default function ProjectPage() {
                   </div>
                 </div>
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  {allMilestones.length === 0
-                    ? "No milestones added yet — add billing stages or manage SOV progress in Contracts to prepare invoices."
-                    : "All milestones are invoiced — review Invoices & Retention in Financials."}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                  <p className="text-muted-foreground">
+                    {allMilestones.length === 0
+                      ? "Add billing milestones, manage Contract SOV in Contracts, or track work progress in Payment Applications to prepare claims and invoices."
+                      : "All milestones are invoiced — review Invoices & Retention in Financials."}
+                  </p>
+                  {showPaymentApps && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => setTab("progress")}
+                    >
+                      Open Work progress
+                    </Button>
+                  )}
+                </div>
               )}
             </div>
           </DetailPanel>
@@ -797,6 +824,99 @@ export default function ProjectPage() {
         <TabsContent value="contracts" className="project-tab-panel">
           <ContractsPanel projectId={id} />
         </TabsContent>
+        {showPaymentApps && (
+          <TabsContent value="progress" className="project-tab-panel">
+            <RelatedList
+              title="Work progress & Payment Applications"
+              count={paymentApps.data?.length}
+              state={
+                paymentApps.isPending
+                  ? "loading"
+                  : paymentApps.isError
+                    ? "error"
+                    : (paymentApps.data ?? []).length === 0
+                      ? "empty"
+                      : "ready"
+              }
+              emptyText={
+                isPendingContract
+                  ? "Activate the project by recording a signed client contract, LPO, or LOA in Contracts / Project files before creating Payment Applications."
+                  : "No payment applications yet. Create a Payment Application to record work progress and submit progressive claims."
+              }
+              errorText={
+                paymentApps.isError ? safeMessage(paymentApps.error) : undefined
+              }
+              onRetry={() => void paymentApps.refetch()}
+              onNew={
+                editable && !isPendingContract
+                  ? () =>
+                      navigate(
+                        `/org/${context.orgId}/payment-applications/new?projectId=${id}`,
+                      )
+                  : undefined
+              }
+              newLabel="New Payment Application"
+              flush
+            >
+              <DataTable<PaymentApplicationRecord>
+                mode="client"
+                variant="embedded"
+                pageSize={10}
+                label="Project payment applications"
+                itemLabel={["payment application", "payment applications"]}
+                data={paymentApps.data ?? []}
+                columns={[
+                  tableTokenColumn(
+                    {
+                      accessorKey: "reference",
+                      header: "Reference",
+                      cell: ({ row }) => (
+                        <Link
+                          to={`/org/${context.orgId}/payment-applications/${row.original.id}`}
+                        >
+                          {row.original.reference}
+                        </Link>
+                      ),
+                    },
+                    "reference",
+                  ),
+                  tableTokenColumn({
+                    accessorKey: "application_number",
+                    header: "App #",
+                    cell: ({ row }) =>
+                      `#${String(row.original.application_number).padStart(2, "0")}`,
+                  }),
+                  tableTokenColumn({
+                    accessorKey: "issue_date",
+                    header: "Date",
+                    cell: ({ row }) => <DateText value={row.original.issue_date} />,
+                  }),
+                  tableTokenColumn({
+                    accessorKey: "status",
+                    header: "Status",
+                    cell: ({ row }) => (
+                      <StatusBadge
+                        domain="payment_application"
+                        value={row.original.status}
+                      />
+                    ),
+                  }),
+                  tableAmountColumn({
+                    accessorKey: "total_amount_minor",
+                    header: "Claim amount",
+                    cell: ({ row }) => (
+                      <CurrencyAmount
+                        currency={row.original.currency || currency}
+                        minor={row.original.total_amount_minor}
+                      />
+                    ),
+                  }),
+                ]}
+                getRowId={(r) => String(r.id)}
+              />
+            </RelatedList>
+          </TabsContent>
+        )}
         {canSeeCost(role) && (
           <TabsContent value="budget" className="project-tab-panel">
             <ProjectBudgetPanel projectId={id} />
@@ -1022,7 +1142,7 @@ export default function ProjectPage() {
         <Dialog
           open
           title="Authorize project & activate contract"
-          description="Record a signed contract, LPO, or LOA reference to activate the project and make its contract billable."
+          description="Contracts are issued by your client externally. Record the signed contract, LPO, or LOA reference here (and upload the signed file in Project files) to activate the project for Payment Applications and billing."
           onOpenChange={(open) => {
             if (!open && !pending) setAuthorizeOpen(false);
           }}

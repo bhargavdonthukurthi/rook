@@ -62,6 +62,7 @@ export const paymentApplicationSchema = z.object({
   lines: z.array(paymentApplicationLineSchema),
   payment_terms: z.string().optional(),
   bank_details: z.string().optional(),
+  meta_json: z.record(z.string(), z.unknown()).optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -85,7 +86,7 @@ export const paymentApplicationBaselineSchema = z.object({
 });
 
 export type CreatePaymentApplicationPayload = {
-  project_id: number;
+  project_id?: number | null;
   contract_id?: number | null;
   application_number: number;
   reference: string;
@@ -102,6 +103,7 @@ export type CreatePaymentApplicationPayload = {
   lines: PaymentApplicationLine[];
   payment_terms?: string;
   bank_details?: string;
+  meta_json?: Record<string, unknown>;
 };
 
 export const convertToInvoiceResponseSchema = z.object({

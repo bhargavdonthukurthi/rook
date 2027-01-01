@@ -493,6 +493,34 @@ export function DocumentEditor({
           orgBank
             ? { ...draft, bankDetails: orgBank }
             : draft;
+        if (mode !== "draft" && mode !== "changes") {
+          // Only the active format is issued; retained alternate-format data
+          // cannot satisfy the issued document's line-item requirement.
+          const hasLine = finalizedDraft.isCustomTable
+            ? tables.some((t) => t.rows.some((r) => r.some((cell) => { const value = cell.trim(); return value !== "" && value !== "<<" && value !== "^^"; })))
+            : finalizedDraft.items.some((item) => item.description.trim().length > 0);
+          const isRatesOnly =
+            base.kind === "quote" && v.quotePricingMode === "rates_only";
+          let hasPositiveTotal = isRatesOnly;
+          if (!isRatesOnly) {
+            try { hasPositiveTotal = documentBreakdown(finalizedDraft).total > 0; }
+            catch (error) {
+              setFailure({ step: "save", error });
+              return;
+            }
+          }
+          if (!hasLine || !hasPositiveTotal) {
+            setFailure({
+              step: "save",
+              error: new Error(
+                isRatesOnly
+                  ? "Add at least one line item with a description before issuing."
+                  : "Add at least one line item with a description and a positive total before issuing.",
+              ),
+            });
+            return;
+          }
+        }
         const result = await workflow.save(
           mode === "review" ? { ...finalizedDraft, status: "pending_approval" } : finalizedDraft,
           version,

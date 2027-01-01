@@ -149,6 +149,11 @@ function numericCell(t: CustomTable, r: number, c: number | null): number {
   if (c === null || c < 0) return 0;
   return parseNumericCell(t.rows[r]?.[c] ?? "") ?? 0;
 }
+/** A written quantity label (for example L/S) represents one priced unit. */
+function isQuantityLabel(raw: string): boolean {
+  const value = raw.trim();
+  return value === "-" || value === "—" || (!/\d/.test(value) && /\p{L}/u.test(value));
+}
 /** The first malformed financial cell; headings and supported merge markers are not amounts. */
 export function tableAmountIssue(t: CustomTable): { row: number; column: number } | null {
   for (const index of [t.amountColumnIndex, t.quantityColumnIndex, t.rateColumnIndex]) {
@@ -161,16 +166,26 @@ export function tableAmountIssue(t: CustomTable): { row: number; column: number 
   for (let row = 0; row < t.rows.length; row++) {
     if (isHeaderRow(t, row)) continue;
     for (const column of columns) {
-      if (column >= 0 && column < t.headers.length && parseNumericCell(t.rows[row]?.[column] ?? "") === null)
+      const raw = t.rows[row]?.[column] ?? "";
+      if (column >= 0 && column < t.headers.length &&
+          !(hasAutoAmount(t) && column === t.quantityColumnIndex && isQuantityLabel(raw)) &&
+          parseNumericCell(raw) === null)
         return { row: row + 1, column: column + 1 };
     }
   }
   return null;
 }
+function quantityCell(t: CustomTable, r: number, c: number | null): number {
+  if (c === null || c < 0 || c >= t.headers.length) return 0;
+  const raw = (t.rows[r]?.[c] ?? "").trim();
+  if (!raw || raw === "-" || raw === "—" || raw === "<<" || raw === "^^") return 0;
+  if (isQuantityLabel(raw)) return 1;
+  return numericCell(t, r, c);
+}
 export function computedAmountForRow(t: CustomTable, r: number): number {
   if (isHeaderRow(t, r)) return 0;
   return hasAutoAmount(t)
-    ? numericCell(t, r, t.quantityColumnIndex) *
+    ? quantityCell(t, r, t.quantityColumnIndex) *
         numericCell(t, r, t.rateColumnIndex)
     : numericCell(t, r, t.amountColumnIndex);
 }

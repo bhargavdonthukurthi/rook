@@ -100,8 +100,8 @@ export function computeLineProgress(
   line: PaymentApplicationLine,
   newCurrentPercent: number,
 ): PaymentApplicationLine {
-  const currentPct = Math.max(0, Number(newCurrentPercent) || 0);
-  const overallPct = line.previous_progress_percent + currentPct;
+  const currentPct = Math.round(Math.max(0, Number(newCurrentPercent) || 0) * 100) / 100;
+  const overallPct = Math.round((line.previous_progress_percent + currentPct) * 100) / 100;
   const currentAmountMinor = Math.round(line.total_amount_minor * (currentPct / 100.0));
   const cumulativeAmountMinor = line.previous_amount_minor + currentAmountMinor;
 
@@ -358,4 +358,175 @@ export function createNextApplicationDraft(
     bank_details: previous.bank_details,
     subject: previous.subject,
   };
+}
+
+export interface PaymentApplicationCustomField {
+  label: string;
+  value: string;
+}
+
+export type PaymentApplicationCustomColumnWidth =
+  | "auto"
+  | "narrow"
+  | "medium"
+  | "wide";
+
+export interface PaymentApplicationCustomColumn {
+  id: string;
+  title: string;
+  values: string[];
+  width?: PaymentApplicationCustomColumnWidth;
+}
+
+export type PaymentApplicationColumnKey =
+  | "sn"
+  | "description"
+  | "quantity"
+  | "unit_price"
+  | "total";
+
+export type PaymentApplicationColumnLabels = Partial<
+  Record<PaymentApplicationColumnKey, string>
+>;
+
+export interface PaymentApplicationWorkTable {
+  title: string;
+  count: number;
+  custom_columns?: PaymentApplicationCustomColumn[];
+  hide_total_in_pdf?: boolean;
+  column_labels?: PaymentApplicationColumnLabels;
+  auto_merge_columns?: string[];
+}
+
+function parseCustomColumns(raw: unknown): PaymentApplicationCustomColumn[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item, idx) => {
+      const width =
+        item.width === "narrow" ||
+        item.width === "medium" ||
+        item.width === "wide" ||
+        item.width === "auto"
+          ? item.width
+          : undefined;
+      return {
+        id: typeof item.id === "string" && item.id ? item.id : `col-${idx + 1}`,
+        title: typeof item.title === "string" ? item.title : `Column ${idx + 1}`,
+        values: Array.isArray(item.values)
+          ? item.values.map((v) => (typeof v === "string" ? v : v == null ? "" : String(v)))
+          : [],
+        ...(width ? { width } : {}),
+      };
+    });
+}
+
+function parseColumnLabels(raw: unknown): PaymentApplicationColumnLabels {
+  if (!raw || typeof raw !== "object") return {};
+  const rec = raw as Record<string, unknown>;
+  const out: PaymentApplicationColumnLabels = {};
+  const keys: PaymentApplicationColumnKey[] = [
+    "sn",
+    "description",
+    "quantity",
+    "unit_price",
+    "total",
+  ];
+  for (const key of keys) {
+    if (typeof rec[key] === "string" && rec[key].trim()) {
+      out[key] = rec[key].trim();
+    }
+  }
+  return out;
+}
+
+function parseAutoMergeColumns(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+}
+
+export function extractCustomFields(
+  metaJson?: Record<string, unknown> | null,
+): PaymentApplicationCustomField[] {
+  const raw = metaJson?.custom_fields;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+    .map((item) => ({
+      label: typeof item.label === "string" ? item.label : "",
+      value: typeof item.value === "string" ? item.value : "",
+    }));
+}
+
+export function extractWorkTables(
+  lines: PaymentApplicationLine[],
+  metaJson?: Record<string, unknown> | null,
+): Array<{
+  title: string;
+  lines: PaymentApplicationLine[];
+  customColumns: PaymentApplicationCustomColumn[];
+  hideTotalInPdf: boolean;
+  columnLabels: PaymentApplicationColumnLabels;
+  autoMergeColumns: string[];
+}> {
+  const topCols = parseCustomColumns(metaJson?.custom_columns);
+  const topHideTotal = Boolean(metaJson?.hide_table_totals_pdf);
+  const topLabels = parseColumnLabels(metaJson?.column_labels);
+  const topAutoMerge = parseAutoMergeColumns(metaJson?.auto_merge_columns);
+  const raw = metaJson?.work_tables;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [
+      {
+        title: "",
+        lines,
+        customColumns: topCols,
+        hideTotalInPdf: topHideTotal,
+        columnLabels: topLabels,
+        autoMergeColumns: topAutoMerge,
+      },
+    ];
+  }
+  const tables: Array<{
+    title: string;
+    lines: PaymentApplicationLine[];
+    customColumns: PaymentApplicationCustomColumn[];
+    hideTotalInPdf: boolean;
+    columnLabels: PaymentApplicationColumnLabels;
+    autoMergeColumns: string[];
+  }> = [];
+  let offset = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const title = typeof rec.title === "string" ? rec.title : "";
+    const count = Math.max(0, Math.floor(Number(rec.count) || 0));
+    const slice = lines.slice(offset, offset + count);
+    offset += count;
+    const cols = parseCustomColumns(rec.custom_columns);
+    tables.push({
+      title,
+      lines: slice,
+      customColumns: cols,
+      hideTotalInPdf: Boolean(rec.hide_total_in_pdf),
+      columnLabels: parseColumnLabels(rec.column_labels),
+      autoMergeColumns: parseAutoMergeColumns(rec.auto_merge_columns),
+    });
+  }
+  if (tables.length === 0) {
+    return [
+      {
+        title: "",
+        lines,
+        customColumns: topCols,
+        hideTotalInPdf: topHideTotal,
+        columnLabels: topLabels,
+        autoMergeColumns: topAutoMerge,
+      },
+    ];
+  }
+  if (offset < lines.length) {
+    const last = tables[tables.length - 1]!;
+    last.lines = [...last.lines, ...lines.slice(offset)];
+  }
+  return tables;
 }

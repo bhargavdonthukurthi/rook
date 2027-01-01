@@ -52,22 +52,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Free disk space on runner
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
-
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Install mold linker
+        uses: rui314/setup-mold@v1
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust_api
+          cache-on-failure: true
 
       - name: Execute backend verification via shared engine
         env:
           PROFILE: ${{ inputs.profile || 'backend' }}
           EVENT_NAME: ${{ github.event_name }}
           CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: |
           if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "push" ]; then
             ./scripts/verify.sh backend
@@ -114,12 +117,19 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Install mold linker
+        uses: rui314/setup-mold@v1
+
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust_api
+          cache-on-failure: true
 
       - name: Run Rust fmt and clippy via shared engine
+        env:
+          CARGO_INCREMENTAL: "0"
+          RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
         run: python3 scripts/verification/cli.py --check rust-fmt --check rust-lint
 
       - name: Publish lint verification summary

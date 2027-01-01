@@ -436,9 +436,17 @@ export class SessionStore {
     return { epoch: this.epoch, sessionKey: this.sessionKey, hadSession };
   }
 
-  async login(email: string, password: string): Promise<void> {
+  async login(
+    email: string,
+    password: string,
+    turnstileToken?: string,
+  ): Promise<void> {
     const { epoch, sessionKey, hadSession } = this.beginLogin();
-    const body: LoginRequest = { email: email.trim(), password };
+    const body: LoginRequest & { turnstile_token?: string } = {
+      email: email.trim(),
+      password,
+      ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+    };
     const response = await this.withLock(async () => {
       this.assertEpoch(epoch);
       return await this.authApi.request("/auth/login", {
@@ -456,6 +464,34 @@ export class SessionStore {
       sessionKey,
       sessionId: response.tokens.session_id,
       userId: response.user.id,
+    });
+  }
+
+  async requestPasswordReset(
+    email: string,
+    turnstileToken?: string,
+  ): Promise<{ message: string }> {
+    return await this.authApi.request("/auth/forgot-password", {
+      method: "POST",
+      body: {
+        email: email.trim(),
+        ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+      },
+      schema: z.object({ message: z.string() }),
+    });
+  }
+
+  async confirmPasswordReset(
+    token: string,
+    newPassword: string,
+  ): Promise<{ message: string }> {
+    return await this.authApi.request("/auth/reset-password", {
+      method: "POST",
+      body: {
+        token: token.trim(),
+        new_password: newPassword,
+      },
+      schema: z.object({ message: z.string() }),
     });
   }
 

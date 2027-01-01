@@ -20,6 +20,8 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "Add at least one line item with a description before issuing.",
+  "Add at least one line item with a description and a positive total before issuing.",
   "Review saved document amounts before opening this report.",
   "Review the saved document currency before opening this report.",
   "Tax can have at most 3 decimal places.",

@@ -789,7 +789,16 @@ fn validate_custom_table_numbers(value: &Value, exponent: i32) -> Result<(), App
                 parse_table_number_checked(cell(i)).ok_or_else(|| AppError::UnprocessableEntity(format!("Enter a valid number in table {}, row {}, column {}", table_index + 1, row_index + 1, i + 1)))
             };
             let line = if auto {
-                number(quantity.unwrap())? * number(rate.unwrap())?
+                let quantity_index = quantity.unwrap();
+                let raw = cell(quantity_index).trim();
+                let quantity_value = if raw == "-" || raw == "—" {
+                    0.0
+                } else if !raw.chars().any(|c| c.is_ascii_digit()) && raw.chars().any(char::is_alphabetic) {
+                    1.0
+                } else {
+                    number(quantity_index)?
+                };
+                quantity_value * number(rate.unwrap())?
             } else {
                 number(amount_index)?
             };
@@ -870,7 +879,20 @@ fn single_custom_table_subtotal_minor(
         let amount = if let (Some(q), Some(r)) = (qty_col, rate_col)
             && q != r
         {
-            parse_table_number(cell(q)) * parse_table_number(cell(r))
+            let qty_raw = cell(q).trim();
+            let qty = if qty_raw.is_empty()
+                || qty_raw == "-"
+                || qty_raw == "—"
+                || qty_raw == "<<"
+                || qty_raw == "^^"
+            {
+                0.0
+            } else if !qty_raw.chars().any(|c| c.is_ascii_digit()) && qty_raw.chars().any(char::is_alphabetic) {
+                1.0
+            } else {
+                parse_table_number(qty_raw)
+            };
+            qty * parse_table_number(cell(r))
         } else {
             parse_table_number(cell(amt_idx))
         };
@@ -1953,6 +1975,54 @@ pub async fn ensure_document_reference(
     )
     .await?;
     Ok(reference)
+}
+
+/// Check only the active saved items; alternate editor-only content is never
+/// part of the issued document. Rates-only quotations have no fixed total.
+fn validate_issuable_content(document: &Value, rates_only: bool) -> Result<(), AppError> {
+    fn table_has_content(table: &Value) -> bool {
+        let row_has_content = |row: &Value| row.as_array().is_some_and(|cells| {
+            cells.iter().filter_map(Value::as_str).any(|cell| {
+                let value = cell.trim();
+                !value.is_empty() && value != "<<" && value != "^^"
+            })
+        });
+        table.get("rows").and_then(Value::as_array).is_some_and(|rows| rows.iter().any(row_has_content))
+            || table.get("additionalTables").or_else(|| table.get("additional_tables"))
+                .and_then(Value::as_array).is_some_and(|tables| tables.iter().any(table_has_content))
+    }
+    let content = document.get("items_json").cloned().unwrap_or(Value::Null);
+    let content = match content {
+        Value::String(raw) => serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null),
+        other => other,
+    };
+    let has_line = match &content {
+        Value::Array(items) => items.iter().any(|item| item.get("description").or_else(|| item.get("desc"))
+            .and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty())),
+        Value::Object(_) => table_has_content(&content),
+        _ => false,
+    };
+    let positive_total = match document.get("total_minor") {
+        Some(value) if !value.is_null() => value.as_i64().is_some_and(|amount| amount > 0 && amount <= MAX_MINOR),
+        _ => {
+            let exponent = document.get("currency").and_then(Value::as_str)
+                .and_then(|currency| normalize_currency(Some(currency)))
+                .map(|currency| currency_exponent(Some(&currency)));
+            match (document.get("total").and_then(Value::as_f64), exponent) {
+                (Some(amount), Some(exponent)) if amount.is_finite() && amount > 0.0
+                    && amount * 10f64.powi(exponent) <= MAX_MINOR as f64 => to_minor(amount, exponent) > 0,
+                _ => false,
+            }
+        }
+    };
+    if !has_line || (!rates_only && !positive_total) {
+        return Err(AppError::UnprocessableEntity(if rates_only {
+            "Add at least one line item with a description before issuing.".into()
+        } else {
+            "Add at least one line item with a description and a positive total before issuing.".into()
+        }));
+    }
+    Ok(())
 }
 
 pub fn pdf_matches_reference(document: &Value) -> bool {
@@ -5020,6 +5090,7 @@ pub async fn set_document_status(
     let issuing_credit = kind == "credit_note" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
     let issuing_document_invoice = kind == "invoice" && PRE_ISSUE_STATUSES.contains(&current) && target == "approved";
     if issuing_credit || issuing_document_invoice {
+        validate_issuable_content(&document, false)?;
         if document.get("recipient").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) {
             return Err(AppError::UnprocessableEntity("Enter the customer name before issuing this document.".into()));
         }
@@ -5862,6 +5933,9 @@ async fn issue_quote_revision_in_transaction(
         )));
     }
 
+    let rates_only = doc.get("meta_json").and_then(Value::as_object)
+        .and_then(|meta| meta.get("quote_pricing_mode")).and_then(Value::as_str) == Some("rates_only");
+    validate_issuable_content(&doc, rates_only)?;
     if doc.get("recipient").and_then(Value::as_str).is_none_or(|value| value.trim().is_empty()) {
         return Err(AppError::UnprocessableEntity("Enter the customer name before issuing this quotation.".into()));
     }

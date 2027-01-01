@@ -12,6 +12,7 @@ export interface PaymentApplicationSummaryCardProps {
   currency: string;
   retentionPercent?: number;
   taxPercent?: number;
+  hideTitle?: boolean;
   className?: string;
 }
 
@@ -20,6 +21,7 @@ export function PaymentApplicationSummaryCard({
   currency,
   retentionPercent,
   taxPercent,
+  hideTitle = false,
   className = "",
 }: PaymentApplicationSummaryCardProps) {
   const retPct = summary.retention_percent ?? retentionPercent ?? 10;
@@ -30,9 +32,11 @@ export function PaymentApplicationSummaryCard({
       className={`payment-apps-summary-card ${className}`.trim()}
       data-testid="payment-application-summary-card"
     >
-      <div className="payment-apps-summary-title">
-        Payment Application Calculations
-      </div>
+      {!hideTitle && (
+        <div className="payment-apps-summary-title">
+          Payment Application Calculations
+        </div>
+      )}
 
       <div className="payment-apps-summary-row">
         <span>Contract Total</span>
@@ -62,26 +66,32 @@ export function PaymentApplicationSummaryCard({
         </span>
       </div>
 
-      <div className="payment-apps-summary-row">
-        <span>Less: Retention Withheld ({retPct}%)</span>
-        <span className="payment-apps-text-danger">
-          -<MoneyText minor={summary.retention_amount_minor} currency={currency} locale="en-US" />
-        </span>
-      </div>
+      {retPct > 0 && (
+        <>
+          <div className="payment-apps-summary-row">
+            <span>Less: Retention Withheld ({retPct}%)</span>
+            <span className="payment-apps-text-danger">
+              -<MoneyText minor={summary.retention_amount_minor} currency={currency} locale="en-US" />
+            </span>
+          </div>
 
-      <div className="payment-apps-summary-row">
-        <span>Net Work Done (B - Retention)</span>
-        <span className="payment-apps-summary-value">
-          <MoneyText minor={summary.overall_current_minor} currency={currency} locale="en-US" />
-        </span>
-      </div>
+          <div className="payment-apps-summary-row">
+            <span>Net Work Done (B - Retention)</span>
+            <span className="payment-apps-summary-value">
+              <MoneyText minor={summary.overall_current_minor} currency={currency} locale="en-US" />
+            </span>
+          </div>
+        </>
+      )}
 
-      <div className="payment-apps-summary-row">
-        <span>VAT / Tax ({vatPct}%)</span>
-        <span className="payment-apps-text-success">
-          +<MoneyText minor={summary.tax_amount_minor} currency={currency} locale="en-US" />
-        </span>
-      </div>
+      {vatPct > 0 && (
+        <div className="payment-apps-summary-row">
+          <span>VAT / Tax ({vatPct}%)</span>
+          <span className="payment-apps-text-success">
+            +<MoneyText minor={summary.tax_amount_minor} currency={currency} locale="en-US" />
+          </span>
+        </div>
+      )}
 
       <div className="payment-apps-summary-row highlight">
         <span>Total Claim Due</span>

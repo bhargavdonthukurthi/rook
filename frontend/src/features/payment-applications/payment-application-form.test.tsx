@@ -235,19 +235,28 @@ describe("PaymentApplicationFormPage", () => {
     expect(screen.getByRole("button", { name: /Preview PDF/i })).toBeInTheDocument();
   });
 
-  test("loads organization default payment terms and inherits bank wire details dynamically", async () => {
+  test("loads organization default payment terms and inherits bank details like invoice", async () => {
     const { user } = await renderWithProviders(<PaymentApplicationFormPage />);
     expect(await screen.findByText("New Payment Application")).toBeInTheDocument();
+    expect(screen.getByDisplayValue(/Org Default: 45 Days Net/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Bank details \(Inherited from Organization Settings\)/i),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByText(/Bank details \(Inherited from Organization Settings\)/i),
+    );
     expect(
       screen.getByText(/Using shared Organization Settings bank details automatically/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/Org Default Wire: CityBank IBAN12345/i)).toBeInTheDocument();
-    expect(screen.getByDisplayValue(/Org Default: 45 Days Net/i)).toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: /Override for this application/i }),
     );
-    expect(screen.getByDisplayValue(/Org Default Wire: CityBank IBAN12345/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Custom bank details for this payment application/i),
+    ).toBeInTheDocument();
 
     await user.click(
       screen.getByRole("button", { name: /Reset to shared bank details/i }),
@@ -285,7 +294,6 @@ describe("PaymentApplicationFormPage", () => {
     expect(screen.getByDisplayValue("Site Alpha")).toBeInTheDocument();
     expect(screen.getByDisplayValue("HVAC Ductwork")).toBeInTheDocument();
     expect(screen.getByDisplayValue("30 days net from baseline")).toBeInTheDocument();
-    expect(screen.getByDisplayValue("Wire to Bank Alpha, Account 987654321")).toBeInTheDocument();
   });
 
   test("flags over-claims when lines exceed 100% and disables submit claim", async () => {

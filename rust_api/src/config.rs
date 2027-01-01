@@ -252,6 +252,13 @@ impl Config {
             .filter(|v| !v.is_empty())
     }
 
+    pub fn turnstile_secret_key(&self) -> Option<String> {
+        env::var("TURNSTILE_SECRET_KEY")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
     /// Shared secret the email provider presents on delivery webhooks
     /// (`x-webhook-token` header or `?token=` query parameter).
     pub fn email_webhook_secret(&self) -> Option<String> {

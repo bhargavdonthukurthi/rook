@@ -588,6 +588,55 @@ function PayrollSummary({
         </div>
       </div>
 
+      {(yearTotals.statutory_by_currency?.length ?? 0) > 0 && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            Statutory deductions &amp; provisions ({summary.year})
+          </h3>
+          <div className="metric-grid">
+            <StatCard
+              label="Employee statutory deductions"
+              scope="EPF / ESI / PT / GPSSA"
+              value={
+                <div>
+                  {yearTotals.statutory_by_currency.map((s) => (
+                    <div key={s.currency} className="tabular-nums">
+                      <MoneyText currency={s.currency} minor={s.employee_statutory_minor} />
+                    </div>
+                  ))}
+                </div>
+              }
+            />
+            <StatCard
+              label="Employer contributions"
+              scope="EPF / ESI / GPSSA employer share"
+              value={
+                <div>
+                  {yearTotals.statutory_by_currency.map((s) => (
+                    <div key={s.currency} className="tabular-nums">
+                      <MoneyText currency={s.currency} minor={s.employer_contribution_minor} />
+                    </div>
+                  ))}
+                </div>
+              }
+            />
+            <StatCard
+              label="Gratuity / EOSB provisions"
+              scope="Accrued end-of-service provision"
+              value={
+                <div>
+                  {yearTotals.statutory_by_currency.map((s) => (
+                    <div key={s.currency} className="tabular-nums">
+                      <MoneyText currency={s.currency} minor={s.gratuity_provision_minor} />
+                    </div>
+                  ))}
+                </div>
+              }
+            />
+          </div>
+        </div>
+      )}
+
       <div className="space-y-2">
         <h3 className="text-sm font-semibold text-foreground">
           Current queue across all periods (all time)

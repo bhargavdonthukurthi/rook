@@ -199,6 +199,18 @@ export function createAppRoutes(): RouteObject[] {
           }),
         },
         {
+          path: "/forgot-password",
+          lazy: async () => ({
+            Component: (await import("../auth/forgot-password-page")).default,
+          }),
+        },
+        {
+          path: "/reset-password",
+          lazy: async () => ({
+            Component: (await import("../auth/reset-password-page")).default,
+          }),
+        },
+        {
           path: "/invite/:token",
           lazy: async () => ({
             Component: (await import("../features/my-timesheet/invite-page"))
