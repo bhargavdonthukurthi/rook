@@ -5449,6 +5449,15 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Support customer statement history and per-invoice payment aggregation.
+    if !versions.contains(&126) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_documents_statement_customer ON documents(org_id, client_id, kind, issue_date DESC, id DESC)", ()).await?;
+        tx.execute("CREATE INDEX IF NOT EXISTS idx_invoice_payments_org_invoice ON invoice_payments(org_id, invoice_id)", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (126)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 
