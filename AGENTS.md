@@ -79,6 +79,8 @@ All agents must adhere to the master specification in **[`ARCHITECTURE.md`](./AR
 3. **Data & API Contract Discipline**:
    - Store money as integer `*_minor` and retail quantities/percentages as integer `*_milli`; use `AppError` (`{"detail": ...}`) and paged `{ data, total, limit, offset }` envelopes for retail/paged lists.
    - Keep `frontend/src/api/` typed adapters (and `docs/retail-api-contract.md` where applicable) aligned whenever backend routes or payloads change.
+   - **Credentialed Auth & CSRF Contract**: Any new `/auth/*` route calling `verify_cookie_csrf` must be added to `CREDENTIALED_AUTH_PATHS` in `frontend/src/api/client.ts` (so `X-Requested-With: solohq` is sent) and registered in `EXEMPT_ROUTES` or `ORG_ROUTES` in `rust_api/tests/tenancy_support/matrix.rs`.
+   - **Known Schema & Layout Identifiers**: The `users` table stores a user's name in `display_name` (not `full_name`). In `frontend/src/layouts`, `<AuthPage>` takes `description` (not `subtitle`).
 4. **Required Backend Verification Gate**:
    - Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo check --all-targets`, and `cargo test --all-targets` before completing backend work.
 
