@@ -1051,7 +1051,7 @@ fn compute_tax_aware_breakdown(
 
     let fallback_lines;
     let line_slice: &[(i64, String, Option<f64>)] = match lines {
-        Some(arr) if !arr.is_empty() && subtotal_minor != 0 => arr,
+        Some(arr) if !arr.is_empty() => arr,
         _ => {
             fallback_lines = vec![(subtotal_minor, "standard".to_string(), None)];
             &fallback_lines
@@ -3512,6 +3512,15 @@ pub async fn save_document_with_modules(
     if subtotal_minor.unsigned_abs() > MAX_MINOR as u64 {
         return Err(AppError::UnprocessableEntity(
             "Document subtotal exceeds the maximum allowed limit".to_string(),
+        ));
+    }
+
+    // A fixed document discount cannot be allocated across lines whose net
+    // subtotal is zero. Keep each line's tax treatment rather than fabricating
+    // a single zero-taxable line or silently dropping the discount.
+    if subtotal_minor == 0 && !discount_is_percent && to_minor(discount_value, exponent) != 0 {
+        return Err(AppError::UnprocessableEntity(
+            "A fixed discount requires a nonzero document subtotal. Use an adjustment if needed.".into(),
         ));
     }
 

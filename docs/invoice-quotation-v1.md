@@ -212,6 +212,7 @@ These are code observations, not end-to-end validation:
 - [ ] Audit and improve invoice and quote lists, details, lifecycle, sharing and relevant P1 features.
 - [x] Make typed discount, retention, shipping, adjustment and round-off values authoritative, including zero; old metadata can no longer restore cleared amounts. Direct typed backend callers must provide those fields; the HTTP adapter still copies legacy metadata when a top-level field is omitted. Unverified; review existing development fixtures and conversions.
 - [x] Reject quotation financial reports when pricing metadata cannot establish whether values are fixed or rates-only; analytics also reject missing fixed-price minor totals instead of silently omitting them. Errors identify the affected quotation by numeric ID; validation and aggregation use the same read transaction to avoid a concurrent pricing-mode change between them. Unverified.
+- [x] Preserve individual tax categories when positive and negative line amounts net to zero; reject a fixed document discount on a zero subtotal as ambiguous. Unverified; review mixed tax categories, inclusive tax and zero-subtotal documents.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
 

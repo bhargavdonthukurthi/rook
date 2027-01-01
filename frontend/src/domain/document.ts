@@ -176,6 +176,9 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
           rate: item.taxRate,
         }));
   const subtotal = sumMinor(lines.map((line) => line.amount));
+  if (subtotal === 0 && !d.discountIsPercent && toMinor(d.discountValue, exponent) !== 0) {
+    throw new RangeError("A fixed discount requires a nonzero document subtotal. Use an adjustment if needed.");
+  }
   const hasLineOverrides = hasDocumentLineTaxOverrides(d);
   const preVatRetention = d.kind === "invoice" && Boolean(d.contractId);
   if (!d.pricesIncludeTax && !hasLineOverrides)
@@ -185,10 +188,13 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
     ? percentOf(subtotal, d.discountValue)
     : toMinor(d.discountValue, exponent);
   const sourceLines =
-    lines.length > 0 && subtotal !== 0
+    lines.length > 0
       ? lines
       : [{ amount: subtotal, category: "standard" as const, rate: undefined }];
   const rawTotal = sumMinor(sourceLines.map((line) => line.amount));
+  if (rawTotal === 0 && discount !== 0) {
+    throw new RangeError("A fixed discount requires a nonzero document subtotal. Use an adjustment if needed.");
+  }
   const allocatedDiscounts = sourceLines.map(() => 0);
   if (discount !== 0 && rawTotal !== 0) {
     let allocated = 0;

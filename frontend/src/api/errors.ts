@@ -20,6 +20,7 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "A fixed discount requires a nonzero document subtotal. Use an adjustment if needed.",
   "Share-link access settings need review before sending.",
   "Share-link permissions are invalid. Review the link in Share.",
   "This quotation's validity date needs review. Please contact the sender.",

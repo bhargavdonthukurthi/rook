@@ -106,6 +106,9 @@ export const documentFormSchema = z.object({
       subtotalMinor += discountedLineMinor({ type: item.type, quantity: qty, unitPrice: price, discountPercent: discount }, exponentForCurrency(value.currencyCode));
     }
   });
+  if (!value.isCustomTable && subtotalMinor === 0 && !value.discountIsPercent && Math.round(Number(value.discountValue) * factor) !== 0) {
+    context.addIssue({ code: "custom", path: ["discountValue"], message: "A fixed discount requires a nonzero document subtotal. Use an adjustment if needed." });
+  }
   if (Math.abs(subtotalMinor) > MAX_DOCUMENT_MINOR) {
     context.addIssue({
       code: "custom",
