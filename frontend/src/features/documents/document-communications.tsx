@@ -386,7 +386,7 @@ function SharePortalDialogContent({
                 ? allowedEmail.trim() !== (activeLink.allowed_email ?? "")
                   ? { allowed_email: allowedEmail.trim() }
                   : {}
-                : activeLink.require_otp ? { allowed_email: "" } : {}),
+                : activeLink.require_otp || !activeLink.otp_settings_valid ? { allowed_email: "" } : {}),
             }
           : {}),
       });
