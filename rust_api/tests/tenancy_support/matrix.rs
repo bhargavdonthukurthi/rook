@@ -596,6 +596,36 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
     ),
     (
         "POST",
+        "/api/v1/admin/auth/login",
+        Auth::Public,
+        "platform admin credential exchange; returns pending-MFA session requiring TOTP verification",
+    ),
+    (
+        "POST",
+        "/api/v1/admin/auth/mfa/enroll",
+        Auth::Public,
+        "platform admin TOTP enrollment; requires PendingMfaAdminContext bearer token",
+    ),
+    (
+        "POST",
+        "/api/v1/admin/auth/mfa/verify",
+        Auth::Public,
+        "platform admin TOTP verification; requires PendingMfaAdminContext bearer token",
+    ),
+    (
+        "GET",
+        "/api/v1/admin/auth/me",
+        Auth::Public,
+        "platform admin profile; requires MFA-verified PlatformAdminContext bearer token",
+    ),
+    (
+        "POST",
+        "/api/v1/admin/auth/logout",
+        Auth::Public,
+        "platform admin logout; revokes current platform_admin_sessions row",
+    ),
+    (
+        "POST",
         "/api/v1/auth/refresh",
         Auth::Public,
         "refresh-token exchange; identity comes from the refresh token",

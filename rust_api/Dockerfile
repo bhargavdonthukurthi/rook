@@ -10,6 +10,7 @@ RUN mkdir -p src/bin && \
     echo "fn main() {}" > src/bin/audit_orphans.rs && \
     echo "fn main() {}" > src/bin/pii_remediate.rs && \
     echo "fn main() {}" > src/bin/restore_backup.rs && \
+    echo "fn main() {}" > src/bin/platform_owner.rs && \
     CARGO_BUILD_JOBS=2 cargo build --release --bin rust_api --bin worker && \
     rm -rf src
 

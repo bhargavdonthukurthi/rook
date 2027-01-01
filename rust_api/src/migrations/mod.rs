@@ -5110,6 +5110,59 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
+    if !versions.contains(&100) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS platform_admins (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK(role IN ('platform_owner', 'platform_admin', 'finance_admin', 'support_admin', 'auditor')),
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'suspended', 'revoked')),
+                mfa_enabled INTEGER NOT NULL DEFAULT 0,
+                totp_secret_enc TEXT,
+                recovery_codes_hash_json TEXT NOT NULL DEFAULT '[]',
+                last_mfa_at TEXT,
+                created_by_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_platform_admins_role_status
+                ON platform_admins(role, status);
+
+            CREATE TABLE IF NOT EXISTS platform_admin_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admin_id INTEGER NOT NULL REFERENCES platform_admins(id) ON DELETE CASCADE,
+                token_hash TEXT NOT NULL UNIQUE,
+                mfa_verified INTEGER NOT NULL DEFAULT 0,
+                expires_at TEXT NOT NULL,
+                revoked_at TEXT,
+                ip_address TEXT,
+                user_agent TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_platform_admin_sessions_admin
+                ON platform_admin_sessions(admin_id, revoked_at, expires_at);",
+        )
+        .await?;
+        for stmt in [
+            "ALTER TABLE orgs ADD COLUMN suspended_at TEXT",
+            "ALTER TABLE orgs ADD COLUMN suspended_reason TEXT",
+            "ALTER TABLE orgs ADD COLUMN suspended_by_admin_id INTEGER",
+            "ALTER TABLE users ADD COLUMN suspended_at TEXT",
+            "ALTER TABLE users ADD COLUMN suspended_reason TEXT",
+            "ALTER TABLE users ADD COLUMN suspended_by_admin_id INTEGER",
+        ] {
+            execute_ignore_dup(&tx, stmt).await?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (100)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
     Ok(())
 }
 

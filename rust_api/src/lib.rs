@@ -3,6 +3,7 @@
 #![allow(clippy::collapsible_if)]
 #![allow(clippy::type_complexity)]
 
+pub mod admin_auth;
 pub mod ai_extract;
 pub mod audit;
 pub mod auth;

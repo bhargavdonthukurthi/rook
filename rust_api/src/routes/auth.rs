@@ -37,7 +37,7 @@ struct TurnstileSiteverifyResponse {
     error_codes: Vec<String>,
 }
 
-async fn verify_turnstile(
+pub(crate) async fn verify_turnstile(
     state: &AppState,
     token: Option<&str>,
     remote_ip: Option<&str>,

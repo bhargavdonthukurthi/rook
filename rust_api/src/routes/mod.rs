@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod analytics;
 pub mod assignments;
 pub mod attachments;
@@ -103,6 +104,11 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/api/v1/auth/forgot-password", post(auth::forgot_password))
         .route("/api/v1/auth/reset-password", post(auth::reset_password))
+        .route("/api/v1/admin/auth/login", post(admin::admin_login))
+        .route("/api/v1/admin/auth/mfa/enroll", post(admin::admin_mfa_enroll))
+        .route("/api/v1/admin/auth/mfa/verify", post(admin::admin_mfa_verify))
+        .route("/api/v1/admin/auth/me", get(admin::admin_me))
+        .route("/api/v1/admin/auth/logout", post(admin::admin_logout))
         .layer(from_fn_with_state(auth_limiter, rate_limit_middleware));
 
     let public_limited = Router::new()
