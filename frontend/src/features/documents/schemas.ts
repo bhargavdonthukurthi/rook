@@ -18,8 +18,9 @@ const positive = decimal.refine(
   (v) => Number(v) >= 0,
   "Must be zero or greater",
 );
-const percent = positive.refine((v) => Number(v) <= 100, "Must not exceed 100");
-const itemDiscount = percent.refine((v) => Math.abs(Number(v) * 1000 - Math.round(Number(v) * 1000)) < 1e-7, "Use at most 3 decimal places");
+const percent = positive.refine((v) => Number(v) <= 100, "Must not exceed 100")
+  .refine((v) => Math.abs(Number(v) * 1000 - Math.round(Number(v) * 1000)) < 1e-7, "Use at most 3 decimal places");
+const itemDiscount = percent;
 export const documentFormSchema = z.object({
   quotePricingMode: z.enum(["priced", "rates_only"]),
   reference: z.string(),
@@ -81,6 +82,9 @@ export const documentFormSchema = z.object({
 }).superRefine((value, context) => {
   if (value.discountIsPercent && Number(value.discountValue) > 100) {
     context.addIssue({ code: "custom", path: ["discountValue"], message: "Discount cannot exceed 100%" });
+  }
+  if (value.discountIsPercent && Math.abs(Number(value.discountValue) * 1000 - Math.round(Number(value.discountValue) * 1000)) >= 1e-7) {
+    context.addIssue({ code: "custom", path: ["discountValue"], message: "Use at most 3 decimal places" });
   }
   const factor = 10 ** exponentForCurrency(value.currencyCode);
   let subtotalMinor = 0;

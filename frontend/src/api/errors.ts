@@ -20,6 +20,11 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "Tax can have at most 3 decimal places.",
+  "Retention can have at most 3 decimal places.",
+  "Percentage discount can have at most 3 decimal places.",
+  "Item tax rate can have at most 3 decimal places.",
+  "Tax rate can have at most 3 decimal places.",
   "The document's discount or tax allocation exceeds the supported limit.",
   "A fixed discount requires a nonzero document subtotal. Use an adjustment if needed.",
   "Share-link access settings need review before sending.",

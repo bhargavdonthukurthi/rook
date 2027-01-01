@@ -643,6 +643,10 @@ pub fn from_minor(minor: i64, exponent: i32) -> f64 {
     minor as f64 / scale
 }
 
+pub fn supported_percent_precision(percent: f64) -> bool {
+    percent.is_finite() && (percent * 1000.0 - (percent * 1000.0).round()).abs() < 1e-7
+}
+
 pub fn pct_milli(percent: f64) -> i64 {
     let sign = if percent < 0.0 { -1.0 } else { 1.0 };
     (sign * (percent.abs() * 1000.0 + 0.5 + 1e-9).floor()) as i64
@@ -3377,9 +3381,15 @@ pub async fn save_document_with_modules(
         if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
             return Err(AppError::UnprocessableEntity(format!("{name} must be between 0 and 100 percent.")));
         }
+        if !supported_percent_precision(percent) {
+            return Err(AppError::UnprocessableEntity(format!("{name} can have at most 3 decimal places.")));
+        }
     }
     if !discount_value.is_finite() || discount_value < 0.0 || (discount_is_percent && discount_value > 100.0) {
         return Err(AppError::UnprocessableEntity("Discount must be non-negative and a percentage cannot exceed 100.".to_string()));
+    }
+    if discount_is_percent && !supported_percent_precision(discount_value) {
+        return Err(AppError::UnprocessableEntity("Percentage discount can have at most 3 decimal places.".into()));
     }
     let scale = 10f64.powi(exponent);
     for (name, amount) in [
@@ -3480,6 +3490,10 @@ pub async fn save_document_with_modules(
                     None | Some(Value::Null) => None,
                     Some(value) => Some(value.as_f64().filter(|rate| rate.is_finite() && (0.0..=100.0).contains(rate)).ok_or_else(|| AppError::UnprocessableEntity("Document line tax rate must be between 0 and 100".to_string()))?),
                 };
+
+                if line_rate.is_some_and(|rate| !supported_percent_precision(rate)) {
+                    return Err(AppError::UnprocessableEntity("Item tax rate can have at most 3 decimal places.".into()));
+                }
 
                 tax_lines.push((line_minor, tax_cat.clone(), line_rate));
 

@@ -63,6 +63,9 @@ fn validate_schedule(payload: &CreateRecurringPayload) -> Result<(), AppError> {
     if !payload.tax_rate.is_finite() || !(0.0..=100.0).contains(&payload.tax_rate) {
         return Err(AppError::UnprocessableEntity("Tax rate must be between 0 and 100 percent.".to_string()));
     }
+    if !crate::db::documents::supported_percent_precision(payload.tax_rate) {
+        return Err(AppError::UnprocessableEntity("Tax rate can have at most 3 decimal places.".into()));
+    }
     if payload.lines.is_empty() || payload.lines.iter().any(|line| {
         line.description.trim().is_empty() || !line.quantity.is_finite() || line.quantity <= 0.0 || line.unit_price_minor < 0
     }) {
@@ -408,7 +411,7 @@ async fn generate_invoice(
     })?;
     let due_date = add_days(&run_date, due_days)?;
     let tax_rate = sched["tax_rate"].as_f64()
-        .filter(|rate| rate.is_finite() && (0.0..=100.0).contains(rate))
+        .filter(|rate| rate.is_finite() && (0.0..=100.0).contains(rate) && crate::db::documents::supported_percent_precision(*rate))
         .ok_or_else(|| AppError::UnprocessableEntity(
             "Review the recurring schedule's tax rate before generating an invoice.".into(),
         ))?;

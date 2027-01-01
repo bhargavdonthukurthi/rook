@@ -46,6 +46,14 @@ type DraftLine = {
   unit_price_minor: number | null;
 };
 
+function scheduleSettingsNeedReview(schedule: RecurringSchedule) {
+  const tax = schedule.tax_rate;
+  const due = schedule.due_days;
+  return tax === null || tax < 0 || tax > 100 ||
+    Math.abs(tax * 1000 - Math.round(tax * 1000)) >= 1e-7 ||
+    due === null || due < 0 || due > 3650;
+}
+
 export default function RecurringInvoicesPage() {
   const navigate = useNavigate();
   const { store } = useAuth();
@@ -127,8 +135,8 @@ export default function RecurringInvoicesPage() {
           }))
         : [{ description: "", quantity: "1", unit_price_minor: null }],
     );
-    setFormError(sched.due_days === null || sched.tax_rate === null
-      ? "Review and enter the missing payment due days and tax rate before saving."
+    setFormError(scheduleSettingsNeedReview(sched)
+      ? "Review the payment due days and tax rate before saving."
       : null);
     setOpen(true);
   }
@@ -144,7 +152,7 @@ export default function RecurringInvoicesPage() {
           <div className="flex items-center gap-2">
             <span className="font-medium">{row.original.title}</span>
             {!row.original.active && <Badge tone="neutral">Paused</Badge>}
-            {(row.original.due_days === null || row.original.tax_rate === null) && <Badge tone="warning">Settings need review</Badge>}
+            {scheduleSettingsNeedReview(row.original) && <Badge tone="warning">Settings need review</Badge>}
           </div>
         ),
       }),
@@ -342,6 +350,10 @@ export default function RecurringInvoicesPage() {
     }
     if (!taxRate.trim() || !Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
       setFormError("Tax must be between 0 and 100 percent.");
+      return;
+    }
+    if (Math.abs(parsedTax * 1000 - Math.round(parsedTax * 1000)) >= 1e-7) {
+      setFormError("Tax rate can have at most 3 decimal places.");
       return;
     }
     setFormError(null);

@@ -35,6 +35,12 @@ pub async fn save_tax_rate(
     tax_rate_id: Option<i64>,
     user_id: Option<i64>,
 ) -> Result<JsonValue, AppError> {
+    if !payload.percent.is_finite() || !(0.0..=100.0).contains(&payload.percent) {
+        return Err(AppError::UnprocessableEntity("Tax rate must be between 0 and 100 percent.".into()));
+    }
+    if !crate::db::documents::supported_percent_precision(payload.percent) {
+        return Err(AppError::UnprocessableEntity("Tax rate can have at most 3 decimal places.".into()));
+    }
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
         .await?;

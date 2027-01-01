@@ -214,6 +214,7 @@ These are code observations, not end-to-end validation:
 - [x] Reject quotation financial reports when pricing metadata cannot establish whether values are fixed or rates-only; analytics also reject missing fixed-price minor totals instead of silently omitting them. Errors identify the affected quotation by numeric ID; validation and aggregation use the same read transaction to avoid a concurrent pricing-mode change between them. Unverified.
 - [x] Preserve individual tax categories when positive and negative line amounts net to zero; reject a fixed document discount on a zero subtotal as ambiguous. Unverified; review mixed tax categories, inclusive tax and zero-subtotal documents.
 - [x] Check mixed-tax discount allocation and aggregate arithmetic against the browser-safe integer range rather than allowing narrowing casts or arithmetic overflow for nearly cancelling lines. Unverified.
+- [x] Align invoice/quotation, recurring and saved-tax-rate validation with the financial engine’s three-decimal percentage precision. Existing out-of-precision schedules require review before generation; no stored data was changed. Unverified.
 - [ ] Complete capability-by-capability contract, security, calculation and PDF audit; document findings here.
 - [ ] Complete competitor research when access is available; document sources and limitations here.
 
