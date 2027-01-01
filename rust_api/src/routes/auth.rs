@@ -612,7 +612,7 @@ pub async fn forgot_password(
     let conn = state.conn()?;
     let mut rows = conn
         .query(
-            "SELECT id, email, full_name FROM users WHERE LOWER(email) = LOWER(?) AND status = 'active' LIMIT 1",
+            "SELECT id, email, display_name FROM users WHERE LOWER(email) = LOWER(?) AND status = 'active' LIMIT 1",
             [LibsqlValue::Text(email.clone())],
         )
         .await?;
@@ -620,7 +620,7 @@ pub async fn forgot_password(
     if let Some(row) = rows.next().await? {
         let user_id: i64 = row.get(0)?;
         let user_email: String = row.get(1)?;
-        let full_name: String = row
+        let display_name_raw: String = row
             .get::<Option<String>>(2)?
             .unwrap_or_else(|| "there".to_string());
 
@@ -652,10 +652,10 @@ pub async fn forgot_password(
         let reset_id = conn.last_insert_rowid();
         let app_url = state.config.public_app_url();
         let reset_url = format!("{app_url}/reset-password?token={raw_token}");
-        let display_name = if full_name.trim().is_empty() {
+        let display_name = if display_name_raw.trim().is_empty() {
             "there"
         } else {
-            full_name.trim()
+            display_name_raw.trim()
         };
 
         let subject = "Reset your SoloHQ password";
