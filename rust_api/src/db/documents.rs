@@ -999,7 +999,15 @@ fn compute_tax_aware_breakdown(
     round_off: f64,
     retention_percent: f64,
     pre_vat_retention: bool,
-) -> (Breakdown, Value) {
+) -> Result<(Breakdown, Value), AppError> {
+    // Financial values also cross the browser's safe-integer boundary.
+    const MAX_SAFE: i128 = 9_007_199_254_740_991;
+    let checked = |value: i128| -> Result<i64, AppError> {
+        if !(-MAX_SAFE..=MAX_SAFE).contains(&value) {
+            return Err(AppError::UnprocessableEntity("The document's discount or tax allocation exceeds the supported limit.".into()));
+        }
+        Ok(value as i64)
+    };
     let has_line_overrides = lines
         .map(|arr| {
             arr.iter()
@@ -1036,7 +1044,7 @@ fn compute_tax_aware_breakdown(
             "total_taxable_minor": b.net,
             "total_tax_minor": b.tax,
         });
-        return (b, summary);
+        return Ok((b, summary));
     }
 
     let discount_minor = if discount_is_percent {
@@ -1058,7 +1066,8 @@ fn compute_tax_aware_breakdown(
         }
     };
 
-    let total_raw: i64 = line_slice.iter().map(|(amt, _, _)| *amt).sum();
+    // The caller has already accumulated and checked this exact subtotal.
+    let total_raw = subtotal_minor;
     let mut alloc_discounts = vec![0i64; line_slice.len()];
     if discount_minor != 0 && total_raw != 0 {
         let mut allocated = 0i64;
@@ -1069,11 +1078,13 @@ fn compute_tax_aware_breakdown(
                 max_val = amt.abs();
                 max_idx = i;
             }
-            let d = (((*amt as i128) * (discount_minor as i128)) / (total_raw as i128)) as i64;
+            let d = checked(((*amt as i128) * (discount_minor as i128)) / (total_raw as i128))?;
             alloc_discounts[i] = d;
-            allocated += d;
+            allocated = checked(allocated as i128 + d as i128)?;
         }
-        alloc_discounts[max_idx] += discount_minor - allocated;
+        alloc_discounts[max_idx] = checked(
+            alloc_discounts[max_idx] as i128 + discount_minor as i128 - allocated as i128,
+        )?;
     }
 
     let mut buckets: std::collections::BTreeMap<(String, i64), (i64, i64, f64)> =
@@ -1083,7 +1094,7 @@ fn compute_tax_aware_breakdown(
     let mut ex_tax_subtotal = 0i64;
 
     for (i, (raw_amt, cat, explicit_rate)) in line_slice.iter().enumerate() {
-        let discounted = *raw_amt - alloc_discounts[i];
+        let discounted = checked(*raw_amt as i128 - alloc_discounts[i] as i128)?;
         let eff_rate = match cat.as_str() {
             "zero_rated" | "exempt" => 0.0,
             "reverse_charge" => 0.0,
@@ -1093,13 +1104,13 @@ fn compute_tax_aware_breakdown(
             let divisor = 100.0 + eff_rate;
             let net_after_disc = ((discounted as f64) * 100.0 / divisor).round() as i64;
             let raw_ex = ((*raw_amt as f64) * 100.0 / divisor).round() as i64;
-            (raw_ex, net_after_disc, discounted - net_after_disc)
+            (raw_ex, net_after_disc, checked(discounted as i128 - net_after_disc as i128)?)
         } else {
             (*raw_amt, discounted, percent_of(discounted, eff_rate))
         };
-        ex_tax_subtotal += line_ex_raw;
-        net_total += line_taxable;
-        tax_total += line_tax;
+        ex_tax_subtotal = checked(ex_tax_subtotal as i128 + line_ex_raw as i128)?;
+        net_total = checked(net_total as i128 + line_taxable as i128)?;
+        tax_total = checked(tax_total as i128 + line_tax as i128)?;
 
         let display_rate = if cat == "reverse_charge" {
             explicit_rate.unwrap_or(doc_tax_percent).max(0.0)
@@ -1110,19 +1121,19 @@ fn compute_tax_aware_breakdown(
         let entry = buckets
             .entry((cat.clone(), rate_key))
             .or_insert((0, 0, display_rate));
-        entry.0 += line_taxable;
-        entry.1 += line_tax;
+        entry.0 = checked(entry.0 as i128 + line_taxable as i128)?;
+        entry.1 = checked(entry.1 as i128 + line_tax as i128)?;
     }
 
     let actual_discount = if prices_include_tax {
-        ex_tax_subtotal - net_total
+        checked(ex_tax_subtotal as i128 - net_total as i128)?
     } else {
         discount_minor
     };
-    let total = net_total + tax_total + shipping + adjust + rounding;
+    let total = checked(net_total as i128 + tax_total as i128 + shipping as i128 + adjust as i128 + rounding as i128)?;
     let retention_base = if pre_vat_retention { net_total } else { total };
     let retention = percent_of(retention_base, retention_percent);
-    let balance = total - retention;
+    let balance = checked(total as i128 - retention as i128)?;
 
     let categories: Vec<Value> = buckets
         .into_iter()
@@ -1143,7 +1154,7 @@ fn compute_tax_aware_breakdown(
         "total_tax_minor": tax_total,
     });
 
-    (
+    Ok((
         Breakdown {
             subtotal: ex_tax_subtotal,
             discount: actual_discount,
@@ -1157,7 +1168,7 @@ fn compute_tax_aware_breakdown(
             balance,
         },
         summary,
-    )
+    ))
 }
 
 pub fn allowed_transitions(
@@ -3538,7 +3549,7 @@ pub async fn save_document_with_modules(
         round_off,
         retention_percent,
         pre_vat_retention,
-    );
+    )?;
 
     if b.total.unsigned_abs() > MAX_MINOR as u64 || b.subtotal.unsigned_abs() > MAX_MINOR as u64 {
         return Err(AppError::UnprocessableEntity(
