@@ -1471,10 +1471,10 @@ async fn verified_portal_otp_email(
         return Ok(None);
     };
     let email = r.get::<String>(1).unwrap_or_default();
-    if let Ok(exp) = r.get::<String>(0)
-        && let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&exp)
-        && dt <= chrono::Utc::now()
-    {
+    let expiry_valid = r.get::<String>(0).ok()
+        .and_then(|expiry| chrono::DateTime::parse_from_rfc3339(&expiry).ok())
+        .is_some_and(|expiry| expiry > chrono::Utc::now());
+    if !expiry_valid || validate_email_address(&email).is_err() {
         return Ok(None);
     }
     Ok(Some(email))
@@ -2566,7 +2566,8 @@ pub async fn verify_portal_otp(
     let cid = r.get::<i64>(0).unwrap_or(0);
     let stored_hash = r.get::<String>(1).unwrap_or_default();
     let exp_str = r.get::<String>(2).unwrap_or_default();
-    let attempts = r.get::<i64>(3).unwrap_or(0);
+    let attempts = r.get::<i64>(3).ok().filter(|value| *value >= 0)
+        .ok_or_else(|| AppError::Unauthorized("Verification code is unavailable. Request a new code.".into()))?;
 
     if attempts >= 5 {
         return Err(AppError::TooManyRequests {
@@ -2574,8 +2575,8 @@ pub async fn verify_portal_otp(
             retry_after: 300,
         });
     }
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&exp_str)
-        && dt < chrono::Utc::now()
+    if chrono::DateTime::parse_from_rfc3339(&exp_str)
+        .ok().is_none_or(|expiry| expiry <= chrono::Utc::now())
     {
         return Err(AppError::Unauthorized(
             "Verification code has expired. Request a new code.".to_string(),
@@ -2586,15 +2587,15 @@ pub async fn verify_portal_otp(
         .execute(
             "UPDATE portal_otp_challenges \
              SET attempts = attempts + 1 \
-             WHERE id = ? AND verified_at IS NULL AND attempts < 5",
+             WHERE id = ? AND verified_at IS NULL AND attempts < 5
+               AND julianday(expires_at) > julianday('now')",
             [LibsqlValue::Integer(cid)],
         )
         .await?;
     if updated == 0 {
-        return Err(AppError::TooManyRequests {
-            detail: "Maximum verification attempts exceeded. Request a new code.".to_string(),
-            retry_after: 300,
-        });
+        return Err(AppError::Unauthorized(
+            "Verification code expired or is no longer available. Request a new code.".into(),
+        ));
     }
 
     let presented_hash = hash_share_token(&format!(
