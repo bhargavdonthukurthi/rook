@@ -585,12 +585,22 @@ pub async fn process_due_recurring_schedules(
     db: &Connection,
     now: DateTime<Utc>,
 ) -> Result<usize, AppError> {
-    // An organization can be one calendar day ahead of UTC. Scan candidates
-    // in pages so schedules not yet due locally cannot hide other due work.
+    // Bound the scan to schedules present at its start. Paging by immutable ID
+    // lets each one be considered once even when successful generation advances
+    // its date, and prevents persistent failures from starving later schedules.
+    let mut watermark_rows = db.query("SELECT COALESCE(MAX(id), 0) FROM recurring_schedules", ()).await?;
+    let watermark = match watermark_rows.next().await? {
+        Some(row) => row.get::<i64>(0)?,
+        None => 0,
+    };
+    while watermark_rows.next().await?.is_some() {}
+    drop(watermark_rows);
+
+    // An organization can be one calendar day ahead of UTC. Local dates are
+    // checked after loading the bounded candidate page.
     let latest_date = (now.date_naive() + Duration::days(1)).format("%Y-%m-%d").to_string();
-    let mut after_date = String::new();
     let mut after_id = 0_i64;
-    let mut due = Vec::new();
+    let mut generated = 0_usize;
     loop {
         let mut rows = db.query(
             r#"SELECT r.id, r.org_id,
@@ -602,12 +612,13 @@ pub async fn process_due_recurring_schedules(
                JOIN org_modules m ON m.org_id = r.org_id AND m.module_id = 'invoices' AND m.enabled = 1
                WHERE r.active = 1 AND r.archived_at IS NULL
                  AND substr(r.next_run_date, 1, 10) <= ?
-                 AND (r.next_run_date > ? OR (r.next_run_date = ? AND r.id > ?))
-               ORDER BY r.next_run_date ASC, r.id ASC LIMIT 200"#,
-            [LibsqlValue::Text(latest_date.clone()), LibsqlValue::Text(after_date.clone()),
-             LibsqlValue::Text(after_date.clone()), LibsqlValue::Integer(after_id)],
+                 AND r.id > ? AND r.id <= ?
+               ORDER BY r.id ASC LIMIT 200"#,
+            [LibsqlValue::Text(latest_date.clone()), LibsqlValue::Integer(after_id),
+             LibsqlValue::Integer(watermark)],
         ).await?;
         let mut count = 0;
+        let mut due = Vec::new();
         while let Some(row) = rows.next().await? {
             count += 1;
             let id = row.get_value(0)?.as_integer().copied().unwrap_or(0);
@@ -615,7 +626,6 @@ pub async fn process_due_recurring_schedules(
             let uid = row.get_value(2)?.as_integer().copied().unwrap_or(1);
             let run_date = row.get::<String>(3).unwrap_or_default();
             let timezone = row.get::<String>(4).unwrap_or_default();
-            after_date = run_date.clone();
             after_id = id;
             let local_today = timezone.trim().parse::<chrono_tz::Tz>()
                 .map(|tz| now.with_timezone(&tz).date_naive())
@@ -623,21 +633,19 @@ pub async fn process_due_recurring_schedules(
                 .format("%Y-%m-%d").to_string();
             if id > 0 && org_id > 0 && !run_date.is_empty() && run_date.as_str() <= local_today.as_str() {
                 due.push((id, org_id, uid, run_date, local_today));
-                if due.len() == 200 { break; }
             }
         }
         drop(rows);
-        if count < 200 || due.len() == 200 { break; }
-    }
 
-    let mut generated = 0_usize;
-    for (id, org_id, uid, run_date, local_today) in due {
-        match generate_invoice(db, org_id, uid, id, None, None, Some((&run_date, &local_today))).await {
-            Ok(Some(_)) => generated += 1,
-            Ok(None) => (),
-            Err(err) => tracing::warn!(org_id, schedule_id = id, error = ?err,
-                "Failed to auto-generate due recurring invoice schedule"),
+        for (id, org_id, uid, run_date, local_today) in due {
+            match generate_invoice(db, org_id, uid, id, None, None, Some((&run_date, &local_today))).await {
+                Ok(Some(_)) => generated += 1,
+                Ok(None) => (),
+                Err(err) => tracing::warn!(org_id, schedule_id = id, error = ?err,
+                    "Failed to auto-generate due recurring invoice schedule"),
+            }
         }
+        if count < 200 { break; }
     }
     Ok(generated)
 }
