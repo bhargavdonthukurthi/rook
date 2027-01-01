@@ -467,6 +467,34 @@ export class SessionStore {
     });
   }
 
+  async requestPasswordReset(
+    email: string,
+    turnstileToken?: string,
+  ): Promise<{ message: string }> {
+    return await this.authApi.request("/auth/forgot-password", {
+      method: "POST",
+      body: {
+        email: email.trim(),
+        ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
+      },
+      schema: z.object({ message: z.string() }),
+    });
+  }
+
+  async confirmPasswordReset(
+    token: string,
+    newPassword: string,
+  ): Promise<{ message: string }> {
+    return await this.authApi.request("/auth/reset-password", {
+      method: "POST",
+      body: {
+        token: token.trim(),
+        new_password: newPassword,
+      },
+      schema: z.object({ message: z.string() }),
+    });
+  }
+
   async googleLogin(): Promise<void> {
     const { epoch, sessionKey, hadSession } = this.beginLogin();
     try {

@@ -3087,6 +3087,50 @@ pub async fn send_test_email(
     }
 }
 
+pub async fn send_platform_security_email(
+    config: &Config,
+    recipient_email: &str,
+    subject: &str,
+    text_body: &str,
+    html_body: &str,
+    idempotency_key: &str,
+) -> Result<String, AppError> {
+    let limiters = email_rate_limiters(config)?;
+    let recipient = validate_email_address(recipient_email)?;
+    let settings = OrgEmailSettings {
+        mode: "platform".to_string(),
+        from_name: "SoloHQ".to_string(),
+        ..Default::default()
+    };
+    let resolved = resolve_email_provider(&settings, config, None)?;
+    if matches!(
+        resolved,
+        ResolvedEmailProvider::PlatformResend { .. }
+            | ResolvedEmailProvider::PlatformPostmark { .. }
+    ) {
+        check_email_rate_limit(
+            &limiters.platform_global,
+            "email-platform:global",
+            "Platform outbound email capacity limit reached. Please retry shortly.",
+        )?;
+    }
+    dispatch_resolved_email(
+        &resolved,
+        &settings,
+        config,
+        "SoloHQ",
+        None,
+        &recipient,
+        &EmailCopies::default(),
+        subject,
+        text_body,
+        Some(html_body),
+        None,
+        Some(idempotency_key),
+    )
+    .await
+}
+
 pub async fn send_org_email(
     conn: &Connection,
     config: &Config,

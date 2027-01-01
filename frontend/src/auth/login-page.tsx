@@ -3,7 +3,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Eye, EyeOff } from "lucide-react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { InlineAlert, Button, RHFField } from "../design-system";
 import { AuthPage } from "../layouts";
 import { ApiError, isAbort, safeMessage } from "../api/errors";
@@ -202,19 +202,27 @@ export default function LoginPage() {
             }}
           />
           {/* Fixed label + aria-pressed: the state is announced, the name never changes. */}
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-pressed={showPassword}
-            onClick={() => setShowPassword((shown) => !shown)}
-          >
-            {showPassword ? (
-              <EyeOff aria-hidden="true" />
-            ) : (
-              <Eye aria-hidden="true" />
-            )}
-            Show password
-          </Button>
+          <div className="flex items-center justify-between gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((shown) => !shown)}
+            >
+              {showPassword ? (
+                <EyeOff aria-hidden="true" />
+              ) : (
+                <Eye aria-hidden="true" />
+              )}
+              Show password
+            </Button>
+            <Link
+              to="/forgot-password"
+              className="text-sm font-medium text-secondary hover:text-foreground hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
         </fieldset>
         {TURNSTILE_SITE_KEY ? <div ref={turnstileRef} /> : null}
         {error && <InlineAlert tone="error">{error}</InlineAlert>}

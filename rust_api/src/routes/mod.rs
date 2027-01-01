@@ -101,6 +101,8 @@ pub fn create_router(state: AppState) -> Router {
             "/api/v1/auth/firebase/exchange",
             post(auth::firebase_exchange),
         )
+        .route("/api/v1/auth/forgot-password", post(auth::forgot_password))
+        .route("/api/v1/auth/reset-password", post(auth::reset_password))
         .layer(from_fn_with_state(auth_limiter, rate_limit_middleware));
 
     let public_limited = Router::new()

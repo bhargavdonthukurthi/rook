@@ -5083,6 +5083,33 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         .await?;
         tx.commit().await?;
     }
+    if !versions.contains(&99) {
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at TEXT NOT NULL,
+                used_at TEXT,
+                requested_ip TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user
+                ON password_reset_tokens(user_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_hash
+                ON password_reset_tokens(token_hash);",
+        )
+        .await?;
+        tx.execute(
+            "INSERT OR IGNORE INTO schema_migrations (version) VALUES (99)",
+            (),
+        )
+        .await?;
+        tx.commit().await?;
+    }
     Ok(())
 }
 
