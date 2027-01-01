@@ -2041,7 +2041,8 @@ pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Resu
           AND (d.kind != 'credit_note' OR d.status != 'void')
           AND (d.kind != 'quote' OR (d.is_latest_revision = 1 AND COALESCE(json_extract({meta}, '$.quote_pricing_mode'), '') != 'rates_only'))
           AND (
-            (d.total_minor IS NOT NULL AND (typeof(d.total_minor) != 'integer' OR d.total_minor < -{MAX_MINOR} OR d.total_minor > {MAX_MINOR}))
+            (LENGTH({currency}) != 3 OR {currency} NOT GLOB '[A-Z][A-Z][A-Z]')
+            OR (d.total_minor IS NOT NULL AND (typeof(d.total_minor) != 'integer' OR d.total_minor < -{MAX_MINOR} OR d.total_minor > {MAX_MINOR}))
             OR (d.total_minor IS NULL AND (typeof(d.total) NOT IN ('integer', 'real') OR ABS(CAST(d.total AS REAL)) * ({factor}) > {MAX_MINOR}))
             OR (d.kind = 'invoice' AND (
               (d.balance_due_minor IS NOT NULL AND (typeof(d.balance_due_minor) != 'integer' OR d.balance_due_minor < -{MAX_MINOR} OR d.balance_due_minor > {MAX_MINOR}))
