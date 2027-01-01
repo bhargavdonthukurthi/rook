@@ -497,6 +497,7 @@ async function renderProformaPdf(issue: boolean, args: DocumentPdfArgs): Promise
   const { spec, isCurrent } = await prepareDocumentPdf(
     org, preview, context, current, signal, saved, undefined,
     (message) => { brandingWarning = message; onBrandingWarning?.(message); },
+    undefined, false,
   );
   if (issue) {
     if (brandingWarning) throw new Error(brandingWarning);
@@ -522,6 +523,19 @@ export async function createDocumentPdfWithLayout(
   const { spec, isCurrent, signal } = await prepareDocumentPdf(...args);
   return renderDocumentPdfWithLayout(spec, isCurrent, signal);
 }
+/** Use the server-captured company details for this saved document. */
+function savedCompanyForPdf(org: Organization, saved?: DocumentRow): Organization {
+  const snapshot = saved?.company_snapshot_json;
+  if (!snapshot || snapshot.snapshot_version !== 1 || snapshot.id !== org.id) return org;
+  const result: Record<string, unknown> = { ...org };
+  for (const key of ["name", "name_arabic", "tagline", "address", "email", "phone", "website", "tax_id", "registration_number", "brand_color", "logo_url", "stamp_url", "signature_url", "letterhead_url", "bank_details", "currency", "default_pdf_template"]) {
+    result[key] = typeof snapshot[key] === "string" ? snapshot[key] : "";
+  }
+  result.meta_json = snapshot.meta_json && typeof snapshot.meta_json === "object" && !Array.isArray(snapshot.meta_json)
+    ? snapshot.meta_json : {};
+  return result as Organization;
+}
+
 /** The spec with its organization pictures loaded (all org-scoped, authenticated reads), ready for the engine. */
 async function prepareDocumentPdf(
   org: Organization,
@@ -533,8 +547,9 @@ async function prepareDocumentPdf(
   extraContext?: Record<string, string>,
   onBrandingWarning?: (message: string) => void,
   runtimeData?: TemplateRuntimeData,
+  useCompanySnapshot = true,
 ) {
-  const orgSnapshot = structuredClone(org),
+  const orgSnapshot = structuredClone(useCompanySnapshot ? savedCompanyForPdf(org, saved) : org),
     d = structuredClone(draft);
   if (
     d.orgId !== orgSnapshot.id ||

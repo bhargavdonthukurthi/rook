@@ -20,6 +20,8 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "This document is unavailable. Please contact the sender.",
+  "Open and save this draft again to capture company details before issuing.",
   "Add at least one line item with a description before issuing.",
   "Add at least one line item with a description and a positive total before issuing.",
   "Review saved document amounts before opening this report.",

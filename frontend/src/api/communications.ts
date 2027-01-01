@@ -329,6 +329,7 @@ export const publicPortalSchema = z.object({
   stripe_enabled: z.boolean().default(false),
   organization: z.record(z.string(), z.unknown()),
   document: z.record(z.string(), z.unknown()).optional(),
+  company_snapshot_available: z.boolean().optional(),
   client_tax_id: z.string().nullish(),
   paid_minor: z.number().int().optional(),
   credited_minor: z.number().int().optional(),

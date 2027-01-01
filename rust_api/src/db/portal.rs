@@ -1604,24 +1604,51 @@ fn finish_statement_currency_totals(buckets: BTreeMap<String, CurrencyBucket>) -
         .collect()
 }
 
+// Only server-owned, well-formed company snapshots may replace the current
+// organization profile. Null means an older document with no saved snapshot.
+fn saved_company_snapshot<'a>(document: &'a JsonValue, org_id: i64) -> Result<Option<&'a serde_json::Map<String, JsonValue>>, AppError> {
+    match document.get("company_snapshot_json") {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(value) => {
+            let snapshot = value.as_object().ok_or_else(|| AppError::UnprocessableEntity("This document is unavailable. Please contact the sender.".into()))?;
+            if snapshot.get("snapshot_version").and_then(JsonValue::as_i64) != Some(1)
+                || snapshot.get("id").and_then(JsonValue::as_i64) != Some(org_id)
+                || snapshot.get("name").and_then(JsonValue::as_str).is_none_or(|name| name.trim().is_empty()) {
+                return Err(AppError::UnprocessableEntity("This document is unavailable. Please contact the sender.".into()));
+            }
+            Ok(Some(snapshot))
+        }
+    }
+}
+
 pub async fn get_public_portal_logo(
     conn: &Connection,
     storage: &ObjectStorage,
     raw_token: &str,
 ) -> Result<(Vec<u8>, &'static str), AppError> {
     let target = resolve_active_link(conn, raw_token).await?;
-    let mut rows = conn
-        .query(
-            "SELECT logo_url FROM orgs WHERE id = ?",
-            [LibsqlValue::Integer(target.org_id)],
-        )
-        .await?;
-    let r = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
-    let logo_val = r.get_value(0)?;
-    let raw_logo = logo_val
-        .as_text()
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+    let saved_logo = if target.entity_type == "document" {
+        let mut rows = conn.query(
+            "SELECT company_snapshot_json FROM documents WHERE org_id = ? AND id = ?",
+            [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
+        ).await?;
+        let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+        let document = row_to_json(&row)?;
+        while rows.next().await?.is_some() {}
+        saved_company_snapshot(&document, target.org_id)?.map(|snapshot| {
+            snapshot.get("logo_url").and_then(JsonValue::as_str).unwrap_or("").trim().to_string()
+        })
+    } else { None };
+    let raw_logo = match saved_logo {
+        Some(logo) => logo,
+        None => {
+            let mut rows = conn.query("SELECT logo_url FROM orgs WHERE id = ?", [LibsqlValue::Integer(target.org_id)]).await?;
+            let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+            let logo = row.get_value(0)?.as_text().map(|s| s.trim().to_string()).unwrap_or_default();
+            while rows.next().await?.is_some() {}
+            logo
+        }
+    };
     if raw_logo.is_empty() {
         return Err(AppError::ResourceNotFound);
     }
@@ -1698,7 +1725,7 @@ pub async fn get_public_portal(
                  issue_date, due_date, project, notes, tax_percent, prices_include_tax, tax_summary_json, payment_link_url, \
                  items_json, currency, subtotal_minor, discount_amount_minor, tax_amount_minor, shipping_charges_minor, \
                  adjustment_minor, round_off_minor, total_minor, balance_due_minor, retention_percent, \
-                 retention_amount_minor, retention_status, payment_terms, bank_details, meta_json, \
+                 retention_amount_minor, retention_status, payment_terms, bank_details, meta_json, company_snapshot_json, \
                  quote_family_id, revision_number, quote_expires_at, issued_at, issued_pdf_storage_key, storage_key, pdf_reference, \
                  ({}) AS quote_pricing_valid FROM documents WHERE org_id = ? AND id = ?", crate::db::documents::QUOTE_PRICING_VALID_SQL),
                 [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
@@ -1727,6 +1754,19 @@ pub async fn get_public_portal(
         if doc_kind == "credit_note" && doc.get("status").and_then(JsonValue::as_str) != Some("approved") {
             return Err(AppError::CustomNotFound("This credit note is not available in the portal.".to_string()));
         }
+        let company_snapshot = saved_company_snapshot(&doc, target.org_id)?.cloned();
+        if let (Some(profile), Some(snapshot)) = (organization.as_object_mut(), company_snapshot.as_ref()) {
+            for key in ["name", "name_arabic", "address", "email", "phone", "website", "tax_id", "registration_number", "brand_color", "currency"] {
+                profile.insert(key.into(), snapshot.get(key).cloned().unwrap_or(JsonValue::Null));
+            }
+            let has_logo = snapshot.get("logo_url").and_then(JsonValue::as_str).is_some_and(|value| !value.trim().is_empty());
+            profile.insert("has_logo".into(), JsonValue::Bool(has_logo));
+            let path = if has_logo {
+                let encoded = utf8_percent_encode(raw_token.trim(), NON_ALPHANUMERIC).to_string();
+                JsonValue::String(format!("/api/v1/public/portal/{encoded}/logo"))
+            } else { JsonValue::Null };
+            profile.insert("portal_logo_path".into(), path);
+        }
         let has_issued_pdf = doc
             .get("issued_pdf_storage_key")
             .and_then(|v| v.as_str())
@@ -1748,6 +1788,7 @@ pub async fn get_public_portal(
 
         if let JsonValue::Object(ref mut map) = doc {
             map.remove("quote_pricing_valid");
+            map.remove("company_snapshot_json");
             map.remove("issued_pdf_storage_key");
             map.remove("storage_key");
             map.remove("pdf_reference");
@@ -1823,6 +1864,7 @@ pub async fn get_public_portal(
             "stripe_enabled": stripe_enabled,
             "organization": organization,
             "document": doc,
+            "company_snapshot_available": company_snapshot.is_some(),
             "client_tax_id": client_tax_id,
             "paid_minor": paid_minor,
             "credited_minor": credited_minor,

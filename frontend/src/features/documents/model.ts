@@ -119,6 +119,13 @@ export const documentRowSchema = z.object({
   withdrawn_at: z.string().nullish(),
   withdrawn_reason: z.string().nullish(),
   meta_json: metadataSchema,
+  company_snapshot_json: z.unknown().transform((value): Record<string, unknown> | null => {
+    if (typeof value === "string") {
+      try { value = JSON.parse(value) as unknown; } catch { return null; }
+    }
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown> : null;
+  }).optional(),
   quote_pricing_valid: z.union([z.boolean(), z.number()]).nullish(),
   created_at: rowText,
   updated_at: rowText,

@@ -1980,6 +1980,12 @@ pub async fn ensure_document_reference(
 /// Check only the active saved items; alternate editor-only content is never
 /// part of the issued document. Rates-only quotations have no fixed total.
 fn validate_issuable_content(document: &Value, rates_only: bool) -> Result<(), AppError> {
+    let company = document.get("company_snapshot_json").and_then(Value::as_object);
+    if company.is_none_or(|snapshot| snapshot.get("snapshot_version").and_then(Value::as_i64) != Some(1)
+        || snapshot.get("id").and_then(Value::as_i64) != document.get("org_id").and_then(Value::as_i64)
+        || snapshot.get("name").and_then(Value::as_str).is_none_or(|name| name.trim().is_empty())) {
+        return Err(AppError::UnprocessableEntity("Open and save this draft again to capture company details before issuing.".into()));
+    }
     fn table_has_content(table: &Value) -> bool {
         let row_has_content = |row: &Value| row.as_array().is_some_and(|cells| {
             cells.iter().filter_map(Value::as_str).any(|cell| {
@@ -4063,6 +4069,33 @@ pub async fn save_document_with_modules(
 
     let existing_columns = get_document_columns(db).await?;
 
+    // This server-owned snapshot is separate from client-controlled metadata.
+    // It is captured in the document save transaction and later used to render
+    // the PDF and customer-facing company details for this saved revision.
+    let company_snapshot = if existing_columns.contains("company_snapshot_json") {
+        let mut rows = db.query(
+            "SELECT id, name, name_arabic, tagline, address, email, phone, website, tax_id, registration_number, brand_color, logo_url, stamp_url, signature_url, letterhead_url, bank_details, currency, default_pdf_template, meta_json FROM orgs WHERE id = ?",
+            [org_id],
+        ).await?;
+        let row = rows.next().await?.ok_or(AppError::ResourceNotFound)?;
+        let mut snapshot = row_to_json(&row)?;
+        while rows.next().await?.is_some() {}
+        if let Some(object) = snapshot.as_object_mut() {
+            let safe_meta = object.get("meta_json").and_then(Value::as_object).map(|meta| {
+                let mut allowed = serde_json::Map::new();
+                for key in ["short_name", "name_arabic", "arabic_name"] {
+                    if let Some(value) = meta.get(key).and_then(Value::as_str) {
+                        allowed.insert(key.to_string(), Value::String(value.to_string()));
+                    }
+                }
+                Value::Object(allowed)
+            }).unwrap_or_else(|| json!({}));
+            object.insert("meta_json".into(), safe_meta);
+            object.insert("snapshot_version".into(), json!(1));
+        }
+        Some(snapshot.to_string())
+    } else { None };
+
     let meta_json_str =
         serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
     let items_json_str =
@@ -4133,6 +4166,10 @@ pub async fn save_document_with_modules(
             LibsqlValue::Text(meta_json_str.clone()),
         ];
 
+        if let Some(snapshot) = company_snapshot.as_ref() {
+            set_clauses.push("company_snapshot_json=?".to_string());
+            args.push(LibsqlValue::Text(snapshot.clone()));
+        }
         if existing_columns.contains("project") {
             set_clauses.push("project=?".to_string());
             args.push(LibsqlValue::Text(payload.project.clone()));
@@ -4364,6 +4401,10 @@ pub async fn save_document_with_modules(
             LibsqlValue::Text(meta_json_str.clone()),
         ];
 
+        if let Some(snapshot) = company_snapshot.as_ref() {
+            cols.push("company_snapshot_json".to_string());
+            args.push(LibsqlValue::Text(snapshot.clone()));
+        }
         if existing_columns.contains("project") {
             cols.push("project".to_string());
             args.push(LibsqlValue::Text(payload.project.clone()));

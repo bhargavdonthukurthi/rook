@@ -5485,6 +5485,14 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // A server-owned draft snapshot lets rendered documents retain company details.
+    if !versions.contains(&127) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        execute_ignore_dup(&tx, "ALTER TABLE documents ADD COLUMN company_snapshot_json TEXT").await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (127)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

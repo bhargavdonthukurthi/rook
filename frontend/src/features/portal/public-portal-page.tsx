@@ -498,6 +498,7 @@ export default function PublicPortalPage() {
         {!isQuotePortal && actionError && <InlineAlert tone="error">{actionError}</InlineAlert>}
         {actionSuccess && <InlineAlert tone="success">{actionSuccess}</InlineAlert>}
         {refreshWarning && <InlineAlert tone="warning">{refreshWarning}</InlineAlert>}
+        {data.entity_type === "document" && data.document && data.company_snapshot_available === false && <InlineAlert tone="info">Company details shown here reflect the current profile. Refer to the issued PDF for the original document.</InlineAlert>}
 
         {isQuotePortal && data.document && (
           <PortalQuoteView
