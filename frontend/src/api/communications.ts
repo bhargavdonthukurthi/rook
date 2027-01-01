@@ -337,6 +337,8 @@ export const publicPortalSchema = z.object({
   quote_responses: z.array(quoteResponseSchema).optional(),
   client: z.record(z.string(), z.unknown()).optional(),
   documents: z.array(z.record(z.string(), z.unknown())).optional(),
+  documents_truncated: z.boolean().default(false),
+  payments_truncated: z.boolean().default(false),
   currency_totals: z.array(portalCurrencyTotalSchema).optional(),
   advance_totals: z.array(z.object({ currency: z.string(), available_minor: z.number().int().safe().nonnegative() })).optional(),
   entries: z.array(z.record(z.string(), z.unknown())).optional(),

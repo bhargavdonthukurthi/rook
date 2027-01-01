@@ -695,6 +695,8 @@ export default function PublicPortalPage() {
             client={data.client}
             organization={data.organization}
             rawDocuments={data.documents}
+            documentsTruncated={data.documents_truncated}
+            paymentsTruncated={data.payments_truncated}
             rawEntries={data.entries}
             payments={data.payments ?? []}
             currencyTotals={data.currency_totals}

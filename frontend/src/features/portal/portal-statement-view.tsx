@@ -98,6 +98,8 @@ export function PortalStatementView({
   client,
   organization,
   rawDocuments,
+  documentsTruncated = false,
+  paymentsTruncated = false,
   rawEntries,
   payments,
   currencyTotals,
@@ -107,6 +109,8 @@ export function PortalStatementView({
   client: Record<string, unknown>;
   organization: Record<string, unknown>;
   rawDocuments?: Record<string, unknown>[];
+  documentsTruncated?: boolean;
+  paymentsTruncated?: boolean;
   rawEntries?: Record<string, unknown>[];
   payments: PortalPaymentRow[];
   currencyTotals?: PortalCurrencyTotal[];
@@ -341,6 +345,13 @@ export function PortalStatementView({
         </div>
       </section>
 
+      {(documentsTruncated || paymentsTruncated) && (
+        <InlineAlert tone="warning">
+          {documentsTruncated && "The document list shows the latest 200 records; account totals include all matching documents. The PDF download is unavailable for this partial history. "}
+          {paymentsTruncated && "The payment list shows the latest 100 entries. "}
+          Contact the business for a complete statement.
+        </InlineAlert>
+      )}
       {effectiveCurrencyTotals.length > 1 && (
         <InlineAlert tone="info">
           This account has documents in multiple currencies (
@@ -479,6 +490,7 @@ export function PortalStatementView({
                 size="sm"
                 className="flex-1"
                 pending={pdfPending}
+                disabled={documentsTruncated}
                 onClick={() => {
                   setPdfError(null);
                   setPdfPending(true);

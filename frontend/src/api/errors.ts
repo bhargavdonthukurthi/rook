@@ -20,6 +20,7 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "This statement is unavailable. Please contact the sender.",
   "Review the recurring schedule's payment due days before generating an invoice.",
   "Review the recurring schedule's tax rate before generating an invoice.",
   "Approve or complete this milestone before creating its invoice.",

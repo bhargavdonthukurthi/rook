@@ -1517,60 +1517,47 @@ struct CurrencyBucket {
     overdue_count: i64,
 }
 
-fn compute_statement_currency_totals(
-    documents: &[JsonValue],
+fn accumulate_statement_currency_totals(
+    buckets: &mut BTreeMap<String, CurrencyBucket>,
+    doc: &JsonValue,
     default_currency: &str,
     today: &str,
-) -> Vec<JsonValue> {
-    let mut buckets: BTreeMap<String, CurrencyBucket> = BTreeMap::new();
-    for doc in documents {
-        let kind = doc.get("kind").and_then(|v| v.as_str()).unwrap_or("");
-        let currency = doc
-            .get("currency")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(default_currency)
-            .to_string();
-        let entry = buckets.entry(currency).or_default();
-        let total_minor = doc.get("total_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-        if kind == "credit_note" {
-            entry.credited_minor += total_minor;
-            continue;
-        }
-        if kind != "invoice" {
-            continue;
-        }
-        let paid_minor = doc.get("paid_minor").and_then(|v| v.as_i64()).unwrap_or(0);
-        let balance_due_minor = doc
-            .get("balance_due_minor")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let retention_amount_minor = doc
-            .get("retention_amount_minor")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0);
-        let retention_status = doc
-            .get("retention_status")
-            .and_then(|v| v.as_str())
-            .unwrap_or("held");
-        let status = doc.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        let due_date = doc.get("due_date").and_then(|v| v.as_str()).unwrap_or("");
-
-        entry.invoiced_minor += total_minor;
-        entry.paid_minor += paid_minor;
-        entry.balance_due_minor += balance_due_minor;
-        if retention_amount_minor > 0 && retention_status != "released" {
-            entry.retention_held_minor += retention_amount_minor;
-        }
-        if balance_due_minor > 0 {
-            entry.open_count += 1;
-            if status == "overdue" || (!due_date.is_empty() && due_date < today) {
-                entry.overdue_count += 1;
-            }
+) -> Result<(), AppError> {
+    let unavailable = || AppError::UnprocessableEntity(
+        "This statement is unavailable. Please contact the sender.".into(),
+    );
+    let kind = doc.get("kind").and_then(JsonValue::as_str).unwrap_or("");
+    if kind != "invoice" && kind != "credit_note" { return Ok(()); }
+    let currency = doc.get("currency").and_then(JsonValue::as_str)
+        .map(str::trim).filter(|s| !s.is_empty()).unwrap_or(default_currency).to_string();
+    let entry = buckets.entry(currency).or_default();
+    let total = doc.get("total_minor").and_then(JsonValue::as_i64).ok_or_else(unavailable)?;
+    if kind == "credit_note" {
+        entry.credited_minor = entry.credited_minor.checked_add(total).ok_or_else(unavailable)?;
+        return Ok(());
+    }
+    let paid = doc.get("paid_minor").and_then(JsonValue::as_i64).ok_or_else(unavailable)?;
+    let balance = doc.get("balance_due_minor").and_then(JsonValue::as_i64).ok_or_else(unavailable)?;
+    let retention = doc.get("retention_amount_minor").and_then(JsonValue::as_i64).unwrap_or(0);
+    let retention_status = doc.get("retention_status").and_then(JsonValue::as_str).unwrap_or("held");
+    let status = doc.get("status").and_then(JsonValue::as_str).unwrap_or("");
+    let due_date = doc.get("due_date").and_then(JsonValue::as_str).unwrap_or("");
+    entry.invoiced_minor = entry.invoiced_minor.checked_add(total).ok_or_else(unavailable)?;
+    entry.paid_minor = entry.paid_minor.checked_add(paid).ok_or_else(unavailable)?;
+    entry.balance_due_minor = entry.balance_due_minor.checked_add(balance).ok_or_else(unavailable)?;
+    if retention > 0 && retention_status != "released" {
+        entry.retention_held_minor = entry.retention_held_minor.checked_add(retention).ok_or_else(unavailable)?;
+    }
+    if balance > 0 {
+        entry.open_count = entry.open_count.checked_add(1).ok_or_else(unavailable)?;
+        if status == "overdue" || (!due_date.is_empty() && due_date < today) {
+            entry.overdue_count = entry.overdue_count.checked_add(1).ok_or_else(unavailable)?;
         }
     }
+    Ok(())
+}
 
+fn finish_statement_currency_totals(buckets: BTreeMap<String, CurrencyBucket>) -> Vec<JsonValue> {
     buckets
         .into_iter()
         .map(|(currency, b)| {
@@ -1838,14 +1825,36 @@ pub async fn get_public_portal(
              d.total_minor, d.balance_due_minor, d.retention_amount_minor, d.retention_status, \
              COALESCE((SELECT SUM(p.amount_minor) FROM invoice_payments p WHERE p.org_id = d.org_id AND p.invoice_id = d.id), 0) + COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = d.org_id AND a.invoice_id = d.id AND a.reversed_at IS NULL), 0) AS paid_minor \
              FROM documents d WHERE d.org_id = ? AND d.client_id = ? AND d.kind IN ('invoice', 'credit_note') AND d.status NOT IN ('draft', 'void') \
-             ORDER BY d.issue_date DESC, d.id DESC LIMIT 200",
+             ORDER BY d.issue_date DESC, d.id DESC",
             [LibsqlValue::Integer(target.org_id), LibsqlValue::Integer(target.entity_id)],
         )
         .await?;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let mut buckets = BTreeMap::new();
     let mut documents = Vec::new();
+    let mut documents_truncated = false;
     while let Some(ir) = inv_rows.next().await? {
-        documents.push(row_to_json(&ir)?);
+        let document = row_to_json(&ir)?;
+        accumulate_statement_currency_totals(&mut buckets, &document, &org_currency, &today)?;
+        if documents.len() < 200 {
+            documents.push(document);
+        } else {
+            documents_truncated = true;
+        }
     }
+    // The browser uses integer minor units as JavaScript numbers. Do not send
+    // totals it cannot represent exactly even when they still fit in i64.
+    const MAX_SAFE_MINOR: u64 = 9_007_199_254_740_991;
+    if buckets.values().any(|bucket| [
+        bucket.invoiced_minor, bucket.credited_minor, bucket.paid_minor,
+        bucket.retention_held_minor, bucket.balance_due_minor,
+        bucket.open_count, bucket.overdue_count,
+    ].iter().any(|value| value.unsigned_abs() > MAX_SAFE_MINOR)) {
+        return Err(AppError::UnprocessableEntity(
+            "This statement is unavailable. Please contact the sender.".into(),
+        ));
+    }
+    let currency_totals = finish_statement_currency_totals(buckets);
 
     let mut stmt_pay_rows = conn
         .query(
@@ -1857,7 +1866,7 @@ pub async fn get_public_portal(
              UNION ALL SELECT -a.id, a.invoice_id, d.reference, a.amount_minor, substr(a.created_at, 1, 10), 'Customer credit', '', COALESCE(NULLIF(d.currency, ''), ?1) \
              FROM customer_credit_applications a JOIN documents d ON d.id = a.invoice_id AND d.org_id = a.org_id \
              WHERE a.org_id = ?2 AND d.client_id = ?3 AND d.kind = 'invoice' AND d.status NOT IN ('draft', 'void') AND a.reversed_at IS NULL \
-             ORDER BY payment_date DESC, id DESC LIMIT 100",
+             ORDER BY payment_date DESC, id DESC LIMIT 101",
             [
                 LibsqlValue::Text(org_currency.clone()),
                 LibsqlValue::Integer(target.org_id),
@@ -1870,8 +1879,8 @@ pub async fn get_public_portal(
         statement_payments.push(row_to_json(&pr)?);
     }
 
-    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
-    let currency_totals = compute_statement_currency_totals(&documents, &org_currency, &today);
+    let payments_truncated = statement_payments.len() > 100;
+    statement_payments.truncate(100);
     let mut advance_rows = conn.query("SELECT r.currency, SUM(r.amount_minor - COALESCE((SELECT SUM(a.amount_minor) FROM customer_credit_applications a WHERE a.org_id = r.org_id AND a.credit_id = r.id AND a.reversed_at IS NULL), 0) - COALESCE((SELECT SUM(f.amount_minor) FROM customer_credit_refunds f WHERE f.org_id = r.org_id AND f.credit_id = r.id AND f.reversed_at IS NULL), 0)) AS available_minor FROM customer_credit_receipts r WHERE r.org_id = ? AND r.client_id = ? AND r.reversed_at IS NULL GROUP BY r.currency HAVING available_minor > 0 ORDER BY r.currency", [target.org_id, target.entity_id]).await?;
     let mut advance_totals = Vec::new();
     while let Some(row) = advance_rows.next().await? { advance_totals.push(row_to_json(&row)?); }
@@ -1887,7 +1896,9 @@ pub async fn get_public_portal(
         "organization": organization,
         "client": client,
         "documents": documents,
+        "documents_truncated": documents_truncated,
         "payments": statement_payments,
+        "payments_truncated": payments_truncated,
         "currency_totals": currency_totals,
         "advance_totals": advance_totals
     }))
