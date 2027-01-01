@@ -20,6 +20,7 @@ const messages: Record<number, string> = {
 };
 // Exact public messages only. Never render arbitrary detail/msg/input/context or provider exceptions.
 const publicDetails = new Set([
+  "This quotation's validity date needs review. Please contact the sender.",
   "Review the link's verification setting before saving.",
   "This portal link has expired or its expiry needs review.",
   "This statement is unavailable. Please contact the sender.",

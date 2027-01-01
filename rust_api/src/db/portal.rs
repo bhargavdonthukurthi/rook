@@ -1922,24 +1922,24 @@ pub async fn get_public_portal(
     }))
 }
 
-fn is_quote_expired(raw: &str) -> bool {
+fn is_quote_expired(raw: &str) -> Option<bool> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return false;
+        return None;
     }
     let now = chrono::Utc::now();
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
-        return dt < now;
+        return Some(dt < now);
     }
     if let Ok(ndt) = chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S")
         .or_else(|_| chrono::NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S"))
     {
-        return ndt < now.naive_utc();
+        return Some(ndt < now.naive_utc());
     }
     if let Ok(date) = chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
-        return date < now.date_naive();
+        return Some(date < now.date_naive());
     }
-    false
+    None
 }
 
 pub async fn respond_to_public_quote(
@@ -2146,10 +2146,12 @@ pub async fn respond_to_public_quote(
     if issued_at.is_none() {
         return Err(AppError::Conflict("This quotation has not been issued yet.".to_string()));
     }
-    if let Some(exp) = quote_expires_at.as_deref().or(due_date.as_deref())
-        && is_quote_expired(exp)
-    {
-        return Err(AppError::Conflict("This quotation has expired. Please request a revised quotation.".to_string()));
+    if let Some(exp) = quote_expires_at.as_deref().or(due_date.as_deref()) {
+        match is_quote_expired(exp) {
+            Some(true) => return Err(AppError::Conflict("This quotation has expired. Please request a revised quotation.".into())),
+            None => return Err(AppError::Conflict("This quotation's validity date needs review. Please contact the sender.".into())),
+            Some(false) => (),
+        }
     }
     if !matches!(status.as_str(), "open" | "changes_requested") {
         return Err(AppError::Conflict(format!(
