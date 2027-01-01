@@ -729,7 +729,8 @@ pub async fn list_share_links(
     let mut rows = if let Some(fam_id) = quote_family_id {
         conn.query(
             "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at, \
-             quote_family_id, portal_permissions_json, require_otp, allowed_email \
+             quote_family_id, portal_permissions_json, CAST(portal_permissions_json AS TEXT) AS portal_permissions_raw, \
+             require_otp, allowed_email, CASE WHEN typeof(require_otp) = 'integer' AND require_otp IN (0, 1) THEN 1 ELSE 0 END AS otp_settings_valid \
              FROM document_share_links \
              WHERE org_id = ? AND entity_type = ? \
                AND (entity_id = ? OR quote_family_id = ? \
@@ -748,7 +749,8 @@ pub async fn list_share_links(
     } else {
         conn.query(
             "SELECT id, org_id, entity_type, entity_id, allow_payment, expires_at, revoked_at, last_viewed_at, created_at, \
-             quote_family_id, portal_permissions_json, require_otp, allowed_email \
+             quote_family_id, portal_permissions_json, CAST(portal_permissions_json AS TEXT) AS portal_permissions_raw, \
+             require_otp, allowed_email, CASE WHEN typeof(require_otp) = 'integer' AND require_otp IN (0, 1) THEN 1 ELSE 0 END AS otp_settings_valid \
              FROM document_share_links WHERE org_id = ? AND entity_type = ? AND entity_id = ? ORDER BY id DESC LIMIT 50",
             [
                 LibsqlValue::Integer(org_id),
@@ -1231,7 +1233,13 @@ pub async fn update_share_link_settings(
         .ok()
         .flatten()
         .unwrap_or_else(|| "{}".to_string());
-    let mut require_otp = r.get::<i64>(4).unwrap_or(0) != 0;
+    let mut require_otp = match r.get::<i64>(4).ok() {
+        Some(0) => false,
+        Some(1) => true,
+        _ => payload.require_otp.ok_or_else(|| AppError::Conflict(
+            "Review the link's verification setting before saving.".into(),
+        ))?,
+    };
     let mut allowed_email = r.get::<Option<String>>(5).ok().flatten();
 
     if let Some(ap) = payload.allow_payment {
@@ -1365,13 +1373,22 @@ async fn resolve_active_link(conn: &Connection, raw_token: &str) -> Result<Share
         .unwrap_or_default();
     let mut entity_id = r.get_value(3)?.as_integer().copied().unwrap_or(0);
     let quote_family_id = r.get_value(7)?.as_integer().copied().filter(|&id| id > 0);
-    let perms_raw = r
-        .get_value(8)?
-        .as_text()
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| "{}".to_string());
-    let permissions: PortalPermissions = serde_json::from_str(&perms_raw).unwrap_or_default();
-    let require_otp = r.get_value(9)?.as_integer().copied().unwrap_or(0) != 0;
+    // Corrupt security settings must not silently become permissive defaults.
+    // Missing keys in a valid object still follow PortalPermissions defaults.
+    let perms_raw = r.get_value(8)?.as_text().map(str::to_string)
+        .ok_or_else(|| AppError::CustomNotFound("Share link is unavailable".into()))?;
+    let permissions_value: JsonValue = serde_json::from_str(&perms_raw)
+        .map_err(|_| AppError::CustomNotFound("Share link is unavailable".into()))?;
+    if !permissions_value.is_object() {
+        return Err(AppError::CustomNotFound("Share link is unavailable".into()));
+    }
+    let permissions: PortalPermissions = serde_json::from_value(permissions_value)
+        .map_err(|_| AppError::CustomNotFound("Share link is unavailable".into()))?;
+    let require_otp = match r.get_value(9)?.as_integer().copied() {
+        Some(0) => false,
+        Some(1) => true,
+        _ => return Err(AppError::CustomNotFound("Share link is unavailable".into())),
+    };
     let allowed_email = r
         .get_value(10)?
         .as_text()

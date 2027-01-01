@@ -237,9 +237,7 @@ export const shareLinkSchema = z.object({
     .optional()
     .transform((v) => v === true || v === 1),
   quote_family_id: z.number().int().nullish(),
-  portal_permissions_json: z
-    .union([z.string(), z.record(z.string(), z.unknown())])
-    .nullish()
+  portal_permissions_json: z.unknown()
     .transform((v): Record<string, unknown> | null => {
       if (!v) return null;
       if (typeof v === "string") {
@@ -252,12 +250,13 @@ export const shareLinkSchema = z.object({
           return null;
         }
       }
-      return v;
+      return typeof v === "object" && !Array.isArray(v)
+        ? v as Record<string, unknown> : null;
     }),
-  require_otp: z
-    .union([z.boolean(), z.number(), z.null()])
-    .optional()
-    .transform((v) => v === true || v === 1),
+  portal_permissions_raw: z.string().nullish(),
+  require_otp: z.unknown().transform((v) => v === true || v === 1),
+  otp_settings_valid: z.union([z.boolean(), z.number()]).optional()
+    .transform((v) => v === undefined || v === true || v === 1),
   allowed_email: z.string().nullish(),
   expires_at: z.string().nullish(),
   last_viewed_at: z.string().nullish(),

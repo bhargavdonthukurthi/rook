@@ -318,23 +318,29 @@ function SharePortalDialogContent({
   if (lastHydratedKey !== hydratedLinkKey) {
     setLastHydratedKey(hydratedLinkKey);
     if (open && activeLink) {
-      setRequireOtp(Boolean(activeLink.require_otp));
+      setRequireOtp(!activeLink.otp_settings_valid || Boolean(activeLink.require_otp));
       setAllowedEmail(activeLink.allowed_email ?? "");
       // Default expiry dropdown to "keep" when managing an existing link so admins
       // only extend/reset expiry intentionally.
       setExpiresInDays("keep");
-      const savedPermissions = activeLink.portal_permissions_json;
-      // The backend falls back to all defaults if any known value has an
-      // invalid type; display the same effective permissions before editing.
+      let savedPermissions = activeLink.portal_permissions_json;
+      // Generic row serialization substitutes an empty object for unreadable JSON.
+      if (activeLink.portal_permissions_raw !== undefined) {
+        try {
+          const raw: unknown = JSON.parse(activeLink.portal_permissions_raw ?? "");
+          savedPermissions = raw && typeof raw === "object" && !Array.isArray(raw)
+            ? raw as Record<string, unknown> : null;
+        } catch { savedPermissions = null; }
+      }
       const keys = ["can_accept", "can_decline", "can_request_changes", "can_download_pdf"];
-      const perms = savedPermissions && keys.some((key) => key in savedPermissions && typeof savedPermissions[key] !== "boolean")
-        ? null
-        : savedPermissions;
-      // Missing permission keys default to true on the API.
-      setCanAccept(typeof perms?.can_accept === "boolean" ? perms.can_accept : true);
-      setCanDecline(typeof perms?.can_decline === "boolean" ? perms.can_decline : true);
-      setCanRequestChanges(typeof perms?.can_request_changes === "boolean" ? perms.can_request_changes : true);
-      setCanDownloadPdf(typeof perms?.can_download_pdf === "boolean" ? perms.can_download_pdf : true);
+      const permissionsInvalid = !savedPermissions || keys.some((key) => key in savedPermissions && typeof savedPermissions[key] !== "boolean");
+      const perms = permissionsInvalid ? null : savedPermissions;
+      // Invalid saved settings disable access until the owner explicitly saves
+      // a reviewed set. Missing keys in a valid object use the API defaults.
+      setCanAccept(typeof perms?.can_accept === "boolean" ? perms.can_accept : !permissionsInvalid);
+      setCanDecline(typeof perms?.can_decline === "boolean" ? perms.can_decline : !permissionsInvalid);
+      setCanRequestChanges(typeof perms?.can_request_changes === "boolean" ? perms.can_request_changes : !permissionsInvalid);
+      setCanDownloadPdf(typeof perms?.can_download_pdf === "boolean" ? perms.can_download_pdf : !permissionsInvalid);
     } else if (open && !activeLink) {
       setCanAccept(true);
       setCanDecline(true);
@@ -375,7 +381,7 @@ function SharePortalDialogContent({
               },
               // Unchanged access details are omitted so saving an expiry or
               // permission does not invalidate the recipient's OTP session.
-              ...(requireOtp !== Boolean(activeLink.require_otp) ? { require_otp: requireOtp } : {}),
+              ...(!activeLink.otp_settings_valid || requireOtp !== Boolean(activeLink.require_otp) ? { require_otp: requireOtp } : {}),
               ...(requireOtp
                 ? allowedEmail.trim() !== (activeLink.allowed_email ?? "")
                   ? { allowed_email: allowedEmail.trim() }
@@ -629,6 +635,15 @@ function SharePortalDialogContent({
                     </Button>
                   )}
                 </div>
+
+                {(!activeLink.otp_settings_valid || (() => {
+                  try {
+                    if (activeLink.portal_permissions_raw === undefined) return false;
+                    const value: unknown = JSON.parse(activeLink.portal_permissions_raw ?? "");
+                    if (!value || typeof value !== "object" || Array.isArray(value)) return true;
+                    return ["can_accept", "can_decline", "can_request_changes", "can_download_pdf"].some((key) => key in value && typeof (value as Record<string, unknown>)[key] !== "boolean");
+                  } catch { return true; }
+                })()) && <InlineAlert tone="warning">This link is unavailable to customers because its access settings need review. Review and save the settings, or revoke the link.</InlineAlert>}
 
                 {displayUrl ? (
                   <div className="space-y-2">
