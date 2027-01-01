@@ -24,7 +24,7 @@ These are code observations, not end-to-end validation:
 | Recurring invoices and reminders | Implemented in code; workflow unverified | Recurring page, API and worker exist; verify configuration and delivery. |
 | Templates, branding and PDF | Implemented in code; unverified | Issuance requires a stored PDF and retains its object key. The PDF captures branding, and issued copies are protected against replacement; legacy recovery and object storage behavior need review. |
 | Proforma, debit notes, reusable customer credits | Implemented but unverified, with limitations | Issued proformas support PDF sharing, organization email and conversion to an invoice draft. Debit notes are separately numbered additional receivables using the invoice engine. Customer advances can be recorded and applied across same-customer, same-currency invoices. Credit-note surplus becomes reusable credit; externally paid refunds can be recorded, and eligible historic unapplied amounts can be transferred after review. These changes are unverified. |
-| Refrens / Zoho comparison | Blocked | Public competitor websites returned proxy HTTP 403. Do not claim parity without sources. |
+| Refrens / Zoho comparison | Partial | Official Refrens API and template documentation is accessible on GitHub; UI journeys, quotation coverage and Zoho documentation remain unverified because the vendor websites returned HTTP 403. |
 
 ### Capability checklist
 
@@ -287,6 +287,20 @@ These are code observations, not end-to-end validation:
 
 Verification: PENDING (to be executed by developer). No `.verification/runs/latest` artifacts were available when this work started.
 
+## Competitor evidence available in this environment
+
+The following is an API/documentation comparison, not an observation of Refrens' interface or proof of product parity. Sources are pinned to [Refrens API documentation](https://github.com/refrens-docs/api/tree/2f36deafe8c97be23db52821ac426d51947faa7d/docs) and [Ceres template documentation](https://github.com/refrens-docs/ceres-docs/blob/cb3c0bfc33f4de8d7d6d630744460325da142b2f/docs/guides/creating-a-template.md).
+
+| Journey or capability | Evidence and current Rook assessment |
+| --- | --- |
+| Invoice creation | [Refrens documents](https://github.com/refrens-docs/api/blob/2f36deafe8c97be23db52821ac426d51947faa7d/docs/invoices.mdx) billing details, numbering, currency, dates, line quantities/rates/tax, terms and email. Rook has corresponding code paths; their end-to-end behavior is unverified. |
+| Customer creation | [Refrens' client API](https://github.com/refrens-docs/api/blob/2f36deafe8c97be23db52821ac426d51947faa7d/docs/clients.mdx) requires a reference and name and supports optional billing/tax details. Rook's contextual customer creation and one-time billing snapshot are implemented but unverified. This says nothing about either product's UI ease. |
+| Payments and retry safety | [Refrens payment API](https://github.com/refrens-docs/api/blob/2f36deafe8c97be23db52821ac426d51947faa7d/docs/payment-updates.mdx) lists payment amount, date, method, reference, tax deducted at source and transaction charge; its [idempotency documentation](https://github.com/refrens-docs/api/blob/2f36deafe8c97be23db52821ac426d51947faa7d/docs/idempotency.mdx) describes safe retries. Rook implements payment retry keys; dedicated withholding and transaction-charge parity remains unverified. |
+| Post-tax adjustments | Refrens' invoice API documents multiple fixed or percentage post-tax charges/discounts. Rook exposes fixed signed adjustments and pre-tax document discounts; equivalent multiple labelled percentage post-tax adjustments are not established and need a financial contract, calculation, PDF and accounting review. |
+| Templates | Refrens' published Ceres guide describes developer-authored Handlebars templates. Rook has template editing code; neither source establishes the quality or simplicity of Refrens' end-user editor. |
+
+First-time invoice/quotation flows, sharing, mobile UX, lifecycle coverage and Zoho's comparison remain open. Vendor sites returned HTTP 403 again in this environment; do not infer missing features from the limited public API documentation.
+
 ## Accounting research
 
 Xero's [official Accounting API specification](https://github.com/XeroAPI/Xero-OpenAPI/blob/154bf85f474d233d4d65d224690774e5e2504b95/xero_accounting.yaml#L21652) models customer credit notes as `ACCRECCREDIT` objects with their own endpoint, number, contact, currency and line items. That API contract does not establish a supported credit-note CSV import format. Xero's [unit precision parameter](https://github.com/XeroAPI/Xero-OpenAPI/blob/154bf85f474d233d4d65d224690774e5e2504b95/xero_accounting.yaml#L19831) is likewise an API option, not evidence of CSV behavior. Native CSV mapping, Xero contact/account configuration, QuickBooks formats and Tally mappings remain open; do not relabel invoice CSV rows as native notes.
@@ -298,6 +312,6 @@ Xero's [official Accounting API specification](https://github.com/XeroAPI/Xero-O
 3. Review commercial-edit conflicts, transactional manual-decision replay, preview and mobile navigation, accounting-export reconciliation guards and retention date defaults, then review proforma and phase 2 workflows before reliance: tenant isolation, debit-note issuance and accounting export mappings, advance receipt/application concurrency, reversal, cash versus allocation totals, portal balances and migrations 122–124, credit-note surplus and refund reversals, explicit legacy transfers, and the combined cash report. Xero/QuickBooks debit notes remain invoice imports; Tally voucher and tax mappings have not been verified with the destination systems.
 4. Review invoice and quote issue, PDF replacement, content-revision invalidation, retries, migrations 110–111 and unavailable storage together.
 5. Continue the editor/mobile and lifecycle audit: review customer/price-book quick creation, custom BOQ editing, PDF output and preview, list and detail parity, sharing, paging and unpaged consumers. The Xero/QuickBooks guard rejects invoices it cannot reconcile; investigate supported native credit/debit imports using verified vendor documentation. Review ISO currency exponent support and any migration separately; do not reinterpret existing balances.
-6. Complete the verified Refrens/Zoho comparison when the environment can reach their documentation. Update this document, rather than opening a separate handoff file. Another request on 2026-12-27 returned proxy HTTP 403.
+6. Use the pinned Refrens API and template sources above for the partial comparison; complete actual Refrens/Zoho user-journey research when their sites are reachable. Validate post-tax adjustment, payment withholding and transaction-charge requirements before implementation.
 
 Do not create or run tests per the owner's instruction. Repository verification policy also requires developer-run verification; see `scripts/verify.sh` and `docs/engineering/verification-policy.md`.
