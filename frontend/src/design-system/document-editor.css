@@ -1178,3 +1178,15 @@
 }
 .document-editor-jump-target:focus { outline: none; }
 .document-editor-jump-target:focus-visible { outline: 2px solid var(--border-focus, currentColor); outline-offset: 2px; }
+
+/* Keep the compact item grid comfortable to edit on touch screens and avoid
+   browser zoom when focusing a small-font quantity or rate field. */
+@media (pointer: coarse), (max-width: 599px) {
+  .document-editor-standard-table .document-editor-cell-input.input,
+  .document-editor-standard-table .document-editor-cell-input.textarea,
+  .document-editor-standard-table select.document-editor-cell-input {
+    min-block-size: var(--touch-target);
+    font-size: var(--font-form);
+    line-height: var(--line-form);
+  }
+}

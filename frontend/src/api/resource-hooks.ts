@@ -125,7 +125,7 @@ export function useResourceAction(
             ).catch(() => undefined);
           }
           const failure = isConflict
-            ? `${safeMessage(e)} This record has been refreshed with the latest status.`
+            ? `${safeMessage(e)} Refresh the record and review its current status before trying again.`
             : safeMessage(e);
           setError(failure);
           if (!readInline.current.error)

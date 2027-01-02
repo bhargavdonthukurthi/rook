@@ -35,6 +35,8 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "proforma_email_attempts",
     "proforma_pdf_uploads",
     "proforma_drafts",
+    "retention_release_claims",
+    "org_branding_objects",
     "documents",
     "invoice_payments",
     "customer_credit_applications",
@@ -1198,6 +1200,35 @@ pub async fn purge_expired_orgs_with_storage(
             if let Some(key) = row.get_value(0)?.as_text() { object_keys.insert(key.to_string()); }
         }
         drop(proforma_rows);
+        for sql in [
+            "SELECT issued_pdf_storage_key FROM documents WHERE org_id = ? AND issued_pdf_storage_key IS NOT NULL AND issued_pdf_storage_key != ''",
+            "SELECT object_key FROM org_branding_objects WHERE org_id = ?",
+        ] {
+            let mut rows = conn.query(sql, [LibsqlValue::Integer(org_id)]).await?;
+            while let Some(row) = rows.next().await? {
+                if let Some(key) = row.get_value(0)?.as_text() { object_keys.insert(key.to_string()); }
+            }
+        }
+        // Include branding saved before object tracking was introduced. Do not
+        // discard malformed snapshot references during an organization purge.
+        let mut snapshot_rows = conn.query(
+            "SELECT company_snapshot_json FROM documents WHERE org_id = ? AND company_snapshot_json IS NOT NULL",
+            [LibsqlValue::Integer(org_id)],
+        ).await?;
+        let mut has_snapshot_asset = false;
+        while let Some(row) = snapshot_rows.next().await? {
+            let raw = row.get_value(0)?;
+            let snapshot: JsonValue = serde_json::from_str(raw.as_text().ok_or_else(|| AppError::Internal("Invalid company snapshot during organization purge".into()))?)
+                .map_err(|_| AppError::Internal("Invalid company snapshot during organization purge".into()))?;
+            let snapshot = snapshot.as_object().ok_or_else(|| AppError::Internal("Invalid company snapshot during organization purge".into()))?;
+            for field in ["logo_url", "stamp_url", "signature_url", "letterhead_url"] {
+                if let Some(url) = snapshot.get(field).and_then(JsonValue::as_str).filter(|url| !url.trim().is_empty()) {
+                    has_snapshot_asset = true;
+                    if let Some(key) = storage.and_then(|s| s.key_from_url(url)) { object_keys.insert(key); }
+                }
+            }
+        }
+        drop(snapshot_rows);
         let mut upload_rows = conn.query(
             "SELECT object_key FROM proforma_pdf_uploads WHERE org_id = ? AND state != 'collision'",
             [LibsqlValue::Integer(org_id)],
@@ -1221,7 +1252,7 @@ pub async fn purge_expired_orgs_with_storage(
                     ));
                 }
             };
-            if has_urls || !object_keys.is_empty() {
+            if has_urls || has_snapshot_asset || !object_keys.is_empty() {
                 return Err(AppError::ServiceUnavailable(
                     "Object storage is required to purge this organization".to_string(),
                 ));

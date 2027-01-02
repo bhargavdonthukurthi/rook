@@ -37,7 +37,14 @@ function focusField(path: string, id: string) {
     document.getElementById(id) ??
     document.getElementsByName(path)[0] ??
     undefined;
-  if (target instanceof HTMLElement) target.focus();
+  if (target instanceof HTMLElement) {
+    // Invalid fields may be inside a collapsed optional section. Reveal every
+    // enclosing details element before moving keyboard focus to the field.
+    for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    target.focus();
+  }
 }
 
 export function FormErrorSummary<T extends FieldValues>({

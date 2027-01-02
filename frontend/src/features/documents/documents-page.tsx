@@ -571,7 +571,7 @@ export default function DocumentsPage() {
           tableAmountColumn<AnyDocumentRow>({
             id: key,
             accessorFn: (r) =>
-              (r.kind === "quote" && (r.quote_pricing_valid === false || r.quote_pricing_valid === 0)) || isRatesOnly(r.kind, r.meta_json)
+              (r.kind === "quote" && (r.quote_pricing_valid === false || r.quote_pricing_valid === 0)) || isRatesOnly(r.kind, r.meta_json) || r[`${key}_minor`] == null
                 ? undefined
                 : savedMinor(
                     r[`${key}_minor`],
@@ -589,6 +589,8 @@ export default function DocumentsPage() {
                 "Pricing unavailable"
               ) : isRatesOnly(row.original.kind, row.original.meta_json) ? (
                 "Rates only"
+              ) : row.original[`${key}_minor`] == null ? (
+                "Unavailable"
               ) : (
                 <CurrencyAmount
                   currency={effectiveCurrency(

@@ -4756,6 +4756,29 @@ pub async fn sync_credited_invoice_balance(
     Ok(())
 }
 
+// Financial copies must inspect the persisted bytes, because the general row
+// mapper substitutes an empty array when a JSON column is unreadable.
+async fn read_document_item_snapshot(
+    db: &Connection,
+    org_id: i64,
+    document_id: i64,
+    review_message: &str,
+) -> Result<Value, AppError> {
+    let mut rows = db.query(
+        "SELECT items_json FROM documents WHERE org_id = ? AND id = ?",
+        [org_id, document_id],
+    ).await?;
+    let raw = match rows.next().await? {
+        Some(row) => row.get::<String>(0).ok(),
+        None => None,
+    };
+    while rows.next().await?.is_some() {}
+    raw.as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(|value| value.is_array() || value.is_object())
+        .ok_or_else(|| AppError::UnprocessableEntity(review_message.to_string()))
+}
+
 pub async fn create_credit_note_for_invoice(
     db: &Connection,
     org_id: i64,
@@ -4790,36 +4813,18 @@ pub async fn create_credit_note_for_invoice(
     };
 
     let partial = obj.as_ref().is_some_and(|m| ["items_json", "items", "lines"].iter().any(|key| m.get(*key).is_some_and(|value| !value.is_null())));
-    let supplied_items = obj
-        .as_ref()
-        .and_then(|m| {
-            m.get("items_json")
-                .or_else(|| m.get("items"))
-                .or_else(|| m.get("lines"))
-        })
-        .cloned()
-        .filter(|v| !v.is_null());
+    let supplied_items = obj.as_ref().and_then(|m| {
+        ["items_json", "items", "lines"]
+            .iter()
+            .find_map(|key| m.get(*key).filter(|value| !value.is_null()).cloned())
+    });
     let items_json = if let Some(items) = supplied_items {
         items
     } else {
-        // row_to_json deliberately substitutes an empty array for malformed JSON.
-        // Read the raw snapshot here so a full credit cannot silently lose lines.
-        let mut rows = db.query(
-            "SELECT items_json FROM documents WHERE org_id = ? AND id = ?",
-            [org_id, invoice_id],
-        ).await?;
-        let raw = match rows.next().await? {
-            Some(row) => row.get::<String>(0).ok(),
-            None => None,
-        };
-        while rows.next().await?.is_some() {}
-        let parsed = raw.as_deref()
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .filter(|value| value.is_array() || value.is_object())
-            .ok_or_else(|| AppError::UnprocessableEntity(
-                "The saved invoice needs review before creating a full credit note.".into(),
-            ))?;
-        parsed
+        read_document_item_snapshot(
+            db, org_id, invoice_id,
+            "The saved invoice needs review before creating a full credit note.",
+        ).await?
     };
 
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
@@ -5635,10 +5640,11 @@ pub async fn set_document_archived(
         Some(user_id),
     )
     .await?;
-    tx.commit().await?;
-    find_by_id(db, org_id, document_id)
+    let result = find_by_id(&tx, org_id, document_id)
         .await?
-        .ok_or(AppError::ResourceNotFound)
+        .ok_or(AppError::ResourceNotFound)?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn create_quote_revision(
@@ -5733,10 +5739,10 @@ pub async fn create_quote_revision(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let items_json = latest_doc
-        .get("items_json")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
+    let items_json = read_document_item_snapshot(
+        &tx, org_id, latest_id,
+        "The saved quotation items need review before creating a revision.",
+    ).await?;
     let mut meta_map = latest_doc
         .get("meta_json")
         .and_then(|v| v.as_object())
@@ -5899,10 +5905,11 @@ pub async fn create_quote_revision(
     )
     .await?;
 
-    tx.commit().await?;
-    find_by_id_with_client(db, org_id, new_id)
+    let result = find_by_id_with_client(&tx, org_id, new_id)
         .await?
-        .ok_or(AppError::ResourceNotFound)
+        .ok_or(AppError::ResourceNotFound)?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn issue_quote_revision(

@@ -5493,6 +5493,14 @@ pub async fn migrate(conn: &Connection) -> Result<(), AppError> {
         tx.commit().await?;
     }
 
+    // Track retained branding objects for the existing organization purge.
+    if !versions.contains(&128) {
+        let tx = conn.transaction_with_behavior(libsql::TransactionBehavior::Immediate).await?;
+        tx.execute("CREATE TABLE IF NOT EXISTS org_branding_objects (org_id INTEGER NOT NULL, object_key TEXT NOT NULL, PRIMARY KEY (org_id, object_key))", ()).await?;
+        tx.execute("INSERT OR IGNORE INTO schema_migrations (version) VALUES (128)", ()).await?;
+        tx.commit().await?;
+    }
+
     Ok(())
 }
 

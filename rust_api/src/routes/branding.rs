@@ -10,7 +10,7 @@ use crate::{
     db::{organizations::find_by_id, uow::UnitOfWork},
     error::AppError,
     state::AppState,
-    storage::{delete_replaced_object, detect_raster_image_mime, object_key},
+    storage::{detect_raster_image_mime, object_key},
 };
 
 const MAX_BRANDING_BYTES: usize = 5 * 1024 * 1024;
@@ -144,9 +144,25 @@ pub async fn upload_branding_asset(
     } else {
         None
     };
+    while prev_rows.next().await?.is_some() {}
+    drop(prev_rows);
 
     // Update orgs column
     let mut uow = UnitOfWork::new(&conn, ctx.org_id);
+    // Saved documents can reference earlier branding. Retain owned objects
+    // until organization purge, including the profile's pre-migration asset.
+    let mut retained_keys = vec![key.clone()];
+    if let Some(old) = previous_url.as_deref().and_then(|url| state.storage.key_from_url(url)) {
+        if old.starts_with(&format!("{}/", ctx.org_id)) && !old.split('/').any(|part| part == "." || part == "..") {
+            retained_keys.push(old);
+        }
+    }
+    for retained in retained_keys {
+        uow.add(
+            "INSERT OR IGNORE INTO org_branding_objects (org_id, object_key) VALUES (?, ?)",
+            vec![LibsqlValue::Integer(ctx.org_id), LibsqlValue::Text(retained)],
+        );
+    }
     uow.add(
         format!(
             "UPDATE orgs SET {} = ?, updated_at = datetime('now') WHERE id = ?",
@@ -164,13 +180,6 @@ pub async fn upload_branding_asset(
         json!({ "asset_type": asset_type }),
     );
     uow.commit().await?;
-
-    // Delete previous file if in storage
-    if let Some(ref prev) = previous_url {
-        if let Some(old_key) = state.storage.key_from_url(prev) {
-            delete_replaced_object(&state.storage, Some(&old_key), Some(&key)).await;
-        }
-    }
 
     let org = find_by_id(&conn, ctx.org_id)
         .await?

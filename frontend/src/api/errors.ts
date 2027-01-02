@@ -55,6 +55,7 @@ const publicDetails = new Set([
   "Document metadata must be an object.",
   "Unknown quote pricing mode",
   "Review the saved quotation pricing mode before creating a revision.",
+  "The saved quotation items need review before creating a revision.",
   "Review the saved quotation pricing mode before comparing revisions.",
   "Review the saved quotation pricing mode before conversion.",
   "Review the saved quotation pricing mode before sharing.",

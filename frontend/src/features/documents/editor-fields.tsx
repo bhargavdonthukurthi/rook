@@ -141,6 +141,8 @@ export function EditorFields({
     kind === "quote" && form.watch("quotePricingMode") === "rates_only";
   const hiddenColumns = form.watch("hiddenColumns") ?? [];
   const hiddenSet = new Set(hiddenColumns);
+  const printedColumnKeys = ["sn", "quantity", "rate", "amount"];
+  const hiddenPrintedColumns = hiddenColumns.filter((key) => printedColumnKeys.includes(key));
   // Print visibility must not hide editable values or their validation errors.
   // Quantity, rate and type can still affect the total when omitted from the PDF.
   const showColumn = (key: string) =>
@@ -180,7 +182,15 @@ export function EditorFields({
   }, [removed]);
 
   const focusDescription = (index: number) => {
-    afterRender.current = () => form.setFocus(`items.${index}.description`);
+    // The searchable price-book picker is controlled rather than registered
+    // with RHF, so focus its actual input just like a plain description field.
+    afterRender.current = () => {
+      tableRef.current
+        ?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+          `[data-line-row="${index}"][data-line-cell="description"]`,
+        )
+        ?.focus();
+    };
   };
   const focusRowActions = (key: string) => {
     afterRender.current = () => {
@@ -387,8 +397,8 @@ export function EditorFields({
                     {(() => {
                       const tags: string[] = [];
                       if (isCustomTable) tags.push("BOQ");
-                      if (!isCustomTable && hiddenColumns.length > 0)
-                        tags.push(`${hiddenColumns.length} hidden`);
+                      if (!isCustomTable && hiddenPrintedColumns.length > 0)
+                        tags.push(`${hiddenPrintedColumns.length} hidden`);
                       return tags.length > 0 ? ` (${tags.join(", ")})` : "";
                     })()}
                   </span>
@@ -458,7 +468,6 @@ export function EditorFields({
                       {(
                         [
                           ["sn", "# (Line number)"],
-                          ["type", "Type"],
                           ["quantity", "Quantity"],
                           ["rate", "Rate"],
                           ...(!ratesOnly ? [["amount", "Amount"]] : []),
@@ -472,14 +481,14 @@ export function EditorFields({
                           onCheckedChange={() => toggleColumn(colKey)}
                         />
                       ))}
-                      {hiddenColumns.length > 0 && (
+                      {hiddenPrintedColumns.length > 0 && (
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
                           disabled={locked}
                           onClick={() =>
-                            form.setValue("hiddenColumns", [], {
+                            form.setValue("hiddenColumns", hiddenColumns.filter((key) => !printedColumnKeys.includes(key)), {
                               shouldDirty: true,
                             })
                           }
@@ -499,7 +508,7 @@ export function EditorFields({
         {formatError && <InlineAlert tone="warning">{formatError}</InlineAlert>}
 
         {/* MODE A: Standard Line Items Table */}
-        {!isCustomTable && hiddenColumns.length > 0 && (
+        {!isCustomTable && hiddenPrintedColumns.length > 0 && (
           <p className="field-hint">Some columns are hidden on the PDF. Editable fields stay visible here because they can affect the total.</p>
         )}
         {!isCustomTable && (

@@ -470,8 +470,8 @@ function DocumentDetail({
       row.retention_status === "released");
   const showRetention = hasRetention;
   const fields: HighlightField[] = [
-    {label: "Total", value: pricingUnknown ? "Pricing unavailable" : ratesOnly ? "Rates only" : money(row.total_minor, row.total), emphasis: true, kind: "financial"},
-    ...(kind === "invoice" ? [{ label: "Balance due", value: money(row.balance_due_minor, row.balance_due), kind: "financial" as const }] : []),
+    {label: "Total", value: pricingUnknown ? "Pricing unavailable" : ratesOnly ? "Rates only" : row.total_minor == null ? "Unavailable" : money(row.total_minor, row.total), emphasis: true, kind: "financial"},
+    ...(kind === "invoice" ? [{ label: "Balance due", value: row.balance_due_minor == null ? "Unavailable" : money(row.balance_due_minor, row.balance_due), kind: "financial" as const }] : []),
     {
       label: "Client",
       value:
@@ -856,6 +856,7 @@ function DocumentDetail({
         }
       >
         {pricingUnknown && <InlineAlert tone="warning">This quotation’s saved pricing mode cannot be read. Financial values and editing are unavailable until an administrator reviews the original data.{row.issued_at ? " You can try opening the saved issued PDF." : ""}</InlineAlert>}
+        {!pricingUnknown && ((!ratesOnly && row.total_minor == null) || (kind === "invoice" && row.balance_due_minor == null)) && <InlineAlert tone="warning">A saved financial amount is unavailable. Review this document's financial data before relying on its totals or outstanding balance.</InlineAlert>}
         {query.isRefetchError && (
           <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button>}>
             The latest document could not be loaded. The details shown may be out of date; refresh before making changes.
