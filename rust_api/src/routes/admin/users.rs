@@ -179,7 +179,7 @@ pub async fn get_user_detail(
 
     let mut sess_rows = conn
         .query(
-            "SELECT session_id, ip_address, user_agent, created_at, expires_at, revoked_at
+            "SELECT id, last_seen_ip_address, device_label, created_at, expires_at, revoked_at
              FROM auth_sessions
              WHERE user_id = ?1
              ORDER BY created_at DESC LIMIT 25",
@@ -346,7 +346,7 @@ pub async fn revoke_user_session(
     let conn = state.conn()?;
     let revoked = conn
         .execute(
-            "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE user_id = ?1 AND session_id = ?2 AND revoked_at IS NULL",
+            "UPDATE auth_sessions SET revoked_at = datetime('now') WHERE user_id = ?1 AND id = ?2 AND revoked_at IS NULL",
             [LibsqlValue::Integer(user_id), LibsqlValue::Text(session_id.clone())],
         )
         .await?;
