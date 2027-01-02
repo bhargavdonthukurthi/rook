@@ -207,6 +207,7 @@ export function DocumentFinancials({
           after approval, select a billing type and provide at least one trade
           rate; review the resulting budget before relying on it.
         </InlineAlert>
+        {values.postTaxAdjustments.length > 0 && <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => form.setValue("quotePricingMode", "priced", { shouldDirty: true, shouldValidate: true })}>Review adjustments</Button>}>Post-tax adjustments cannot be used on a rates-only quotation. Switch to priced to review or remove them; the entries will remain available.</InlineAlert>}
         <RHFField
           control={form.control}
           name="taxPercent"

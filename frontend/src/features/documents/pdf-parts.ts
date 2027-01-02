@@ -9,6 +9,7 @@ import {
 } from "../../domain/money";
 import type { PdfBlock, PdfTable } from "../../document-engine/types";
 import { savedMinor, type DocumentRow } from "./model";
+import { ApiError } from "../../api/errors";
 import { getColumnWidth } from "./table-editor";
 
 /**
@@ -38,6 +39,32 @@ export function breakdownWithSaved(
     }
   }
   return b;
+}
+
+/** Parse persisted amounts without inventing values for malformed snapshots. */
+export function savedPostTaxAdjustments(meta: Record<string, unknown>): { rows: Array<{ label: string; amountMinor: number }>; invalid: boolean } {
+  const source = meta.post_tax_adjustments;
+  if (source == null) return { rows: [], invalid: false };
+  if (!Array.isArray(source) || source.length > 20) return { rows: [], invalid: true };
+  const rows: Array<{ label: string; amountMinor: number }> = [];
+  for (const entry of source) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { rows: [], invalid: true };
+    const row = entry as Record<string, unknown>;
+    if (typeof row.label !== "string" || !row.label.trim() || typeof row.amount_minor !== "number" || !Number.isSafeInteger(row.amount_minor)) return { rows: [], invalid: true };
+    rows.push({ label: row.label.trim(), amountMinor: row.amount_minor });
+  }
+  return { rows, invalid: false };
+}
+
+/** Use server-saved adjustment amounts for a saved document; calculate only unsaved previews. */
+export function postTaxAdjustmentsWithSaved(
+  draft: DocumentDraft,
+  saved?: Partial<DocumentRow>,
+): Array<{ label: string; amountMinor: number }> {
+  if (!saved?.meta_json) return documentBreakdown(draft).postTaxAdjustments ?? [];
+  const result = savedPostTaxAdjustments(saved.meta_json);
+  if (result.invalid) throw new ApiError(422, "Review the saved post-tax adjustments before rendering this document.");
+  return result.rows;
 }
 
 /** The tables the document prints: its custom tables, or its line items as the standard five-column table. */

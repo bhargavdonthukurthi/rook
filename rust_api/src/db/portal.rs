@@ -1118,6 +1118,20 @@ fn sanitize_public_meta_json(meta: &JsonValue) -> JsonValue {
             out.insert(key.to_string(), val.clone());
         }
     }
+    // Publish only the label and authoritative amount, never arbitrary metadata
+    // supplied alongside an adjustment. Keep malformed shapes visibly invalid.
+    if let Some(adjustments) = obj.get("post_tax_adjustments").filter(|value| !value.is_null()) {
+        let public = match adjustments.as_array() {
+            Some(entries) => JsonValue::Array(entries.iter().map(|entry| {
+                match (entry.get("label").and_then(JsonValue::as_str), entry.get("amount_minor").and_then(JsonValue::as_i64)) {
+                    (Some(label), Some(amount)) if !label.trim().is_empty() => json!({"label": label, "amount_minor": amount}),
+                    _ => JsonValue::Null,
+                }
+            }).collect()),
+            None => JsonValue::Bool(false),
+        };
+        out.insert("post_tax_adjustments".to_string(), public);
+    }
     let sanitize_table = |val: &JsonValue| -> Option<JsonValue> {
         let m = val.as_object()?;
         const TABLE_KEYS: &[&str] = &[

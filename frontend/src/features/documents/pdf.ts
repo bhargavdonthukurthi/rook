@@ -13,6 +13,7 @@ import type { PdfDocumentSpec, PdfBlock } from "../../document-engine/types";
 import { extraFields, type DocumentRow } from "./model";
 import {
   breakdownWithSaved,
+  postTaxAdjustmentsWithSaved,
   documentTables,
   tableBlocks,
   totalsGate,
@@ -89,6 +90,7 @@ export function documentPdfSpec(
         hasDocumentLineTaxOverrides(d) ? "Tax" : `Tax (${d.taxPercent}%)`,
         b.tax,
       );
+    for (const entry of postTaxAdjustmentsWithSaved(d, saved)) money(entry.label, entry.amountMinor);
     if (b.shipping) money("Shipping charges", b.shipping);
     if (b.adjustment) money("Adjustment", b.adjustment);
     if (b.roundOff) money("Round off", b.roundOff);

@@ -182,7 +182,7 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
   const hasLineOverrides = hasDocumentLineTaxOverrides(d);
   const preVatRetention = d.kind === "invoice" && Boolean(d.contractId);
   if (!d.pricesIncludeTax && !hasLineOverrides)
-    return computeBreakdown(subtotal, exponent, { ...d, preVatRetention });
+    return applyPostTaxAdjustments(computeBreakdown(subtotal, exponent, { ...d, preVatRetention }), d, exponent, preVatRetention);
 
   const discount = d.discountIsPercent
     ? percentOf(subtotal, d.discountValue)
@@ -251,7 +251,7 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
     preVatRetention ? net : total,
     d.retentionPercent,
   );
-  return {
+  return applyPostTaxAdjustments({
     subtotal: exTaxSubtotal,
     discount: actualDiscount,
     net,
@@ -262,7 +262,48 @@ export function documentBreakdown(d: DocumentDraft): MoneyBreakdown {
     total,
     retention,
     balance: sumMinor([total, -retention]),
-  };
+  }, d, exponent, preVatRetention);
+}
+
+/** Independently calculated signed additions/deductions after tax, before retention. */
+function applyPostTaxAdjustments(
+  breakdown: MoneyBreakdown,
+  draft: DocumentDraft,
+  exponent: number,
+  preVatRetention: boolean,
+): MoneyBreakdown {
+  const source = draft.metaJson.post_tax_adjustments;
+  if (source == null) return breakdown;
+  if (!Array.isArray(source) || source.length > 20) throw new RangeError("Review post-tax adjustments");
+  const base = sumMinor([breakdown.net, breakdown.tax]);
+  const limit = 10_000_000_000_000;
+  if ([breakdown.subtotal, breakdown.discount, breakdown.net, breakdown.tax, breakdown.shipping, breakdown.adjustment, breakdown.roundOff, breakdown.total, breakdown.retention, breakdown.balance].some((value) => Math.abs(value) > limit))
+    throw new RangeError("Document amounts exceed the supported limit");
+  if (Math.abs(base) > limit) throw new RangeError("Post-tax base exceeds the supported limit");
+  let adjustmentTotal = 0;
+  const rows = source.map((entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new RangeError("Review post-tax adjustments");
+    const item = entry as Record<string, unknown>;
+    if (typeof item.label !== "string" || !item.label.trim() || Array.from(item.label.trim()).length > 100 ||
+      (item.type !== "fixed" && item.type !== "percent") || typeof item.value !== "number" || !Number.isFinite(item.value))
+      throw new RangeError("Review post-tax adjustments");
+    if (item.type === "percent" && (Math.abs(item.value) > 100 || Math.abs(item.value * 1000 - Math.round(item.value * 1000)) > 1e-7))
+      throw new RangeError("Review post-tax adjustment percentage");
+    const scale = 10 ** exponent;
+    if (item.type === "fixed" && Math.abs(item.value * scale - Math.round(item.value * scale)) > 1e-7)
+      throw new RangeError("Review post-tax adjustment precision");
+    const amountMinor = item.type === "percent" ? percentOf(base, item.value) : toMinor(item.value, exponent);
+    adjustmentTotal = sumMinor([adjustmentTotal, amountMinor]);
+    if (Math.abs(amountMinor) > limit || Math.abs(adjustmentTotal) > limit)
+      throw new RangeError("Post-tax adjustments exceed the supported limit");
+    return { label: item.label.trim(), amountMinor };
+  });
+  const total = sumMinor([breakdown.total, adjustmentTotal]);
+  if (Math.abs(total) > limit) throw new RangeError("Document total exceeds the supported limit");
+  const retention = preVatRetention ? breakdown.retention : percentOf(total, draft.retentionPercent);
+  const balance = sumMinor([total, -retention]);
+  if (Math.abs(retention) > limit || Math.abs(balance) > limit) throw new RangeError("Document balance exceeds the supported limit");
+  return { ...breakdown, total, retention, balance, postTaxAdjustments: rows };
 }
 
 function absBigInt(value: bigint): bigint {

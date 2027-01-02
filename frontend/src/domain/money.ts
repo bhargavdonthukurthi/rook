@@ -156,6 +156,7 @@ export type MoneyBreakdown = {
   total: number;
   retention: number;
   balance: number;
+  postTaxAdjustments?: Array<{ label: string; amountMinor: number }>;
 };
 export function computeBreakdown(
   subtotal: number,

@@ -89,6 +89,10 @@ export function InvoiceTotalsBox({
         />
       )}
 
+      {breakdown.postTaxAdjustments?.map((row, index) => (
+        <Row key={`${index}-${row.label}`} label={row.label} value={signedMoney(row.amountMinor)} />
+      ))}
+
       {hasShipping && (
         <Row
           label="Shipping charges"

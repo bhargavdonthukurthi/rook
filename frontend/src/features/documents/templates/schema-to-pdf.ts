@@ -25,6 +25,7 @@ import { orgBrandHex } from "../../../api/org-pdf-branding";
 import { extraFields, type DocumentRow } from "../model";
 import {
   breakdownWithSaved,
+  postTaxAdjustmentsWithSaved,
   documentTables,
   tableBlocks,
   totalsGate,
@@ -744,6 +745,7 @@ export function schemaToPdfBlocks(input: SchemaPdfInput): SchemaPdf {
         ...(ruled ? { ruled: "row" as const } : {}),
       });
     };
+    for (const entry of postTaxAdjustmentsWithSaved(d, saved)) queueMissing(entry.label, entry.amountMinor);
     if (b.shipping && once("shipping")) queueMissing("Shipping", b.shipping);
     if (b.adjustment && once("adjustment")) queueMissing("Adjustment", b.adjustment);
     if (b.roundOff && once("round_off")) queueMissing("Round off", b.roundOff);

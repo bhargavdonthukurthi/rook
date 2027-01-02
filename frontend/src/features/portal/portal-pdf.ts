@@ -8,6 +8,7 @@ import { formatMoney } from "../../domain/money";
 import { formatNumber } from "../../domain/number-format";
 import {
   extractDocumentMetadata,
+  portalPostTaxAdjustments,
   numVal,
   parsePortalLineTables,
   parseJsonRecord,
@@ -61,6 +62,7 @@ export async function downloadPortalDocumentPdf({
   const totalMinor = numVal(doc, "total_minor");
   const balanceMinor = numVal(doc, "balance_due_minor");
 
+  const postTaxAdjustments = portalPostTaxAdjustments(doc);
   const meta = extractDocumentMetadata(doc);
   const parsed = parsePortalLineTables(doc, currency);
   const ratesOnly = isRatesOnly(docKind, parseJsonRecord(doc.meta_json));
@@ -148,6 +150,10 @@ export async function downloadPortalDocumentPdf({
       currency,
       ruled: "row",
     });
+  }
+  if (postTaxAdjustments.invalid) throw new Error("Adjustment details are unavailable. Contact the sender for a copy of the document.");
+  for (const entry of postTaxAdjustments.rows) {
+    blocks.push({ type: "money", label: entry.label, minor: entry.amountMinor, currency, ruled: "row" });
   }
   for (const [label, minor] of [["Shipping", shippingMinor], ["Adjustment", adjustmentMinor], ["Round off", roundOffMinor]] as const) {
     if (minor !== 0) blocks.push({ type: "money", label, minor, currency, ruled: "row" });

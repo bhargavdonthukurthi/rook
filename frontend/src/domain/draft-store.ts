@@ -36,6 +36,7 @@ const rawInputSchema = z.object({
   issueDate: z.string(), dueDate: z.string(), retentionReleaseDate: z.string(), currencyCode: z.string(),
   taxPercent: z.string(), retentionPercent: z.string(), discountValue: z.string(),
   shippingCharges: z.string(), adjustment: z.string(), roundOff: z.string(),
+  postTaxAdjustments: z.array(z.object({ label: z.string(), type: z.enum(["fixed", "percent"]), value: z.string() })).optional(),
   items: z.array(z.object({
     quantity: z.string(), unitPrice: z.string(), taxRate: z.string().optional(), discountPercent: z.string().optional(),
   })),

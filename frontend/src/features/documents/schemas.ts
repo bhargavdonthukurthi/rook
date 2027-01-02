@@ -54,6 +54,11 @@ export const documentFormSchema = z.object({
   shippingCharges: decimal,
   adjustment: decimal,
   roundOff: decimal,
+  postTaxAdjustments: z.array(z.object({
+    label: z.string().refine((v) => !!v.trim() && Array.from(v.trim()).length <= 100, "Enter a label of up to 100 characters"),
+    type: z.enum(["fixed", "percent"]),
+    value: decimal,
+  })).max(20, "Use at most 20 adjustments"),
   showSubtotal: z.boolean(),
   hideTableHeaders: z.boolean(),
   hiddenColumns: z.array(z.string()).optional(),
@@ -120,6 +125,16 @@ export const documentFormSchema = z.object({
       message: "Document subtotal exceeds maximum supported limit",
     });
   }
+  if (value.quotePricingMode === "rates_only" && value.postTaxAdjustments.length > 0)
+    context.addIssue({ code: "custom", path: ["quotePricingMode"], message: "Remove post-tax adjustments before using rates-only pricing" });
+  value.postTaxAdjustments.forEach((row, index) => {
+    const amount = Number(row.value);
+    if (!Number.isFinite(amount) || !row.value.trim()) return;
+    if (row.type === "percent" && (Math.abs(amount) > 100 || Math.abs(amount * 1000 - Math.round(amount * 1000)) > 1e-7))
+      context.addIssue({ code: "custom", path: ["postTaxAdjustments", index, "value"], message: "Use -100 to 100% with at most 3 decimal places" });
+    if (row.type === "fixed" && (Math.abs(amount * factor - Math.round(amount * factor)) > 1e-7 || Math.abs(amount * factor) > MAX_DOCUMENT_MINOR))
+      context.addIssue({ code: "custom", path: ["postTaxAdjustments", index, "value"], message: "Use a supported amount with the currency's precision" });
+  });
   const extraFields = [
     ["shippingCharges", Number(value.shippingCharges)],
     ["adjustment", Number(value.adjustment)],
@@ -168,6 +183,15 @@ export function formDefaults(d: DocumentDraft): DocumentForm {
     shippingCharges: String(d.shippingCharges),
     adjustment: String(d.adjustment),
     roundOff: String(d.roundOff),
+    postTaxAdjustments: d.metaJson.post_tax_adjustments == null ? [] :
+      (Array.isArray(d.metaJson.post_tax_adjustments) ? d.metaJson.post_tax_adjustments : [null]).map((raw) => {
+        const entry = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+        return {
+          label: typeof entry.label === "string" && (entry.type === "fixed" || entry.type === "percent") ? entry.label : "",
+          type: entry.type === "percent" ? "percent" as const : "fixed" as const,
+          value: typeof entry.value === "number" && Number.isFinite(entry.value) ? String(entry.value) : "",
+        };
+      }),
     hideTableHeaders: d.hideTableHeaders,
     hiddenColumns: Array.isArray(d.metaJson.hidden_columns)
       ? d.metaJson.hidden_columns.filter(
@@ -230,6 +254,8 @@ export function formDraft(base: DocumentDraft, v: DocumentForm): DocumentDraft {
     template_customization:
       v.templateCustomization ?? base.metaJson.template_customization ?? null,
   };
+  if (v.postTaxAdjustments.length) metaJson.post_tax_adjustments = v.postTaxAdjustments.map((row) => ({ label: row.label.trim(), type: row.type, value: Number(row.value) }));
+  else delete metaJson.post_tax_adjustments;
   // A key that was never stored is not written (a document without a template reference stays as it is).
   // The client's tax number is kept in the document (a snapshot, like the name and address); empty removes the key.
   const clientTaxId = (v.clientTaxId ?? "").trim();

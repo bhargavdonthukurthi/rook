@@ -107,6 +107,8 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   shippingCharges: "Shipping charges",
   adjustment: "Adjustment",
   roundOff: "Round off",
+  quotePricingMode: "Quote pricing",
+  postTaxAdjustments: "Post-tax adjustments",
   paymentTerms: "Payment terms",
   bankDetails: "Bank details",
   notes: "Notes",
@@ -134,6 +136,8 @@ function invalidTableMessage(tables: CustomTable[]): string | null {
 
 /** Human label for a form error path, used by the error summary. */
 function errorLabel(path: string, kind: "quote" | "invoice"): string {
+  const postTax = /^postTaxAdjustments\.(\d+)\.(\w+)$/.exec(path);
+  if (postTax) return `Post-tax adjustment ${Number(postTax[1]) + 1} ${postTax[2]}`;
   const item = /^items\.(\d+)\.(\w+)$/.exec(path);
   if (item)
     return `Item ${Number(item[1]) + 1} ${ITEM_FIELD_LABELS[item[2]!] ?? item[2]}`;
@@ -347,7 +351,7 @@ export function DocumentEditor({
           issueDate: current.issueDate, dueDate: current.dueDate, retentionReleaseDate: current.retentionReleaseDate,
           currencyCode: current.currencyCode, taxPercent: current.taxPercent, retentionPercent: current.retentionPercent,
           discountValue: current.discountValue, shippingCharges: current.shippingCharges, adjustment: current.adjustment,
-          roundOff: current.roundOff, items: current.items.map(({ quantity, unitPrice, taxRate, discountPercent }) => ({ quantity, unitPrice, taxRate, discountPercent })),
+          roundOff: current.roundOff, postTaxAdjustments: current.postTaxAdjustments, items: current.items.map(({ quantity, unitPrice, taxRate, discountPercent }) => ({ quantity, unitPrice, taxRate, discountPercent })),
         };
         const finite = (value: string, fallback: string) => value.trim() && Number.isFinite(Number(value)) ? value : fallback;
         const bounded = (value: string | undefined, precision = false) => {
@@ -364,6 +368,7 @@ export function DocumentEditor({
           taxPercent: finite(current.taxPercent, "0"), retentionPercent: finite(current.retentionPercent, "0"),
           discountValue: finite(current.discountValue, "0"), shippingCharges: finite(current.shippingCharges, "0"),
           adjustment: finite(current.adjustment, "0"), roundOff: finite(current.roundOff, "0"),
+          postTaxAdjustments: current.postTaxAdjustments.map((row) => ({ ...row, value: finite(row.value, "0") })),
           items: current.items.map((item) => ({ ...item, quantity: finite(item.quantity, "1"), unitPrice: finite(item.unitPrice, "0"), taxRate: bounded(item.taxRate), discountPercent: bounded(item.discountPercent, true) })),
         };
         if (!draftStore.save(composed(safe), version, new Date(), raw)) {
@@ -482,6 +487,13 @@ export function DocumentEditor({
       setFailure(null);
       try {
         const draft = composed(v);
+        if (v.postTaxAdjustments.length > 0) {
+          try { documentBreakdown(draft); }
+          catch {
+            setEditorIssue("Check the post-tax adjustments and document amounts. Values must use the currency precision and remain within supported limits.");
+            return;
+          }
+        }
         const orgBank =
           typeof organization.bank_details === "string"
             ? organization.bank_details.trim()
@@ -596,7 +608,7 @@ export function DocumentEditor({
 
   let breakdown;
   try {
-    const numericValues = [values.taxPercent, values.retentionPercent, values.discountValue, values.shippingCharges, values.adjustment, values.roundOff];
+    const numericValues = [values.taxPercent, values.retentionPercent, values.discountValue, values.shippingCharges, values.adjustment, values.roundOff, ...values.postTaxAdjustments.map((row) => row.value)];
     if (!values.isCustomTable)
       for (const item of values.items) {
         if (item.type !== "descriptionOnly") numericValues.push(item.unitPrice);

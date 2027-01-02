@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import type { UseFormReturn } from "react-hook-form";
+import { useFieldArray, type UseFormReturn } from "react-hook-form";
 import {
   Button,
   ButtonGroup,
@@ -8,6 +8,7 @@ import {
   FormField,
   IconButton,
   RHFField,
+  RHFSelect,
   Select,
 } from "../../design-system";
 import type { TaxRate } from "../../api/resource-schemas";
@@ -89,6 +90,9 @@ export function InvoiceExtras({
   );
 
   const [removingExtra, setRemovingExtra] = useState<ExtraKey | null>(null);
+  const [removingPostTax, setRemovingPostTax] = useState<number | null>(null);
+  const postTaxRows = useFieldArray({ control: form.control, name: "postTaxAdjustments" });
+  const postTaxValues = form.watch("postTaxAdjustments");
   const [extras, setExtras] = useState<Set<ExtraKey>>(() => {
     const s = new Set<ExtraKey>();
     const hasSavedRetention =
@@ -111,7 +115,8 @@ export function InvoiceExtras({
     Number(form.getValues("discountValue")) !== 0 ||
     Number(form.getValues("shippingCharges")) !== 0 ||
     Number(form.getValues("adjustment")) !== 0 ||
-    Number(form.getValues("roundOff")) !== 0,
+    Number(form.getValues("roundOff")) !== 0 ||
+    form.getValues("postTaxAdjustments").length > 0,
   );
   const retentionValue = form.watch("retentionPercent");
   const retentionDate = form.watch("retentionReleaseDate");
@@ -125,6 +130,7 @@ export function InvoiceExtras({
     Number(shippingValue) !== 0,
     Number(adjustmentValue) !== 0,
     Number(roundOffValue) !== 0,
+    postTaxValues.length > 0,
   ].filter(Boolean).length;
   useEffect(() => {
     const present: ExtraKey[] = [];
@@ -140,6 +146,10 @@ export function InvoiceExtras({
     });
     setExtrasOpen(true);
   }, [retentionValue, retentionDate, discountValue, shippingValue, adjustmentValue, roundOffValue]);
+
+  useEffect(() => {
+    if (postTaxValues.length > 0) setExtrasOpen(true);
+  }, [postTaxValues.length]);
 
   function handleTaxSelect(val: string) {
     setCustomTax(val === "custom");
@@ -429,8 +439,29 @@ export function InvoiceExtras({
               </div>
             ),
         )}
+        <div className="space-y-3 border-t border-border pt-3">
+          <div>
+            <p className="font-semibold text-foreground">Post-tax additions and deductions</p>
+            <p className="text-muted-foreground">Each percentage uses the amount after discount and tax. Adjustments do not compound.</p>
+          </div>
+          {postTaxRows.fields.map((row, index) => (
+            <div key={row.id} className="document-editor-extra-panel space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">Adjustment {index + 1}</span>
+                <IconButton type="button" variant="ghost" label={`Remove post-tax adjustment ${index + 1}`} onClick={() => setRemovingPostTax(index)}><X aria-hidden="true" /></IconButton>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <RHFField control={form.control} name={`postTaxAdjustments.${index}.label`} label="Label" inputProps={{ maxLength: 200, placeholder: "e.g. Service charge" }} />
+                <RHFSelect control={form.control} name={`postTaxAdjustments.${index}.type`} label="Calculation" options={[{ value: "fixed", label: "Fixed amount" }, { value: "percent", label: "Percent after tax" }]} />
+                <RHFField control={form.control} name={`postTaxAdjustments.${index}.value`} label="Value (+ / −)" inputProps={{ inputMode: "decimal" }} />
+              </div>
+            </div>
+          ))}
+          <Button type="button" variant="secondary" size="sm" disabled={postTaxRows.fields.length >= 20} onClick={() => { postTaxRows.append({ label: "", type: "fixed", value: "0" }); }}><Plus aria-hidden="true" /> Add post-tax adjustment</Button>
+        </div>
         </fieldset>
       </details>
+      {removingPostTax !== null && <ConfirmDialog open title="Remove this post-tax adjustment?" description="This clears its label and value from the document." confirmLabel="Remove adjustment" onOpenChange={(open) => { if (!open) setRemovingPostTax(null); }} onConfirm={() => { postTaxRows.remove(removingPostTax); setRemovingPostTax(null); }} />}
       {removingExtra && (
         <ConfirmDialog
           open

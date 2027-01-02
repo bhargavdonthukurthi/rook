@@ -33,6 +33,7 @@ import {
 } from "../../design-system";
 import {
   extractDocumentMetadata,
+  portalPostTaxAdjustments,
   extractTaxSlabs,
   numVal,
   parsePortalLineTables,
@@ -128,6 +129,7 @@ export function PortalQuoteView({
   const subtotalMinor = numVal(doc, "subtotal_minor");
   const discountMinor = numVal(doc, "discount_amount_minor");
   const taxMinor = numVal(doc, "tax_amount_minor");
+  const postTaxAdjustments = portalPostTaxAdjustments(doc);
   const shippingMinor = numVal(doc, "shipping_charges_minor");
   const adjustmentMinor = numVal(doc, "adjustment_minor");
   const roundOffMinor = numVal(doc, "round_off_minor");
@@ -485,6 +487,12 @@ export function PortalQuoteView({
                       </span>
                     </div>
                   )}
+              {postTaxAdjustments.invalid && <p role="alert" className="text-muted-foreground">Some adjustment details are unavailable. Contact the sender for a copy of the document.</p>}
+              {postTaxAdjustments.rows.map((entry, index) => (
+                <div key={index} className="flex justify-between gap-4 text-muted-foreground">
+                  <span>{entry.label}</span><MoneyText minor={entry.amountMinor} currency={currency} />
+                </div>
+              ))}
               {shippingMinor !== 0 && (
                 <div className="flex justify-between gap-4 text-muted-foreground">
                   <span>Shipping</span>

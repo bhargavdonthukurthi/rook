@@ -1,3 +1,4 @@
+import { savedPostTaxAdjustments } from "./pdf-parts";
 import { isRatesOnly } from "../../domain/quote-pricing";
 import { formatQuoteRevisionBadge } from "../../domain/quote-revision";
 import { DocumentBillingActions } from "../billing/public";
@@ -330,6 +331,7 @@ function DocumentDetail({
   const identity = row.reference || (row.status === "draft" ? "Draft" : `${noun} #${id}`);
   const pricingUnknown = row.kind === "quote" && (row.quote_pricing_valid === false || row.quote_pricing_valid === 0);
   const ratesOnly = isRatesOnly(row.kind, row.meta_json);
+  const postTaxAdjustments = savedPostTaxAdjustments(row.meta_json);
   const customFields = extraFields(row.meta_json);
   const canEdit = canEditNonRetail(role) && !row.archived_at && !pricingUnknown;
   // Separate action eligibility instead of conflating dispatch, sharing, and PDF viewing.
@@ -625,6 +627,7 @@ function DocumentDetail({
     ...(typeof row.subtotal_minor === "number" ? [{ label: "Subtotal", value: <MoneyText currency={currency} minor={row.subtotal_minor} /> }] : []),
     ...(row.discount_amount_minor ? [{ label: "Discount", value: <MoneyText currency={currency} minor={-row.discount_amount_minor} /> }] : []),
     ...(typeof row.tax_amount_minor === "number" ? [{ label: "Tax", value: <MoneyText currency={currency} minor={row.tax_amount_minor} /> }] : []),
+    ...postTaxAdjustments.rows.map((entry) => ({ label: entry.label, value: <MoneyText currency={currency} minor={entry.amountMinor} /> })),
     ...((row.shipping_charges_minor != null ? row.shipping_charges_minor !== 0 : row.shipping_charges !== 0)
       ? [{ label: "Shipping", value: money(row.shipping_charges_minor, row.shipping_charges) }] : []),
     ...((row.adjustment_minor != null ? row.adjustment_minor !== 0 : row.adjustment !== 0)
@@ -856,6 +859,7 @@ function DocumentDetail({
         }
       >
         {pricingUnknown && <InlineAlert tone="warning">This quotation’s saved pricing mode cannot be read. Financial values and editing are unavailable until an administrator reviews the original data.{row.issued_at ? " You can try opening the saved issued PDF." : ""}</InlineAlert>}
+        {!ratesOnly && !pricingUnknown && postTaxAdjustments.invalid && <InlineAlert tone="warning">The saved post-tax adjustment details are unavailable. Review the original document before relying on its financial breakdown.</InlineAlert>}
         {!pricingUnknown && ((!ratesOnly && row.total_minor == null) || (kind === "invoice" && row.balance_due_minor == null)) && <InlineAlert tone="warning">A saved financial amount is unavailable. Review this document's financial data before relying on its totals or outstanding balance.</InlineAlert>}
         {query.isRefetchError && (
           <InlineAlert tone="warning" action={<Button type="button" variant="secondary" size="sm" onClick={() => void query.refetch()}>Retry</Button>}>

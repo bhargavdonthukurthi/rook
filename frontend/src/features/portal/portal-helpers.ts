@@ -102,6 +102,23 @@ export function parseJsonRecord(raw: unknown): Record<string, unknown> {
     : {};
 }
 
+/** Saved customer-facing adjustment amounts; never recompute an issued document. */
+export function portalPostTaxAdjustments(doc: Record<string, unknown>): { rows: { label: string; amountMinor: number }[]; invalid: boolean } {
+  const value = parseJsonRecord(doc.meta_json).post_tax_adjustments;
+  if (value == null) return { rows: [], invalid: false };
+  if (!Array.isArray(value)) return { rows: [], invalid: true };
+  const rows: { label: string; amountMinor: number }[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+        typeof entry.label !== "string" || !entry.label.trim() ||
+        typeof entry.amount_minor !== "number" || !Number.isSafeInteger(entry.amount_minor)) {
+      return { rows: [], invalid: true };
+    }
+    rows.push({ label: entry.label, amountMinor: entry.amount_minor });
+  }
+  return { rows, invalid: false };
+}
+
 export function safeBrandColor(raw: string): string | undefined {
   const trimmed = raw.trim();
   return /^#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$/.test(trimmed)

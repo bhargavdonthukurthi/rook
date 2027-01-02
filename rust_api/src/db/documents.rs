@@ -1002,6 +1002,60 @@ pub fn compute_breakdown_with_options(
     }
 }
 
+// Percent adjustments are independently based on net plus tax, before
+// shipping, the legacy adjustment, rounding or other adjustments.
+fn calculate_post_tax_adjustments(
+    raw: Option<&Value>,
+    base_minor: i64,
+    exponent: i32,
+) -> Result<(i64, Option<Value>), AppError> {
+    let Some(raw) = raw.filter(|value| !value.is_null()) else {
+        return Ok((0, None));
+    };
+    let invalid = || AppError::UnprocessableEntity(
+        "Review the post-tax adjustments and their amounts.".into(),
+    );
+    let entries = raw.as_array().filter(|entries| entries.len() <= 20).ok_or_else(invalid)?;
+    let mut total: i128 = 0;
+    let mut snapshot = Vec::with_capacity(entries.len());
+    let scale = 10f64.powi(exponent);
+    for entry in entries {
+        let item = entry.as_object().ok_or_else(invalid)?;
+        let label = item.get("label").and_then(Value::as_str).map(str::trim)
+            .filter(|label| !label.is_empty() && label.chars().count() <= 100)
+            .ok_or_else(invalid)?;
+        let kind = item.get("type").and_then(Value::as_str).ok_or_else(invalid)?;
+        let value = item.get("value").and_then(Value::as_f64)
+            .filter(|value| value.is_finite()).ok_or_else(invalid)?;
+        let amount = match kind {
+            "fixed" if value.abs() * scale <= MAX_MINOR as f64
+                && (value * scale - (value * scale).round()).abs() < 1e-7 => to_minor(value, exponent),
+            "percent" if value.abs() <= 100.0 && supported_percent_precision(value) => percent_of(base_minor, value),
+            _ => return Err(invalid()),
+        };
+        if amount.unsigned_abs() > MAX_MINOR as u64 {
+            return Err(invalid());
+        }
+        total += amount as i128;
+        if total.unsigned_abs() > MAX_MINOR as u128 {
+            return Err(invalid());
+        }
+        snapshot.push(json!({"label": label, "type": kind, "value": value, "amount_minor": amount}));
+    }
+    Ok((total as i64, Some(Value::Array(snapshot))))
+}
+
+// Ignore calculated snapshots when comparing issued document definitions.
+fn post_tax_definitions(raw: Option<&Value>) -> Value {
+    Value::Array(raw.and_then(Value::as_array).map(|entries| entries.iter().map(|entry| {
+        json!({
+            "label": entry.get("label").and_then(Value::as_str).unwrap_or("").trim(),
+            "type": entry.get("type"),
+            "value": entry.get("value").and_then(Value::as_f64),
+        })
+    }).collect()).unwrap_or_default())
+}
+
 pub fn normalize_tax_category(raw: Option<&str>) -> &'static str {
     match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("zero_rated") | Some("zero-rated") | Some("zero") => "zero_rated",
@@ -1615,6 +1669,11 @@ pub fn issued_invoice_changes(
         if before != after {
             changed.push(key.to_string());
         }
+    }
+    if post_tax_definitions(previous_meta.get("post_tax_adjustments"))
+        != post_tax_definitions(payload.meta_json.get("post_tax_adjustments"))
+    {
+        changed.push("post-tax adjustments".to_string());
     }
     for key in ["source_quote_id", "source_rates_quote_id", "source_quote_revision"] {
         let before = previous_meta.get(key).and_then(Value::as_i64);
@@ -3653,7 +3712,7 @@ pub async fn save_document_with_modules(
     }
 
     let pre_vat_retention = payload.kind == "invoice" && effective_contract_id.is_some();
-    let (b, tax_summary_val) = compute_tax_aware_breakdown(
+    let (mut b, tax_summary_val) = compute_tax_aware_breakdown(
         parsed_lines.as_deref(),
         subtotal_minor,
         exponent,
@@ -3667,6 +3726,33 @@ pub async fn save_document_with_modules(
         retention_percent,
         pre_vat_retention,
     )?;
+
+    if [
+        b.subtotal, b.discount, b.net, b.tax, b.shipping, b.adjustment,
+        b.round_off, b.total, b.retention, b.balance,
+    ].iter().any(|amount| amount.unsigned_abs() > MAX_MINOR as u64) {
+        return Err(AppError::UnprocessableEntity(
+            "The document's financial amounts exceed the supported limit.".into(),
+        ));
+    }
+    let post_tax_base = b.net.checked_add(b.tax).ok_or_else(||
+        AppError::UnprocessableEntity("The document's financial amounts exceed the supported limit.".into()))?;
+    if post_tax_base.unsigned_abs() > MAX_MINOR as u64 {
+        return Err(AppError::UnprocessableEntity("The document's financial amounts exceed the supported limit.".into()));
+    }
+    let (post_tax_minor, post_tax_snapshot) = calculate_post_tax_adjustments(
+        meta_obj.and_then(|meta| meta.get("post_tax_adjustments")), post_tax_base, exponent,
+    )?;
+    if mode == Some("rates_only") && post_tax_snapshot.as_ref().and_then(Value::as_array).is_some_and(|entries| !entries.is_empty()) {
+        return Err(AppError::UnprocessableEntity("Rates-only quotations cannot include post-tax adjustments.".into()));
+    }
+    b.total = b.total.checked_add(post_tax_minor).ok_or_else(||
+        AppError::UnprocessableEntity("The document's financial amounts exceed the supported limit.".into()))?;
+    if !pre_vat_retention {
+        b.retention = percent_of(b.total, retention_percent);
+    }
+    b.balance = b.total.checked_sub(b.retention).ok_or_else(||
+        AppError::UnprocessableEntity("The document's financial amounts exceed the supported limit.".into()))?;
 
     // A valid final total can hide unsafe intermediate values when large
     // discounts, taxes and adjustments cancel each other out. Every amount
@@ -4102,8 +4188,13 @@ pub async fn save_document_with_modules(
         Some(snapshot.to_string())
     } else { None };
 
+    let mut stored_meta = payload.meta_json.clone();
+    if let Some(snapshot) = post_tax_snapshot {
+        stored_meta.as_object_mut().expect("metadata validated above")
+            .insert("post_tax_adjustments".to_string(), snapshot);
+    }
     let meta_json_str =
-        serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
+        serde_json::to_string(&stored_meta).unwrap_or_else(|_| "{}".to_string());
     let items_json_str =
         serde_json::to_string(&items_json_val).unwrap_or_else(|_| "[]".to_string());
     let tax_summary_str =
@@ -4785,6 +4876,29 @@ async fn read_document_item_snapshot(
         .ok_or_else(|| AppError::UnprocessableEntity(review_message.to_string()))
 }
 
+// Copies must not let row_to_json's fallback replace malformed metadata with
+// an empty object, including adjustments that happen to net to zero.
+async fn read_document_metadata_snapshot(
+    db: &Connection,
+    org_id: i64,
+    document_id: i64,
+    review_message: &str,
+) -> Result<serde_json::Map<String, Value>, AppError> {
+    let mut rows = db.query(
+        "SELECT meta_json FROM documents WHERE org_id = ? AND id = ?",
+        [org_id, document_id],
+    ).await?;
+    let raw = match rows.next().await? {
+        Some(row) => row.get::<String>(0).ok(),
+        None => None,
+    };
+    while rows.next().await?.is_some() {}
+    raw.as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|value| value.as_object().cloned())
+        .ok_or_else(|| AppError::UnprocessableEntity(review_message.to_string()))
+}
+
 pub async fn create_credit_note_for_invoice(
     db: &Connection,
     org_id: i64,
@@ -4819,6 +4933,14 @@ pub async fn create_credit_note_for_invoice(
     };
 
     let partial = obj.as_ref().is_some_and(|m| ["items_json", "items", "lines"].iter().any(|key| m.get(*key).is_some_and(|value| !value.is_null())));
+    let original_meta = if partial {
+        None
+    } else {
+        Some(read_document_metadata_snapshot(
+            db, org_id, invoice_id,
+            "The saved invoice needs review before creating a full credit note.",
+        ).await?)
+    };
     let supplied_items = obj.as_ref().and_then(|m| {
         ["items_json", "items", "lines"]
             .iter()
@@ -4928,6 +5050,9 @@ pub async fn create_credit_note_for_invoice(
             "document_type": "credit_note",
             "surplus_client_id": selected_client,
             "surplus_client_confirmed": confirmed_client,
+            "post_tax_adjustments": if partial { Value::Null } else {
+                original_meta.as_ref().and_then(|meta| meta.get("post_tax_adjustments")).cloned().unwrap_or(Value::Null)
+            },
             "client_tax_id": orig.get("meta_json").and_then(|meta| meta.get("client_tax_id")).and_then(Value::as_str).unwrap_or(""),
             "client_display_name": orig.get("meta_json").and_then(|meta| meta.get("client_display_name")).and_then(Value::as_str).unwrap_or(""),
             "salutation": orig.get("meta_json").and_then(|meta| meta.get("salutation")).and_then(Value::as_str).unwrap_or(""),
@@ -5749,11 +5874,10 @@ pub async fn create_quote_revision(
         &tx, org_id, latest_id,
         "The saved quotation items need review before creating a revision.",
     ).await?;
-    let mut meta_map = latest_doc
-        .get("meta_json")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default();
+    let mut meta_map = read_document_metadata_snapshot(
+        &tx, org_id, latest_id,
+        "The saved quotation details need review before creating a revision.",
+    ).await?;
     if let Some(r) = reason.map(str::trim).filter(|s| !s.is_empty()) {
         meta_map.insert("revision_reason".to_string(), json!(r));
     }
