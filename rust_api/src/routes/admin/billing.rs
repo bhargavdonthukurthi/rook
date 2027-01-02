@@ -1343,7 +1343,6 @@ pub async fn process_pending_billing_webhooks(
                         tx.execute(
                             "UPDATE subscription_invoices
                              SET amount_paid_minor = ?1, status = ?2,
-                                 paid_at = CASE WHEN ?2 = 'paid' THEN datetime('now') ELSE paid_at END,
                                  updated_at = datetime('now')
                              WHERE id = ?3",
                             [
@@ -1394,7 +1393,7 @@ pub async fn get_org_self_service_billing(
 
     let mut inv_rows = conn
         .query(
-            "SELECT id, invoice_number, currency, total_minor, amount_paid_minor, status, due_at, paid_at, created_at
+            "SELECT id, invoice_number, currency, total_minor, amount_paid_minor, status, due_date, created_at
              FROM subscription_invoices
              WHERE org_id = ?1
              ORDER BY id DESC
@@ -1412,8 +1411,8 @@ pub async fn get_org_self_service_billing(
             "amount_paid_minor": r.get::<i64>(4)?,
             "status": r.get::<String>(5)?,
             "due_at": r.get::<Option<String>>(6)?,
-            "paid_at": r.get::<Option<String>>(7)?,
-            "created_at": r.get::<String>(8)?,
+            "paid_at": Value::Null,
+            "created_at": r.get::<String>(7)?,
         }));
     }
 

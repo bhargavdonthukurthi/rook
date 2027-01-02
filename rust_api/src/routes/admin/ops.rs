@@ -589,7 +589,7 @@ pub async fn list_notifications(
 
     let mut inv_rows = conn
         .query(
-            "SELECT i.id, o.name, i.invoice_number, i.currency, (i.total_minor - i.amount_paid_minor), i.due_at
+            "SELECT i.id, o.name, i.invoice_number, i.currency, (i.total_minor - i.amount_paid_minor), i.due_date
              FROM subscription_invoices i
              JOIN orgs o ON o.id = i.org_id
              WHERE i.status IN ('issued', 'partially_paid', 'overdue')
