@@ -658,7 +658,11 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
     ("POST", "/api/v1/admin/billing/payments", Auth::Public, "platform admin record subscription payment; requires PlatformAdminContext"),
     ("POST", "/api/v1/admin/billing/payments/{payment_id}/allocate", Auth::Public, "platform admin allocate payment; requires PlatformAdminContext"),
     ("POST", "/api/v1/admin/billing/payments/{payment_id}/refund", Auth::Public, "platform admin refund payment; requires PlatformAdminContext"),
+    ("GET", "/api/v1/admin/billing/webhooks", Auth::Public, "platform admin list billing webhook events; requires PlatformAdminContext"),
+    ("POST", "/api/v1/admin/billing/webhooks/{webhook_id}/retry", Auth::Public, "platform admin retry failed billing webhook; requires PlatformAdminContext"),
     ("POST", "/api/v1/admin/billing/webhooks/{provider}", Auth::Public, "billing gateway webhook ingestion; idempotent by provider_event_id"),
+    ("GET", "/api/v1/admin/ops/failed-emails", Auth::Public, "platform admin list failed notification emails; requires PlatformAdminContext"),
+    ("POST", "/api/v1/admin/ops/failed-emails/{draft_id}/retry", Auth::Public, "platform admin retry failed notification email; requires PlatformAdminContext"),
     (
         "POST",
         "/api/v1/auth/refresh",

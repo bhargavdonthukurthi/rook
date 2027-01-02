@@ -1472,3 +1472,81 @@ pub async fn create_org_checkout_session(
 
     Ok(Json(json!({ "session": session })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct WebhookListQuery {
+    pub status: Option<String>,
+    pub limit: Option<i64>,
+}
+
+pub async fn list_billing_webhooks(
+    State(state): State<AppState>,
+    _admin: PlatformAdminContext,
+    Query(query): Query<WebhookListQuery>,
+) -> Result<Json<Value>, AppError> {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    let conn = state.conn()?;
+    let mut rows = if let Some(status) = query
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        conn.query(
+            "SELECT id, provider, provider_event_id, event_type, status, error_message, received_at, processed_at
+             FROM billing_webhook_events
+             WHERE status = ?1
+             ORDER BY id DESC
+             LIMIT ?2",
+            [LibsqlValue::Text(status.to_string()), LibsqlValue::Integer(limit)],
+        )
+        .await?
+    } else {
+        conn.query(
+            "SELECT id, provider, provider_event_id, event_type, status, error_message, received_at, processed_at
+             FROM billing_webhook_events
+             ORDER BY id DESC
+             LIMIT ?1",
+            [LibsqlValue::Integer(limit)],
+        )
+        .await?
+    };
+
+    let mut data = Vec::new();
+    while let Some(r) = rows.next().await? {
+        data.push(json!({
+            "id": r.get::<i64>(0)?,
+            "provider": r.get::<String>(1)?,
+            "provider_event_id": r.get::<String>(2)?,
+            "event_type": r.get::<String>(3)?,
+            "status": r.get::<String>(4)?,
+            "error_message": r.get::<Option<String>>(5)?,
+            "received_at": r.get::<String>(6)?,
+            "processed_at": r.get::<Option<String>>(7)?,
+        }));
+    }
+
+    Ok(Json(json!({ "data": data })))
+}
+
+pub async fn retry_billing_webhook(
+    State(state): State<AppState>,
+    admin: PlatformAdminContext,
+    Path(webhook_id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    admin.require_billing_write()?;
+    let conn = state.conn()?;
+    let updated = conn
+        .execute(
+            "UPDATE billing_webhook_events
+             SET status = 'pending', error_message = NULL
+             WHERE id = ?1 AND status = 'failed'",
+            [LibsqlValue::Integer(webhook_id)],
+        )
+        .await?;
+    if updated == 0 {
+        return Err(AppError::NotFound);
+    }
+    let processed = process_pending_billing_webhooks(&conn, 10).await.unwrap_or(0);
+    Ok(Json(json!({ "requeued": true, "processed": processed })))
+}

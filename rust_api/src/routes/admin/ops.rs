@@ -690,3 +690,52 @@ pub async fn list_notifications(
 
     Ok(Json(json!({ "notifications": notifications })))
 }
+
+pub async fn list_failed_emails(
+    State(state): State<AppState>,
+    _admin: PlatformAdminContext,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let mut rows = conn
+        .query(
+            "SELECT id, org_id, kind, recipient, title, status, created_at
+             FROM notification_drafts
+             WHERE status = 'failed'
+             ORDER BY id DESC
+             LIMIT 50",
+            (),
+        )
+        .await?;
+    let mut data = Vec::new();
+    while let Some(r) = rows.next().await? {
+        data.push(json!({
+            "id": r.get::<i64>(0)?,
+            "org_id": r.get::<i64>(1)?,
+            "kind": r.get::<String>(2)?,
+            "recipient": r.get::<String>(3)?,
+            "title": r.get::<String>(4)?,
+            "status": r.get::<String>(5)?,
+            "created_at": r.get::<String>(6)?,
+        }));
+    }
+    Ok(Json(json!({ "data": data })))
+}
+
+pub async fn retry_failed_email(
+    State(state): State<AppState>,
+    admin: PlatformAdminContext,
+    Path(draft_id): Path<i64>,
+) -> Result<Json<Value>, AppError> {
+    admin.require_tenant_write()?;
+    let conn = state.conn()?;
+    let updated = conn
+        .execute(
+            "UPDATE notification_drafts SET status = 'pending' WHERE id = ?1 AND status = 'failed'",
+            [LibsqlValue::Integer(draft_id)],
+        )
+        .await?;
+    if updated == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(Json(json!({ "requeued": true, "draft_id": draft_id })))
+}

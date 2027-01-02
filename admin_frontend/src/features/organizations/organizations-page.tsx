@@ -76,6 +76,24 @@ export default function OrganizationsPage() {
     queryFn: () => adminFetch<OrgDetail>(`/organizations/${selectedId}`),
   });
 
+  const plansQuery = useQuery({
+    queryKey: ["admin", "plans"],
+    queryFn: () =>
+      adminFetch<{
+        plans: {
+          id: number;
+          code: string;
+          name: string;
+          versions: {
+            id: number;
+            version_number: number;
+            currency: string;
+            billing_interval: string;
+          }[];
+        }[];
+      }>("/plans"),
+  });
+
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["admin", "orgs"] });
     if (selectedId !== null) {
@@ -376,14 +394,20 @@ export default function OrganizationsPage() {
               <div className="space-y-2 border-t border-[var(--border)] pt-3 text-xs">
                 <div className="font-semibold">Update Subscription</div>
                 <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="number"
-                    min={1}
+                  <select
                     value={subPlanVerId}
                     onChange={(e) => setSubPlanVerId(e.target.value)}
-                    placeholder="Plan Version ID"
                     className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
-                  />
+                  >
+                    {(plansQuery.data?.plans ?? []).flatMap((plan) =>
+                      plan.versions.map((v) => (
+                        <option key={v.id} value={String(v.id)}>
+                          {plan.name} v{v.version_number} ({v.currency}/
+                          {v.billing_interval})
+                        </option>
+                      )),
+                    )}
+                  </select>
                   <select
                     value={subStatus}
                     onChange={(e) => setSubStatus(e.target.value)}

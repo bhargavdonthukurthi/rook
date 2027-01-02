@@ -258,7 +258,7 @@ async fn admin_mfa_rbac_suspension_entitlements_and_billing_flow() {
     let (st, search) = send_json(
         &app,
         "GET",
-        "/api/v1/admin/search?q=Admin+Created",
+        "/api/v1/admin/search?q=Alpha",
         Some(&token),
         None,
     )
@@ -338,7 +338,7 @@ async fn quota_worker_lifecycle_and_gateway_webhooks() {
         .is_ok()
     );
     conn.execute(
-        "INSERT INTO employees (org_id, full_name, status) VALUES (1, 'Emp One', 'active')",
+        "INSERT INTO employees (org_id, name, status) VALUES (1, 'Emp One', 'active')",
         (),
     )
     .await

@@ -4,6 +4,7 @@ import { adminFetch } from "../../api/admin-client";
 import { formatShortDate } from "../../lib/format";
 
 export function HealthPage() {
+  const qc = useQueryClient();
   const { data, isLoading } = useQuery({
     queryKey: ["admin", "health"],
     queryFn: () =>
@@ -27,6 +28,30 @@ export function HealthPage() {
         }[];
         failed_emails: number;
       }>("/health"),
+  });
+
+  const failedEmailsQuery = useQuery({
+    queryKey: ["admin", "ops", "failed-emails"],
+    queryFn: () =>
+      adminFetch<{
+        data: {
+          id: number;
+          org_id: number;
+          kind: string;
+          recipient: string;
+          title: string;
+          created_at: string;
+        }[];
+      }>("/ops/failed-emails"),
+  });
+
+  const retryEmail = useMutation({
+    mutationFn: (id: number) =>
+      adminFetch(`/ops/failed-emails/${id}/retry`, { method: "POST" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "ops", "failed-emails"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "health"] });
+    },
   });
 
   if (isLoading || !data) {
@@ -132,6 +157,37 @@ export function HealthPage() {
             </div>
           )}
         </div>
+      </div>
+
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+        <h2 className="mb-3 text-sm font-semibold">Failed Emails Queue</h2>
+        {(failedEmailsQuery.data?.data ?? []).length === 0 ? (
+          <p className="text-sm text-[var(--text-secondary)]">
+            No failed notification emails.
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border)] text-xs">
+            {(failedEmailsQuery.data?.data ?? []).map((e) => (
+              <div key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div>
+                  <div className="font-medium">
+                    {e.title} ({e.kind})
+                  </div>
+                  <div className="text-[var(--text-secondary)]">
+                    Org #{e.org_id} · {e.recipient} · {formatShortDate(e.created_at)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => retryEmail.mutate(e.id)}
+                  className="font-medium text-[var(--primary)] hover:underline"
+                >
+                  Retry
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

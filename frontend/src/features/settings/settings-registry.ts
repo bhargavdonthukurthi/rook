@@ -171,6 +171,18 @@ export const SETTINGS_REGISTRY: readonly SettingsSectionDefinition[] = [
     keywords:
       "email templates customer portal account security payroll subject preheader message preview variables",
   },
+  {
+    id: "billing",
+    label: "Billing & Plan",
+    subtitle: "Subscription tier, quota usage, invoices & online checkout",
+    icon: CreditCard,
+    scope: "common",
+    group: "business",
+    groupTitle: "Business",
+    allowed: canManage,
+    keywords:
+      "billing plan subscription invoice payment quota limits upgrade stripe razorpay renewal trial",
+  },
 
   // Group: Operations
   {

@@ -31,9 +31,20 @@ type PaymentRow = {
   received_at: string;
 };
 
+type WebhookRow = {
+  id: number;
+  provider: string;
+  provider_event_id: string;
+  event_type: string;
+  status: string;
+  error_message: string | null;
+  received_at: string;
+  processed_at: string | null;
+};
+
 export default function BillingPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"invoices" | "payments">("invoices");
+  const [tab, setTab] = useState<"invoices" | "payments" | "webhooks">("invoices");
   const [orgId, setOrgId] = useState("1");
   const [currency, setCurrency] = useState("INR");
   const [amountMajor, setAmountMajor] = useState("3999");
@@ -50,6 +61,14 @@ export default function BillingPage() {
   const [refundMajor, setRefundMajor] = useState("");
   const PAGE_SIZE = 25;
 
+  const orgsQuery = useQuery({
+    queryKey: ["admin", "orgs", "picker"],
+    queryFn: () =>
+      adminFetch<{ data: { id: number; name: string }[] }>(
+        "/organizations?limit=200",
+      ),
+  });
+
   const invoicesQuery = useQuery({
     queryKey: ["admin", "billing", "invoices", invOffset],
     queryFn: () =>
@@ -64,6 +83,20 @@ export default function BillingPage() {
       adminFetch<{ data: PaymentRow[]; total: number }>(
         `/billing/payments?limit=${PAGE_SIZE}&offset=${payOffset}`,
       ),
+  });
+
+  const webhooksQuery = useQuery({
+    queryKey: ["admin", "billing", "webhooks"],
+    queryFn: () => adminFetch<{ data: WebhookRow[] }>("/billing/webhooks?limit=50"),
+    enabled: tab === "webhooks",
+  });
+
+  const retryWebhook = useMutation({
+    mutationFn: (id: number) =>
+      adminFetch(`/billing/webhooks/${id}/retry`, { method: "POST" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["admin", "billing"] });
+    },
   });
 
   const allocatePayment = useMutation({
@@ -158,14 +191,16 @@ export default function BillingPage() {
             reconciliation (INR &amp; AED).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-sm font-medium text-white"
-        >
-          <Plus className="h-4 w-4" />
-          {tab === "invoices" ? "New Invoice" : "Record Payment"}
-        </button>
+        {tab !== "webhooks" && (
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-sm font-medium text-white"
+          >
+            <Plus className="h-4 w-4" />
+            {tab === "invoices" ? "New Invoice" : "Record Payment"}
+          </button>
+        )}
       </div>
 
       <div className="flex gap-2 border-b border-[var(--border)]">
@@ -191,9 +226,23 @@ export default function BillingPage() {
         >
           Payments &amp; Credits
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab("webhooks");
+            setShowForm(false);
+          }}
+          className={`border-b-2 px-3 py-2 text-sm font-medium ${
+            tab === "webhooks"
+              ? "border-[var(--primary)] text-[var(--primary)]"
+              : "border-transparent text-[var(--text-secondary)]"
+          }`}
+        >
+          Webhook Events
+        </button>
       </div>
 
-      {showForm && (
+      {showForm && tab !== "webhooks" && (
         <form
           onSubmit={(e) =>
             tab === "invoices"
@@ -202,14 +251,22 @@ export default function BillingPage() {
           }
           className="grid grid-cols-1 gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:grid-cols-6"
         >
-          <input
-            type="number"
-            placeholder="Org ID"
+          <select
             value={orgId}
             onChange={(e) => setOrgId(e.target.value)}
             required
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-sm"
-          />
+          >
+            {(orgsQuery.data?.data ?? []).length === 0 ? (
+              <option value={orgId}>Org #{orgId}</option>
+            ) : (
+              (orgsQuery.data?.data ?? []).map((o) => (
+                <option key={o.id} value={String(o.id)}>
+                  {o.name} (#{o.id})
+                </option>
+              ))
+            )}
+          </select>
           <select
             value={currency}
             onChange={(e) => setCurrency(e.target.value)}
@@ -449,6 +506,67 @@ export default function BillingPage() {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {tab === "webhooks" && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-[var(--border)] text-xs text-[var(--text-secondary)]">
+              <tr>
+                <th className="px-4 py-3 font-medium">Provider / Event</th>
+                <th className="px-4 py-3 font-medium">Event ID</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">Error</th>
+                <th className="px-4 py-3 font-medium">Received</th>
+                <th className="px-4 py-3 font-medium text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {(webhooksQuery.data?.data ?? []).length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-4 py-6 text-center text-xs text-[var(--text-secondary)]"
+                  >
+                    No billing webhook events recorded yet.
+                  </td>
+                </tr>
+              ) : (
+                (webhooksQuery.data?.data ?? []).map((wh) => (
+                  <tr key={wh.id}>
+                    <td className="px-4 py-3 text-xs">
+                      <span className="font-medium uppercase">{wh.provider}</span> ·{" "}
+                      <span className="font-mono">{wh.event_type}</span>
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">
+                      {wh.provider_event_id}
+                    </td>
+                    <td className="px-4 py-3 text-xs">{wh.status}</td>
+                    <td className="px-4 py-3 text-xs text-red-600">
+                      {wh.error_message ?? "—"}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
+                      {formatShortDate(wh.received_at)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-xs">
+                      {wh.status === "failed" ? (
+                        <button
+                          type="button"
+                          onClick={() => retryWebhook.mutate(wh.id)}
+                          className="font-medium text-[var(--primary)] hover:underline"
+                        >
+                          Retry
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       )}
 

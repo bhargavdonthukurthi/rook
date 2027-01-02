@@ -33,6 +33,7 @@ import { DataSection } from "./data-section";
 import { ImportsSection } from "./imports-section";
 import { WorkforceSettingsSection } from "./workforce-settings-section";
 import { CleanupSection } from "./cleanup-section";
+import { SubscriptionBillingSection } from "./subscription-billing-section";
 import {
   SETTINGS_REGISTRY,
   getSettingsNavigationGroups,
@@ -361,6 +362,8 @@ export default function SettingsPage() {
               <EmailSettingsCard defaultExpanded />
             ) : section === "email_templates" ? (
               <EmailTemplatesSection />
+            ) : section === "billing" ? (
+              <SubscriptionBillingSection />
             ) : section === "outlets" ? (
               <OutletsStaffSection />
             ) : section === "payments" ? (

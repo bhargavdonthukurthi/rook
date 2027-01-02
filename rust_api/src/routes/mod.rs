@@ -1556,8 +1556,24 @@ pub fn create_router(state: AppState) -> Router {
             post(admin::billing::refund_payment),
         )
         .route(
+            "/api/v1/admin/billing/webhooks",
+            get(admin::billing::list_billing_webhooks),
+        )
+        .route(
+            "/api/v1/admin/billing/webhooks/{webhook_id}/retry",
+            post(admin::billing::retry_billing_webhook),
+        )
+        .route(
             "/api/v1/admin/billing/webhooks/{provider}",
             post(admin::billing::ingest_billing_webhook),
+        )
+        .route(
+            "/api/v1/admin/ops/failed-emails",
+            get(admin::ops::list_failed_emails),
+        )
+        .route(
+            "/api/v1/admin/ops/failed-emails/{draft_id}/retry",
+            post(admin::ops::retry_failed_email),
         )
         .route(
             "/api/v1/organizations/{org_id}/billing",
