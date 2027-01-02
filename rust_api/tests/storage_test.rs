@@ -593,7 +593,10 @@ async fn restore_command_only_accepts_a_blank_target() {
     let target = tempfile::NamedTempFile::new().unwrap();
     let url = format!("file:{}", target.path().display());
     let invoke = || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_restore_backup"))
+        std::process::Command::new(
+            std::env::var("CARGO_BIN_EXE_restore_backup")
+                .unwrap_or_else(|_| env!("CARGO_BIN_EXE_restore_backup").to_string()),
+        )
             .arg("v2")
             .arg(backup.path())
             .arg("--confirm-empty-target")

@@ -53,7 +53,10 @@ async fn historical_audit_reports_orphans_without_modifying_database() {
     )
     .await
     .unwrap();
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_audit_orphans"))
+    let output = std::process::Command::new(
+        std::env::var("CARGO_BIN_EXE_audit_orphans")
+            .unwrap_or_else(|_| env!("CARGO_BIN_EXE_audit_orphans").to_string()),
+    )
         .env(
             "ROOK_AUDIT_DATABASE_URL",
             format!("file:{}", file.path().display()),

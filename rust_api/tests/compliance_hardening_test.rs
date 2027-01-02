@@ -534,7 +534,8 @@ async fn pii_remediate_cli_dry_run_apply_and_isolated_backup_restore() {
     .unwrap();
 
     let pii_key = fernet::Fernet::generate_key();
-    let bin_path = env!("CARGO_BIN_EXE_pii_remediate");
+    let bin_path = std::env::var("CARGO_BIN_EXE_pii_remediate")
+        .unwrap_or_else(|_| env!("CARGO_BIN_EXE_pii_remediate").to_string());
 
     // 1. Default dry-run exits non-zero when plaintext remains and never prints PII
     let dry_out = Command::new(bin_path)
