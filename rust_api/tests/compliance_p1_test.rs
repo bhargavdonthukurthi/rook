@@ -116,6 +116,7 @@ async fn legal_documents_immutability_acceptance_authority_and_consent_history()
     .await
     .unwrap();
 
+    let owner_user_tok = make_access_token(&state.config, 1, 1).unwrap();
     let member_tok = make_access_token(&state.config, 2, 1).unwrap();
 
     // Regular org member JWT cannot access /api/v1/admin/legal-documents
@@ -228,7 +229,7 @@ async fn legal_documents_immutability_acceptance_authority_and_consent_history()
             Request::builder()
                 .method("POST")
                 .uri(format!("/api/v1/legal-documents/{doc_id}/accept"))
-                .header("Authorization", format!("Bearer {super_tok}"))
+                .header("Authorization", format!("Bearer {owner_user_tok}"))
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
@@ -250,7 +251,7 @@ async fn legal_documents_immutability_acceptance_authority_and_consent_history()
             Request::builder()
                 .method("POST")
                 .uri(format!("/api/v1/legal-documents/{doc_id}/accept"))
-                .header("Authorization", format!("Bearer {super_tok}"))
+                .header("Authorization", format!("Bearer {owner_user_tok}"))
                 .header("Content-Type", "application/json")
                 .body(Body::from(
                     json!({
