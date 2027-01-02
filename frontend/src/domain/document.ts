@@ -287,10 +287,10 @@ function applyPostTaxAdjustments(
     if (typeof item.label !== "string" || !item.label.trim() || Array.from(item.label.trim()).length > 100 ||
       (item.type !== "fixed" && item.type !== "percent") || typeof item.value !== "number" || !Number.isFinite(item.value))
       throw new RangeError("Review post-tax adjustments");
-    if (item.type === "percent" && (Math.abs(item.value) > 100 || Math.abs(item.value * 1000 - Math.round(item.value * 1000)) > 1e-7))
+    if (item.type === "percent" && (Math.abs(item.value) > 100 || Math.abs(item.value * 1000 - Math.round(item.value * 1000)) >= 1e-7))
       throw new RangeError("Review post-tax adjustment percentage");
     const scale = 10 ** exponent;
-    if (item.type === "fixed" && Math.abs(item.value * scale - Math.round(item.value * scale)) > 1e-7)
+    if (item.type === "fixed" && Math.abs(item.value * scale - Math.round(item.value * scale)) >= 1e-7)
       throw new RangeError("Review post-tax adjustment precision");
     const amountMinor = item.type === "percent" ? percentOf(base, item.value) : toMinor(item.value, exponent);
     adjustmentTotal = sumMinor([adjustmentTotal, amountMinor]);

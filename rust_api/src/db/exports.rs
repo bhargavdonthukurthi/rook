@@ -2145,6 +2145,14 @@ fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_
     let discount = doc.get("discount_amount_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
     let tax = doc.get("tax_amount_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
     let total = doc.get("total_minor").and_then(|value| value.as_i64()).ok_or_else(reject)?;
+    // Checking only the final total misses offsetting charges (for example,
+    // shipping and a negative adjustment). The invoice CSV cannot represent
+    // those separate amounts even when their net effect happens to be zero.
+    for field in ["shipping_charges_minor", "adjustment_minor", "round_off_minor"] {
+        if doc.get(field).and_then(|value| value.as_i64()).ok_or_else(reject)? != 0 {
+            return Err(reject());
+        }
+    }
     if (items.is_empty() && subtotal != 0) || discount != 0 || (tax != 0 && items.len() > 1) {
         return Err(reject());
     }

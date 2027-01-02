@@ -130,9 +130,9 @@ export const documentFormSchema = z.object({
   value.postTaxAdjustments.forEach((row, index) => {
     const amount = Number(row.value);
     if (!Number.isFinite(amount) || !row.value.trim()) return;
-    if (row.type === "percent" && (Math.abs(amount) > 100 || Math.abs(amount * 1000 - Math.round(amount * 1000)) > 1e-7))
+    if (row.type === "percent" && (Math.abs(amount) > 100 || Math.abs(amount * 1000 - Math.round(amount * 1000)) >= 1e-7))
       context.addIssue({ code: "custom", path: ["postTaxAdjustments", index, "value"], message: "Use -100 to 100% with at most 3 decimal places" });
-    if (row.type === "fixed" && (Math.abs(amount * factor - Math.round(amount * factor)) > 1e-7 || Math.abs(amount * factor) > MAX_DOCUMENT_MINOR))
+    if (row.type === "fixed" && (Math.abs(amount * factor - Math.round(amount * factor)) >= 1e-7 || Math.abs(amount * factor) > MAX_DOCUMENT_MINOR))
       context.addIssue({ code: "custom", path: ["postTaxAdjustments", index, "value"], message: "Use a supported amount with the currency's precision" });
   });
   const extraFields = [
