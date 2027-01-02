@@ -156,11 +156,29 @@ fn from_cell(cell: Cell) -> Result<DbValue, AppError> {
 }
 
 fn migration_seeded_row(name: &str, fields: &[String], values: &[DbValue]) -> bool {
-    MIGRATION_SYSTEM_TABLES.contains(&name)
+    if MIGRATION_SYSTEM_TABLES.contains(&name)
         && fields
             .iter()
             .position(|field| field == "org_id")
             .is_some_and(|index| matches!(values.get(index), Some(DbValue::Integer(0))))
+    {
+        return true;
+    }
+    match name {
+        "subscription_plans" => fields
+            .iter()
+            .position(|f| f == "id")
+            .is_some_and(|i| matches!(values.get(i), Some(DbValue::Integer(v)) if *v <= 5)),
+        "subscription_plan_versions" => fields
+            .iter()
+            .position(|f| f == "plan_id")
+            .is_some_and(|i| matches!(values.get(i), Some(DbValue::Integer(v)) if *v <= 5)),
+        "plan_entitlements" => fields
+            .iter()
+            .position(|f| f == "plan_version_id")
+            .is_some_and(|i| matches!(values.get(i), Some(DbValue::Integer(v)) if *v <= 5)),
+        _ => false,
+    }
 }
 
 pub async fn write_stream_backup(
@@ -280,7 +298,12 @@ async fn empty_target(conn: &Connection) -> Result<HashSet<String>, AppError> {
         let predicate = if MIGRATION_SYSTEM_TABLES.contains(&name.as_str()) {
             " WHERE org_id != 0"
         } else {
-            ""
+            match name.as_str() {
+                "subscription_plans" => " WHERE id > 5",
+                "subscription_plan_versions" => " WHERE plan_id > 5",
+                "plan_entitlements" => " WHERE plan_version_id > 5",
+                _ => "",
+            }
         };
         let mut rows = conn
             .query(
