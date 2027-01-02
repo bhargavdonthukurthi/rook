@@ -330,7 +330,8 @@ impl PaymentGateway for RazorpayGateway {
         let resp = client
             .post("https://api.razorpay.com/v1/payment_links")
             .basic_auth(key_id, Some(key_secret))
-            .json(&body)
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
             .send()
             .await
             .map_err(|e| AppError::Internal(format!("Razorpay request failed: {e}")))?;
