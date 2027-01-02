@@ -63,6 +63,8 @@ pub async fn resolve_org_entitlements(
     let org_status: String = org_row.get(0)?;
     let suspended_at: Option<String> = org_row.get(1)?;
     let suspended_reason: Option<String> = org_row.get(2)?;
+    while org_rows.next().await?.is_some() {}
+    drop(org_rows);
 
     let platform_restricted = org_status != "active" || suspended_at.is_some();
     let restriction_reason = if platform_restricted {
@@ -99,24 +101,49 @@ pub async fn resolve_org_entitlements(
         )
         .await?;
 
-    let mut entitlements = BTreeMap::new();
-    let subscription = if let Some(row) = sub_rows.next().await? {
-        let sub_id: i64 = row.get(0)?;
-        let plan_code: String = row.get(1)?;
-        let plan_name: String = row.get(2)?;
-        let plan_version_id: i64 = row.get(3)?;
-        let version_number: i64 = row.get(4)?;
-        let status: String = row.get(5)?;
-        let billing_mode: String = row.get(6)?;
-        let currency: String = row.get(7)?;
-        let billing_interval: String = row.get(8)?;
-        let base_price: i64 = row.get(9)?;
-        let discount_bps: i64 = row.get(10)?;
-        let current_period_end: Option<String> = row.get(11)?;
-        let trial_ends_at: Option<String> = row.get(12)?;
-        let grace_ends_at: Option<String> = row.get(13)?;
-        let cancel_at_period_end: i64 = row.get(14)?;
+    let sub_tuple = if let Some(row) = sub_rows.next().await? {
+        Some((
+            row.get::<i64>(0)?,
+            row.get::<String>(1)?,
+            row.get::<String>(2)?,
+            row.get::<i64>(3)?,
+            row.get::<i64>(4)?,
+            row.get::<String>(5)?,
+            row.get::<String>(6)?,
+            row.get::<String>(7)?,
+            row.get::<String>(8)?,
+            row.get::<i64>(9)?,
+            row.get::<i64>(10)?,
+            row.get::<Option<String>>(11)?,
+            row.get::<Option<String>>(12)?,
+            row.get::<Option<String>>(13)?,
+            row.get::<i64>(14)?,
+        ))
+    } else {
+        None
+    };
+    while sub_rows.next().await?.is_some() {}
+    drop(sub_rows);
 
+    let mut entitlements = BTreeMap::new();
+    let subscription = if let Some((
+        sub_id,
+        plan_code,
+        plan_name,
+        plan_version_id,
+        version_number,
+        status,
+        billing_mode,
+        currency,
+        billing_interval,
+        base_price,
+        discount_bps,
+        current_period_end,
+        trial_ends_at,
+        grace_ends_at,
+        cancel_at_period_end,
+    )) = sub_tuple
+    {
         let effective_price_minor = if matches!(status.as_str(), "complimentary" | "lifetime") {
             0
         } else {
@@ -135,6 +162,7 @@ pub async fn resolve_org_entitlements(
             let val: Value = serde_json::from_str(&v_str).unwrap_or(Value::String(v_str));
             entitlements.insert(k, val);
         }
+        drop(pe_rows);
 
         Some(ResolvedSubscriptionSummary {
             subscription_id: sub_id,
@@ -177,6 +205,7 @@ pub async fn resolve_org_entitlements(
         entitlements.insert(k.clone(), val);
         overrides_applied.push(k);
     }
+    drop(ov_rows);
 
     let mut mod_rows = conn
         .query(
@@ -188,6 +217,7 @@ pub async fn resolve_org_entitlements(
     while let Some(mr) = mod_rows.next().await? {
         enabled_modules.push(mr.get::<String>(0)?);
     }
+    drop(mod_rows);
 
     let mut usage_rows = conn
         .query(
@@ -214,6 +244,8 @@ pub async fn resolve_org_entitlements(
             storage_bytes: 0,
         }
     };
+    while usage_rows.next().await?.is_some() {}
+    drop(usage_rows);
 
     let sub_blocks = subscription
         .as_ref()
