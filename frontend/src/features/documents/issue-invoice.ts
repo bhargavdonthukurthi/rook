@@ -1,3 +1,4 @@
+import { requireCompanySnapshot } from "./issue-document-checks";
 import { documentsApi } from "../../api/documents";
 import type { ApiClient, RequestContext } from "../../api/client";
 import type { Organization } from "../../api/contracts";
@@ -18,11 +19,13 @@ export async function issueInvoiceWithPdf(
     throw new Error("This invoice cannot be issued from its current status.");
   }
 
+  requireCompanySnapshot(existing);
+
   const prepared = await documentsApi.prepareReference(api, context, invoiceId);
   if (prepared.kind !== "invoice") throw new Error("This document is not an invoice.");
   const row = { ...prepared, kind: "invoice" as const };
-  const { createDocumentPdf } = await import("./pdf");
-  const pdf = await createDocumentPdf(
+  const { createDocumentIssuePdf } = await import("./pdf");
+  const pdf = await createDocumentIssuePdf(
     { ...organization, bank_details: row.bank_details }, { ...toDraft(row, organization.currency), status: "approved" }, context, current, undefined, row,
   );
   await documentsApi.uploadPdf(api, context, invoiceId, pdf, row.reference, row.updated_at ?? row.created_at, row.content_revision);

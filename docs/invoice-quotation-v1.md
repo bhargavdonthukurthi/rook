@@ -63,6 +63,9 @@ These are code observations, not end-to-end validation:
 
 ## Progress and next steps
 
+- [x] Refuse issuance when the saved company snapshot is missing or visible configured branding cannot be loaded; already-issued retries remain available. Preview remains permissive. Unverified; backend still cannot verify client-generated PDF contents.
+- [x] Check every stored financial breakdown amount against the browser-safe integer limit, including when adjustments cancel in the final total. Unverified.
+- [x] Protect quotation revision item snapshots from malformed persisted JSON, make archive/restore and revision response reads transactional, show missing saved financial amounts as unavailable, and improve line-item keyboard and mobile controls. Unverified.
 - [x] Implement inactive format preservation; distinguish the active format used for billing.
 - [x] Add contextual customer creation and compact one-time customer editing without modifying customer masters implicitly. New documents now lead with customer selection and offer one-time entry on demand; unlinking keeps the document snapshot as a one-time customer. Customer and project search failures offer retry. Recovery and validation behavior remain unverified.
 - [x] Add contextual price-book item creation, prefilling the current description and price when the currencies match. Quick customer and item creation now record idempotency keys atomically, allowing unchanged retries after an uncertain result; item creation enforces cost visibility.

@@ -3668,9 +3668,15 @@ pub async fn save_document_with_modules(
         pre_vat_retention,
     )?;
 
-    if b.total.unsigned_abs() > MAX_MINOR as u64 || b.subtotal.unsigned_abs() > MAX_MINOR as u64 {
+    // A valid final total can hide unsafe intermediate values when large
+    // discounts, taxes and adjustments cancel each other out. Every amount
+    // persisted and returned to the browser must remain exactly representable.
+    if [
+        b.subtotal, b.discount, b.net, b.tax, b.shipping, b.adjustment,
+        b.round_off, b.total, b.retention, b.balance,
+    ].iter().any(|amount| amount.unsigned_abs() > MAX_MINOR as u64) {
         return Err(AppError::UnprocessableEntity(
-            "Document total exceeds the maximum allowed limit".to_string(),
+            "The document's financial amounts exceed the supported limit.".to_string(),
         ));
     }
     if payload.total != 0.0 && to_minor(payload.total, exponent) != b.total {

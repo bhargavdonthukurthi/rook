@@ -64,7 +64,7 @@ type LineItem = DocumentForm["items"][number];
 type LineCell = "description" | "quantity" | "rate";
 
 /** How long a removed line item can be restored. State only: nothing is sent to the API. */
-export const LINE_UNDO_MS = 5000;
+export const LINE_UNDO_MS = 15000;
 const NEW_LINE: LineItem = {
   description: "",
   quantity: "1",
@@ -940,6 +940,8 @@ export function EditorFields({
               </table>
             </div>
 
+            <p className="field-hint">With the item menu closed, press Enter to move between fields. In a description, Shift+Enter adds a new line.</p>
+
             {/* Add Item Trigger + undo for the last removal */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <Button
@@ -958,7 +960,7 @@ export function EditorFields({
               >
                 {removed && (
                   <>
-                    <span>Item {removed.number} removed.</span>
+                    <span>Item {removed.number} removed. Undo is available for 15 seconds or until another item is removed.</span>
                     <Button
                       type="button"
                       variant="ghost"

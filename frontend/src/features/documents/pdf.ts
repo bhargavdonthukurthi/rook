@@ -27,7 +27,8 @@ import {
   type DocumentTemplateConfig,
   type TemplateBlockId,
 } from "./template-customization";
-import { isAbort } from "../../api/errors";
+import { ApiError, isAbort } from "../../api/errors";
+import { requireCompanySnapshot } from "./issue-document-checks";
 import { pdfImageBytesOnce } from "../../api/pdf-image";
 import {
   letterheadFromBlobOnce,
@@ -471,6 +472,32 @@ type DocumentPdfArgs = [
 /** Captures the organization capability and immutable request identity; engine gets bytes only. */
 export async function createDocumentPdf(...args: DocumentPdfArgs): Promise<Blob> {
   const { spec, isCurrent, signal } = await prepareDocumentPdf(...args);
+  return renderDocumentPdf(spec, isCurrent, signal);
+}
+/** Issue only a complete customer-facing snapshot; previews remain permissive. */
+export async function createDocumentIssuePdf(...args: DocumentPdfArgs): Promise<Blob> {
+  const [org, draft, context, current, inputSignal, saved, extraContext, onBrandingWarning, runtimeData] = args;
+  if (!saved) throw new ApiError(422, "Open and save this draft again to capture company details before issuing.");
+  requireCompanySnapshot(saved);
+  let warning = "";
+  const { spec, isCurrent, signal } = await prepareDocumentPdf(
+    org, draft, context, current, inputSignal, saved, extraContext,
+    (message) => { warning = message; onBrandingWarning?.(message); },
+    runtimeData,
+  );
+  const company = savedCompanyForPdf(org, saved);
+  const letterheadWanted = wantsLetterhead({
+    pageConfig: readLayoutSnapshot(draft.metaJson)?.pageConfig,
+    pdfLayout: draft.pdfLayout,
+  });
+  if (letterheadWanted && typeof company.letterhead_url === "string" && company.letterhead_url.trim() && !spec.branding.letterhead) {
+    throw new ApiError(422, "The configured letterhead could not be loaded. Check Branding before issuing.");
+  }
+  const { showLogo, imageSources } = documentPictures(company, draft);
+  const logoWanted = (!spec.branding.letterhead || imageSources.includes("logo") || Boolean(spec.page?.headerOverBackground)) && (showLogo || imageSources.includes("logo"));
+  if (warning || (logoWanted && typeof company.logo_url === "string" && company.logo_url.trim() && !spec.branding.logo)) {
+    throw new ApiError(422, "The configured logo could not be loaded. Check Branding before issuing.");
+  }
   return renderDocumentPdf(spec, isCurrent, signal);
 }
 /** A transient proforma preview from an invoice draft. It is never uploaded or issued. */

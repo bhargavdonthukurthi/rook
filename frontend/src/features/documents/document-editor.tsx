@@ -62,7 +62,7 @@ import {
 import { DocumentWorkflow, type SaveResult } from "./workflow";
 import { useWriteKey } from "../../api/idempotency";
 import { issueInvoiceWithPdf } from "./issue-invoice";
-import { createDocumentPdf, createProformaPreviewPdf } from "./pdf";
+import { createDocumentIssuePdf, createDocumentPdf, createProformaPreviewPdf } from "./pdf";
 import { useInvalidateDocuments, useTransitions } from "./hooks";
 import { mapDocumentError } from "./form-errors";
 import { EditorFields } from "./editor-fields";
@@ -296,7 +296,7 @@ export function DocumentEditor({
             if (prepared.kind === "credit_note" || prepared.kind !== row.kind) throw new Error("Unexpected document kind");
             row = { ...prepared, kind: prepared.kind };
           }
-          const pdf = await createDocumentPdf(
+          const pdf = await createDocumentIssuePdf(
             row.kind === "invoice" && preIssue(row.status)
               ? { ...organization, bank_details: row.bank_details }
               : organization,

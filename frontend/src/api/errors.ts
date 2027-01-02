@@ -56,6 +56,7 @@ const publicDetails = new Set([
   "Unknown quote pricing mode",
   "Review the saved quotation pricing mode before creating a revision.",
   "The saved quotation items need review before creating a revision.",
+  "The document's financial amounts exceed the supported limit.",
   "Review the saved quotation pricing mode before comparing revisions.",
   "Review the saved quotation pricing mode before conversion.",
   "Review the saved quotation pricing mode before sharing.",
