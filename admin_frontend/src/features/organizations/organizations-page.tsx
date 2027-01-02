@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Search } from "lucide-react";
 import { adminFetch } from "../../api/admin-client";
+import { ConfirmModal } from "../../lib/confirm-modal";
 import { formatShortDate } from "../../lib/format";
 
 type OrgRow = {
@@ -43,6 +44,8 @@ type OrgDetail = {
 export default function OrganizationsPage() {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
+  const [offset, setOffset] = useState(0);
+  const PAGE_SIZE = 25;
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState("");
@@ -50,12 +53,20 @@ export default function OrganizationsPage() {
   const [newPlanCode, setNewPlanCode] = useState("trial");
   const [reason, setReason] = useState("");
   const [trialDays, setTrialDays] = useState("14");
+  const [suspendOpen, setSuspendOpen] = useState(false);
+  const [subPlanVerId, setSubPlanVerId] = useState("1");
+  const [subStatus, setSubStatus] = useState("active");
+  const [subCancelAtEnd, setSubCancelAtEnd] = useState(false);
+  const [ovKey, setOvKey] = useState("max_users");
+  const [ovVal, setOvVal] = useState("25");
+  const [modId, setModId] = useState("invoices");
+  const [modEnabled, setModEnabled] = useState(true);
 
   const listQuery = useQuery({
-    queryKey: ["admin", "orgs", q],
+    queryKey: ["admin", "orgs", q, offset],
     queryFn: () =>
       adminFetch<{ data: OrgRow[]; total: number }>(
-        `/organizations?q=${encodeURIComponent(q)}&limit=50`,
+        `/organizations?q=${encodeURIComponent(q)}&limit=${PAGE_SIZE}&offset=${offset}`,
       ),
   });
 
@@ -227,6 +238,30 @@ export default function OrganizationsPage() {
               ))}
             </tbody>
           </table>
+          <div className="flex items-center justify-between border-t border-[var(--border)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+            <span>
+              Showing {offset + 1}–{offset + (listQuery.data?.data.length ?? 0)} of{" "}
+              {listQuery.data?.total ?? 0}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={offset === 0}
+                onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={offset + PAGE_SIZE >= (listQuery.data?.total ?? 0)}
+                onClick={() => setOffset((o) => o + PAGE_SIZE)}
+                className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
@@ -269,7 +304,7 @@ export default function OrganizationsPage() {
               <div className="space-y-2 border-t border-[var(--border)] pt-3">
                 <input
                   type="text"
-                  placeholder="Reason (required for suspend/restore/grant)"
+                  placeholder="Reason (required for restore/grant)"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs"
@@ -278,14 +313,8 @@ export default function OrganizationsPage() {
                   {detailQuery.data.organization.status === "active" ? (
                     <button
                       type="button"
-                      disabled={reason.trim().length < 3}
-                      onClick={() =>
-                        actionMutation.mutate({
-                          path: `/organizations/${selectedId}/suspend`,
-                          body: { reason },
-                        })
-                      }
-                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+                      onClick={() => setSuspendOpen(true)}
+                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white"
                     >
                       Suspend Org
                     </button>
@@ -343,6 +372,140 @@ export default function OrganizationsPage() {
                 </div>
               </div>
 
+              {/* Subscription Update */}
+              <div className="space-y-2 border-t border-[var(--border)] pt-3 text-xs">
+                <div className="font-semibold">Update Subscription</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    value={subPlanVerId}
+                    onChange={(e) => setSubPlanVerId(e.target.value)}
+                    placeholder="Plan Version ID"
+                    className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+                  />
+                  <select
+                    value={subStatus}
+                    onChange={(e) => setSubStatus(e.target.value)}
+                    className="rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+                  >
+                    <option value="active">active</option>
+                    <option value="trialing">trialing</option>
+                    <option value="grace_period">grace_period</option>
+                    <option value="complimentary">complimentary</option>
+                    <option value="lifetime">lifetime</option>
+                    <option value="cancelled">cancelled</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                  <input
+                    type="checkbox"
+                    checked={subCancelAtEnd}
+                    onChange={(e) => setSubCancelAtEnd(e.target.checked)}
+                  />
+                  Cancel at period end
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    actionMutation.mutate({
+                      path: `/organizations/${selectedId}/subscription`,
+                      body: {
+                        plan_version_id: Number(subPlanVerId) || 1,
+                        status: subStatus,
+                        cancel_at_period_end: subCancelAtEnd,
+                        reason: reason || "Admin subscription update",
+                      },
+                    })
+                  }
+                  className="w-full rounded-lg border border-[var(--border)] py-1.5 font-medium hover:bg-[var(--surface-subtle)]"
+                >
+                  Apply Subscription
+                </button>
+              </div>
+
+              {/* Entitlement Override & Module Toggle */}
+              <div className="space-y-2 border-t border-[var(--border)] pt-3 text-xs">
+                <div className="font-semibold">Entitlement Override</div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={ovKey}
+                    onChange={(e) => setOvKey(e.target.value)}
+                    placeholder="Key (e.g. max_users)"
+                    className="w-1/2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+                  />
+                  <input
+                    type="text"
+                    value={ovVal}
+                    onChange={(e) => setOvVal(e.target.value)}
+                    placeholder="Value"
+                    className="w-1/4 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const num = Number(ovVal);
+                      const parsedVal = Number.isNaN(num)
+                        ? ovVal === "true"
+                          ? true
+                          : ovVal === "false"
+                            ? false
+                            : ovVal
+                        : num;
+                      actionMutation.mutate({
+                        path: `/organizations/${selectedId}/overrides`,
+                        body: {
+                          entitlement_key: ovKey,
+                          value: parsedVal,
+                          reason: reason || "Admin override",
+                        },
+                      });
+                    }}
+                    className="w-1/4 rounded bg-[var(--primary)] px-2 py-1 font-medium text-white"
+                  >
+                    Set
+                  </button>
+                </div>
+
+                <div className="font-semibold pt-1">Module Toggle</div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={modId}
+                    onChange={(e) => setModId(e.target.value)}
+                    placeholder="Module ID"
+                    className="w-1/2 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+                  />
+                  <select
+                    value={modEnabled ? "1" : "0"}
+                    onChange={(e) => setModEnabled(e.target.value === "1")}
+                    className="w-1/4 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+                  >
+                    <option value="1">Enable</option>
+                    <option value="0">Disable</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void adminFetch(
+                        `/organizations/${selectedId}/modules/${encodeURIComponent(modId)}`,
+                        {
+                          method: "PUT",
+                          body: {
+                            enabled: modEnabled,
+                            reason: reason || "Admin module toggle",
+                          },
+                        },
+                      ).then(() => refresh())
+                    }
+                    className="w-1/4 rounded border border-[var(--border)] px-2 py-1 font-medium hover:bg-[var(--surface-subtle)]"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+
               <div className="border-t border-[var(--border)] pt-3">
                 <div className="mb-1.5 text-xs font-semibold">
                   Members ({detailQuery.data.members.length})
@@ -367,6 +530,23 @@ export default function OrganizationsPage() {
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={suspendOpen}
+        title={`Suspend ${detailQuery.data?.organization.name ?? "Organization"}`}
+        description="This blocks all organization API access immediately without deleting business records."
+        confirmLabel="Suspend Organization"
+        requireReason
+        busy={actionMutation.isPending}
+        onClose={() => setSuspendOpen(false)}
+        onConfirm={async (r) => {
+          await actionMutation.mutateAsync({
+            path: `/organizations/${selectedId}/suspend`,
+            body: { reason: r },
+          });
+          setSuspendOpen(false);
+        }}
+      />
     </div>
   );
 }

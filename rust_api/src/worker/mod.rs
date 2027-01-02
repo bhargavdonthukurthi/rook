@@ -1443,6 +1443,194 @@ pub async fn detect_quote_followups_and_expiry(
     Ok((expired_count, followup_count, soon_count))
 }
 
+pub async fn process_subscription_lifecycle_and_reminders(
+    conn: &Connection,
+    now: DateTime<Utc>,
+) -> Result<JsonValue, AppError> {
+    let now_str = now.to_rfc3339();
+    let grace_end_str = (now + Duration::days(7)).to_rfc3339();
+    let reminder_horizon_str = (now + Duration::days(7)).to_rfc3339();
+
+    let mut trials_moved = 0usize;
+    let mut trial_rows = conn
+        .query(
+            "SELECT id, org_id FROM organization_subscriptions
+             WHERE status = 'trialing' AND trial_ends_at IS NOT NULL AND trial_ends_at <= ?1",
+            [LibsqlValue::Text(now_str.clone())],
+        )
+        .await?;
+    let mut expired_trials = Vec::new();
+    while let Some(r) = trial_rows.next().await? {
+        expired_trials.push((r.get::<i64>(0)?, r.get::<i64>(1)?));
+    }
+    drop(trial_rows);
+
+    for (sub_id, org_id) in expired_trials {
+        let updated = conn
+            .execute(
+                "UPDATE organization_subscriptions
+                 SET status = 'grace_period', grace_ends_at = ?1, updated_at = datetime('now')
+                 WHERE id = ?2 AND status = 'trialing'",
+                [LibsqlValue::Text(grace_end_str.clone()), LibsqlValue::Integer(sub_id)],
+            )
+            .await?;
+        if updated > 0 {
+            trials_moved += 1;
+            let _ = conn
+                .execute(
+                    "INSERT INTO subscription_events (org_id, subscription_id, event_type, previous_status, new_status, metadata_json)
+                     VALUES (?1, ?2, 'trial_expired_grace_started', 'trialing', 'grace_period', '{}')",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Integer(sub_id)],
+                )
+                .await;
+        }
+    }
+
+    let mut cancelled_at_end = 0usize;
+    let mut cancel_rows = conn
+        .query(
+            "SELECT id, org_id FROM organization_subscriptions
+             WHERE status = 'active' AND cancel_at_period_end = 1
+               AND current_period_end IS NOT NULL AND current_period_end <= ?1",
+            [LibsqlValue::Text(now_str.clone())],
+        )
+        .await?;
+    let mut to_cancel = Vec::new();
+    while let Some(r) = cancel_rows.next().await? {
+        to_cancel.push((r.get::<i64>(0)?, r.get::<i64>(1)?));
+    }
+    drop(cancel_rows);
+
+    for (sub_id, org_id) in to_cancel {
+        let updated = conn
+            .execute(
+                "UPDATE organization_subscriptions
+                 SET status = 'cancelled', cancelled_at = ?1, updated_at = datetime('now')
+                 WHERE id = ?2 AND status = 'active'",
+                [LibsqlValue::Text(now_str.clone()), LibsqlValue::Integer(sub_id)],
+            )
+            .await?;
+        if updated > 0 {
+            cancelled_at_end += 1;
+            let _ = conn
+                .execute(
+                    "INSERT INTO subscription_events (org_id, subscription_id, event_type, previous_status, new_status, metadata_json)
+                     VALUES (?1, ?2, 'period_end_cancelled', 'active', 'cancelled', '{}')",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Integer(sub_id)],
+                )
+                .await;
+        }
+    }
+
+    let mut grace_expired = 0usize;
+    let mut grace_rows = conn
+        .query(
+            "SELECT id, org_id FROM organization_subscriptions
+             WHERE status = 'grace_period' AND grace_ends_at IS NOT NULL AND grace_ends_at <= ?1",
+            [LibsqlValue::Text(now_str.clone())],
+        )
+        .await?;
+    let mut to_expire = Vec::new();
+    while let Some(r) = grace_rows.next().await? {
+        to_expire.push((r.get::<i64>(0)?, r.get::<i64>(1)?));
+    }
+    drop(grace_rows);
+
+    for (sub_id, org_id) in to_expire {
+        let updated = conn
+            .execute(
+                "UPDATE organization_subscriptions
+                 SET status = 'expired', updated_at = datetime('now')
+                 WHERE id = ?1 AND status = 'grace_period'",
+                [LibsqlValue::Integer(sub_id)],
+            )
+            .await?;
+        if updated > 0 {
+            grace_expired += 1;
+            let _ = conn
+                .execute(
+                    "INSERT INTO subscription_events (org_id, subscription_id, event_type, previous_status, new_status, metadata_json)
+                     VALUES (?1, ?2, 'grace_period_expired', 'grace_period', 'expired', '{}')",
+                    [LibsqlValue::Integer(org_id), LibsqlValue::Integer(sub_id)],
+                )
+                .await;
+        }
+    }
+
+    let mut reminders_queued = 0usize;
+    let mut rem_rows = conn
+        .query(
+            "SELECT s.id, s.org_id, o.name, s.status, COALESCE(s.trial_ends_at, s.current_period_end) AS due_at,
+                    (SELECT u.email FROM org_members m JOIN users u ON u.id = m.user_id
+                     WHERE m.org_id = s.org_id AND m.role IN ('owner', 'admin')
+                     ORDER BY CASE m.role WHEN 'owner' THEN 0 ELSE 1 END, m.id ASC LIMIT 1) AS owner_email
+             FROM organization_subscriptions s
+             JOIN orgs o ON o.id = s.org_id
+             WHERE s.status IN ('trialing', 'active')
+               AND s.cancel_at_period_end = 0
+               AND COALESCE(s.trial_ends_at, s.current_period_end) IS NOT NULL
+               AND COALESCE(s.trial_ends_at, s.current_period_end) > ?1
+               AND COALESCE(s.trial_ends_at, s.current_period_end) <= ?2",
+            [LibsqlValue::Text(now_str), LibsqlValue::Text(reminder_horizon_str)],
+        )
+        .await?;
+    let mut upcoming = Vec::new();
+    while let Some(r) = rem_rows.next().await? {
+        upcoming.push((
+            r.get::<i64>(0)?,
+            r.get::<i64>(1)?,
+            r.get::<String>(2)?,
+            r.get::<String>(3)?,
+            r.get::<String>(4)?,
+            r.get::<Option<String>>(5)?,
+        ));
+    }
+    drop(rem_rows);
+
+    for (sub_id, org_id, org_name, status, due_at, owner_email) in upcoming {
+        let Some(email) = owner_email.filter(|e| !e.trim().is_empty()) else {
+            continue;
+        };
+        let due_date = due_at.get(..10).unwrap_or(&due_at);
+        let dedupe_key = format!("sub-renewal-{sub_id}-{due_date}");
+        let title = if status == "trialing" {
+            format!("Trial ending soon for {org_name}")
+        } else {
+            format!("Subscription renewal upcoming for {org_name}")
+        };
+        let body = format!(
+            "Your Rook {status} subscription for {org_name} is scheduled to renew or expire on {due_date}."
+        );
+        let meta = json!({ "subscription_id": sub_id, "due_at": due_at, "status": status });
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO notification_drafts
+                 (org_id, kind, entity_type, entity_id, title, body, recipient, channel, dedupe_key, meta_json)
+                 VALUES (?1, 'subscription_renewal', 'organization_subscription', ?2, ?3, ?4, ?5, 'email', ?6, ?7)",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Integer(sub_id),
+                    LibsqlValue::Text(title),
+                    LibsqlValue::Text(body),
+                    LibsqlValue::Text(email),
+                    LibsqlValue::Text(dedupe_key),
+                    LibsqlValue::Text(meta.to_string()),
+                ],
+            )
+            .await?;
+        if inserted > 0 {
+            reminders_queued += 1;
+        }
+    }
+
+    Ok(json!({
+        "trials_moved_to_grace": trials_moved,
+        "cancelled_at_period_end": cancelled_at_end,
+        "grace_expired": grace_expired,
+        "renewal_reminders_queued": reminders_queued,
+    }))
+}
+
 pub async fn run_once_with_storage(
     conn: &Connection,
     storage: Option<&crate::storage::ObjectStorage>,
@@ -1462,6 +1650,12 @@ pub async fn run_once_with_storage(
     let retention_count = detect_retention_due(conn, today).await?;
     let budget_count = detect_budget_thresholds(conn, &DEFAULT_BUDGET_THRESHOLDS).await?;
     let _ = detect_quote_followups_and_expiry(conn, now).await;
+    let subscription_lifecycle = process_subscription_lifecycle_and_reminders(conn, now)
+        .await
+        .ok();
+    let webhooks_processed = crate::routes::admin::billing::process_pending_billing_webhooks(conn, 25)
+        .await
+        .unwrap_or(0);
     let drafts_created = run_consumer(conn, 200).await?;
     let drafts_expired = expire_stale_drafts(conn, now).await?;
     let today_str = today.format("%Y-%m-%d").to_string();
@@ -1514,6 +1708,8 @@ pub async fn run_once_with_storage(
         "overdue": overdue_count,
         "retention_due": retention_count,
         "budget": budget_count,
+        "subscriptions": subscription_lifecycle,
+        "webhooks_processed": webhooks_processed,
         "drafts_created": drafts_created,
         "drafts_expired": drafts_expired,
         "recurring_generated": recurring_generated,

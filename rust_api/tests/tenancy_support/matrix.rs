@@ -52,6 +52,8 @@ pub const ORG_ROUTES: &[(&str, &str)] = &[
     ("GET", "/modules"),
     ("PUT", "/modules"),
     ("POST", "/apply-preset"),
+    ("GET", "/billing"),
+    ("POST", "/billing/checkout"),
     ("GET", "/clients"),
     ("GET", "/clients/search"),
     ("POST", "/clients"),
@@ -694,10 +696,16 @@ pub const EXEMPT_ROUTES: &[(&str, &str, Auth, &str)] = &[
         "user-scoped security activity for the authenticated user",
     ),
     (
+        "GET",
+        "/api/v1/admin/legal-documents",
+        Auth::Public,
+        "platform admin legal documents list; requires PlatformAdminContext",
+    ),
+    (
         "POST",
         "/api/v1/admin/legal-documents",
-        Auth::Bearer,
-        "platform super-admin publishing of immutable legal documents",
+        Auth::Public,
+        "platform admin publishing of immutable legal documents; requires PlatformAdminContext",
     ),
     (
         "GET",

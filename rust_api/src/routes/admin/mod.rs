@@ -374,3 +374,248 @@ pub async fn admin_logout(
     }
     Ok(Json(json!({ "logged_out": true })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertPlatformAdminRequest {
+    pub email: String,
+    pub role: String,
+    #[serde(default = "default_active_status")]
+    pub status: String,
+}
+
+fn default_active_status() -> String {
+    "active".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MfaRecoverRequest {
+    pub recovery_code: String,
+}
+
+pub async fn list_platform_admins(
+    State(state): State<AppState>,
+    admin: PlatformAdminContext,
+) -> Result<Json<Value>, AppError> {
+    admin.require_owner()?;
+    let conn = state.conn()?;
+    let mut rows = conn
+        .query(
+            "SELECT pa.id, pa.user_id, u.email, u.display_name, pa.role, pa.status, pa.mfa_enabled, pa.last_mfa_at, pa.created_at
+             FROM platform_admins pa
+             JOIN users u ON u.id = pa.user_id
+             ORDER BY pa.id ASC",
+            (),
+        )
+        .await?;
+    let mut admins = Vec::new();
+    while let Some(r) = rows.next().await? {
+        admins.push(json!({
+            "id": r.get::<i64>(0)?,
+            "user_id": r.get::<i64>(1)?,
+            "email": r.get::<String>(2)?,
+            "display_name": r.get::<String>(3)?,
+            "role": r.get::<String>(4)?,
+            "status": r.get::<String>(5)?,
+            "mfa_enabled": r.get::<i64>(6)? == 1,
+            "last_mfa_at": r.get::<Option<String>>(7)?,
+            "created_at": r.get::<String>(8)?,
+        }));
+    }
+    Ok(Json(json!({ "admins": admins })))
+}
+
+pub async fn upsert_platform_admin(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    admin: PlatformAdminContext,
+    Json(payload): Json<UpsertPlatformAdminRequest>,
+) -> Result<Json<Value>, AppError> {
+    admin.require_owner()?;
+    let role = crate::admin_auth::PlatformAdminRole::parse(&payload.role)
+        .ok_or_else(|| AppError::BadRequest("Invalid platform admin role".to_string()))?;
+    let status = payload.status.trim().to_ascii_lowercase();
+    if !matches!(status.as_str(), "active" | "suspended") {
+        return Err(AppError::BadRequest(
+            "Status must be 'active' or 'suspended'".to_string(),
+        ));
+    }
+    let email = payload.email.trim().to_ascii_lowercase();
+    if email.is_empty() {
+        return Err(AppError::BadRequest("Email is required".to_string()));
+    }
+
+    let conn = state.conn()?;
+    let mut user_rows = conn
+        .query(
+            "SELECT id FROM users WHERE LOWER(email) = ?1 LIMIT 1",
+            [LibsqlValue::Text(email.clone())],
+        )
+        .await?;
+    let target_user_id: i64 = user_rows
+        .next()
+        .await?
+        .map(|r| r.get::<i64>(0))
+        .transpose()?
+        .ok_or_else(|| AppError::NotFound)?;
+
+    if target_user_id == admin.user_id && status != "active" {
+        return Err(AppError::BadRequest(
+            "Cannot suspend your own platform admin account".to_string(),
+        ));
+    }
+
+    conn.execute(
+        "INSERT INTO platform_admins (user_id, role, status, mfa_enabled, created_by_user_id)
+         VALUES (?1, ?2, ?3, 0, ?4)
+         ON CONFLICT(user_id) DO UPDATE SET
+            role = excluded.role,
+            status = excluded.status,
+            updated_at = datetime('now')",
+        [
+            LibsqlValue::Integer(target_user_id),
+            LibsqlValue::Text(role.as_str().to_string()),
+            LibsqlValue::Text(status.clone()),
+            LibsqlValue::Integer(admin.user_id),
+        ],
+    )
+    .await?;
+
+    if status != "active" {
+        conn.execute(
+            "UPDATE platform_admin_sessions SET revoked_at = datetime('now')
+             WHERE admin_id = (SELECT id FROM platform_admins WHERE user_id = ?1) AND revoked_at IS NULL",
+            [LibsqlValue::Integer(target_user_id)],
+        )
+        .await?;
+    }
+
+    let ev = admin_audit_event(
+        &audit_ctx,
+        admin.user_id,
+        "admin.security.admin_upserted",
+        "platform_admin",
+        Some(target_user_id),
+    )
+    .with_metadata(json!({ "email": email, "role": role.as_str(), "status": status }));
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+
+    Ok(Json(json!({ "saved": true, "user_id": target_user_id, "role": role.as_str(), "status": status })))
+}
+
+pub async fn generate_recovery_codes(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    admin: PlatformAdminContext,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let mut plain_codes = Vec::with_capacity(8);
+    let mut hashed_codes = Vec::with_capacity(8);
+    for _ in 0..8 {
+        let raw = uuid::Uuid::new_v4().simple().to_string();
+        let code = format!("{}-{}", &raw[..4], &raw[4..8]).to_ascii_uppercase();
+        hashed_codes.push(hash_admin_token(&code));
+        plain_codes.push(code);
+    }
+    let hashes_json = serde_json::to_string(&hashed_codes)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize recovery codes: {e}")))?;
+
+    conn.execute(
+        "UPDATE platform_admins SET recovery_codes_hash_json = ?1, updated_at = datetime('now') WHERE id = ?2",
+        [
+            LibsqlValue::Text(hashes_json),
+            LibsqlValue::Integer(admin.admin_id),
+        ],
+    )
+    .await?;
+
+    let ev = admin_audit_event(
+        &audit_ctx,
+        admin.user_id,
+        "admin.auth.recovery_codes_generated",
+        "platform_admin",
+        Some(admin.admin_id),
+    );
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+
+    Ok(Json(json!({ "recovery_codes": plain_codes })))
+}
+
+pub async fn admin_mfa_recover(
+    State(state): State<AppState>,
+    audit_ctx: AuditContext,
+    PendingMfaAdminContext(admin): PendingMfaAdminContext,
+    Json(payload): Json<MfaRecoverRequest>,
+) -> Result<Json<Value>, AppError> {
+    let normalized = payload.recovery_code.trim().to_ascii_uppercase();
+    if normalized.is_empty() {
+        return Err(AppError::BadRequest("Recovery code is required".to_string()));
+    }
+    let candidate_hash = hash_admin_token(&normalized);
+    let conn = state.conn()?;
+    let mut rows = conn
+        .query(
+            "SELECT recovery_codes_hash_json FROM platform_admins WHERE id = ?1 LIMIT 1",
+            [LibsqlValue::Integer(admin.admin_id)],
+        )
+        .await?;
+    let raw_json = rows
+        .next()
+        .await?
+        .and_then(|r| r.get::<Option<String>>(0).ok().flatten())
+        .unwrap_or_else(|| "[]".to_string());
+    let mut hashes: Vec<String> = serde_json::from_str(&raw_json).unwrap_or_default();
+
+    let pos = hashes.iter().position(|h| h == &candidate_hash).ok_or_else(|| {
+        AppError::Unauthorized("Invalid or already used recovery code".to_string())
+    })?;
+    hashes.remove(pos);
+    let updated_json = serde_json::to_string(&hashes)
+        .map_err(|e| AppError::Internal(format!("Failed to serialize recovery codes: {e}")))?;
+
+    let tx = conn
+        .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+        .await?;
+    tx.execute(
+        "UPDATE platform_admins SET recovery_codes_hash_json = ?1, last_mfa_at = datetime('now'), updated_at = datetime('now') WHERE id = ?2",
+        [
+            LibsqlValue::Text(updated_json),
+            LibsqlValue::Integer(admin.admin_id),
+        ],
+    )
+    .await?;
+    tx.execute(
+        "UPDATE platform_admin_sessions SET mfa_verified = 1 WHERE id = ?1",
+        [LibsqlValue::Integer(admin.session_id)],
+    )
+    .await?;
+    tx.commit().await?;
+
+    let ev = admin_audit_event(
+        &audit_ctx,
+        admin.user_id,
+        "admin.auth.mfa_recovered",
+        "platform_admin",
+        Some(admin.admin_id),
+    )
+    .with_metadata(json!({ "remaining_codes": hashes.len() }));
+    if let Err(err) = persist_audit_event(&conn, &ev).await {
+        record_audit_persist_failure(&ev.action, &err);
+    }
+
+    Ok(Json(json!({
+        "verified": true,
+        "remaining_codes": hashes.len(),
+        "admin": {
+            "id": admin.admin_id,
+            "user_id": admin.user_id,
+            "email": admin.email,
+            "display_name": admin.display_name,
+            "role": admin.role.as_str(),
+            "mfa_verified": true,
+        }
+    })))
+}

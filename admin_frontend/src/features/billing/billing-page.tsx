@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { adminFetch } from "../../api/admin-client";
+import { ConfirmModal } from "../../lib/confirm-modal";
 import { formatMinor, formatShortDate } from "../../lib/format";
 
 type InvoiceRow = {
@@ -40,15 +41,65 @@ export default function BillingPage() {
   const [extRef, setExtRef] = useState("");
   const [invoiceIdToAlloc, setInvoiceIdToAlloc] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [invOffset, setInvOffset] = useState(0);
+  const [payOffset, setPayOffset] = useState(0);
+  const [allocTarget, setAllocTarget] = useState<PaymentRow | null>(null);
+  const [allocInvId, setAllocInvId] = useState("");
+  const [allocMajor, setAllocMajor] = useState("");
+  const [refundTarget, setRefundTarget] = useState<PaymentRow | null>(null);
+  const [refundMajor, setRefundMajor] = useState("");
+  const PAGE_SIZE = 25;
 
   const invoicesQuery = useQuery({
-    queryKey: ["admin", "billing", "invoices"],
-    queryFn: () => adminFetch<{ data: InvoiceRow[] }>("/billing/invoices?limit=50"),
+    queryKey: ["admin", "billing", "invoices", invOffset],
+    queryFn: () =>
+      adminFetch<{ data: InvoiceRow[]; total: number }>(
+        `/billing/invoices?limit=${PAGE_SIZE}&offset=${invOffset}`,
+      ),
   });
 
   const paymentsQuery = useQuery({
-    queryKey: ["admin", "billing", "payments"],
-    queryFn: () => adminFetch<{ data: PaymentRow[] }>("/billing/payments?limit=50"),
+    queryKey: ["admin", "billing", "payments", payOffset],
+    queryFn: () =>
+      adminFetch<{ data: PaymentRow[]; total: number }>(
+        `/billing/payments?limit=${PAGE_SIZE}&offset=${payOffset}`,
+      ),
+  });
+
+  const allocatePayment = useMutation({
+    mutationFn: (e: FormEvent) => {
+      e.preventDefault();
+      if (!allocTarget) return Promise.resolve();
+      return adminFetch(`/billing/payments/${allocTarget.id}/allocate`, {
+        method: "POST",
+        body: {
+          invoice_id: Number(allocInvId),
+          amount_minor: Math.round((Number(allocMajor) || 0) * 100),
+        },
+      });
+    },
+    onSuccess: () => {
+      setAllocTarget(null);
+      setAllocInvId("");
+      setAllocMajor("");
+      void qc.invalidateQueries({ queryKey: ["admin", "billing"] });
+    },
+  });
+
+  const refundPayment = useMutation({
+    mutationFn: (vars: { paymentId: number; amountMinor: number; reason: string }) =>
+      adminFetch(`/billing/payments/${vars.paymentId}/refund`, {
+        method: "POST",
+        body: {
+          amount_minor: vars.amountMinor,
+          reason: vars.reason,
+        },
+      }),
+    onSuccess: () => {
+      setRefundTarget(null);
+      setRefundMajor("");
+      void qc.invalidateQueries({ queryKey: ["admin", "billing"] });
+    },
   });
 
   const createInvoice = useMutation({
@@ -246,42 +297,191 @@ export default function BillingPage() {
               ))}
             </tbody>
           </table>
+          <div className="flex items-center justify-between border-t border-[var(--border)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+            <span>
+              Showing {invOffset + 1}–{invOffset + (invoicesQuery.data?.data.length ?? 0)} of{" "}
+              {invoicesQuery.data?.total ?? 0}
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={invOffset === 0}
+                onClick={() => setInvOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={invOffset + PAGE_SIZE >= (invoicesQuery.data?.total ?? 0)}
+                onClick={() => setInvOffset((o) => o + PAGE_SIZE)}
+                className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
         </div>
       ) : (
-        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-[var(--border)] text-xs text-[var(--text-secondary)]">
-              <tr>
-                <th className="px-4 py-3 font-medium">Organization</th>
-                <th className="px-4 py-3 font-medium">Amount</th>
-                <th className="px-4 py-3 font-medium">Unallocated</th>
-                <th className="px-4 py-3 font-medium">Method / Ref</th>
-                <th className="px-4 py-3 font-medium">Received</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--border)]">
-              {(paymentsQuery.data?.data ?? []).map((p) => (
-                <tr key={p.id}>
-                  <td className="px-4 py-3">{p.org_name}</td>
-                  <td className="px-4 py-3 font-medium">
-                    {formatMinor(p.amount_minor, p.currency)}
-                  </td>
-                  <td className="px-4 py-3">
-                    {formatMinor(p.unallocated_minor, p.currency)}
-                  </td>
-                  <td className="px-4 py-3 text-xs">
-                    {p.payment_method}
-                    {p.external_reference ? ` · ${p.external_reference}` : ""}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
-                    {formatShortDate(p.received_at)}
-                  </td>
+        <div className="space-y-3">
+          {allocTarget && (
+            <form
+              onSubmit={(e) => allocatePayment.mutate(e)}
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs"
+            >
+              <span className="font-medium">
+                Allocate Payment #{allocTarget.id} ({allocTarget.org_name} ·{" "}
+                {formatMinor(allocTarget.unallocated_minor, allocTarget.currency)} available):
+              </span>
+              <input
+                type="number"
+                required
+                placeholder="Invoice ID"
+                value={allocInvId}
+                onChange={(e) => setAllocInvId(e.target.value)}
+                className="w-28 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+              />
+              <input
+                type="number"
+                step="0.01"
+                required
+                placeholder="Amount"
+                value={allocMajor}
+                onChange={(e) => setAllocMajor(e.target.value)}
+                className="w-28 rounded border border-[var(--border)] bg-[var(--bg)] px-2 py-1"
+              />
+              <button
+                type="submit"
+                className="rounded bg-[var(--primary)] px-3 py-1 font-medium text-white"
+              >
+                Apply
+              </button>
+              <button
+                type="button"
+                onClick={() => setAllocTarget(null)}
+                className="rounded border border-[var(--border)] px-2.5 py-1"
+              >
+                Cancel
+              </button>
+            </form>
+          )}
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-[var(--border)] text-xs text-[var(--text-secondary)]">
+                <tr>
+                  <th className="px-4 py-3 font-medium">Organization</th>
+                  <th className="px-4 py-3 font-medium">Amount</th>
+                  <th className="px-4 py-3 font-medium">Unallocated</th>
+                  <th className="px-4 py-3 font-medium">Method / Ref</th>
+                  <th className="px-4 py-3 font-medium">Received</th>
+                  <th className="px-4 py-3 font-medium text-right">Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[var(--border)]">
+                {(paymentsQuery.data?.data ?? []).map((p) => (
+                  <tr key={p.id}>
+                    <td className="px-4 py-3">{p.org_name}</td>
+                    <td className="px-4 py-3 font-medium">
+                      {formatMinor(p.amount_minor, p.currency)}
+                    </td>
+                    <td className="px-4 py-3">
+                      {formatMinor(p.unallocated_minor, p.currency)}
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {p.payment_method}
+                      {p.external_reference ? ` · ${p.external_reference}` : ""}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-[var(--text-secondary)]">
+                      {formatShortDate(p.received_at)}
+                    </td>
+                    <td className="px-4 py-3 text-right text-xs space-x-2">
+                      {p.unallocated_minor > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAllocTarget(p);
+                            setAllocMajor(String(p.unallocated_minor / 100));
+                          }}
+                          className="font-medium text-[var(--primary)] hover:underline"
+                        >
+                          Allocate
+                        </button>
+                      )}
+                      {p.status !== "refunded" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRefundTarget(p);
+                            setRefundMajor(String(p.amount_minor / 100));
+                          }}
+                          className="font-medium text-red-600 hover:underline"
+                        >
+                          Refund
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex items-center justify-between border-t border-[var(--border)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+              <span>
+                Showing {payOffset + 1}–{payOffset + (paymentsQuery.data?.data.length ?? 0)} of{" "}
+                {paymentsQuery.data?.total ?? 0}
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={payOffset === 0}
+                  onClick={() => setPayOffset((o) => Math.max(0, o - PAGE_SIZE))}
+                  className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+                >
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={payOffset + PAGE_SIZE >= (paymentsQuery.data?.total ?? 0)}
+                  onClick={() => setPayOffset((o) => o + PAGE_SIZE)}
+                  className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
+
+      <ConfirmModal
+        open={Boolean(refundTarget)}
+        title={`Refund Payment #${refundTarget?.id ?? ""}`}
+        description={`Issue a refund for ${refundTarget?.org_name ?? ""} (${refundTarget?.currency ?? ""}).`}
+        confirmLabel="Issue Refund"
+        requireReason
+        busy={refundPayment.isPending}
+        onClose={() => setRefundTarget(null)}
+        onConfirm={(reason) => {
+          if (!refundTarget) return;
+          return refundPayment.mutateAsync({
+            paymentId: refundTarget.id,
+            amountMinor: Math.round((Number(refundMajor) || 0) * 100),
+            reason,
+          });
+        }}
+      >
+        <div>
+          <label className="block text-xs font-medium text-[var(--text-secondary)]">
+            Refund Amount ({refundTarget?.currency})
+          </label>
+          <input
+            type="number"
+            step="0.01"
+            value={refundMajor}
+            onChange={(e) => setRefundMajor(e.target.value)}
+            className="mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 text-xs"
+          />
+        </div>
+      </ConfirmModal>
     </div>
   );
 }

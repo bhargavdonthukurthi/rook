@@ -240,3 +240,79 @@ pub async fn resolve_org_entitlements(
         usage,
     })
 }
+
+#[derive(Debug, Clone, Copy)]
+pub enum QuotaResource {
+    Users,
+    Employees,
+    DocumentsPerMonth,
+    StorageBytes(i64),
+}
+
+/// Enforces numeric subscription/override quotas when configured (> 0).
+/// Missing or <= 0 limits are treated as unlimited so unconfigured/legacy orgs are unaffected.
+pub async fn enforce_quota(
+    conn: &Connection,
+    org_id: i64,
+    resource: QuotaResource,
+) -> Result<(), AppError> {
+    let resolved = resolve_org_entitlements(conn, org_id).await?;
+    if !resolved.access_allowed {
+        return Err(AppError::Forbidden);
+    }
+
+    let get_limit = |key: &str| -> Option<i64> {
+        resolved
+            .entitlements
+            .get(key)
+            .and_then(|v| v.as_i64())
+            .filter(|&n| n > 0)
+    };
+
+    match resource {
+        QuotaResource::Users => {
+            if let Some(limit) = get_limit("max_users") {
+                if resolved.usage.active_users >= limit {
+                    return Err(AppError::BadRequest(format!(
+                        "User limit reached ({}/{limit}). Upgrade your plan or request an entitlement override.",
+                        resolved.usage.active_users
+                    )));
+                }
+            }
+        }
+        QuotaResource::Employees => {
+            if let Some(limit) = get_limit("max_employees") {
+                if resolved.usage.employees >= limit {
+                    return Err(AppError::BadRequest(format!(
+                        "Employee limit reached ({}/{limit}). Upgrade your plan or request an entitlement override.",
+                        resolved.usage.employees
+                    )));
+                }
+            }
+        }
+        QuotaResource::DocumentsPerMonth => {
+            if let Some(limit) = get_limit("max_documents_per_month") {
+                if resolved.usage.documents_this_month >= limit {
+                    return Err(AppError::BadRequest(format!(
+                        "Monthly document limit reached ({}/{limit}). Upgrade your plan or request an entitlement override.",
+                        resolved.usage.documents_this_month
+                    )));
+                }
+            }
+        }
+        QuotaResource::StorageBytes(additional) => {
+            let limit = get_limit("max_storage_bytes")
+                .or_else(|| get_limit("max_storage_mb").map(|mb| mb * 1_048_576));
+            if let Some(limit) = limit {
+                if resolved.usage.storage_bytes + additional > limit {
+                    return Err(AppError::BadRequest(format!(
+                        "Storage limit reached ({} / {limit} bytes). Upgrade your plan or request an entitlement override.",
+                        resolved.usage.storage_bytes + additional
+                    )));
+                }
+            }
+        }
+    }
+
+    Ok(())
+}

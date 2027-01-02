@@ -1,3 +1,4 @@
+import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { adminFetch } from "../../api/admin-client";
 import { formatShortDate } from "../../lib/format";
@@ -199,6 +200,10 @@ export function AuditPage() {
 
 export function SecurityPage() {
   const qc = useQueryClient();
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminRole, setAdminRole] = useState("support_admin");
+
   const { data } = useQuery({
     queryKey: ["admin", "security"],
     queryFn: () =>
@@ -214,6 +219,22 @@ export function SecurityPage() {
       }>("/security"),
   });
 
+  const adminsQuery = useQuery({
+    queryKey: ["admin", "admins"],
+    queryFn: () =>
+      adminFetch<{
+        admins: {
+          id: number;
+          email: string;
+          display_name: string;
+          role: string;
+          status: string;
+          mfa_enabled: boolean;
+        }[];
+      }>("/admins"),
+    retry: false,
+  });
+
   const revoke = useMutation({
     mutationFn: (id: number) =>
       adminFetch(`/security/sessions/${id}/revoke`, { method: "POST" }),
@@ -221,16 +242,63 @@ export function SecurityPage() {
       void qc.invalidateQueries({ queryKey: ["admin", "security"] }),
   });
 
+  const genCodes = useMutation({
+    mutationFn: () =>
+      adminFetch<{ recovery_codes: string[] }>("/auth/recovery-codes", {
+        method: "POST",
+      }),
+    onSuccess: (res) => setRecoveryCodes(res.recovery_codes),
+  });
+
+  const saveAdmin = useMutation({
+    mutationFn: (e: FormEvent) => {
+      e.preventDefault();
+      return adminFetch("/admins", {
+        method: "POST",
+        body: { email: adminEmail, role: adminRole, status: "active" },
+      });
+    },
+    onSuccess: () => {
+      setAdminEmail("");
+      void qc.invalidateQueries({ queryKey: ["admin", "admins"] });
+    },
+  });
+
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">
-          Platform Security
-        </h1>
-        <p className="text-sm text-[var(--text-secondary)]">
-          Mandatory TOTP MFA is active for all administrator sessions.
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">
+            Platform Security
+          </h1>
+          <p className="text-sm text-[var(--text-secondary)]">
+            Mandatory TOTP MFA is active for all administrator sessions.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => genCodes.mutate()}
+          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--surface-subtle)]"
+        >
+          Generate MFA Recovery Codes
+        </button>
       </div>
+
+      {recoveryCodes && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs dark:border-amber-800 dark:bg-amber-950/30">
+          <div className="font-semibold mb-1">
+            Save these single-use recovery codes now (shown once):
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 font-mono sm:grid-cols-4">
+            {recoveryCodes.map((c) => (
+              <div key={c} className="rounded bg-white/70 px-2 py-1 dark:bg-black/30">
+                {c}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-[var(--border)] text-xs text-[var(--text-secondary)]">
@@ -274,6 +342,164 @@ export function SecurityPage() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {adminsQuery.data && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
+          <h2 className="text-sm font-semibold">Platform Administrators</h2>
+          <form onSubmit={(e) => saveAdmin.mutate(e)} className="flex flex-wrap gap-2 text-xs">
+            <input
+              type="email"
+              required
+              placeholder="Existing user email"
+              value={adminEmail}
+              onChange={(e) => setAdminEmail(e.target.value)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5"
+            />
+            <select
+              value={adminRole}
+              onChange={(e) => setAdminRole(e.target.value)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5"
+            >
+              <option value="platform_owner">platform_owner</option>
+              <option value="platform_admin">platform_admin</option>
+              <option value="finance_admin">finance_admin</option>
+              <option value="support_admin">support_admin</option>
+              <option value="auditor">auditor</option>
+            </select>
+            <button
+              type="submit"
+              className="rounded-lg bg-[var(--primary)] px-3 py-1.5 font-medium text-white"
+            >
+              Assign Role
+            </button>
+          </form>
+          <div className="divide-y divide-[var(--border)] text-xs">
+            {adminsQuery.data.admins.map((a) => (
+              <div key={a.id} className="flex items-center justify-between py-2">
+                <span>
+                  {a.email} ({a.display_name})
+                </span>
+                <span className="font-mono text-[var(--text-secondary)]">
+                  {a.role} · {a.status} · MFA {a.mfa_enabled ? "On" : "Pending"}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LegalDocsPage() {
+  const qc = useQueryClient();
+  const [docType, setDocType] = useState("terms_of_service");
+  const [version, setVersion] = useState("1.0");
+  const [title, setTitle] = useState("");
+  const [content, setContent] = useState("");
+
+  const { data } = useQuery({
+    queryKey: ["admin", "legal-documents"],
+    queryFn: () =>
+      adminFetch<{
+        documents: {
+          id: number;
+          doc_type: string;
+          version: string;
+          title: string;
+          published_at: string;
+        }[];
+      }>("/legal-documents"),
+  });
+
+  const publish = useMutation({
+    mutationFn: (e: FormEvent) => {
+      e.preventDefault();
+      return adminFetch("/legal-documents", {
+        method: "POST",
+        body: { doc_type: docType, version, title, content },
+      });
+    },
+    onSuccess: () => {
+      setTitle("");
+      setContent("");
+      void qc.invalidateQueries({ queryKey: ["admin", "legal-documents"] });
+    },
+  });
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">
+          Legal Documents
+        </h1>
+        <p className="text-sm text-[var(--text-secondary)]">
+          Publish immutable Terms of Service, Privacy Policy, and DPA versions.
+        </p>
+      </div>
+
+      <form
+        onSubmit={(e) => publish.mutate(e)}
+        className="space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs"
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <select
+            value={docType}
+            onChange={(e) => setDocType(e.target.value)}
+            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          >
+            <option value="terms_of_service">Terms of Service</option>
+            <option value="privacy_policy">Privacy Policy</option>
+            <option value="dpa">DPA</option>
+          </select>
+          <input
+            type="text"
+            required
+            placeholder="Version (e.g. 2027.1)"
+            value={version}
+            onChange={(e) => setVersion(e.target.value)}
+            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          />
+          <input
+            type="text"
+            required
+            placeholder="Document Title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          />
+        </div>
+        <textarea
+          rows={4}
+          required
+          placeholder="Document content (Markdown or plain text)..."
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+        />
+        <button
+          type="submit"
+          className="rounded-lg bg-[var(--primary)] px-4 py-2 font-medium text-white"
+        >
+          Publish Legal Document
+        </button>
+      </form>
+
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] text-xs">
+        {(data?.documents ?? []).map((d) => (
+          <div key={d.id} className="flex items-center justify-between px-4 py-3">
+            <div>
+              <div className="font-medium">{d.title}</div>
+              <div className="text-[var(--text-secondary)]">
+                {d.doc_type} · v{d.version}
+              </div>
+            </div>
+            <span className="text-[var(--text-secondary)]">
+              {formatShortDate(d.published_at)}
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );

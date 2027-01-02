@@ -203,6 +203,12 @@ pub async fn create_employee(
     let conn = state.conn()?;
     ctx.require_role(&["owner", "admin", "member"])?;
     ctx.require_module(&conn, "employees").await?;
+    crate::entitlements::enforce_quota(
+        &conn,
+        ctx.org_id,
+        crate::entitlements::QuotaResource::Employees,
+    )
+    .await?;
     let can_manage = matches!(ctx.role.as_str(), "owner" | "admin");
     if !can_manage {
         ensure_member_cannot_mutate_restricted_fields(&payload, None)?;

@@ -68,6 +68,12 @@ async fn store_attachment_row(
     content: Vec<u8>,
 ) -> Result<(i64, i64), AppError> {
     let size_bytes = content.len() as i64;
+    crate::entitlements::enforce_quota(
+        conn,
+        ctx.org_id,
+        crate::entitlements::QuotaResource::StorageBytes(size_bytes),
+    )
+    .await?;
     let (storage_key, stored_bytes) = if state.storage.configured() {
         let suffix = filename.rsplit('.').next().unwrap_or("bin");
         let key = object_key(

@@ -813,6 +813,12 @@ pub async fn add_member(
             )
             .await?;
         } else {
+            crate::entitlements::enforce_quota(
+                &tx,
+                org_id,
+                crate::entitlements::QuotaResource::Users,
+            )
+            .await?;
             tx.execute(
                 "INSERT INTO org_members (org_id, user_id, role, invited_by) VALUES (?, ?, ?, ?)",
                 [

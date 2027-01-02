@@ -362,6 +362,12 @@ pub async fn create_document(
 
     ctx.require_module(&conn, document_module(&payload.kind))
         .await?;
+    crate::entitlements::enforce_quota(
+        &conn,
+        ctx.org_id,
+        crate::entitlements::QuotaResource::DocumentsPerMonth,
+    )
+    .await?;
 
     let tx = conn
         .transaction_with_behavior(libsql::TransactionBehavior::Immediate)

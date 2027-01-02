@@ -11,6 +11,7 @@ import BillingPage from "../features/billing/billing-page";
 import {
   AuditPage,
   HealthPage,
+  LegalDocsPage,
   SecurityPage,
 } from "../features/ops/ops-pages";
 
@@ -52,6 +53,7 @@ export const router = createBrowserRouter([
       { path: "health", element: <HealthPage /> },
       { path: "audit", element: <AuditPage /> },
       { path: "security", element: <SecurityPage /> },
+      { path: "legal", element: <LegalDocsPage /> },
     ],
   },
 ]);

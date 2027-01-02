@@ -412,3 +412,281 @@ pub async fn revoke_admin_session(
 
     Ok(Json(json!({ "revoked": revoked > 0 })))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct SearchQuery {
+    pub q: Option<String>,
+}
+
+pub async fn global_search(
+    State(state): State<AppState>,
+    _admin: PlatformAdminContext,
+    Query(query): Query<SearchQuery>,
+) -> Result<Json<Value>, AppError> {
+    let q = query.q.as_deref().unwrap_or("").trim();
+    if q.is_empty() {
+        return Ok(Json(json!({
+            "organizations": [],
+            "users": [],
+            "invoices": [],
+            "payments": [],
+        })));
+    }
+    let pattern = format!("%{q}%");
+    let conn = state.conn()?;
+
+    let mut org_rows = conn
+        .query(
+            "SELECT id, name, status FROM orgs WHERE name LIKE ?1 ORDER BY id DESC LIMIT 6",
+            [LibsqlValue::Text(pattern.clone())],
+        )
+        .await?;
+    let mut organizations = Vec::new();
+    while let Some(r) = org_rows.next().await? {
+        organizations.push(json!({
+            "id": r.get::<i64>(0)?,
+            "name": r.get::<String>(1)?,
+            "status": r.get::<String>(2)?,
+        }));
+    }
+
+    let mut user_rows = conn
+        .query(
+            "SELECT id, email, display_name, status FROM users WHERE email LIKE ?1 OR display_name LIKE ?1 ORDER BY id DESC LIMIT 6",
+            [LibsqlValue::Text(pattern.clone())],
+        )
+        .await?;
+    let mut users = Vec::new();
+    while let Some(r) = user_rows.next().await? {
+        users.push(json!({
+            "id": r.get::<i64>(0)?,
+            "email": r.get::<String>(1)?,
+            "display_name": r.get::<String>(2)?,
+            "status": r.get::<String>(3)?,
+        }));
+    }
+
+    let mut inv_rows = conn
+        .query(
+            "SELECT i.id, i.org_id, o.name, i.invoice_number, i.currency, i.total_minor, i.status
+             FROM subscription_invoices i
+             JOIN orgs o ON o.id = i.org_id
+             WHERE i.invoice_number LIKE ?1 OR o.name LIKE ?1
+             ORDER BY i.id DESC LIMIT 6",
+            [LibsqlValue::Text(pattern.clone())],
+        )
+        .await?;
+    let mut invoices = Vec::new();
+    while let Some(r) = inv_rows.next().await? {
+        invoices.push(json!({
+            "id": r.get::<i64>(0)?,
+            "org_id": r.get::<i64>(1)?,
+            "org_name": r.get::<String>(2)?,
+            "invoice_number": r.get::<String>(3)?,
+            "currency": r.get::<String>(4)?,
+            "total_minor": r.get::<i64>(5)?,
+            "status": r.get::<String>(6)?,
+        }));
+    }
+
+    let mut pay_rows = conn
+        .query(
+            "SELECT p.id, p.org_id, o.name, p.currency, p.amount_minor, p.payment_method, p.external_reference, p.status
+             FROM subscription_payments p
+             JOIN orgs o ON o.id = p.org_id
+             WHERE COALESCE(p.external_reference, '') LIKE ?1 OR o.name LIKE ?1
+             ORDER BY p.id DESC LIMIT 6",
+            [LibsqlValue::Text(pattern)],
+        )
+        .await?;
+    let mut payments = Vec::new();
+    while let Some(r) = pay_rows.next().await? {
+        payments.push(json!({
+            "id": r.get::<i64>(0)?,
+            "org_id": r.get::<i64>(1)?,
+            "org_name": r.get::<String>(2)?,
+            "currency": r.get::<String>(3)?,
+            "amount_minor": r.get::<i64>(4)?,
+            "payment_method": r.get::<String>(5)?,
+            "external_reference": r.get::<Option<String>>(6)?,
+            "status": r.get::<String>(7)?,
+        }));
+    }
+
+    Ok(Json(json!({
+        "organizations": organizations,
+        "users": users,
+        "invoices": invoices,
+        "payments": payments,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TrendsQuery {
+    pub days: Option<i64>,
+}
+
+pub async fn get_dashboard_trends(
+    State(state): State<AppState>,
+    _admin: PlatformAdminContext,
+    Query(query): Query<TrendsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let days = query.days.unwrap_or(30).clamp(7, 365);
+    let modifier = format!("-{days} days");
+    let conn = state.conn()?;
+
+    let mut rev_rows = conn
+        .query(
+            "SELECT substr(received_at, 1, 10) AS day, currency, COALESCE(SUM(amount_minor), 0)
+             FROM subscription_payments
+             WHERE status IN ('recorded', 'allocated')
+               AND received_at >= datetime('now', ?1)
+             GROUP BY substr(received_at, 1, 10), currency
+             ORDER BY day ASC",
+            [LibsqlValue::Text(modifier.clone())],
+        )
+        .await?;
+    let mut revenue_series = Vec::new();
+    while let Some(r) = rev_rows.next().await? {
+        revenue_series.push(json!({
+            "day": r.get::<String>(0)?,
+            "currency": r.get::<String>(1)?,
+            "amount_minor": r.get::<i64>(2)?,
+        }));
+    }
+
+    let mut org_rows = conn
+        .query(
+            "SELECT substr(created_at, 1, 10) AS day, COUNT(*)
+             FROM orgs
+             WHERE created_at >= datetime('now', ?1)
+             GROUP BY substr(created_at, 1, 10)
+             ORDER BY day ASC",
+            [LibsqlValue::Text(modifier)],
+        )
+        .await?;
+    let mut org_series = Vec::new();
+    while let Some(r) = org_rows.next().await? {
+        org_series.push(json!({
+            "day": r.get::<String>(0)?,
+            "new_orgs": r.get::<i64>(1)?,
+        }));
+    }
+
+    Ok(Json(json!({
+        "days": days,
+        "revenue_series": revenue_series,
+        "org_series": org_series,
+    })))
+}
+
+pub async fn list_notifications(
+    State(state): State<AppState>,
+    _admin: PlatformAdminContext,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let mut notifications = Vec::new();
+
+    let mut inv_rows = conn
+        .query(
+            "SELECT i.id, o.name, i.invoice_number, i.currency, (i.total_minor - i.amount_paid_minor), i.due_at
+             FROM subscription_invoices i
+             JOIN orgs o ON o.id = i.org_id
+             WHERE i.status IN ('issued', 'partially_paid', 'overdue')
+               AND i.total_minor > i.amount_paid_minor
+             ORDER BY i.id DESC
+             LIMIT 10",
+            (),
+        )
+        .await?;
+    while let Some(r) = inv_rows.next().await? {
+        notifications.push(json!({
+            "id": format!("inv-{}", r.get::<i64>(0)?),
+            "severity": "warning",
+            "title": format!("Unpaid invoice {}", r.get::<String>(2)?),
+            "detail": format!("{} ({} minor due {})", r.get::<String>(1)?, r.get::<i64>(4)?, r.get::<String>(3)?),
+            "link": "/billing",
+            "created_at": r.get::<Option<String>>(5)?,
+        }));
+    }
+
+    let mut trial_rows = conn
+        .query(
+            "SELECT s.id, o.name, s.trial_ends_at
+             FROM organization_subscriptions s
+             JOIN orgs o ON o.id = s.org_id
+             WHERE s.status = 'trialing'
+               AND s.trial_ends_at IS NOT NULL
+               AND s.trial_ends_at <= datetime('now', '+7 days')
+             ORDER BY s.trial_ends_at ASC
+             LIMIT 10",
+            (),
+        )
+        .await?;
+    while let Some(r) = trial_rows.next().await? {
+        notifications.push(json!({
+            "id": format!("trial-{}", r.get::<i64>(0)?),
+            "severity": "info",
+            "title": format!("Trial ending soon: {}", r.get::<String>(1)?),
+            "detail": format!("Ends at {}", r.get::<Option<String>>(2)?.unwrap_or_default()),
+            "link": "/organizations",
+            "created_at": serde_json::Value::Null,
+        }));
+    }
+
+    let mut webhook_rows = conn
+        .query(
+            "SELECT id, provider, event_type, error_message, received_at
+             FROM billing_webhook_events
+             WHERE status = 'failed'
+             ORDER BY id DESC
+             LIMIT 5",
+            (),
+        )
+        .await?;
+    while let Some(r) = webhook_rows.next().await? {
+        notifications.push(json!({
+            "id": format!("wh-{}", r.get::<i64>(0)?),
+            "severity": "critical",
+            "title": format!("Webhook failed ({}: {})", r.get::<String>(1)?, r.get::<String>(2)?),
+            "detail": r.get::<Option<String>>(3)?.unwrap_or_else(|| "Processing failed".to_string()),
+            "link": "/billing",
+            "created_at": r.get::<String>(4)?,
+        }));
+    }
+
+    let mut fail_rows = conn
+        .query(
+            "SELECT COUNT(*) FROM notification_drafts WHERE status = 'failed'",
+            (),
+        )
+        .await?;
+    let failed_emails: i64 = fail_rows
+        .next()
+        .await?
+        .map(|r| r.get::<i64>(0).unwrap_or(0))
+        .unwrap_or(0);
+    if failed_emails > 0 {
+        notifications.push(json!({
+            "id": "email-failures",
+            "severity": "warning",
+            "title": "Email delivery failures",
+            "detail": format!("{failed_emails} failed notification draft(s)"),
+            "link": "/health",
+            "created_at": serde_json::Value::Null,
+        }));
+    }
+
+    if audit_persist_failure_count() > 0 {
+        notifications.push(json!({
+            "id": "audit-failures",
+            "severity": "critical",
+            "title": "Audit persistence failures",
+            "detail": format!("{} audit write error(s)", audit_persist_failure_count()),
+            "link": "/health",
+            "created_at": serde_json::Value::Null,
+        }));
+    }
+
+    Ok(Json(json!({ "notifications": notifications })))
+}

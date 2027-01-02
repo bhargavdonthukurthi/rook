@@ -34,6 +34,14 @@ export default function PlansPage() {
   const [interval, setInterval] = useState("monthly");
   const [priceMajor, setPriceMajor] = useState("1499");
 
+  const [publishingPlanId, setPublishingPlanId] = useState<number | null>(null);
+  const [verCurrency, setVerCurrency] = useState("INR");
+  const [verInterval, setVerInterval] = useState("monthly");
+  const [verPriceMajor, setVerPriceMajor] = useState("1999");
+  const [verMaxUsers, setVerMaxUsers] = useState("10");
+  const [verMaxEmployees, setVerMaxEmployees] = useState("25");
+  const [verMaxDocs, setVerMaxDocs] = useState("500");
+
   const { data, isLoading } = useQuery({
     queryKey: ["admin", "plans"],
     queryFn: () => adminFetch<{ plans: Plan[] }>("/plans"),
@@ -58,6 +66,31 @@ export default function PlansPage() {
       setShowCreate(false);
       setCode("");
       setName("");
+      void qc.invalidateQueries({ queryKey: ["admin", "plans"] });
+    },
+  });
+
+  const publishVersion = useMutation({
+    mutationFn: (e: FormEvent) => {
+      e.preventDefault();
+      if (!publishingPlanId) return Promise.resolve();
+      const minor = Math.round((Number(verPriceMajor) || 0) * 100);
+      return adminFetch(`/plans/${publishingPlanId}/versions`, {
+        method: "POST",
+        body: {
+          currency: verCurrency,
+          billing_interval: verInterval,
+          price_minor: minor,
+          entitlements: {
+            max_users: Number(verMaxUsers) || 0,
+            max_employees: Number(verMaxEmployees) || 0,
+            max_documents_per_month: Number(verMaxDocs) || 0,
+          },
+        },
+      });
+    },
+    onSuccess: () => {
+      setPublishingPlanId(null);
       void qc.invalidateQueries({ queryKey: ["admin", "plans"] });
     },
   });
@@ -147,6 +180,7 @@ export default function PlansPage() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {(data?.plans ?? []).map((plan) => {
             const latest = plan.versions[0];
+            const isPublishing = publishingPlanId === plan.id;
             return (
               <div
                 key={plan.id}
@@ -185,6 +219,90 @@ export default function PlansPage() {
                       </div>
                     ))}
                   </div>
+                )}
+
+                <div className="flex items-center justify-between border-t border-[var(--border)] pt-2">
+                  <span className="text-[11px] text-[var(--text-secondary)]">
+                    {plan.versions.length} version(s)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isPublishing) {
+                        setPublishingPlanId(null);
+                      } else {
+                        setPublishingPlanId(plan.id);
+                        if (latest) {
+                          setVerCurrency(latest.currency);
+                          setVerInterval(latest.billing_interval);
+                          setVerPriceMajor(String(latest.price_minor / 100));
+                        }
+                      }
+                    }}
+                    className="text-xs font-medium text-[var(--primary)] hover:underline"
+                  >
+                    {isPublishing ? "Cancel" : "Publish new version"}
+                  </button>
+                </div>
+
+                {isPublishing && (
+                  <form
+                    onSubmit={(e) => publishVersion.mutate(e)}
+                    className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 text-xs"
+                  >
+                    <select
+                      value={verCurrency}
+                      onChange={(e) => setVerCurrency(e.target.value)}
+                      className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5"
+                    >
+                      <option value="INR">INR</option>
+                      <option value="AED">AED</option>
+                    </select>
+                    <select
+                      value={verInterval}
+                      onChange={(e) => setVerInterval(e.target.value)}
+                      className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5"
+                    >
+                      <option value="monthly">Monthly</option>
+                      <option value="annual">Annual</option>
+                      <option value="custom">Custom</option>
+                    </select>
+                    <input
+                      type="number"
+                      step="0.01"
+                      placeholder="Price"
+                      value={verPriceMajor}
+                      onChange={(e) => setVerPriceMajor(e.target.value)}
+                      className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Max users"
+                      value={verMaxUsers}
+                      onChange={(e) => setVerMaxUsers(e.target.value)}
+                      className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Max employees"
+                      value={verMaxEmployees}
+                      onChange={(e) => setVerMaxEmployees(e.target.value)}
+                      className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Max docs/mo"
+                      value={verMaxDocs}
+                      onChange={(e) => setVerMaxDocs(e.target.value)}
+                      className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5"
+                    />
+                    <button
+                      type="submit"
+                      className="col-span-2 rounded bg-[var(--primary)] py-1.5 font-medium text-white"
+                    >
+                      Publish Version
+                    </button>
+                  </form>
                 )}
               </div>
             );

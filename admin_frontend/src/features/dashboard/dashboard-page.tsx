@@ -47,10 +47,20 @@ type DashboardResponse = {
   }[];
 };
 
+type TrendsResponse = {
+  days: number;
+  revenue_series: { day: string; currency: string; amount_minor: number }[];
+  org_series: { day: string; new_orgs: number }[];
+};
+
 export default function DashboardPage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin", "dashboard"],
     queryFn: () => adminFetch<DashboardResponse>("/dashboard"),
+  });
+  const { data: trends } = useQuery({
+    queryKey: ["admin", "dashboard", "trends"],
+    queryFn: () => adminFetch<TrendsResponse>("/dashboard/trends?days=30"),
   });
 
   if (isLoading) {
@@ -289,6 +299,93 @@ export default function DashboardPage() {
             </table>
           </div>
         )}
+      </div>
+
+      {/* Revenue & Org Acquisition Trends (30d) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <h2 className="text-sm font-semibold mb-1">
+            30-Day Recorded Payments (By Currency)
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)] mb-3">
+            Authoritative payments grouped by day and currency (INR &amp; AED kept separate).
+          </p>
+          {!trends || trends.revenue_series.length === 0 ? (
+            <p className="text-xs text-[var(--text-secondary)] py-6 text-center">
+              No recorded payments in the last 30 days.
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {trends.revenue_series.map((pt) => {
+                const sameCurMax = Math.max(
+                  ...trends.revenue_series
+                    .filter((x) => x.currency === pt.currency)
+                    .map((x) => x.amount_minor),
+                  1,
+                );
+                const pct = Math.max(6, Math.round((pt.amount_minor / sameCurMax) * 100));
+                return (
+                  <div key={`${pt.day}-${pt.currency}`} className="text-xs">
+                    <div className="flex justify-between mb-0.5">
+                      <span className="font-mono text-[var(--text-secondary)]">
+                        {pt.day} ({pt.currency})
+                      </span>
+                      <span className="font-medium">
+                        {formatMinor(pt.amount_minor, pt.currency)}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          pt.currency === "INR" ? "bg-indigo-600" : "bg-emerald-600"
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <h2 className="text-sm font-semibold mb-1">
+            30-Day Organization Signups
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)] mb-3">
+            Daily new tenant organizations created over the last 30 days.
+          </p>
+          {!trends || trends.org_series.length === 0 ? (
+            <p className="text-xs text-[var(--text-secondary)] py-6 text-center">
+              No new organizations in the last 30 days.
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {trends.org_series.map((pt) => {
+                const maxOrgs = Math.max(
+                  ...trends.org_series.map((x) => x.new_orgs),
+                  1,
+                );
+                const pct = Math.max(8, Math.round((pt.new_orgs / maxOrgs) * 100));
+                return (
+                  <div key={pt.day} className="text-xs">
+                    <div className="flex justify-between mb-0.5">
+                      <span className="font-mono text-[var(--text-secondary)]">{pt.day}</span>
+                      <span className="font-medium">{pt.new_orgs} org(s)</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-[var(--surface-subtle)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[var(--primary)]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

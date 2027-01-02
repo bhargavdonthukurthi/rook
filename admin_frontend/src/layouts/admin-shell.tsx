@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import {
   Activity,
   Bell,
@@ -7,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  FileCheck2,
   FileText,
   LayoutDashboard,
   LogOut,
@@ -19,6 +21,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { adminFetch } from "../api/admin-client";
 import { useAdminAuth } from "../auth/admin-session";
 
 type NavItem = {
@@ -57,9 +60,38 @@ const NAV_GROUPS: NavGroup[] = [
       { to: "/health", label: "Platform Health", icon: Activity },
       { to: "/audit", label: "Audit Log", icon: FileText },
       { to: "/security", label: "Security", icon: ShieldAlert },
+      { to: "/legal", label: "Legal Docs", icon: FileCheck2 },
     ],
   },
 ];
+
+type SearchResponse = {
+  organizations: { id: number; name: string; status: string }[];
+  users: { id: number; email: string; display_name: string; status: string }[];
+  invoices: {
+    id: number;
+    org_id: number;
+    org_name: string;
+    invoice_number: string;
+    status: string;
+  }[];
+  payments: {
+    id: number;
+    org_name: string;
+    external_reference: string | null;
+    status: string;
+  }[];
+};
+
+type NotificationsResponse = {
+  notifications: {
+    id: string;
+    severity: string;
+    title: string;
+    detail: string;
+    link: string;
+  }[];
+};
 
 function breadcrumbLabel(pathname: string): string {
   for (const group of NAV_GROUPS) {
@@ -73,6 +105,7 @@ function breadcrumbLabel(pathname: string): string {
 export default function AdminShell({ children }: { children: ReactNode }) {
   const { state, logout } = useAdminAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [dark, setDark] = useState(() => {
@@ -83,6 +116,31 @@ export default function AdminShell({ children }: { children: ReactNode }) {
     }
   });
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(searchQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  const { data: searchData } = useQuery({
+    queryKey: ["admin", "search", debouncedQuery],
+    queryFn: () =>
+      adminFetch<SearchResponse>(
+        `/search?q=${encodeURIComponent(debouncedQuery)}`,
+      ),
+    enabled: debouncedQuery.length >= 2,
+  });
+
+  const { data: notifData } = useQuery({
+    queryKey: ["admin", "notifications"],
+    queryFn: () => adminFetch<NotificationsResponse>("/notifications"),
+    refetchInterval: 60_000,
+  });
+
+  const notifications = notifData?.notifications ?? [];
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -169,6 +227,13 @@ export default function AdminShell({ children }: { children: ReactNode }) {
     </div>
   );
 
+  const hasSearchResults =
+    searchData &&
+    (searchData.organizations.length > 0 ||
+      searchData.users.length > 0 ||
+      searchData.invoices.length > 0 ||
+      searchData.payments.length > 0);
+
   return (
     <div className="flex min-h-screen bg-[var(--bg)] text-[var(--text)]">
       {/* Desktop Sidebar */}
@@ -220,10 +285,97 @@ export default function AdminShell({ children }: { children: ReactNode }) {
               <input
                 type="search"
                 value={searchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search orgs, users, invoices..."
                 className="h-8 w-56 rounded-lg border border-[var(--border)] bg-[var(--bg)] pl-8 pr-3 text-xs focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
               />
+              {searchFocused && debouncedQuery.length >= 2 && searchData && (
+                <div className="absolute right-0 top-9 z-40 w-80 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 shadow-lg">
+                  {!hasSearchResults ? (
+                    <div className="px-2 py-3 text-center text-xs text-[var(--text-secondary)]">
+                      No matching records.
+                    </div>
+                  ) : (
+                    <div className="max-h-72 space-y-2 overflow-y-auto text-xs">
+                      {searchData.organizations.length > 0 && (
+                        <div>
+                          <div className="px-2 py-1 text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
+                            Organizations
+                          </div>
+                          {searchData.organizations.map((o) => (
+                            <button
+                              key={`org-${o.id}`}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchQuery("");
+                                navigate("/organizations");
+                              }}
+                              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-[var(--surface-subtle)]"
+                            >
+                              <span className="font-medium">{o.name}</span>
+                              <span className="text-[var(--text-secondary)]">
+                                {o.status}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {searchData.users.length > 0 && (
+                        <div>
+                          <div className="px-2 py-1 text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
+                            Users
+                          </div>
+                          {searchData.users.map((u) => (
+                            <button
+                              key={`usr-${u.id}`}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchQuery("");
+                                navigate("/users");
+                              }}
+                              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-[var(--surface-subtle)]"
+                            >
+                              <span className="truncate font-medium">
+                                {u.email}
+                              </span>
+                              <span className="text-[var(--text-secondary)]">
+                                {u.status}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {searchData.invoices.length > 0 && (
+                        <div>
+                          <div className="px-2 py-1 text-[10px] font-semibold uppercase text-[var(--text-secondary)]">
+                            Invoices
+                          </div>
+                          {searchData.invoices.map((i) => (
+                            <button
+                              key={`inv-${i.id}`}
+                              type="button"
+                              onMouseDown={() => {
+                                setSearchQuery("");
+                                navigate("/billing");
+                              }}
+                              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left hover:bg-[var(--surface-subtle)]"
+                            >
+                              <span className="font-medium">
+                                {i.invoice_number} · {i.org_name}
+                              </span>
+                              <span className="text-[var(--text-secondary)]">
+                                {i.status}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <span className="rounded border border-[var(--border)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold tracking-wide text-[var(--text-secondary)]">
@@ -243,13 +395,59 @@ export default function AdminShell({ children }: { children: ReactNode }) {
               )}
             </button>
 
-            <button
-              type="button"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
-              aria-label="Notifications"
-            >
-              <Bell className="h-4 w-4" />
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((o) => !o)}
+                className="relative inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {notifications.length > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">
+                    {notifications.length}
+                  </span>
+                )}
+              </button>
+              {notifOpen && (
+                <div className="absolute right-0 top-10 z-40 w-80 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-lg">
+                  <div className="mb-2 flex items-center justify-between text-xs font-semibold">
+                    <span>Notifications ({notifications.length})</span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-[var(--text-secondary)] hover:underline"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-[var(--text-secondary)]">
+                      No active alerts.
+                    </p>
+                  ) : (
+                    <div className="max-h-72 space-y-1.5 overflow-y-auto">
+                      {notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => {
+                            setNotifOpen(false);
+                            navigate(n.link);
+                          }}
+                          className="w-full rounded-lg border border-[var(--border)] p-2 text-left text-xs hover:bg-[var(--surface-subtle)]"
+                        >
+                          <div className="font-medium">{n.title}</div>
+                          <div className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                            {n.detail}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             <div className="flex items-center gap-2 border-l border-[var(--border)] pl-2">
               <div className="hidden md:block text-right">

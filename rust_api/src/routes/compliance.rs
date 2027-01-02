@@ -41,16 +41,23 @@ pub async fn list_org_audit_events(
     Ok(Json(page))
 }
 
+pub async fn admin_list_legal_documents(
+    State(state): State<AppState>,
+    _admin: crate::admin_auth::PlatformAdminContext,
+) -> Result<Json<Value>, AppError> {
+    let conn = state.conn()?;
+    let docs = list_published_legal_documents(&conn).await?;
+    Ok(Json(json!({ "documents": docs })))
+}
+
 pub async fn admin_upsert_legal_document(
     State(state): State<AppState>,
-    user: CurrentUser,
+    admin: crate::admin_auth::PlatformAdminContext,
     Json(payload): Json<LegalDocumentInput>,
 ) -> Result<Json<Value>, AppError> {
-    if !user.is_super_admin {
-        return Err(AppError::Forbidden);
-    }
+    admin.require_tenant_write()?;
     let conn = state.conn()?;
-    let doc = upsert_legal_document(&conn, user.user_id, &payload).await?;
+    let doc = upsert_legal_document(&conn, admin.user_id, &payload).await?;
     Ok(Json(doc))
 }
 

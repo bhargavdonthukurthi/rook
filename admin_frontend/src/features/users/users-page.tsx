@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { adminFetch } from "../../api/admin-client";
+import { ConfirmModal } from "../../lib/confirm-modal";
 import { formatShortDate } from "../../lib/format";
 
 type UserRow = {
@@ -34,14 +35,22 @@ type UserDetail = {
 export default function UsersPage() {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
+  const [offset, setOffset] = useState(0);
+  const PAGE_SIZE = 25;
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [reason, setReason] = useState("");
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: "suspend" }
+    | { kind: "revoke_all" }
+    | { kind: "revoke_membership"; orgId: number; orgName: string }
+    | null
+  >(null);
 
   const listQuery = useQuery({
-    queryKey: ["admin", "users", q],
+    queryKey: ["admin", "users", q, offset],
     queryFn: () =>
-      adminFetch<{ data: UserRow[] }>(
-        `/users?q=${encodeURIComponent(q)}&limit=50`,
+      adminFetch<{ data: UserRow[]; total: number }>(
+        `/users?q=${encodeURIComponent(q)}&limit=${PAGE_SIZE}&offset=${offset}`,
       ),
   });
 
@@ -177,14 +186,8 @@ export default function UsersPage() {
                   {detailQuery.data.user.status === "active" ? (
                     <button
                       type="button"
-                      disabled={reason.trim().length < 3}
-                      onClick={() =>
-                        mutate.mutate({
-                          path: `/users/${selectedId}/suspend`,
-                          body: { reason },
-                        })
-                      }
-                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+                      onClick={() => setConfirmAction({ kind: "suspend" })}
+                      className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white"
                     >
                       Suspend User
                     </button>
@@ -205,11 +208,7 @@ export default function UsersPage() {
                   )}
                   <button
                     type="button"
-                    onClick={() =>
-                      mutate.mutate({
-                        path: `/users/${selectedId}/sessions/revoke-all`,
-                      })
-                    }
+                    onClick={() => setConfirmAction({ kind: "revoke_all" })}
                     className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs font-medium hover:bg-[var(--surface-subtle)]"
                   >
                     Force Logout All
@@ -233,9 +232,10 @@ export default function UsersPage() {
                       <button
                         type="button"
                         onClick={() =>
-                          mutate.mutate({
-                            path: `/users/${selectedId}/memberships/${m.org_id}`,
-                            method: "DELETE",
+                          setConfirmAction({
+                            kind: "revoke_membership",
+                            orgId: m.org_id,
+                            orgName: m.org_name,
                           })
                         }
                         className="text-red-600 hover:underline"
@@ -282,6 +282,72 @@ export default function UsersPage() {
           )}
         </div>
       </div>
+
+      <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+        <span>
+          Showing {offset + 1}–{offset + (listQuery.data?.data.length ?? 0)} of{" "}
+          {listQuery.data?.total ?? 0}
+        </span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={offset === 0}
+            onClick={() => setOffset((o) => Math.max(0, o - PAGE_SIZE))}
+            className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+          >
+            Prev
+          </button>
+          <button
+            type="button"
+            disabled={offset + PAGE_SIZE >= (listQuery.data?.total ?? 0)}
+            onClick={() => setOffset((o) => o + PAGE_SIZE)}
+            className="rounded border border-[var(--border)] px-2.5 py-1 disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+
+      <ConfirmModal
+        open={confirmAction !== null}
+        title={
+          confirmAction?.kind === "suspend"
+            ? "Suspend User Account"
+            : confirmAction?.kind === "revoke_all"
+              ? "Force Logout All Devices"
+              : `Revoke Membership (${confirmAction?.orgName ?? ""})`
+        }
+        description={
+          confirmAction?.kind === "suspend"
+            ? "Immediately blocks this user across all organizations and invalidates active JWTs."
+            : confirmAction?.kind === "revoke_all"
+              ? "Revokes all active sessions for this user across every device."
+              : "Removes this user from the selected organization without affecting other organizations."
+        }
+        confirmLabel="Confirm"
+        requireReason={confirmAction?.kind === "suspend"}
+        busy={mutate.isPending}
+        onClose={() => setConfirmAction(null)}
+        onConfirm={async (r) => {
+          if (!confirmAction || selectedId === null) return;
+          if (confirmAction.kind === "suspend") {
+            await mutate.mutateAsync({
+              path: `/users/${selectedId}/suspend`,
+              body: { reason: r },
+            });
+          } else if (confirmAction.kind === "revoke_all") {
+            await mutate.mutateAsync({
+              path: `/users/${selectedId}/sessions/revoke-all`,
+            });
+          } else {
+            await mutate.mutateAsync({
+              path: `/users/${selectedId}/memberships/${confirmAction.orgId}`,
+              method: "DELETE",
+            });
+          }
+          setConfirmAction(null);
+        }}
+      />
     </div>
   );
 }

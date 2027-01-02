@@ -253,4 +253,161 @@ async fn admin_mfa_rbac_suspension_entitlements_and_billing_flow() {
     let (st, dash) = send_json(&app, "GET", "/api/v1/admin/dashboard", Some(&token), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(dash["counts"]["total_organizations"], 2);
+
+    // 9. Global search, trends, notifications, and recovery codes
+    let (st, search) = send_json(
+        &app,
+        "GET",
+        "/api/v1/admin/search?q=Admin+Created",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!search["organizations"].as_array().unwrap().is_empty());
+
+    let (st, trends) = send_json(
+        &app,
+        "GET",
+        "/api/v1/admin/dashboard/trends?days=30",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(trends["days"], 30);
+
+    let (st, _) = send_json(
+        &app,
+        "GET",
+        "/api/v1/admin/notifications",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, codes) = send_json(
+        &app,
+        "POST",
+        "/api/v1/admin/auth/recovery-codes",
+        Some(&token),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(codes["recovery_codes"].as_array().unwrap().len(), 8);
+
+    // 10. Legal documents require PlatformAdminContext
+    let (st, _) = send_json(
+        &app,
+        "POST",
+        "/api/v1/admin/legal-documents",
+        Some(&token),
+        Some(json!({
+            "doc_type": "terms_of_service",
+            "version": "2027.1",
+            "title": "Rook Terms",
+            "content": "Updated terms."
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn quota_worker_lifecycle_and_gateway_webhooks() {
+    let (_tmp, state, _app) = setup_app().await;
+    let conn = state.conn().unwrap();
+
+    // 1. Entitlement quota enforcement: set max_employees = 0? No, 1; insert 1 employee -> next fails
+    conn.execute(
+        "INSERT INTO entitlement_overrides (org_id, entitlement_key, value_json, reason)
+         VALUES (1, 'max_employees', '1', 'test cap')",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::entitlements::enforce_quota(
+            &conn,
+            1,
+            rust_api::entitlements::QuotaResource::Employees
+        )
+        .await
+        .is_ok()
+    );
+    conn.execute(
+        "INSERT INTO employees (org_id, full_name, status) VALUES (1, 'Emp One', 'active')",
+        (),
+    )
+    .await
+    .unwrap();
+    assert!(
+        rust_api::entitlements::enforce_quota(
+            &conn,
+            1,
+            rust_api::entitlements::QuotaResource::Employees
+        )
+        .await
+        .is_err()
+    );
+
+    // 2. Worker subscription lifecycle: expired trial moves to grace_period
+    conn.execute(
+        "INSERT INTO organization_subscriptions (org_id, plan_version_id, status, billing_mode, trial_ends_at)
+         VALUES (1, 1, 'trialing', 'manual', datetime('now', '-1 day'))",
+        (),
+    )
+    .await
+    .unwrap();
+    let res = rust_api::worker::process_subscription_lifecycle_and_reminders(
+        &conn,
+        chrono::Utc::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(res["trials_moved_to_grace"], 1);
+
+    // 3. Stripe & Razorpay HMAC-SHA256 webhook verification + async processor
+    let stripe_gw = rust_api::billing_gateway::StripeGateway {
+        secret_key: None,
+        webhook_secret: Some("whsec_test_secret".to_string()),
+    };
+    let stripe_body = br#"{"id":"evt_1","type":"checkout.session.completed","data":{"object":{"id":"cs_1","payment_intent":"pi_1","amount_total":150000,"currency":"inr","metadata":{"org_id":"1"}}}}"#;
+    let sig_hex = rust_api::billing_gateway::hmac_sha256_hex(
+        b"whsec_test_secret",
+        format!("1700000000.{}", std::str::from_utf8(stripe_body).unwrap()).as_bytes(),
+    );
+    let parsed = <rust_api::billing_gateway::StripeGateway as rust_api::billing_gateway::PaymentGateway>::verify_and_parse_webhook(
+        &stripe_gw,
+        &format!("t=1700000000,v1={sig_hex}"),
+        stripe_body,
+    )
+    .unwrap();
+    assert_eq!(parsed.org_id, Some(1));
+    assert_eq!(parsed.amount_minor, Some(150000));
+    assert_eq!(parsed.currency.as_deref(), Some("INR"));
+
+    let bad = <rust_api::billing_gateway::StripeGateway as rust_api::billing_gateway::PaymentGateway>::verify_and_parse_webhook(
+        &stripe_gw,
+        "t=1700000000,v1=deadbeef",
+        stripe_body,
+    );
+    assert!(bad.is_err());
+
+    conn.execute(
+        "INSERT INTO billing_webhook_events (provider, provider_event_id, event_type, payload_json, status)
+         VALUES ('stripe', 'evt_worker_1', 'checkout.session.completed', ?1, 'pending')",
+        [libsql::Value::Text(
+            std::str::from_utf8(stripe_body).unwrap().to_string(),
+        )],
+    )
+    .await
+    .unwrap();
+    let processed =
+        rust_api::routes::admin::billing::process_pending_billing_webhooks(&conn, 10)
+            .await
+            .unwrap();
+    assert_eq!(processed, 1);
 }

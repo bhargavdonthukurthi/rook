@@ -1452,9 +1452,16 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route(
             "/api/v1/admin/legal-documents",
-            post(compliance::admin_upsert_legal_document),
+            get(compliance::admin_list_legal_documents)
+                .post(compliance::admin_upsert_legal_document),
         )
+        .route("/api/v1/admin/admins", get(admin::list_platform_admins).post(admin::upsert_platform_admin))
+        .route("/api/v1/admin/auth/recovery-codes", post(admin::generate_recovery_codes))
+        .route("/api/v1/admin/auth/mfa/recover", post(admin::admin_mfa_recover))
+        .route("/api/v1/admin/search", get(admin::ops::global_search))
         .route("/api/v1/admin/dashboard", get(admin::ops::get_dashboard))
+        .route("/api/v1/admin/dashboard/trends", get(admin::ops::get_dashboard_trends))
+        .route("/api/v1/admin/notifications", get(admin::ops::list_notifications))
         .route("/api/v1/admin/health", get(admin::ops::get_platform_health))
         .route("/api/v1/admin/audit-events", get(admin::ops::list_admin_audit_events))
         .route("/api/v1/admin/security", get(admin::ops::list_admin_security))
@@ -1551,6 +1558,14 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/api/v1/admin/billing/webhooks/{provider}",
             post(admin::billing::ingest_billing_webhook),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/billing",
+            get(admin::billing::get_org_self_service_billing),
+        )
+        .route(
+            "/api/v1/organizations/{org_id}/billing/checkout",
+            post(admin::billing::create_org_checkout_session),
         )
         .route(
             "/api/v1/legal-documents",

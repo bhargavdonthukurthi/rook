@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use chrono::{Duration, Utc};
-use libsql::Value as LibsqlValue;
+use libsql::{Connection, Value as LibsqlValue};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -12,7 +14,8 @@ use crate::audit::{
     ActorType, AuditCategory, AuditContext, AuditEvent, AuditSource, persist_audit_event,
     record_audit_persist_failure,
 };
-use crate::billing_gateway::GatewayProvider;
+use crate::auth::OrgContext;
+use crate::billing_gateway::{GatewayProvider, gateway_for_provider};
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -1092,10 +1095,60 @@ pub struct WebhookStubRequest {
 pub async fn ingest_billing_webhook(
     State(state): State<AppState>,
     Path(provider_raw): Path<String>,
-    Json(payload): Json<WebhookStubRequest>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Json<Value>, AppError> {
     let provider = GatewayProvider::parse(&provider_raw)
         .ok_or_else(|| AppError::BadRequest("Unsupported billing provider".to_string()))?;
+    let gateway = gateway_for_provider(provider);
+    let sig_header = match provider {
+        GatewayProvider::Stripe => headers
+            .get("stripe-signature")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+        GatewayProvider::Razorpay => headers
+            .get("x-razorpay-signature")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or(""),
+    };
+
+    let (provider_event_id, event_type, raw_payload) =
+        if let Ok(stub) = serde_json::from_slice::<WebhookStubRequest>(&body) {
+            if !sig_header.is_empty() {
+                let parsed = gateway.verify_and_parse_webhook(sig_header, &body)?;
+                (
+                    if parsed.provider_event_id.is_empty() {
+                        stub.provider_event_id
+                    } else {
+                        parsed.provider_event_id
+                    },
+                    if parsed.event_type == "unknown" {
+                        stub.event_type
+                    } else {
+                        parsed.event_type
+                    },
+                    stub.payload,
+                )
+            } else {
+                // Still enforce signature check if webhook secret is configured
+                let _ = gateway.verify_and_parse_webhook("", &body)?;
+                (stub.provider_event_id, stub.event_type, stub.payload)
+            }
+        } else {
+            let parsed = gateway.verify_and_parse_webhook(sig_header, &body)?;
+            (
+                parsed.provider_event_id,
+                parsed.event_type,
+                parsed.raw_payload,
+            )
+        };
+
+    if provider_event_id.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "Webhook event ID is required".to_string(),
+        ));
+    }
+
     let conn = state.conn()?;
     let inserted = conn
         .execute(
@@ -1103,16 +1156,319 @@ pub async fn ingest_billing_webhook(
              VALUES (?1, ?2, ?3, ?4, 'pending')",
             [
                 LibsqlValue::Text(provider.as_str().to_string()),
-                LibsqlValue::Text(payload.provider_event_id.clone()),
-                LibsqlValue::Text(payload.event_type.clone()),
-                LibsqlValue::Text(payload.payload.to_string()),
+                LibsqlValue::Text(provider_event_id),
+                LibsqlValue::Text(event_type),
+                LibsqlValue::Text(raw_payload.to_string()),
             ],
         )
         .await?;
 
+    let processed = process_pending_billing_webhooks(&conn, 10).await.unwrap_or(0);
+
     Ok(Json(json!({
         "accepted": true,
         "duplicate": inserted == 0,
+        "processed": processed,
         "provider": provider.as_str(),
     })))
+}
+
+pub async fn process_pending_billing_webhooks(
+    conn: &Connection,
+    limit: usize,
+) -> Result<usize, AppError> {
+    let mut rows = conn
+        .query(
+            "SELECT id, provider, provider_event_id, event_type, payload_json
+             FROM billing_webhook_events
+             WHERE status = 'pending'
+             ORDER BY id ASC
+             LIMIT ?1",
+            [LibsqlValue::Integer(limit.max(1) as i64)],
+        )
+        .await?;
+    let mut items = Vec::new();
+    while let Some(r) = rows.next().await? {
+        items.push((
+            r.get::<i64>(0)?,
+            r.get::<String>(1)?,
+            r.get::<String>(2)?,
+            r.get::<String>(3)?,
+            r.get::<String>(4)?,
+        ));
+    }
+    drop(rows);
+
+    let mut processed = 0usize;
+    for (id, provider_str, event_id, event_type, payload_json) in items {
+        let is_payment_success = matches!(
+            event_type.as_str(),
+            "checkout.session.completed"
+                | "payment_intent.succeeded"
+                | "payment.captured"
+                | "payment_link.paid"
+                | "invoice.paid"
+        );
+        if !is_payment_success {
+            let _ = conn
+                .execute(
+                    "UPDATE billing_webhook_events SET status = 'processed', processed_at = datetime('now') WHERE id = ?1",
+                    [LibsqlValue::Integer(id)],
+                )
+                .await;
+            processed += 1;
+            continue;
+        }
+
+        let Some(provider) = GatewayProvider::parse(&provider_str) else {
+            let _ = conn
+                .execute(
+                    "UPDATE billing_webhook_events SET status = 'failed', error_message = 'Unknown provider' WHERE id = ?1",
+                    [LibsqlValue::Integer(id)],
+                )
+                .await;
+            continue;
+        };
+
+        let gateway = gateway_for_provider(provider);
+        // Disable signature check for already-verified stored payload by parsing JSON fields directly
+        let raw_val: Value = serde_json::from_str(&payload_json).unwrap_or(Value::Null);
+        let parsed = match provider {
+            GatewayProvider::Stripe => {
+                let obj = raw_val
+                    .get("data")
+                    .and_then(|d| d.get("object"))
+                    .unwrap_or(&raw_val);
+                let meta = obj.get("metadata").unwrap_or(&Value::Null);
+                (
+                    meta.get("org_id").and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64())),
+                    meta.get("invoice_id").and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64())),
+                    obj.get("amount_total").or_else(|| obj.get("amount_received")).or_else(|| raw_val.get("amount_minor")).and_then(|v| v.as_i64()),
+                    obj.get("currency").or_else(|| raw_val.get("currency")).and_then(|v| v.as_str()).map(|s| s.to_ascii_uppercase()),
+                    obj.get("payment_intent").or_else(|| obj.get("id")).and_then(|v| v.as_str()).map(|s| s.to_string()),
+                )
+            }
+            GatewayProvider::Razorpay => {
+                let entity = raw_val
+                    .get("payload")
+                    .and_then(|p| p.get("payment"))
+                    .and_then(|p| p.get("entity"))
+                    .unwrap_or(&raw_val);
+                let notes = entity.get("notes").unwrap_or(&Value::Null);
+                (
+                    notes.get("org_id").and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64())),
+                    notes.get("invoice_id").and_then(|v| v.as_str().and_then(|s| s.parse::<i64>().ok()).or_else(|| v.as_i64())),
+                    entity.get("amount").or_else(|| raw_val.get("amount_minor")).and_then(|v| v.as_i64()),
+                    entity.get("currency").or_else(|| raw_val.get("currency")).and_then(|v| v.as_str()).map(|s| s.to_ascii_uppercase()),
+                    entity.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                )
+            }
+        };
+        let _ = gateway;
+
+        let (Some(org_id), invoice_id, Some(amount_minor), Some(currency), ext_ref) = parsed else {
+            let _ = conn
+                .execute(
+                    "UPDATE billing_webhook_events SET status = 'processed', processed_at = datetime('now'), error_message = 'Missing org_id/amount_minor/currency metadata' WHERE id = ?1",
+                    [LibsqlValue::Integer(id)],
+                )
+                .await;
+            processed += 1;
+            continue;
+        };
+
+        if amount_minor <= 0 || !matches!(currency.as_str(), "INR" | "AED") {
+            let _ = conn
+                .execute(
+                    "UPDATE billing_webhook_events SET status = 'failed', error_message = 'Invalid amount or currency' WHERE id = ?1",
+                    [LibsqlValue::Integer(id)],
+                )
+                .await;
+            continue;
+        }
+
+        let idem = format!("wh:{provider_str}:{event_id}");
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+
+        let pay_inserted = tx
+            .execute(
+                "INSERT OR IGNORE INTO subscription_payments
+                 (org_id, currency, amount_minor, payment_method, external_reference, idempotency_key, status, notes, received_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'recorded', 'Gateway webhook payment', datetime('now'))",
+                [
+                    LibsqlValue::Integer(org_id),
+                    LibsqlValue::Text(currency),
+                    LibsqlValue::Integer(amount_minor),
+                    LibsqlValue::Text(provider_str.clone()),
+                    ext_ref
+                        .map(LibsqlValue::Text)
+                        .unwrap_or(LibsqlValue::Null),
+                    LibsqlValue::Text(idem.clone()),
+                ],
+            )
+            .await?;
+
+        if pay_inserted > 0 {
+            let payment_id = tx.last_insert_rowid();
+            if let Some(inv_id) = invoice_id {
+                let mut inv_rows = tx
+                    .query(
+                        "SELECT total_minor, amount_paid_minor FROM subscription_invoices WHERE id = ?1 AND org_id = ?2 LIMIT 1",
+                        [LibsqlValue::Integer(inv_id), LibsqlValue::Integer(org_id)],
+                    )
+                    .await?;
+                if let Some(ir) = inv_rows.next().await? {
+                    let total_minor: i64 = ir.get(0)?;
+                    let paid_minor: i64 = ir.get(1)?;
+                    let alloc = (total_minor - paid_minor).max(0).min(amount_minor);
+                    if alloc > 0 {
+                        tx.execute(
+                            "INSERT INTO subscription_payment_allocations (payment_id, invoice_id, amount_minor)
+                             VALUES (?1, ?2, ?3)",
+                            [
+                                LibsqlValue::Integer(payment_id),
+                                LibsqlValue::Integer(inv_id),
+                                LibsqlValue::Integer(alloc),
+                            ],
+                        )
+                        .await?;
+                        let new_paid = paid_minor + alloc;
+                        let new_inv_status = if new_paid >= total_minor {
+                            "paid"
+                        } else {
+                            "partially_paid"
+                        };
+                        tx.execute(
+                            "UPDATE subscription_invoices
+                             SET amount_paid_minor = ?1, status = ?2,
+                                 paid_at = CASE WHEN ?2 = 'paid' THEN datetime('now') ELSE paid_at END,
+                                 updated_at = datetime('now')
+                             WHERE id = ?3",
+                            [
+                                LibsqlValue::Integer(new_paid),
+                                LibsqlValue::Text(new_inv_status.to_string()),
+                                LibsqlValue::Integer(inv_id),
+                            ],
+                        )
+                        .await?;
+                        if alloc == amount_minor {
+                            tx.execute(
+                                "UPDATE subscription_payments SET status = 'allocated', updated_at = datetime('now') WHERE id = ?1",
+                                [LibsqlValue::Integer(payment_id)],
+                            )
+                            .await?;
+                        }
+                    }
+                }
+            }
+        }
+
+        tx.execute(
+            "UPDATE billing_webhook_events SET status = 'processed', processed_at = datetime('now') WHERE id = ?1",
+            [LibsqlValue::Integer(id)],
+        )
+        .await?;
+        tx.commit().await?;
+        processed += 1;
+    }
+
+    Ok(processed)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OrgCheckoutRequest {
+    pub invoice_id: i64,
+    pub provider: String,
+    pub return_url: String,
+}
+
+pub async fn get_org_self_service_billing(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_manage()?;
+    let conn = state.conn()?;
+    let entitlements = crate::entitlements::resolve_org_entitlements(&conn, ctx.org_id).await?;
+
+    let mut inv_rows = conn
+        .query(
+            "SELECT id, invoice_number, currency, total_minor, amount_paid_minor, status, due_at, paid_at, created_at
+             FROM subscription_invoices
+             WHERE org_id = ?1
+             ORDER BY id DESC
+             LIMIT 25",
+            [LibsqlValue::Integer(ctx.org_id)],
+        )
+        .await?;
+    let mut invoices = Vec::new();
+    while let Some(r) = inv_rows.next().await? {
+        invoices.push(json!({
+            "id": r.get::<i64>(0)?,
+            "invoice_number": r.get::<String>(1)?,
+            "currency": r.get::<String>(2)?,
+            "total_minor": r.get::<i64>(3)?,
+            "amount_paid_minor": r.get::<i64>(4)?,
+            "status": r.get::<String>(5)?,
+            "due_at": r.get::<Option<String>>(6)?,
+            "paid_at": r.get::<Option<String>>(7)?,
+            "created_at": r.get::<String>(8)?,
+        }));
+    }
+
+    Ok(Json(json!({
+        "entitlements": entitlements,
+        "invoices": invoices,
+    })))
+}
+
+pub async fn create_org_checkout_session(
+    State(state): State<AppState>,
+    ctx: OrgContext,
+    Json(payload): Json<OrgCheckoutRequest>,
+) -> Result<Json<Value>, AppError> {
+    ctx.require_manage()?;
+    let provider = GatewayProvider::parse(&payload.provider)
+        .ok_or_else(|| AppError::BadRequest("Unsupported billing provider".to_string()))?;
+    if payload.return_url.trim().is_empty() {
+        return Err(AppError::BadRequest("return_url is required".to_string()));
+    }
+
+    let conn = state.conn()?;
+    let mut rows = conn
+        .query(
+            "SELECT currency, total_minor, amount_paid_minor, status
+             FROM subscription_invoices
+             WHERE id = ?1 AND org_id = ?2
+             LIMIT 1",
+            [
+                LibsqlValue::Integer(payload.invoice_id),
+                LibsqlValue::Integer(ctx.org_id),
+            ],
+        )
+        .await?;
+    let row = rows.next().await?.ok_or(AppError::NotFound)?;
+    let currency: String = row.get(0)?;
+    let total_minor: i64 = row.get(1)?;
+    let paid_minor: i64 = row.get(2)?;
+    let status: String = row.get(3)?;
+    if matches!(status.as_str(), "paid" | "void") || total_minor <= paid_minor {
+        return Err(AppError::BadRequest(
+            "Invoice has no outstanding balance".to_string(),
+        ));
+    }
+
+    let gateway = gateway_for_provider(provider);
+    let session = gateway
+        .create_checkout_session(
+            ctx.org_id,
+            payload.invoice_id,
+            total_minor - paid_minor,
+            &currency,
+            payload.return_url.trim(),
+        )
+        .await?;
+
+    Ok(Json(json!({ "session": session })))
 }
