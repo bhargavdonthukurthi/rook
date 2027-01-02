@@ -86,10 +86,14 @@ async fn legal_documents_immutability_acceptance_authority_and_consent_history()
     .await
     .unwrap();
     let admin_id = conn.last_insert_rowid();
+    let expires_at = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
     conn.execute(
         "INSERT INTO platform_admin_sessions (admin_id, token_hash, mfa_verified, expires_at)
-         VALUES (?1, 'placeholder', 1, datetime('now', '+1 day'))",
-        [libsql::Value::Integer(admin_id)],
+         VALUES (?1, 'placeholder', 1, ?2)",
+        [
+            libsql::Value::Integer(admin_id),
+            libsql::Value::Text(expires_at),
+        ],
     )
     .await
     .unwrap();
