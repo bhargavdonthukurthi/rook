@@ -12,7 +12,7 @@ type ConfirmModalProps = {
   reasonPlaceholder?: string;
   busy?: boolean;
   children?: ReactNode;
-  onConfirm: (reason: string) => void | Promise<void>;
+  onConfirm: (reason: string) => void | Promise<unknown>;
   onClose: () => void;
 };
 
