@@ -450,10 +450,11 @@ export function SecurityPage() {
 
 export function LegalDocsPage() {
   const qc = useQueryClient();
-  const [docType, setDocType] = useState("terms_of_service");
-  const [version, setVersion] = useState("1.0");
+  const [documentType, setDocumentType] = useState("terms_of_service");
+  const [version, setVersion] = useState("2027.1");
   const [title, setTitle] = useState("");
-  const [content, setContent] = useState("");
+  const [contentRef, setContentRef] = useState("");
+  const [contentHash, setContentHash] = useState("");
 
   const { data } = useQuery({
     queryKey: ["admin", "legal-documents"],
@@ -461,10 +462,10 @@ export function LegalDocsPage() {
       adminFetch<{
         documents: {
           id: number;
-          doc_type: string;
+          document_type: string;
           version: string;
-          title: string;
-          published_at: string;
+          title: string | null;
+          effective_at: string | null;
         }[];
       }>("/legal-documents"),
   });
@@ -474,12 +475,20 @@ export function LegalDocsPage() {
       e.preventDefault();
       return adminFetch("/legal-documents", {
         method: "POST",
-        body: { doc_type: docType, version, title, content },
+        body: {
+          document_type: documentType,
+          version,
+          title,
+          content_reference: contentRef,
+          content_hash: contentHash,
+          status: "published",
+        },
       });
     },
     onSuccess: () => {
       setTitle("");
-      setContent("");
+      setContentRef("");
+      setContentHash("");
       void qc.invalidateQueries({ queryKey: ["admin", "legal-documents"] });
     },
   });
@@ -501,8 +510,8 @@ export function LegalDocsPage() {
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <select
-            value={docType}
-            onChange={(e) => setDocType(e.target.value)}
+            value={documentType}
+            onChange={(e) => setDocumentType(e.target.value)}
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
           >
             <option value="terms_of_service">Terms of Service</option>
@@ -526,14 +535,24 @@ export function LegalDocsPage() {
             className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
           />
         </div>
-        <textarea
-          rows={4}
-          required
-          placeholder="Document content (Markdown or plain text)..."
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <input
+            type="url"
+            required
+            placeholder="Content URL (https://...)"
+            value={contentRef}
+            onChange={(e) => setContentRef(e.target.value)}
+            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          />
+          <input
+            type="text"
+            required
+            placeholder="Content SHA-256 Hash"
+            value={contentHash}
+            onChange={(e) => setContentHash(e.target.value)}
+            className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 font-mono"
+          />
+        </div>
         <button
           type="submit"
           className="rounded-lg bg-[var(--primary)] px-4 py-2 font-medium text-white"
@@ -546,13 +565,13 @@ export function LegalDocsPage() {
         {(data?.documents ?? []).map((d) => (
           <div key={d.id} className="flex items-center justify-between px-4 py-3">
             <div>
-              <div className="font-medium">{d.title}</div>
+              <div className="font-medium">{d.title ?? d.document_type}</div>
               <div className="text-[var(--text-secondary)]">
-                {d.doc_type} · v{d.version}
+                {d.document_type} · v{d.version}
               </div>
             </div>
             <span className="text-[var(--text-secondary)]">
-              {formatShortDate(d.published_at)}
+              {formatShortDate(d.effective_at)}
             </span>
           </div>
         ))}

@@ -305,10 +305,12 @@ async fn admin_mfa_rbac_suspension_entitlements_and_billing_flow() {
         "/api/v1/admin/legal-documents",
         Some(&token),
         Some(json!({
-            "doc_type": "terms_of_service",
+            "document_type": "terms_of_service",
             "version": "2027.1",
             "title": "Rook Terms",
-            "content": "Updated terms."
+            "content_reference": "https://rook.example/legal/tos-2027-1",
+            "content_hash": "sha256-rook-tos-2027-1",
+            "status": "published"
         })),
     )
     .await;
