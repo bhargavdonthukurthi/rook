@@ -2163,7 +2163,7 @@ fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_
         let kind = item.get("type").and_then(|value| value.as_str()).unwrap_or("standard");
         let qty = item.get("quantity").and_then(|value| value.as_f64()).ok_or_else(reject)?;
         let rate = item.get("unitPrice").and_then(|value| value.as_f64()).ok_or_else(reject)?;
-        let discount = match item.get("discountPercent") {
+        let discount = match item.get("discountPercent").or_else(|| item.get("discount_percent")) {
             None | Some(serde_json::Value::Null) => 0.0,
             Some(value) => value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value)).ok_or_else(reject)?,
         };
@@ -2339,7 +2339,7 @@ pub async fn export_xero_invoices(
                     .get("unitPrice")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
-                let discount = match item.get("discountPercent") {
+                let discount = match item.get("discountPercent").or_else(|| item.get("discount_percent")) {
                     None | Some(serde_json::Value::Null) => 0.0,
                     Some(value) => value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
                         .ok_or_else(|| AppError::UnprocessableEntity("Item discount must be between 0 and 100 percent".to_string()))?,
@@ -2352,10 +2352,12 @@ pub async fn export_xero_invoices(
                 let export_rate = if discount > 0.0 { minor_to_decimal(net, Some(cur)) } else { format!("{:.2}", unit_price) };
                 let cat = item
                     .get("taxCategory")
+                    .or_else(|| item.get("tax_category"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("standard");
                 let rate = item
                     .get("taxRate")
+                    .or_else(|| item.get("tax_rate"))
                     .and_then(|v| v.as_f64())
                     .unwrap_or(doc_tax_pct);
                 ensure_accounting_tax_supported(is_uae, cat, rate)?;
@@ -2531,7 +2533,7 @@ pub async fn export_quickbooks_invoices(
                     .get("unitPrice")
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.0);
-                let discount = match item.get("discountPercent") {
+                let discount = match item.get("discountPercent").or_else(|| item.get("discount_percent")) {
                     None | Some(serde_json::Value::Null) => 0.0,
                     Some(value) => value.as_f64().filter(|value| value.is_finite() && (0.0..=100.0).contains(value))
                         .ok_or_else(|| AppError::UnprocessableEntity("Item discount must be between 0 and 100 percent".to_string()))?,
@@ -2545,10 +2547,12 @@ pub async fn export_quickbooks_invoices(
                 let export_amount = minor_to_decimal(if is_cn { -net } else { net }, Some(cur));
                 let cat = item
                     .get("taxCategory")
+                    .or_else(|| item.get("tax_category"))
                     .and_then(|v| v.as_str())
                     .unwrap_or("standard");
                 let tax_rate = item
                     .get("taxRate")
+                    .or_else(|| item.get("tax_rate"))
                     .and_then(|v| v.as_f64())
                     .unwrap_or(doc_tax_pct);
                 ensure_accounting_tax_supported(is_uae, cat, tax_rate)?;
