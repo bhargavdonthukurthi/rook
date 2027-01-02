@@ -153,7 +153,8 @@ pub fn issue_admin_jwt(
     jsonwebtoken::encode(
         &Header::new(Algorithm::HS256),
         &claims,
-        &EncodingKey::from_secret(config.jwt_secret.as_bytes()),
+        &EncodingKey::from_secret(config.jwt_secret.as_bytes())
+            .map_err(|e| AppError::Internal(format!("Invalid admin JWT key: {e}")))?,
     )
     .map_err(|e| AppError::Internal(format!("Failed to sign admin token: {e}")))
 }
@@ -162,9 +163,11 @@ fn decode_admin_jwt(config: &Config, token: &str) -> Result<AdminJwtClaims, AppE
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_issuer(&[config.jwt_issuer.as_str()]);
     validation.set_audience(&[ADMIN_JWT_AUDIENCE]);
+    let decoding_key = DecodingKey::from_secret(config.jwt_secret.as_bytes())
+        .map_err(|e| AppError::Internal(format!("Invalid admin JWT decoding key: {e}")))?;
     let data = jsonwebtoken::decode::<AdminJwtClaims>(
         token,
-        &DecodingKey::from_secret(config.jwt_secret.as_bytes()),
+        &decoding_key,
         &validation,
     )
     .map_err(|_| AppError::Unauthorized("Invalid or expired admin session".to_string()))?;

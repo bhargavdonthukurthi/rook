@@ -68,7 +68,7 @@ fn admin_org_audit(
     let mut ev = AuditEvent::from_context(
         &ctx.clone().with_user(admin.user_id, None),
         action,
-        AuditCategory::System,
+        AuditCategory::Organization,
         "org",
         Some(org_id),
     )
