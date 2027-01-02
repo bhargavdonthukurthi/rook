@@ -1467,39 +1467,39 @@ pub fn create_router(state: AppState) -> Router {
             get(admin::orgs::list_organizations).post(admin::orgs::create_organization),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}",
+            "/api/v1/admin/organizations/{target_org_id}",
             get(admin::orgs::get_organization_detail),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/suspend",
+            "/api/v1/admin/organizations/{target_org_id}/suspend",
             post(admin::orgs::suspend_organization),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/restore",
+            "/api/v1/admin/organizations/{target_org_id}/restore",
             post(admin::orgs::restore_organization),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/extend-trial",
+            "/api/v1/admin/organizations/{target_org_id}/extend-trial",
             post(admin::orgs::extend_trial),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/grant-access",
+            "/api/v1/admin/organizations/{target_org_id}/grant-access",
             post(admin::orgs::grant_access),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/overrides",
+            "/api/v1/admin/organizations/{target_org_id}/overrides",
             post(admin::orgs::create_entitlement_override),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/overrides/{override_id}",
+            "/api/v1/admin/organizations/{target_org_id}/overrides/{override_id}",
             delete(admin::orgs::revoke_entitlement_override),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/modules/{module_id}",
+            "/api/v1/admin/organizations/{target_org_id}/modules/{module_id}",
             put(admin::orgs::toggle_org_module),
         )
         .route(
-            "/api/v1/admin/organizations/{org_id}/subscription",
+            "/api/v1/admin/organizations/{target_org_id}/subscription",
             post(admin::billing::update_org_subscription),
         )
         .route("/api/v1/admin/users", get(admin::users::list_users))
@@ -1521,7 +1521,7 @@ pub fn create_router(state: AppState) -> Router {
             post(admin::users::revoke_all_user_sessions),
         )
         .route(
-            "/api/v1/admin/users/{user_id}/memberships/{org_id}",
+            "/api/v1/admin/users/{user_id}/memberships/{target_org_id}",
             delete(admin::users::revoke_user_membership),
         )
         .route(
