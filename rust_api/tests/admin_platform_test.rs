@@ -16,6 +16,8 @@ use tower::ServiceExt;
 async fn setup_app() -> (Router, Arc<libsql::Database>) {
     unsafe {
         std::env::set_var("ENVIRONMENT", "test");
+        std::env::set_var("TURSO_URL", "libsql://default.turso.io");
+        std::env::set_var("TURSO_AUTH_TOKEN", "test_token");
         std::env::set_var(
             "PII_ENCRYPTION_KEY",
             "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
