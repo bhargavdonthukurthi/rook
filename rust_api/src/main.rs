@@ -3,15 +3,18 @@
 #![allow(clippy::type_complexity)]
 #![allow(dead_code)]
 
+mod admin_auth;
 mod ai_extract;
 mod audit;
 mod auth;
 mod backup;
+mod billing_gateway;
 mod capabilities;
 mod client_ip;
 mod config;
 mod db;
 mod email;
+mod entitlements;
 mod error;
 mod export;
 mod migrations;
