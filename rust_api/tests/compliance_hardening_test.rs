@@ -538,7 +538,7 @@ async fn pii_remediate_cli_dry_run_apply_and_isolated_backup_restore() {
         .unwrap_or_else(|_| env!("CARGO_BIN_EXE_pii_remediate").to_string());
 
     // 1. Default dry-run exits non-zero when plaintext remains and never prints PII
-    let dry_out = Command::new(bin_path)
+    let dry_out = Command::new(&bin_path)
         .env("DATABASE_URL", format!("file:{db_path}"))
         .output()
         .unwrap();
@@ -553,7 +553,7 @@ async fn pii_remediate_cli_dry_run_apply_and_isolated_backup_restore() {
     assert!(!dry_combined.contains("P99887766"));
 
     // 2. --apply encrypts rows and exits 0
-    let apply_out = Command::new(bin_path)
+    let apply_out = Command::new(&bin_path)
         .arg("--apply")
         .arg("--batch-size")
         .arg("50")
@@ -571,7 +571,7 @@ async fn pii_remediate_cli_dry_run_apply_and_isolated_backup_restore() {
     assert!(!apply_stdout.contains(&pii_key));
 
     // 3. Re-running dry-run exits 0
-    let dry_after = Command::new(bin_path)
+    let dry_after = Command::new(&bin_path)
         .arg("--dry-run")
         .env("DATABASE_URL", format!("file:{db_path}"))
         .output()
