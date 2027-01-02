@@ -96,9 +96,8 @@ async fn legal_documents_immutability_acceptance_authority_and_consent_history()
     let admin_session_id = conn.last_insert_rowid();
     let super_tok = rust_api::admin_auth::issue_admin_jwt(
         &state.config,
-        admin_id,
         1,
-        "platform_owner",
+        admin_id,
         admin_session_id,
         12 * 60,
     )
