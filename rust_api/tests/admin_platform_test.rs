@@ -19,6 +19,10 @@ async fn setup_app() -> (Router, Arc<libsql::Database>) {
         std::env::set_var("TURSO_URL", "libsql://default.turso.io");
         std::env::set_var("TURSO_AUTH_TOKEN", "test_token");
         std::env::set_var(
+            "JWT_SECRET",
+            "test_admin_jwt_secret_12345678901234567890",
+        );
+        std::env::set_var(
             "PII_ENCRYPTION_KEY",
             "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
         );
