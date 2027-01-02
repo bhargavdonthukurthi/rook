@@ -113,6 +113,12 @@ const ORG_PURGE_TABLES: &[&str] = &[
     "portal_otp_challenges",
     "recurring_schedules",
     "suppliers",
+    "subscription_refunds",
+    "subscription_invoices",
+    "subscription_payments",
+    "subscription_events",
+    "entitlement_overrides",
+    "organization_subscriptions",
 ];
 
 pub fn default_heartbeat_path() -> PathBuf {
