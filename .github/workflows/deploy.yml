@@ -64,7 +64,6 @@ jobs:
         with:
           workspaces: rust_api
           cache-on-failure: true
-          save-if: ${{ matrix.shard == 1 }}
 
       - name: Run cargo nextest (shard ${{ matrix.shard }}/4)
         working-directory: rust_api

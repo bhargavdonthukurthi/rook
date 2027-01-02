@@ -200,9 +200,9 @@ pub async fn get_user_detail(
 
     let mut act_rows = conn
         .query(
-            "SELECT id, action, outcome, ip_address, created_at
-             FROM audit_events
-             WHERE actor_id = ?1 OR (entity_type = 'user' AND entity_id = ?1)
+            "SELECT id, event_type, outcome, ip_address, created_at
+             FROM events
+             WHERE created_by_user_id = ?1 OR (entity_type = 'user' AND entity_id = ?1)
              ORDER BY id DESC LIMIT 25",
             [LibsqlValue::Integer(user_id)],
         )

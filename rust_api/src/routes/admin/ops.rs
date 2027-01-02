@@ -137,8 +137,8 @@ pub async fn get_dashboard(
 
     let mut act_rows = conn
         .query(
-            "SELECT id, action, entity_type, entity_id, org_id, actor_id, created_at
-             FROM audit_events
+            "SELECT id, event_type, entity_type, entity_id, org_id, created_by_user_id, created_at
+             FROM events
              WHERE actor_type = 'platform_admin'
              ORDER BY id DESC
              LIMIT 12",
@@ -293,7 +293,7 @@ pub async fn list_admin_audit_events(
     let mut params: Vec<LibsqlValue> = Vec::new();
     if let Some(ref act) = query.action.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let idx = params.len() + 1;
-        where_parts.push(format!("action LIKE ?{idx}"));
+        where_parts.push(format!("event_type LIKE ?{idx}"));
         params.push(LibsqlValue::Text(format!("%{act}%")));
     }
     if let Some(oid) = query.org_id {
@@ -305,7 +305,7 @@ pub async fn list_admin_audit_events(
 
     let mut cnt_rows = conn
         .query(
-            &format!("SELECT COUNT(*) FROM audit_events WHERE {where_sql}"),
+            &format!("SELECT COUNT(*) FROM events WHERE {where_sql}"),
             params.clone(),
         )
         .await?;
@@ -321,8 +321,8 @@ pub async fn list_admin_audit_events(
     params.push(LibsqlValue::Integer(offset));
 
     let sql = format!(
-        "SELECT id, action, category, outcome, actor_type, actor_id, source, org_id, entity_type, entity_id, ip_address, request_id, metadata_json, created_at
-         FROM audit_events
+        "SELECT id, event_type, category, outcome, actor_type, created_by_user_id, source, org_id, entity_type, entity_id, ip_address, request_id, payload_json, created_at
+         FROM events
          WHERE {where_sql}
          ORDER BY id DESC
          LIMIT ?{l_idx} OFFSET ?{o_idx}"

@@ -392,8 +392,8 @@ pub async fn get_organization_detail(
 
     let mut audit_rows = conn
         .query(
-            "SELECT id, action, actor_type, actor_id, metadata_json, created_at
-             FROM audit_events
+            "SELECT id, event_type, actor_type, created_by_user_id, payload_json, created_at
+             FROM events
              WHERE org_id = ?1 OR (entity_type = 'org' AND entity_id = ?1)
              ORDER BY id DESC LIMIT 25",
             [LibsqlValue::Integer(org_id)],
