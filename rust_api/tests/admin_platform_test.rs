@@ -317,8 +317,8 @@ async fn admin_mfa_rbac_suspension_entitlements_and_billing_flow() {
 
 #[tokio::test]
 async fn quota_worker_lifecycle_and_gateway_webhooks() {
-    let (_tmp, state, _app) = setup_app().await;
-    let conn = state.conn().unwrap();
+    let (_app, db) = setup_app().await;
+    let conn = db.connect().unwrap();
 
     // 1. Entitlement quota enforcement: set max_employees = 0? No, 1; insert 1 employee -> next fails
     conn.execute(
