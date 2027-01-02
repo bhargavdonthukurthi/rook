@@ -2,7 +2,7 @@ use libsql::{Connection, Value as LibsqlValue};
 use std::collections::HashMap;
 
 use crate::db::customer_accounts;
-use crate::db::documents::{currency_exponent, known_currency_scale_mismatch, line_total_minor, percent_of};
+use crate::db::documents::{currency_exponent, currency_requires_external_scale_review, line_total_minor, percent_of};
 use crate::db::goods_ledger;
 use crate::db::pii::PiiVault;
 use crate::db::price_lists;
@@ -2126,7 +2126,7 @@ fn accounting_review_error_for_id(id: Option<i64>) -> AppError {
 // export rather than silently produce rows that do not reconcile to the saved document.
 fn ensure_accounting_document_supported(doc: &serde_json::Value, items: &[serde_json::Value], currency: &str) -> Result<(), AppError> {
     let reject = || accounting_review_error(doc);
-    if known_currency_scale_mismatch(currency)
+    if currency_requires_external_scale_review(currency)
         || doc.get("kind").and_then(|value| value.as_str()) == Some("credit_note")
         || doc.get("prices_include_tax").is_some_and(|value| value.as_i64().is_some_and(|number| number != 0) || value.as_bool() == Some(true))
     {
@@ -2641,7 +2641,7 @@ pub async fn export_b2b_tally(
             // The XML writer cannot currently determine interstate tax treatment.
             tax == 0
         };
-        if known_currency_scale_mismatch(doc_currency)
+        if currency_requires_external_scale_review(doc_currency)
             || !doc_currency.trim().eq_ignore_ascii_case(currency.trim())
             || shipping != 0 || adjustment != 0 || subtotal < 0 || discount < 0
             || discount > subtotal || tax < 0 || total < 0

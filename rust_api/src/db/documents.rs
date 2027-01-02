@@ -615,18 +615,22 @@ pub fn normalize_currency(val: Option<&str>) -> Option<String> {
     }
 }
 
+/// ISO minor units from the pinned currency-code reference below. Unknown
+/// three-letter codes retain the existing two-decimal fallback.
 pub fn currency_exponent(code: Option<&str>) -> i32 {
-    match code {
-        Some("JPY") | Some("KRW") | Some("VND") => 0,
-        Some("KWD") | Some("BHD") | Some("OMR") => 3,
+    match normalize_currency(code).as_deref() {
+        Some("BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX" | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF") => 0,
+        Some("BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND") => 3,
+        Some("CLF" | "UYW") => 4,
         _ => 2,
     }
 }
 
-/// Known ISO currencies whose exponent differs from the ledger's current fallback.
+/// Conservatively restrict external integrations until their currency-specific
+/// scales and import semantics are independently verified. This list is not a
+/// statement that the internal ledger currently uses a different ISO scale.
 /// Source: datasets/currency-codes, revision aa9ca4b5a52eeb80d4d04cb2fee136aed9edd483.
-/// This identifies unsafe external integrations; it does not change stored units.
-pub fn known_currency_scale_mismatch(code: &str) -> bool {
+pub fn currency_requires_external_scale_review(code: &str) -> bool {
     matches!(code.trim().to_ascii_uppercase().as_str(),
         "BIF" | "CLF" | "CLP" | "DJF" | "GNF" | "IQD" | "ISK" | "JOD" | "KMF" | "LYD" |
         "PYG" | "RWF" | "TND" | "UGX" | "UYI" | "UYW" | "VUV" | "XAF" | "XOF" | "XPF")
@@ -2167,7 +2171,7 @@ pub async fn financial_summary(db: &Connection, org_id: i64, kind: &str) -> Resu
     let meta = "CASE WHEN json_valid(d.meta_json) THEN d.meta_json ELSE '{}' END";
     let raw_currency = format!("UPPER(COALESCE(NULLIF(TRIM(d.currency), ''), NULLIF(TRIM(json_extract({meta}, '$.currency')), ''), ''))");
     let currency = format!("CASE {raw_currency} WHEN '₹' THEN 'INR' WHEN 'RS' THEN 'INR' WHEN 'RS.' THEN 'INR' WHEN '$' THEN 'USD' WHEN '€' THEN 'EUR' WHEN '£' THEN 'GBP' WHEN '¥' THEN 'JPY' WHEN 'د.إ' THEN 'AED' WHEN 'ر.س' THEN 'SAR' ELSE {raw_currency} END");
-    let factor = format!("CASE WHEN {currency} IN ('JPY', 'KRW', 'VND') THEN 1 WHEN {currency} IN ('KWD', 'BHD', 'OMR') THEN 1000 ELSE 100 END");
+    let factor = format!("CASE WHEN {currency} IN ('BIF','CLP','DJF','GNF','ISK','JPY','KMF','KRW','PYG','RWF','UGX','UYI','VND','VUV','XAF','XOF','XPF') THEN 1 WHEN {currency} IN ('BHD','IQD','JOD','KWD','LYD','OMR','TND') THEN 1000 WHEN {currency} IN ('CLF','UYW') THEN 10000 ELSE 100 END");
     // A legacy major-unit amount is usable only when it is actually numeric
     // and representable in the saved document currency. Never invent zero for
     // a missing amount or use the organization's current currency for history.

@@ -1,4 +1,4 @@
-/** Mirrors lib/utils/money.dart/backend/app/money.py; never use for backend loan EMI rounding. */
+/** Shares currency scales and rounding conventions with the Rust document engine; loan EMI uses separate rules. */
 export const currencyExponents: Readonly<Record<string, number>> = {
   INR: 2,
   USD: 2,
@@ -17,12 +17,11 @@ export const currencyExponents: Readonly<Record<string, number>> = {
   BDT: 2,
   LKR: 2,
   NPR: 2,
-  JPY: 0,
-  KRW: 0,
-  VND: 0,
-  KWD: 3,
-  BHD: 3,
-  OMR: 3,
+  JPY: 0, KRW: 0, VND: 0,
+  BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, KMF: 0, PYG: 0,
+  RWF: 0, UGX: 0, UYI: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
+  KWD: 3, BHD: 3, OMR: 3, IQD: 3, JOD: 3, LYD: 3, TND: 3,
+  CLF: 4, UYW: 4,
 };
 export const currencySymbols: Readonly<Record<string, string>> = {
   "₹": "INR",
@@ -66,9 +65,9 @@ export function currencyExponent(code: string | null | undefined): number {
 export function exponentForCurrency(value: string | null | undefined): number {
   return currencyExponent(normalizeCurrency(value));
 }
-/** Active ISO currencies whose minor-unit scale differs from Rook's existing ledger scale.
+/** Pinned standard scales for currencies previously using the two-decimal fallback.
  * Source: datasets/currency-codes, revision aa9ca4b5a52eeb80d4d04cb2fee136aed9edd483.
- * This is a warning only: stored values must not be reinterpreted until migrated.
+ * Matching the current scale does not establish the scale used by older records.
  */
 const knownStandardScaleMismatches: Readonly<Record<string, number>> = {
   BIF: 0, CLF: 4, CLP: 0, DJF: 0, GNF: 0, IQD: 3, ISK: 0, JOD: 3, KMF: 0,
@@ -78,7 +77,9 @@ const knownStandardScaleMismatches: Readonly<Record<string, number>> = {
 export function currencyScaleMismatch(value: string | null | undefined): { ledger: number; standard: number } | null {
   const code = normalizeCurrency(value);
   if (!code || !Object.hasOwn(knownStandardScaleMismatches, code)) return null;
-  return { ledger: currencyExponent(code), standard: knownStandardScaleMismatches[code]! };
+  const ledger = currencyExponent(code);
+  const standard = knownStandardScaleMismatches[code]!;
+  return ledger === standard ? null : { ledger, standard };
 }
 
 export function safeMinor(value: number): number {
@@ -95,7 +96,7 @@ export function sumMinor(values: readonly number[]): number {
   );
 }
 function scale(exponent: number): number {
-  if (!Number.isInteger(exponent) || exponent < 0 || exponent > 3)
+  if (!Number.isInteger(exponent) || exponent < 0 || exponent > 4)
     throw new RangeError("Unsupported currency exponent");
   return 10 ** exponent;
 }

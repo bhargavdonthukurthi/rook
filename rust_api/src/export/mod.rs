@@ -34,18 +34,18 @@ pub fn safe_filename(filename: &str) -> String {
 
 /// Minor units to decimal string based on currency exponent
 pub fn minor_to_decimal(minor: i64, currency: Option<&str>) -> String {
-    // Existing ledger minor units use the document engine's currency scale. Do not
-    // reinterpret stored balances using a different ISO exponent when exporting.
+    // Match the document engine's currency scale, including zero-, three-,
+    // and four-decimal currencies. Review existing data before changing scales.
     let normalized = currency.unwrap_or("").to_uppercase();
     let exponent = crate::db::documents::currency_exponent(Some(&normalized));
 
     let sign = if minor < 0 { "-" } else { "" };
-    let abs_val = minor.abs();
+    let abs_val = minor.unsigned_abs();
 
     if exponent == 0 {
         format!("{}{}", sign, abs_val)
     } else {
-        let factor = 10_i64.pow(exponent as u32);
+        let factor = 10_u64.pow(exponent as u32);
         let whole = abs_val / factor;
         let frac = abs_val % factor;
         format!("{}{}.{:0width$}", sign, whole, frac, width = exponent as usize)

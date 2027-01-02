@@ -76,6 +76,25 @@ async fn import_items_in_transaction(
     let mut errors: Vec<Value> = Vec::new();
     let mut parsed_rows: Vec<Option<ItemImportRow>> = Vec::new();
 
+    // Legacy imports may supply major-unit prices. Resolve their currency from
+    // this organization's current price book, under the same write transaction.
+    let needs_major_conversion = payload.rows.iter().any(|raw| {
+        (raw.get("price_minor").is_none() && raw.get("selling_price").is_some_and(|value| !value.is_null()))
+            || (raw.get("cost_price_minor").is_none_or(Value::is_null) && raw.get("cost_price").is_some_and(|value| !value.is_null()))
+    });
+    let exponent = if needs_major_conversion {
+        let mut rows = db.query("SELECT currency FROM orgs WHERE id = ?", [org_id]).await?;
+        let currency = match rows.next().await? {
+            Some(row) => row.get::<String>(0).ok(),
+            None => None,
+        };
+        while rows.next().await?.is_some() {}
+        let currency = crate::db::documents::normalize_currency(currency.as_deref()).ok_or_else(|| {
+            AppError::UnprocessableEntity("Set a valid organization currency before importing major-unit prices.".into())
+        })?;
+        crate::db::documents::currency_exponent(Some(&currency))
+    } else { 2 };
+
     for (index, raw) in payload.rows.iter().enumerate() {
         if let Ok(mut row) = serde_json::from_value::<ItemImportRow>(raw.clone()) {
             if row.name.trim().is_empty() {
@@ -87,15 +106,45 @@ async fn import_items_in_transaction(
                 parsed_rows.push(None);
                 continue;
             }
-            if row.price_minor == 0 {
-                if let Some(sp) = raw.get("selling_price").and_then(|v| v.as_f64()) {
-                    row.price_minor = (sp * 100.0).round() as i64;
+            let convert_major = |field: &str| -> Result<Option<i64>, ()> {
+                match raw.get(field) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(value) => {
+                        let amount = value.as_f64().filter(|number| {
+                            number.is_finite() && *number >= 0.0
+                                && *number * 10f64.powi(exponent) <= crate::db::documents::MAX_MINOR as f64
+                        }).ok_or(())?;
+                        Ok(Some(crate::db::documents::to_minor(amount, exponent)))
+                    }
+                }
+            };
+            if raw.get("price_minor").is_none() {
+                match convert_major("selling_price") {
+                    Ok(Some(price)) => row.price_minor = price,
+                    Ok(None) => {},
+                    Err(()) => {
+                        errors.push(json!({"index": index, "field": "selling_price", "message": "Enter a valid non-negative selling price within the supported limit."}));
+                        parsed_rows.push(None);
+                        continue;
+                    }
                 }
             }
-            if row.cost_price_minor.is_none() {
-                if let Some(cp) = raw.get("cost_price").and_then(|v| v.as_f64()) {
-                    row.cost_price_minor = Some((cp * 100.0).round() as i64);
+            if raw.get("cost_price_minor").is_none_or(Value::is_null) {
+                match convert_major("cost_price") {
+                    Ok(Some(cost)) => row.cost_price_minor = Some(cost),
+                    Ok(None) => {},
+                    Err(()) => {
+                        errors.push(json!({"index": index, "field": "cost_price", "message": "Enter a valid non-negative cost price within the supported limit."}));
+                        parsed_rows.push(None);
+                        continue;
+                    }
                 }
+            }
+            if !(0..=crate::db::documents::MAX_MINOR).contains(&row.price_minor)
+                || row.cost_price_minor.is_some_and(|cost| !(0..=crate::db::documents::MAX_MINOR).contains(&cost)) {
+                errors.push(json!({"index": index, "field": "price_minor", "message": "Item prices must be non-negative and within the supported limit."}));
+                parsed_rows.push(None);
+                continue;
             }
             parsed_rows.push(Some(row));
         } else {

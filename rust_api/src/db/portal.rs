@@ -2901,9 +2901,9 @@ pub async fn create_stripe_checkout_session(
             "This invoice does not have an open payable balance".to_string(),
         ));
     }
-    // The ledger currently assumes two decimals for these ISO zero/three/four-decimal
-    // currencies. Do not charge an amount at a different provider scale.
-    if crate::db::documents::known_currency_scale_mismatch(&currency) {
+    // Provider-specific currency scales may differ from ISO ledger units.
+    // Keep these currencies blocked until checkout semantics are verified.
+    if crate::db::documents::currency_requires_external_scale_review(&currency) {
         return Err(AppError::UnprocessableEntity("Online checkout is unavailable for this currency until its payment scale is reviewed.".into()));
     }
 

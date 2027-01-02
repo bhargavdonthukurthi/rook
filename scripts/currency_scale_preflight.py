@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Read-only, aggregate inventory of currency-scale migration risks.
 
-Only use a consistent, offline SQLite snapshot, never a live Turso replica.
+Only use a consistent, offline SQLite snapshot from before the currency-scale
+change, never a live Turso replica. Mixed or new-scale data cannot be reliably
+classified because records do not have a per-record scale version.
 This is a partial inventory, not a migration or reconciliation.
 """
 
@@ -246,7 +248,13 @@ def relationship_inventory(connection: sqlite3.Connection) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", type=Path, help="Path to a consistent offline SQLite snapshot")
+    parser.add_argument(
+        "--legacy-two-decimal-snapshot", action="store_true",
+        help="Confirm this snapshot predates the scale change and affected values use the legacy two-decimal fallback",
+    )
     args = parser.parse_args()
+    if not args.legacy_two_decimal_snapshot:
+        parser.error("confirm the snapshot predates the currency-scale change with --legacy-two-decimal-snapshot; mixed/new data cannot be classified")
     path = args.snapshot.resolve(strict=True)
     if not path.is_file():
         parser.error("snapshot must be an existing file")
@@ -263,6 +271,7 @@ def main() -> int:
         "scope": "Partial aggregate inventory of direct currency columns and selected payment and credit relationships; no data was changed.",
         "limitations": [
             "Use only a consistent offline snapshot; immutable mode does not read WAL files.",
+            "This report assumes affected records used the old two-decimal fallback; it cannot detect or classify mixed/new-scale records.",
             "Most tables without a direct currency column still require relationship-based attribution; only selected payment and credit links are inspected.",
             "JSON, PDF, provider records, historic currency defaults and external references are not inspected.",
             "Divisibility and i64 overflow checks are necessary but do not establish that a conversion is correct.",

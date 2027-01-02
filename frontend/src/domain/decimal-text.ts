@@ -148,7 +148,7 @@ export function parseDecimalText(
       return decimalComma(negative, left, right, maxDecimals);
     }
     if (right.length === 3) {
-      // "1,234": a thousands separator, unless the field takes three decimals, where it could be 1.234.
+      // "1,234": a thousands separator unless the field permits at least three decimals, where it could be 1.234.
       if (left === "") return decimalComma(negative, left, right, maxDecimals);
       if (maxDecimals >= 3) {
         const decimal = `${left}.${right.replace(/0+$/, "") || "0"}`;
@@ -182,7 +182,7 @@ function decimalComma(
   right: string,
   maxDecimals: number,
 ): DecimalText {
-  if (!/^\d+$/.test(right) || right.length > 3)
+  if (!/^\d+$/.test(right) || right.length > Math.max(3, maxDecimals))
     return { status: "invalid", hint: GROUPING_HINT };
   // A whole-number field has no decimal comma: "1,5" is the start of "1,500".
   if (maxDecimals === 0 && right.length < 3)

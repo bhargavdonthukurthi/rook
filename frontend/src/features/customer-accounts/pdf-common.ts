@@ -175,7 +175,7 @@ export function amountToIndianWords(
   if (whole === 0 && frac === 0) return `${code} Zero Only`;
   const fracWords =
     frac > 0
-      ? ` and ${frac < 100 ? twoDigitWords(frac) : threeDigitWords(frac)} Sub-units`
+      ? ` and ${indianIntegerWords(frac)} Sub-units`
       : "";
   return `${prefix}${code} ${indianIntegerWords(whole)}${fracWords} Only`;
 }

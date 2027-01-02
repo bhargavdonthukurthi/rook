@@ -81,7 +81,8 @@ pub async fn save_milestone(
 
     let meta_json_str =
         serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
-    let amount_minor: i64 = (payload.amount * 100.0).round() as i64;
+    let (amount_minor, normalized_amount) =
+        crate::db::project_money::project_amount(db, org_id, &project, payload.amount).await?;
     let status = payload.status.unwrap_or_else(|| "Pending".to_string());
     let invoice_id_val = match payload.invoice_id {
         Some(id) => LibsqlValue::Integer(id),
@@ -109,7 +110,7 @@ pub async fn save_milestone(
             [
                 LibsqlValue::Text(payload.title.clone()),
                 LibsqlValue::Real(payload.billing_percentage),
-                LibsqlValue::Real(payload.amount),
+                LibsqlValue::Real(normalized_amount),
                 LibsqlValue::Integer(amount_minor),
                 LibsqlValue::Text(status),
                 invoice_id_val,
@@ -128,7 +129,7 @@ pub async fn save_milestone(
                 LibsqlValue::Integer(project_id),
                 LibsqlValue::Text(payload.title.clone()),
                 LibsqlValue::Real(payload.billing_percentage),
-                LibsqlValue::Real(payload.amount),
+                LibsqlValue::Real(normalized_amount),
                 LibsqlValue::Integer(amount_minor),
                 LibsqlValue::Text(status),
                 invoice_id_val,
@@ -147,7 +148,7 @@ pub async fn save_milestone(
 
     let event_payload = serde_json::json!({
         "project_id": project_id,
-        "amount": payload.amount,
+        "amount": normalized_amount,
         "amount_minor": amount_minor,
     });
 

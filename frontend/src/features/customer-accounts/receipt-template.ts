@@ -11,6 +11,7 @@ import {
   isInterstateGst,
 } from "../../domain/discount-math";
 import { documentDraft, type DocumentDraft } from "../../domain/document";
+import { exponentForCurrency, fromMinor } from "../../domain/money";
 import { formatTaxRate, orgTaxJurisdiction } from "../../domain/sales-tax";
 import { gstUqcForUnit } from "../../domain/units";
 import { getTemplateConfig } from "../documents/public";
@@ -237,7 +238,7 @@ export function renderSaleReceiptFromTemplate(input: {
     items: sale.lines.map((l) => ({
       description: l.sku && !l.description.includes(l.sku) ? `${l.description} (${l.sku})` : l.description,
       quantity: l.quantity,
-      unitPrice: l.unit_price_minor / (currency === "KWD" || currency === "BHD" || currency === "OMR" ? 1000 : currency === "JPY" ? 1 : 100),
+      unitPrice: fromMinor(l.unit_price_minor, exponentForCurrency(currency)),
       type: "standard",
     })),
     metaJson: {

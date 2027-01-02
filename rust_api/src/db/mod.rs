@@ -33,6 +33,7 @@ pub mod pii;
 pub mod portal;
 pub mod price_lists;
 pub mod project_archives;
+mod project_money;
 pub mod project_repair;
 pub mod projects;
 pub mod record_search;

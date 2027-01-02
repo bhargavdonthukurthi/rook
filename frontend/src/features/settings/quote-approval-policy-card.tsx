@@ -99,7 +99,7 @@ export function QuoteApprovalPolicyCard() {
               <Input
                 type="number"
                 min="0"
-                step={exponent === 0 ? "1" : exponent === 3 ? "0.001" : "0.01"}
+                step={exponent === 0 ? "1" : `0.${"0".repeat(exponent - 1)}1`}
                 value={current.thresholdMajor}
                 onChange={(e) =>
                   setDraft({ ...current, thresholdMajor: e.target.value })

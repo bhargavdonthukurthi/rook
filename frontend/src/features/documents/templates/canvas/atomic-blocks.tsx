@@ -1237,10 +1237,11 @@ function sampleMoneyMinor(minor: number, currency: string): string {
   try {
     return formatMoney(minor, currency, "en-US").replaceAll(" ", " ");
   } catch {
-    const scale = 10 ** exponentForCurrency(currency);
+    const exponent = exponentForCurrency(currency);
+    const scale = 10 ** exponent;
     return `${minor < 0 ? "-" : ""}${currency} ${formatNumber(Math.abs(minor) / scale, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: exponent,
+      maximumFractionDigits: exponent,
     })}`;
   }
 }

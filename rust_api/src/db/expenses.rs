@@ -81,7 +81,8 @@ pub async fn save_expense(
 
     let meta_json_str =
         serde_json::to_string(&payload.meta_json).unwrap_or_else(|_| "{}".to_string());
-    let amount_minor: i64 = (payload.amount * 100.0).round() as i64;
+    let (amount_minor, normalized_amount) =
+        crate::db::project_money::project_amount(db, org_id, &project, payload.amount).await?;
     let expense_type = payload.r#type.unwrap_or_else(|| "Labor".to_string());
     let description = payload.description.unwrap_or_default();
     let date_logged = payload.date_logged.unwrap_or_default();
@@ -118,7 +119,7 @@ pub async fn save_expense(
                 [
                     LibsqlValue::Text(expense_type.clone()),
                     LibsqlValue::Text(description.clone()),
-                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Real(normalized_amount),
                     LibsqlValue::Integer(amount_minor),
                     LibsqlValue::Text(date_logged),
                     payload
@@ -142,7 +143,7 @@ pub async fn save_expense(
                 [
                     LibsqlValue::Text(expense_type.clone()),
                     LibsqlValue::Text(description.clone()),
-                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Real(normalized_amount),
                     LibsqlValue::Integer(amount_minor),
                     LibsqlValue::Text(date_logged),
                     LibsqlValue::Text(meta_json_str),
@@ -162,7 +163,7 @@ pub async fn save_expense(
                     LibsqlValue::Integer(project_id),
                     LibsqlValue::Text(expense_type.clone()),
                     LibsqlValue::Text(description.clone()),
-                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Real(normalized_amount),
                     LibsqlValue::Integer(amount_minor),
                     payload
                         .source_timesheet_id
@@ -184,7 +185,7 @@ pub async fn save_expense(
                     LibsqlValue::Integer(project_id),
                     LibsqlValue::Text(expense_type.clone()),
                     LibsqlValue::Text(description.clone()),
-                    LibsqlValue::Real(payload.amount),
+                    LibsqlValue::Real(normalized_amount),
                     LibsqlValue::Integer(amount_minor),
                     LibsqlValue::Text(meta_json_str),
                 ],
@@ -202,7 +203,7 @@ pub async fn save_expense(
 
     let event_payload = serde_json::json!({
         "project_id": project_id,
-        "amount": payload.amount,
+        "amount": normalized_amount,
         "amount_minor": amount_minor,
     });
 
