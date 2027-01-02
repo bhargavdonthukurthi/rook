@@ -78,10 +78,44 @@ async fn legal_documents_immutability_acceptance_authority_and_consent_history()
     .await
     .unwrap();
 
-    let super_tok = make_access_token(&state.config, 1, 1).unwrap();
+    let conn = state.conn().unwrap();
+    conn.execute(
+        "INSERT INTO platform_admins (user_id, role, status, mfa_enabled) VALUES (1, 'platform_owner', 'active', 1)",
+        (),
+    )
+    .await
+    .unwrap();
+    let admin_id = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO platform_admin_sessions (admin_id, token_hash, mfa_verified, expires_at)
+         VALUES (?1, 'placeholder', 1, datetime('now', '+1 day'))",
+        [libsql::Value::Integer(admin_id)],
+    )
+    .await
+    .unwrap();
+    let admin_session_id = conn.last_insert_rowid();
+    let super_tok = rust_api::admin_auth::issue_admin_jwt(
+        &state.config,
+        admin_id,
+        1,
+        "platform_owner",
+        admin_session_id,
+        12 * 60,
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE platform_admin_sessions SET token_hash = ?1 WHERE id = ?2",
+        [
+            libsql::Value::Text(rust_api::admin_auth::hash_admin_token(&super_tok)),
+            libsql::Value::Integer(admin_session_id),
+        ],
+    )
+    .await
+    .unwrap();
+
     let member_tok = make_access_token(&state.config, 2, 1).unwrap();
 
-    // Non-super-admin cannot publish legal doc
+    // Regular org member JWT cannot access /api/v1/admin/legal-documents
     let denied = app
         .clone()
         .oneshot(
@@ -104,9 +138,9 @@ async fn legal_documents_immutability_acceptance_authority_and_consent_history()
         )
         .await
         .unwrap();
-    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
 
-    // Super admin publishes legal doc (NULL locale/jurisdiction normalized to 'en'/'global')
+    // Platform owner publishes legal doc (NULL locale/jurisdiction normalized to 'en'/'global')
     let pub_resp = app
         .clone()
         .oneshot(
