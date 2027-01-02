@@ -76,13 +76,13 @@ function UsageMeter({
 
 export function SubscriptionBillingSection() {
   const { context } = useWorkspace();
-  const { api } = useAuth();
+  const { store } = useAuth();
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [busyInvoiceId, setBusyInvoiceId] = useState<number | null>(null);
 
   const billingQuery = useQuery({
     queryKey: queryKey(context, "settings", "subscription-billing"),
-    queryFn: ({ signal }) => subscriptionBillingApi.get(api, context, signal),
+    queryFn: ({ signal }) => subscriptionBillingApi.get(store.api, context, signal),
   });
 
   const checkoutMutation = useMutation({
@@ -92,7 +92,7 @@ export function SubscriptionBillingSection() {
     }) => {
       setCheckoutError(null);
       setBusyInvoiceId(vars.invoiceId);
-      return subscriptionBillingApi.createCheckout(api, context, {
+      return subscriptionBillingApi.createCheckout(store.api, context, {
         invoice_id: vars.invoiceId,
         provider: vars.provider,
         return_url: window.location.href,
@@ -124,7 +124,7 @@ export function SubscriptionBillingSection() {
 
   if (billingQuery.isError || !billingQuery.data) {
     return (
-      <InlineAlert tone="danger">
+      <InlineAlert tone="error">
         {safeMessage(billingQuery.error) || "Unable to load billing details."}
       </InlineAlert>
     );
@@ -163,7 +163,7 @@ export function SubscriptionBillingSection() {
         }
       >
         {!entitlements.access_allowed && (
-          <InlineAlert tone="danger">
+          <InlineAlert tone="error">
             {entitlements.restriction_reason ??
               "Workspace access is currently restricted."}
           </InlineAlert>
@@ -275,7 +275,7 @@ export function SubscriptionBillingSection() {
         description="Review your platform invoices and settle outstanding balances via Stripe or Razorpay."
       >
         {checkoutError && (
-          <InlineAlert tone="danger">{checkoutError}</InlineAlert>
+          <InlineAlert tone="error">{checkoutError}</InlineAlert>
         )}
 
         {invoices.length === 0 ? (
